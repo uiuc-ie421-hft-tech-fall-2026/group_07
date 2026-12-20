@@ -7,6 +7,7 @@ mount is a fixture line in the shape the kernel shows for `mount.nfs4 ... -o rw,
 """
 
 import contextlib
+import datetime as dt
 import hashlib
 import importlib.util
 import io
@@ -146,6 +147,15 @@ class T9Pipeline(unittest.TestCase):
     def stage(self):
         return handoff.stage(self.archive, CONFIG["target_id"], self.staging)
 
+    def archive_with_report(self, manifest, lines, index, change):
+        altered = lines.copy()
+        report = {**json.loads(lines[index]), **change}
+        altered[index] = (json.dumps(report) + "\n").encode()
+        info = json.loads(manifest)
+        info["files"][index].update(size=len(altered[index]), observed_at=report["observed_at"],
+                                    sha256=hashlib.sha256(altered[index]).hexdigest())
+        self.archive.write_bytes((json.dumps(info) + "\n").encode() + b"".join(altered))
+
     def test_handoff_is_private_complete_and_repeatable(self):
         source = self.collect_iscsi()
         (source / ".clock.partial").write_text("unpublished")
@@ -179,7 +189,13 @@ class T9Pipeline(unittest.TestCase):
         for payload in (saved[:-1], b"x" * 8193, saved.replace(b"x9-lab", b"other")):
             clock.write_bytes(payload)
             refused()
+        base_text = json.loads(saved)["observed_at"]
+        base = dt.datetime.strptime(base_text, "%Y-%m-%dT%H:%M:%SZ")
+        distant = (base - dt.timedelta(minutes=16)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        clock.write_bytes(saved.replace(base_text.encode(), distant.encode(), 1))
+        refused()
         clock.write_bytes(saved)
+        self.assertEqual(self.rescue_work("export").returncode, 0)
         self.mounts.write_text("")
         refused()
 
@@ -200,17 +216,27 @@ class T9Pipeline(unittest.TestCase):
         for idx, change in ((2, {"machine_id": "other"}), (2, {"clocks": "partial"}),
                             (1, {"controllers": [None]}), (0, {"board": None}),
                             (1, {"observed_at": "2999-01-01T00:00:00Z"}), (0, {"padding": "a" * 8192})):
-            altered = lines.copy()
-            report = {**json.loads(lines[idx]), **change}
-            altered[idx] = (json.dumps(report) + "\n").encode()
-            info = json.loads(manifest)
-            info["files"][idx].update(size=len(altered[idx]), observed_at=report["observed_at"],
-                                      sha256=hashlib.sha256(altered[idx]).hexdigest())
-            self.archive.write_bytes((json.dumps(info) + "\n").encode() + b"".join(altered))
+            self.archive_with_report(manifest, lines, idx, change)
             rejected()
         other = self.archive.rename(self.root / "elsewhere")
         self.archive.symlink_to(other)
         rejected()
+
+    def test_handoff_requires_one_close_observation_set(self):
+        self.collect_iscsi()
+        manifest, *lines = self.archive.read_bytes().splitlines(keepends=True)
+        base_text = json.loads(lines[0])["observed_at"]
+        base = dt.datetime.strptime(base_text, "%Y-%m-%dT%H:%M:%SZ")
+        distant = (base - dt.timedelta(minutes=16)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.archive_with_report(manifest, lines, 2, {"observed_at": distant})
+        with self.assertRaisesRegex(ValueError, "not one close rescue set"):
+            self.stage()
+        self.assertEqual(list(self.staging.iterdir()), [])
+
+        close = (base - dt.timedelta(minutes=14)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.archive_with_report(manifest, lines, 2, {"observed_at": close})
+        run = self.stage()
+        self.assertEqual(run.parent, self.staging)
 
     def import_run(self, run):
         stores = {kind: self.root / f"{kind}.jsonl" for kind in importers}

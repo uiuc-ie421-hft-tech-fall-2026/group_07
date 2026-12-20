@@ -20,6 +20,7 @@ REPORTS = {"inventory": import_rescue_inventory, "edac": import_rescue_edac, "cl
 MAX_REPORT = 8192
 MAX_MANIFEST = 1024
 MAX_ARCHIVE = MAX_MANIFEST + len(REPORTS) * MAX_REPORT
+MAX_OBSERVATION_SPREAD = dt.timedelta(minutes=15)
 
 
 def unique_fields(pairs):
@@ -50,6 +51,7 @@ def unpack(data, target):
     manifest, *reports = [json.loads(line.decode("utf-8"), object_pairs_hook=unique_fields) for line in lines[:-1]]
     entries = []
     files = {}
+    observed_times = []
     limit = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for kind, report, line in zip(REPORTS, reports, lines[1:]):
         payload = line + b"\n"
@@ -60,10 +62,13 @@ def unpack(data, target):
             raise ValueError(f"invalid {kind} observation time")
         if REPORTS[kind].validate(report, target) != report:
             raise ValueError(f"incomplete or unexpected {kind} fields")
+        observed_times.append(dt.datetime.strptime(observed, "%Y-%m-%dT%H:%M:%SZ"))
         name = kind + ".json"
         entries.append({"name": name, "observed_at": observed, "size": len(payload),
                         "sha256": hashlib.sha256(payload).hexdigest()})
         files[name] = payload
+    if max(observed_times) - min(observed_times) > MAX_OBSERVATION_SPREAD:
+        raise ValueError("rescue report observations are not one close rescue set")
     # Compare against a locally built manifest. Never interpret supplied paths.
     if manifest != {"format": "rescue-iscsi-v1", "machine_id": target, "files": entries} or any(
             type(row["size"]) is not int for row in manifest["files"]):

@@ -121,11 +121,14 @@ out=$(mktemp /tmp/rescue-reports.XXXXXXXX)
 rescue-work export > "$out" && sha256sum "$out"
 ```
 
-Only transfer a successful export. Record the checksum and alias separately.
-Copy that one file byte-for-byte using an approved private channel before
-leaving the RAM session. On the hub compare the checksum with the independent
-record, check the target against the operator's assignment and use an existing
-private staging directory outside any export, watched directory or web root.
+Only transfer a successful export. If the three collector times are more
+than 15 minutes apart, the export refuses to emit a bundle; collect all
+three again in one rescue session and retry. Record the checksum and alias
+separately. Copy that one file byte-for-byte using an approved private
+channel before leaving the RAM session. On the hub compare the checksum
+with the independent record, check the target against the operator's
+assignment and use an existing private staging directory outside any export,
+watched directory or web root.
 From the application directory run
 
 ```sh
@@ -150,12 +153,15 @@ A v1 archive has exactly four UTF-8 JSON lines terminated by LF, at most
 and digest include the line's LF. The next three lines are the complete
 `inventory.json`, `edac.json` and `clock.json` collector results, in that
 order, each at most 8,192 bytes. A completed unavailable reading is valid.
+The three observation times must be no more than 15 minutes apart. This
+bounded coherence check rejects obviously mixed partial sets; it is not proof
+that a rapid reboot did not occur inside that window.
 
 The receiver reconstructs the manifest, rejects duplicate keys and checks
 every target, timestamp, digest and collector schema before renaming a private
-temporary tree. A malformed set publishes nothing. Checksums detect changes
-but cannot authenticate the sender. These reports do not demonstrate
-persistence across a reboot. That requires the [R06 trial](../../plans/REMOTE-ACCEPTANCE-2026-12-19.md#r06).
+temporary tree. A malformed or incoherent set publishes nothing. Checksums
+detect changes but cannot authenticate the sender. These reports do not
+demonstrate persistence across a reboot. That requires the [R06 trial](../../plans/REMOTE-ACCEPTANCE-2026-12-19.md#r06).
 
 ### Import a reviewed run
 
