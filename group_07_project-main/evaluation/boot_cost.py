@@ -38,11 +38,13 @@ def _validate_event(row, index):
         raise ValueError(f"event {index} has unknown boot type {row['boot_type']!r}")
     if not _number(row["offset"]) or row["offset"] < 0:
         raise ValueError(f"event {index} has an invalid monotonic offset")
-    if row["phase"] in ("transfer", "ram_usage") and not _bytes(row.get("bytes")):
+    if row["phase"] == "ram_usage" and not _bytes(row.get("bytes")):
         raise ValueError(f"event {index} needs non-negative integer bytes")
     if row["phase"] == "transfer":
         if row.get("artifact") not in ARTIFACTS:
             raise ValueError(f"event {index} needs a transfer artifact")
+        if "bytes" in row and row["bytes"] is not None and not _bytes(row["bytes"]):
+            raise ValueError(f"event {index} needs non-negative integer bytes")
     if row["phase"] == "operator_wait" and (not _number(row.get("duration")) or row.get("duration") < 0):
         raise ValueError(f"event {index} needs a non-negative operator wait duration")
 
@@ -83,6 +85,8 @@ def reduce_run(rows):
     _check_order(boundaries, rows[0]["run"])
     boot_transfer_rows = [row for row in transfer_rows if row["artifact"] in ("loader", "image")]
     last_boot_transfer = boot_transfer_rows[-1]["offset"] if boot_transfer_rows else None
+    if power is not None and first_transfer is not None and first_transfer < power:
+        raise ValueError(f"run {rows[0]['run']}: negative duration before first transfer")
     if (last_boot_transfer is not None and boundaries["transfer_complete"] is not None
             and last_boot_transfer > boundaries["transfer_complete"]):
         raise ValueError(f"run {rows[0]['run']}: negative duration before transfer completion")
@@ -96,15 +100,24 @@ def reduce_run(rows):
         raise ValueError(f"run {rows[0]['run']}: operator wait exceeds boot duration")
 
     by_artifact = {artifact: 0 for artifact in sorted(ARTIFACTS)}
+    unknown_artifacts = set()
     for row in transfer_rows:
-        by_artifact[row["artifact"]] += row["bytes"]
-    bytes_known = bool(transfer_rows)
-    if not bytes_known:
+        if _bytes(row.get("bytes")):
+            by_artifact[row["artifact"]] += row["bytes"]
+        else:
+            unknown_artifacts.add(row["artifact"])
+    for artifact in unknown_artifacts:
+        by_artifact[artifact] = None
+    bytes_known = bool(transfer_rows) and not unknown_artifacts
+    if not transfer_rows:
         by_artifact = {artifact: None for artifact in sorted(ARTIFACTS)}
     transferred = sum(by_artifact.values()) if bytes_known else None
+    transfer_end = boundaries["transfer_complete"]
+    if transfer_end is None:
+        transfer_end = last_transfer
     transfer_window = None
-    if first_transfer is not None and last_transfer is not None:
-        transfer_window = last_transfer - first_transfer
+    if first_transfer is not None and transfer_end is not None:
+        transfer_window = transfer_end - first_transfer
 
     reasons = []
     if power is None:
@@ -113,8 +126,13 @@ def reduce_run(rows):
         reasons.append("missing_prompt")
     if not transfer_rows:
         reasons.append("missing_transfer_bytes")
-    elif boot_type == "ram" and by_artifact["image"] == 0:
-        reasons.append("missing_full_image_transfer")
+    elif unknown_artifacts:
+        reasons.append("unknown_transfer_bytes")
+    if transfer_rows and boot_type == "ram":
+        if by_artifact["image"] is None:
+            reasons.append("unknown_full_image_transfer")
+        elif by_artifact["image"] == 0:
+            reasons.append("missing_full_image_transfer")
 
     max_ram = max((row["bytes"] for row in rows if row["phase"] == "ram_usage"), default=None)
 

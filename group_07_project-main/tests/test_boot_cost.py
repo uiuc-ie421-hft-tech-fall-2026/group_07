@@ -19,7 +19,7 @@ def event(run, phase, offset, boot_type="ram", **extra):
     return {"run": run, "phase": phase, "offset": offset, "boot_type": boot_type, **extra}
 
 
-def complete_trace(run="cold", image_bytes=2048, first=5, last=8, boot_type="ram"):
+def complete_trace(run="cold", image_bytes=2048, first=5, last=8, boot_type="ram", completion=9):
     return [
         event(run, "power", 0, boot_type=boot_type),
         event(run, "firmware", 3, boot_type=boot_type),
@@ -27,7 +27,7 @@ def complete_trace(run="cold", image_bytes=2048, first=5, last=8, boot_type="ram
         event(run, "operator_wait", 5, boot_type=boot_type, duration=2),
         event(run, "transfer", first, boot_type=boot_type, artifact="loader", bytes=512),
         event(run, "transfer", last, boot_type=boot_type, artifact="image", bytes=image_bytes),
-        event(run, "transfer_complete", 9, boot_type=boot_type),
+        event(run, "transfer_complete", completion, boot_type=boot_type),
         event(run, "ram_usage", 11, boot_type=boot_type, bytes=4096),
         event(run, "prompt", 12, boot_type=boot_type),
     ]
@@ -45,11 +45,11 @@ class BootCostTest(unittest.TestCase):
         self.assertEqual(row["operator_wait_seconds"], 2)
         self.assertEqual(row["durations"]["power_to_firmware_seconds"], 3)
         self.assertEqual(row["durations"]["firmware_to_menu_decision_seconds"], 2)
-        self.assertEqual(row["durations"]["transfer_window_seconds"], 3)
+        self.assertEqual(row["durations"]["transfer_window_seconds"], 4)
         self.assertEqual(row["bytes"]["loader"], 512)
         self.assertEqual(row["bytes"]["image"], 2048)
         self.assertEqual(row["bytes"]["total"], 2560)
-        self.assertAlmostEqual(row["rates"]["transfer_bytes_per_second"], 2560 / 3)
+        self.assertAlmostEqual(row["rates"]["transfer_bytes_per_second"], 640)
         self.assertEqual(row["rates"]["boot_bytes_per_second"], 256)
         self.assertEqual(row["max_ram_bytes"], 4096)
 
@@ -62,9 +62,9 @@ class BootCostTest(unittest.TestCase):
         cold, repeat = rows
         self.assertEqual(cold["bytes"]["image"], 2148)
         self.assertEqual(cold["bytes"]["total"], 2660)
-        self.assertAlmostEqual(cold["rates"]["transfer_bytes_per_second"], 2660 / 3.5)
+        self.assertAlmostEqual(cold["rates"]["transfer_bytes_per_second"], 665)
         self.assertEqual(repeat["bytes"]["total"], 612)
-        self.assertEqual(repeat["rates"]["transfer_bytes_per_second"], 612)
+        self.assertEqual(repeat["rates"]["transfer_bytes_per_second"], 153)
 
     def test_cache_miss_and_hit_have_comparable_link_rates(self):
         hit = complete_trace("hit", image_bytes=100, first=5, last=6)
@@ -103,6 +103,31 @@ class BootCostTest(unittest.TestCase):
         self.assertIsNone(row["rates"]["boot_bytes_per_second"])
         self.assertIn("missing_transfer_bytes", row["incomplete_reasons"])
         self.assertTrue(row["boot_completed"])
+
+    def test_observed_transfer_with_unknown_byte_count_still_reports_timing(self):
+        events = complete_trace()
+        for row in events:
+            if row["phase"] == "transfer" and row.get("artifact") == "image":
+                del row["bytes"]
+        row, = boot_cost.reduce_boot_events(events)["runs"]
+        self.assertTrue(row["boot_completed"])
+        self.assertFalse(row["measurement_complete"])
+        self.assertIn("unknown_transfer_bytes", row["incomplete_reasons"])
+        self.assertIn("unknown_full_image_transfer", row["incomplete_reasons"])
+        self.assertEqual(row["durations"]["total_seconds"], 12)
+        self.assertEqual(row["durations"]["transfer_window_seconds"], 4)
+        self.assertIsNone(row["bytes"]["total"])
+        self.assertIsNone(row["bytes"]["image"])
+        self.assertEqual(row["bytes"]["loader"], 512)
+
+    def test_pre_boot_transfer_is_rejected_as_negative_evidence(self):
+        events = complete_trace()
+        events.insert(0, event("cold", "transfer", 0, artifact="loader", bytes=10))
+        for row in events:
+            if row["phase"] == "power":
+                row["offset"] = 1
+        with self.assertRaisesRegex(ValueError, "first transfer"):
+            boot_cost.reduce_boot_events(events)
 
     def test_transfer_completion_is_optional_when_prompt_and_bytes_are_present(self):
         events = [row for row in complete_trace() if row["phase"] != "transfer_complete"]
