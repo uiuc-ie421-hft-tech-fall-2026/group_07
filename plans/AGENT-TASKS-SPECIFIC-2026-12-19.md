@@ -620,14 +620,15 @@
 
 <a id="disk05"></a>
 
-- [ ] **DISK05 · Transport completed reports off a block-backed rescue** · P1 · After [DISK02](#disk02)
-  - **Open** — [`scripts/import_rescue_inventory.py`](../group_07_project-main/scripts/import_rescue_inventory.py) → `import_snapshots` · [`tests/test_rescue_t9_pipeline.py`](../group_07_project-main/tests/test_rescue_t9_pipeline.py) → `T9Pipeline` · [Short card](AGENT-TASKS-2026-12-19.md#disk05)
+- [x] **DISK05 · Transport completed reports off a block-backed rescue** · P1 · After [DISK02](#disk02)
+  - **Open** — [Handoff](../group_07_project-main/scripts/rescue_handoff.py) · [`scripts/import_rescue_inventory.py`](../group_07_project-main/scripts/import_rescue_inventory.py) → `import_snapshots` · [`tests/test_rescue_t9_pipeline.py`](../group_07_project-main/tests/test_rescue_t9_pipeline.py) → `T9Pipeline` · [Short card](AGENT-TASKS-2026-12-19.md#disk05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_rescue_t9_pipeline.T9Pipeline`
   - **Implement** — Design a single-target export of completed inventory, EDAC and clock snapshots from the running rescue to separate staging. Reuse `scripts/import_rescue_inventory.py`, `import_rescue_edac.py` and `import_rescue_clock.py` validation. Start with a manually transferred bounded archive and explicit manifest. Avoid a second mount of the writable LUN.
   - **First step** — Specify an offline handoff directory with target alias, observation time, relative filenames, sizes and digests. Stage completed files under a new run ID. Validate the whole manifest before calling any of the three importers.
   - **Check the result** — Feed a partial report, duplicate name, out-of-directory member, wrong digest and a mixed-target bundle. All fail before publication. Import a good set twice and compare the resulting history. No active LUN is mounted by this path.
   - **Verify** — Test a directory fixture with partial, duplicate, cross-target, symlink and oversized entries. Ensure only completed files reach a new staging tree and no source can choose a destination path.
   - **Write up** — Manifest schema, exact transfer boundary and retention procedure.
+  - **Result · 2026-12-20 UTC** — [DISK05 #147](https://github.com/ShadoHax/ie421fa26/issues/147) stages all three reports from one verified iSCSI client in offline tests. [Procedure](../group_07_project-main/docs/INVENTORY.md#manual-iscsi-report-transfer) · [R06](REMOTE-ACCEPTANCE-2026-12-19.md#r06) remains open.
 
 <a id="disk06"></a>
 

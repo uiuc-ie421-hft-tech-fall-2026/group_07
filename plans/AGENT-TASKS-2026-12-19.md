@@ -468,10 +468,11 @@
 
 <a id="disk05"></a>
 
-- [ ] **DISK05 · Transport completed reports off a block-backed rescue** · P1 · After [DISK02](#disk02)
+- [x] **DISK05 · Transport completed reports off a block-backed rescue** · P1 · After [DISK02](#disk02)
   - **Implement** — Design a single-target export of completed inventory, EDAC and clock snapshots from the running rescue to separate staging. Reuse `scripts/import_rescue_inventory.py`, `import_rescue_edac.py` and `import_rescue_clock.py` validation. Start with a manually transferred bounded archive and explicit manifest. Avoid a second mount of the writable LUN.
   - **Verify** — Test a directory fixture with partial, duplicate, cross-target, symlink and oversized entries. Ensure only completed files reach a new staging tree and no source can choose a destination path.
   - **Write up** — Manifest schema, exact transfer boundary and retention procedure.
+  - **Result · 2026-12-20 UTC** — [DISK05 #147](https://github.com/ShadoHax/ie421fa26/issues/147) stages all three reports from one verified iSCSI client in offline tests. [Procedure](../group_07_project-main/docs/INVENTORY.md#manual-iscsi-report-transfer) · [R06](REMOTE-ACCEPTANCE-2026-12-19.md#r06) remains open.
   - [Specific instructions for DISK05](AGENT-TASKS-SPECIFIC-2026-12-19.md#disk05)
 
 <a id="disk06"></a>

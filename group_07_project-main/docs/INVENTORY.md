@@ -101,3 +101,58 @@ In the Inventory tab, a reviewed DMI record with an explicit BMC link offers
 **Compare with BMC**. It displays the preferred value, its source, and any
 different BMC value. The button performs a fresh read; it does not change the
 saved snapshot or resolve a conflict automatically.
+
+## Manual iSCSI report transfer
+
+For [DISK05](../../plans/AGENT-TASKS-2026-12-19.md#disk05), the booted rescue
+remains the only writer. Never mount its backing image on the hub, point an
+NFS timer at a transfer or expose a new upload endpoint. Use a rebuilt
+[rescue bundle](../images/alpine-rescue/README.md#optional-iscsi-work-disk)
+and an already verified work mount. After each command succeeds, continue
+to the next. These reports can contain serial numbers and fault details.
+
+```sh
+rescue-work status
+rescue-work inventory
+rescue-work edac
+rescue-work clock
+umask 077
+out=$(mktemp /tmp/rescue-reports.XXXXXXXX)
+rescue-work export > "$out" && sha256sum "$out"
+```
+
+Only transfer a successful export. Record the checksum and alias separately.
+Copy that one file byte-for-byte using an approved private channel before
+leaving the RAM session. On the hub compare the checksum with the independent
+record, check the target against the operator's assignment and use an existing
+private staging directory outside any export, watched directory or web root.
+From the application directory run
+
+```sh
+python3 scripts/rescue_handoff.py --target "$EXPECTED_ALIAS" --staging "$PRIVATE_STAGING" "$ARCHIVE"
+```
+
+The [receiver](../scripts/rescue_handoff.py) prints a newly published
+`run-<random ID>` path. The mode-0700 run contains `manifest.json` and a
+directory named for the operator-supplied alias. Staging alone updates no
+history. Keep this evidence private until the three independent history
+results have been reviewed. Remove failed transfers and abandoned
+`.incoming-*` directories individually after confirming no job is active.
+Retain or remove the reviewed archive and run under the site's evidence
+policy. This procedure never deletes a collector output or a store.
+
+### Transfer format
+
+A v1 archive has exactly four UTF-8 JSON lines terminated by LF, at most
+25,600 bytes total. The first line (up to 1,024 bytes) has `format` equal to
+`rescue-iscsi-v1`, `machine_id` and an ordered `files` array. Each entry has
+`name`, UTC `observed_at`, integer `size` and lowercase `sha256`. Both size
+and digest include the line's LF. The next three lines are the complete
+`inventory.json`, `edac.json` and `clock.json` collector results, in that
+order, each at most 8,192 bytes. A completed unavailable reading is valid.
+
+The receiver reconstructs the manifest, rejects duplicate keys and checks
+every target, timestamp, digest and collector schema before renaming a private
+temporary tree. A malformed set publishes nothing. Checksums detect changes
+but cannot authenticate the sender. These reports do not demonstrate
+persistence across a reboot. That requires the [R06 trial](../../plans/REMOTE-ACCEPTANCE-2026-12-19.md#r06).
