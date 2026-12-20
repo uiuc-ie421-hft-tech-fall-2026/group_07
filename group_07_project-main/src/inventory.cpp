@@ -63,9 +63,13 @@ bool append(const std::string &data) {
     struct stat st{};
     const std::string line = data + "\n";
     // rescue_history.py rolls a failed importer write back under the same flock.
-    // Take it here too: an independent API append must never be erased by that rollback.
-    bool okay = flock(fd, LOCK_EX) == 0 &&
-                fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+    // Coordinate with it, but never park the single web event loop behind an import:
+    // contention is temporary store unavailability and the caller receives 503.
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        close(fd);
+        return false;
+    }
+    bool okay = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
                 write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size()) &&
                 fsync(fd) == 0;
     flock(fd, LOCK_UN);

@@ -7,8 +7,6 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-import threading
-import time
 import unittest
 
 from server_fixture import ServerFixture
@@ -76,7 +74,7 @@ class InventoryApiTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(body)["recorded_by"], "rescue_nfs")
 
-    def test_inventory_writer_takes_the_rescue_import_lock(self):
+    def test_inventory_writer_reports_lock_contention_without_blocking(self):
         with tempfile.TemporaryDirectory() as directory:
             store = Path(directory) / "inventory.jsonl"
             payload = {"machine_id": "target-01", "source": "linux_dmi",
@@ -86,21 +84,16 @@ class InventoryApiTest(unittest.TestCase):
                        "bios": {"version": "1.0"}}
             with ServerFixture(extra_env={"KVM_INVENTORY_PATH": str(store)}) as server:
                 fd = os.open(store, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
-                responses = []
-                def post():
-                    responses.append(server.request("/api/inventory/manual", "POST", payload))
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX)
-                    thread = threading.Thread(target=post)
-                    thread.start()
-                    time.sleep(0.5)
-                    self.assertTrue(thread.is_alive())
+                    status, _headers, body = server.request("/api/inventory/manual", "POST", payload)
+                    self.assertEqual(status, 503)
+                    self.assertEqual(json.loads(body)["error"], "inventory_store_unavailable")
                     fcntl.flock(fd, fcntl.LOCK_UN)
-                    thread.join(5)
-                    self.assertFalse(thread.is_alive())
                 finally:
                     os.close(fd)
-                self.assertEqual(responses[0][0], 201)
+                status, _headers, _body = server.request("/api/inventory/manual", "POST", payload)
+                self.assertEqual(status, 201)
                 self.assertEqual(json.loads(store.read_text().splitlines()[-1])["machine_id"], "target-01")
 
     def test_verified_handoff_retains_transport_through_api_and_report(self):
