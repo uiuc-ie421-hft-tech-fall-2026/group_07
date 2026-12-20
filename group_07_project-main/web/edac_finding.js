@@ -70,6 +70,94 @@ function draftFindingsFromEdac(snapshot) {
   return { machine_id: snapshot.machine_id, drafts, unattributed, summary };
 }
 
+
+// Reconcile imported EDAC history into ordered, per-target sequences with derived count changes.
+// Counters are since boot, so a change is computed only between consecutive observations of the
+// same target from the same source: a lower count is a reset boundary (the machine rebooted or
+// the counter restarted), never a negative number of errors. Nothing crosses a target boundary —
+// another machine reporting the same locator starts its own sequence. What is returned as a
+// delta is derived; the counts themselves are measured; an unavailable EDAC says nothing at all.
+function reconcileEdacHistory(observations) {
+  const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const counterOf = (value) => Number.isInteger(value) && value >= 0 ? value : null;
+  const entries = (Array.isArray(observations) ? observations : []).filter(
+    (observation) => isObject(observation) && typeof observation.machine_id === "string" &&
+                     typeof observation.observed_at === "string" && observation.source === "linux_edac");
+  const groups = new Map();
+  for (const observation of entries) {
+    const key = `${observation.machine_id}
+${observation.source}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(observation);
+  }
+  const sequences = [];
+  for (const [key, group] of groups) {
+    const machine_id = key.split("\n")[0];
+    group.sort((a, b) => a.observed_at < b.observed_at ? -1 : a.observed_at > b.observed_at ? 1 : 0);
+    const locatorCounts = (observation) => {
+      const counts = new Map();
+      for (const controller of Array.isArray(observation.controllers) ? observation.controllers : []) {
+        if (!isObject(controller) || typeof controller.id !== "string") continue;
+        for (const dimm of Array.isArray(controller.dimms) ? controller.dimms : []) {
+          if (!isObject(dimm) || typeof dimm.id !== "string") continue;
+          counts.set(`${controller.id}/${dimm.id}`,
+                     { corrected: counterOf(dimm.corrected), uncorrected: counterOf(dimm.uncorrected) });
+        }
+      }
+      return counts;
+    };
+    const history = [];
+    let previous = null;
+    for (const observation of group) {
+      const entry = { observed_at: observation.observed_at, status: observation.status,
+                      machine_id, source: observation.source,
+                      recorded_by: typeof observation.recorded_by === "string" ? observation.recorded_by : null,
+                      derived: [], boundaries: [] };
+      if (observation.status !== "observed") {
+        entry.boundaries.push("EDAC unavailable: nothing is measured, which is not a clean bill");
+      } else if (previous && previous.status === "observed") {
+        const before = locatorCounts(previous);
+        const now = locatorCounts(observation);
+        for (const [locator, counts] of now) {
+          const earlier = before.get(locator);
+          if (!earlier) continue; // a newly visible locator has no baseline: its counts are since boot, not new
+          // A reset is a property of the locator, not of one counter: when either count fell,
+          // the machine rebooted (or the counters restarted), so NO delta on this locator is
+          // derivable — even a rise on the other counter would subtract a pre-reboot baseline
+          // from a post-reboot count.
+          const fell = ["corrected", "uncorrected"].filter(
+            (kind) => counts[kind] !== null && earlier[kind] !== null && counts[kind] < earlier[kind]);
+          if (fell.length) {
+            entry.boundaries.push(`${locator}: ${fell.join(" and ")} count(s) fell (` +
+              fell.map((kind) => `${kind} ${earlier[kind]}→${counts[kind]}`).join(", ") + ") — " +
+              "a reset boundary (reboot or counter restart); nothing before it is comparable");
+            continue;
+          }
+          for (const kind of ["corrected", "uncorrected"]) {
+            if (counts[kind] === null || earlier[kind] === null) continue;
+            const delta = counts[kind] - earlier[kind];
+            if (delta > 0) {
+              entry.derived.push({ locator, kind, delta,
+                                   text: `${locator}: ${delta} new ${kind} error(s) since ${previous.observed_at}` });
+            }
+          }
+        }
+      }
+      history.push(entry);
+      // An unavailable gap breaks comparability too: the machine may have rebooted inside it,
+      // and a since-boot counter cannot tell. The next observed sample starts a fresh baseline.
+      previous = observation.status === "observed" ? observation : null;
+    }
+    sequences.push({ machine_id, entries: history });
+  }
+  sequences.sort((a, b) => a.machine_id.localeCompare(b.machine_id));
+  return { sequences };
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { draftFindingsFromEdac, reconcileEdacHistory };
+}
+
 if (typeof document !== "undefined") {
   document.addEventListener("DOMContentLoaded", () => {
     const form = document.getElementById("edac-draft-form");
@@ -116,6 +204,16 @@ if (typeof document !== "undefined") {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         const observations = Array.isArray(data?.observations) ? data.observations : [];
+        // Reconcile first: derived rises and reset boundaries belong to each sample's own
+        // machine sequence, so the labels below never diff across targets.
+        const reconciled = reconcileEdacHistory(observations);
+        const annotation = new Map();
+        for (const sequence of reconciled.sequences) {
+          for (const entry of sequence.entries) {
+            const notes = [...entry.derived.map((line) => line.text), ...entry.boundaries];
+            if (notes.length) annotation.set(`${sequence.machine_id}|${entry.observed_at}`, notes.join("; "));
+          }
+        }
         for (const observation of [...observations].reverse()) {
           try { draftFindingsFromEdac(observation); } catch (_) { continue; }
           const item = document.createElement("li");
@@ -125,6 +223,12 @@ if (typeof document !== "undefined") {
           select.textContent = `${observation.machine_id} · ${observation.observed_at || "time unknown"}`;
           select.addEventListener("click", () => stageObservation(observation));
           item.appendChild(select);
+          const note = annotation.get(`${observation.machine_id}|${observation.observed_at}`);
+          if (note) {
+            const derived = document.createElement("span");
+            derived.textContent = ` — derived: ${note}`;
+            item.appendChild(derived);
+          }
           importedList.appendChild(item);
         }
         status.dataset.tone = importedList.children.length ? "ok" : "warn";

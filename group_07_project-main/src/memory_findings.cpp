@@ -213,6 +213,36 @@ std::string memory_findings_latest_json() {
     return latest;
 }
 
+// Capture-time ordering for imported observations. Lines arrive in import order, and a snapshot
+// transferred late is older than what follows it in the file; observed_at is an ISO UTC string,
+// so plain string comparison is chronological. Records without a valid time sort oldest.
+std::string observed_at_of(const std::string &line) {
+    cJSON *parsed = cJSON_ParseWithLength(line.data(), line.size());
+    std::string value;
+    const cJSON *item = parsed ? cJSON_GetObjectItemCaseSensitive(parsed, "observed_at") : nullptr;
+    if (cJSON_IsString(item) && item->valuestring) value = item->valuestring;
+    cJSON_Delete(parsed);
+    return value;
+}
+
+void sort_by_observed_at(std::vector<std::string> &records) {
+    std::stable_sort(records.begin(), records.end(), [](const std::string &a, const std::string &b) {
+        return observed_at_of(a) < observed_at_of(b);
+    });
+}
+
+// Observation stores are append-only and import-ordered; a snapshot transferred late is older
+// than lines that follow it. Scanning therefore keeps a generous window (a memory bound only —
+// rescue imports append a handful of lines per run), sorts by capture time, and only then keeps
+// the newest max_records, so a burst of late old snapshots can never evict a newer capture.
+std::vector<std::string> read_observation_records(const std::string &path, const char *source,
+                                                  size_t max_records) {
+    auto scanned = read_jsonl_records(path, 16384, 512, source);
+    sort_by_observed_at(scanned);
+    if (scanned.size() > max_records) scanned.erase(scanned.begin(), scanned.end() - max_records);
+    return scanned;
+}
+
 bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message *hm,
                                  const std::string &user) {
     std::string uri(hm->uri.buf, hm->uri.len);
@@ -227,8 +257,8 @@ bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message
         uri == "/api/diagnostics/clock/latest" || uri == "/api/diagnostics/clock/history") {
         if (!get) { error(c, 405, "method_not_allowed"); return true; }
         const bool clock = uri.find("/clock/") != std::string::npos;
-        const auto observations = read_jsonl_records(clock ? clock_store_path() : edac_store_path(),
-                                                     16384, 20, clock ? "linux_ptp_sysfs" : "linux_edac");
+        auto observations = read_observation_records(clock ? clock_store_path() : edac_store_path(),
+                                                     clock ? "linux_ptp_sysfs" : "linux_edac", 20);
         if (uri.find("/latest") != std::string::npos) {
             mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n", "%s\n",
                           observations.empty() ? "null" : observations.back().c_str());
@@ -325,7 +355,7 @@ bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message
         cJSON *inventory = cJSON_ParseWithLength(inventory_json.data(), inventory_json.size());
         cJSON_AddItemToObject(report, "inventory", inventory ? inventory : cJSON_CreateArray());
         auto add_latest_observation = [report](const char *key, const std::string &path, const char *source) {
-            const auto observations = read_jsonl_records(path, 16384, 1, source);
+            const auto observations = read_observation_records(path, source, 1);
             cJSON *record = observations.empty() ? nullptr :
                 cJSON_ParseWithLength(observations.back().data(), observations.back().size());
             cJSON_AddItemToObject(report, key, record ? record : cJSON_CreateNull());
