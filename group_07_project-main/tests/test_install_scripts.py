@@ -187,6 +187,19 @@ class InstallScriptTest(unittest.TestCase):
         repeat = self.install()
         self.assertEqual(repeat.returncode, 0, repeat.stdout + repeat.stderr)
 
+    def test_gpio_override_is_never_seeded_but_an_existing_one_is_kept_private(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.sudo_commands()
+        self.assertIn("chown root:root /etc/kvm/gpio_pinout.conf", commands)
+        self.assertIn("chmod 0600 /etc/kvm/gpio_pinout.conf", commands)
+        self.assertLess(commands.index("chmod 0600 /etc/kvm/gpio_pinout.conf"),
+                        commands.index("systemctl restart kvm-web"))
+        writers = [c for c in commands
+                   if c.split()[:1] in (["install"], ["cp"], ["tee"])
+                   and c.split()[-1] == "/etc/kvm/gpio_pinout.conf"]
+        self.assertEqual(writers, [], "the installer must not write deployment-specific GPIO wiring")
+
     def test_tgt_is_installed_but_kept_stopped_until_iscsi_is_enabled(self):
         # tgt starts listening on every address when installed; ISCSI_ENABLE=0 is the shipped default.
         result = self.install()

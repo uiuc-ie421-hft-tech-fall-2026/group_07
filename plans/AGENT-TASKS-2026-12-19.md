@@ -579,10 +579,11 @@
 
 <a id="pin01"></a>
 
-- [ ] **PIN01 · Preserve deployment-specific pin selection** · P1 · No preceding task
+- [x] **PIN01 · Preserve deployment-specific pin selection** · P1 · No preceding task
   - **Implement** — Trace the default `config/gpio_pinout.conf` lookup from `src/main.cpp`. Add an explicit locally managed override with strict validation and disabled defaults. Keep private site values out of Git. Document migration and rollback in `docs/GPIO.md`.
   - **Verify** — `make test-system test-install-scripts test-release-deploy`. Test absent override, malformed values, duplicate lines and old release rollback. Config errors must not activate example pins.
   - **Write up** — Chosen precedence and upgrade behavior.
+  - **Result · 2026-12-19** — [#111](https://github.com/ShadoHax/ie421fa26/issues/111) integrates the persistent override with current `main` and re-verifies the offline deliverable. `/etc/kvm/gpio_pinout.conf` wins wholesale when present; packaged pins ship disabled; malformed, duplicate, truncated or incompatible mappings fail closed with zero fake GPIO or `pinctrl` actuation; installer/activation fixtures preserve the local file outside releases across rollback. Integrated verification passed `test-kvm-api` 78 tests, `test-system` 37 tests, `test-install-scripts`/`test_system_units` 44 tests and `test-release-deploy` 48 tests. No deployment or physical GPIO actuation is claimed; W08/R10 migration and acceptance remain open.
   - [Specific instructions for PIN01](AGENT-TASKS-SPECIFIC-2026-12-19.md#pin01)
 
 <a id="pin02"></a>

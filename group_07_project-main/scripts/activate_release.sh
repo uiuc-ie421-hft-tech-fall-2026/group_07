@@ -274,6 +274,17 @@ prepare_video_config() {
     fi
 }
 
+# $CONFIG/gpio_pinout.conf is the operator's release-independent GPIO pinout
+# override. Activation must never seed, copy or overwrite its site wiring. Keep
+# an existing regular file private to root; contents are the operator's alone.
+prepare_gpio_override() {
+    local file="$CONFIG/gpio_pinout.conf"
+    if [[ -f "$file" && ! -L "$file" ]]; then
+        "$CHOWN" root:root "$file"
+        chmod 0600 "$file"
+    fi
+}
+
 # Caddy routes the release's pages and APIs; a release whose Caddy config does not apply has failed.
 refresh_caddy() {
     [[ $CADDY_REFRESH == 1 ]] || return 0
@@ -500,6 +511,7 @@ case "${1:-}" in
         old=$(current)
         echo "Rolling back: $old -> $target"
         prepare_video_config
+        prepare_gpio_override
         note_active
         switch_to "$target"
         printf '%s\n' "$old" > "$RELEASES/previous"
@@ -571,6 +583,7 @@ switch_back() {
 migrate_uploads "$OLD"
 echo "Switching $LINK: ${OLD:-nothing} -> $DEST"
 prepare_video_config
+prepare_gpio_override
 note_active
 PREVIOUS=$(cat "$RELEASES/previous" 2>/dev/null || true)
 trap switch_back EXIT
