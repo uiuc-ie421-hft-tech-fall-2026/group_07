@@ -390,6 +390,16 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(inventory["hub_monitor_notifications"], "separate")
         self.assertEqual(inventory["delivery"], "inventory-only")
         self.assertTrue(inventory["status"]["pef_enabled"])
+        counts_only = alert_inventory.parse_pef_info(" 0x51 | 4 | 4\n")
+        self.assertEqual((counts_only["filter_slots"], counts_only["policy_slots"]), (4, 4))
+        self.assertEqual(counts_only["actions_supported"], [])
+        without_guid = alert_inventory.parse_pef_info(" 0x51 | 4 | 4 | Alert,Power-off\n")
+        self.assertEqual((without_guid["filter_slots"], without_guid["policy_slots"]), (4, 4))
+        self.assertEqual(without_guid["actions_supported"], ["alert", "power_off"])
+        without_actions = alert_inventory.parse_pef_info(
+            " 0x51 | 4 | 4 | 00000000-0000-0000-0000-0025904c1a2b\n")
+        self.assertEqual((without_actions["filter_slots"], without_actions["policy_slots"]), (4, 4))
+        self.assertEqual(without_actions["actions_supported"], [])
         control_only = alert_inventory.parse_pef_status(
             " 01/01/1970 00:00:00 | 0x0005 | 0xffff | 0x0007 | PEF,PEF event messages\n")
         self.assertEqual(control_only["last_sel_record"], "0x0005")

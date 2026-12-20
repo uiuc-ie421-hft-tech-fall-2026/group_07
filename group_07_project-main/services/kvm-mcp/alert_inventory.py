@@ -118,13 +118,21 @@ def _actions(text):
 def parse_pef_info(text):
     """The compact `pef info` capability row."""
     result = {"version": None, "filter_slots": None, "policy_slots": None, "actions_supported": []}
+    guid = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGNORECASE)
     for parts in _pipe_rows(text):
-        if len(parts) < 5:
+        if len(parts) < 3:
             continue
         result["version"] = parts[0]
         result["filter_slots"] = _int(parts[1])
         result["policy_slots"] = _int(parts[2])
-        result["actions_supported"] = [action["name"] for action in _actions(parts[-1])]
+        actions_text = ""
+        if len(parts) >= 5:
+            actions_text = parts[-1]
+        elif len(parts) == 4 and not guid.match(parts[3]):
+            # A variant that omits the GUID column can still print actions in the
+            # fourth position. A GUID-shaped fourth value instead means actions are absent.
+            actions_text = parts[3]
+        result["actions_supported"] = [action["name"] for action in _actions(actions_text)]
         break
     return result
 
