@@ -1253,8 +1253,13 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     result, _ = service.hub.call(tool, arguments,
                                                  caller={"name": "console:" + name, "access": "read"})
-                except (IpmiError, mcp.ToolError) as error:
-                    return self.send_json(503, {"error": str(error)})
+                except mcp.ToolError as error:
+                    # unsupported is permanent for this driver (a Redfish-only target cannot
+                    # answer an IPMI LAN read); retrying cannot recover it, unlike a timeout.
+                    return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 503),
+                                          {"error": str(error)})
+                except IpmiError as error:
+                    return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
                 if not isinstance(result, dict) or result.get("server") != server:
                     # Never deliver a payload belonging to another target, whatever the driver did.
                     return self.send_json(503, {"error": "read result does not match the requested server"})
