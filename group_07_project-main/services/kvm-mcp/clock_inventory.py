@@ -190,6 +190,7 @@ def _optional_get(client, path, max_age=0):
 def collect_redfish(client, *, include_details=False, max_age=0, observed_at=None):
     """Collect the standard Redfish clock/NTP fields and an explicitly modeled syslog object."""
     managers = client.managers(max_age)
+    observed = time.time() if observed_at is None else observed_at
     if not managers:
         raise IpmiError("Redfish lists no manager", "unsupported")
     manager = managers[0]
@@ -206,7 +207,7 @@ def collect_redfish(client, *, include_details=False, max_age=0, observed_at=Non
         if isinstance(_obj(event_service).get("Syslog"), dict):
             syslog = event_service["Syslog"]
     return normalize(manager, network_protocol, syslog,
-                     observed_at=time.time() if observed_at is None else observed_at,
+                     observed_at=observed,
                      include_details=include_details)
 
 
