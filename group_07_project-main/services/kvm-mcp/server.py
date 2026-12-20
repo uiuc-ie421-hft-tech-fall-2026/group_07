@@ -179,7 +179,9 @@ TOOLS = [
          "Override the boot device for the next boot (or every boot with persistent=true).",
          {"device": {"type": "string", "enum": list(BOOT_DEVICES)},
           "persistent": {"type": "boolean", "default": False},
-          "efi": {"type": "boolean", "default": False, "description": "Request UEFI boot"}},
+          # No default: an absent efi means the caller expressed no firmware-mode preference,
+          # and a Redfish target then keeps its current mode instead of being forced to legacy.
+          "efi": {"type": "boolean", "description": "Request UEFI boot; omit for no mode preference"}},
          required=("server", "device"), level="control", capability="boot_device"),
     tool("identify_led", "Chassis identify LED",
          "Blink the chassis identify LED for some seconds, force it on, or turn it off (seconds=0).",
@@ -628,7 +630,7 @@ class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTool
     def tool_power(self, driver, server, action):
         return {"server": server, **driver.power(action)}
 
-    def tool_set_boot_device(self, driver, server, device, persistent, efi):
+    def tool_set_boot_device(self, driver, server, device, persistent=False, efi=None):
         return {"server": server, **driver.set_boot_device(device, persistent, efi)}
 
     def tool_identify_led(self, driver, server, seconds, force):

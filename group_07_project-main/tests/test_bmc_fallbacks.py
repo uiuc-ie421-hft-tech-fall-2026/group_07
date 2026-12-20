@@ -683,6 +683,11 @@ class RedfishDriverTests(unittest.TestCase):
         self.driver.set_boot_device("disk", efi=False)
         self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"Boot": {
             "BootSourceOverrideTarget": "Hdd", "BootSourceOverrideEnabled": "Once", "BootSourceOverrideMode": "Legacy"}}))
+        # an absent preference asserts no mode at all: an experimental PXE boot must keep
+        # whatever firmware mode the target already has instead of being forced to legacy
+        self.driver.set_boot_device("pxe")
+        self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"Boot": {
+            "BootSourceOverrideTarget": "Pxe", "BootSourceOverrideEnabled": "Once"}}))
         cleared = self.driver.set_boot_device("none", persistent=True, efi=True)
         self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"Boot": {
             "BootSourceOverrideTarget": "None", "BootSourceOverrideEnabled": "Disabled"}}))
