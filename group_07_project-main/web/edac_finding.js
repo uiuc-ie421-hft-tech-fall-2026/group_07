@@ -168,11 +168,17 @@ if (typeof document !== "undefined") {
     const importedList = document.getElementById("edac-imported-list");
     if (!form || !status || !target) return;
 
+    function transportLabel(observation) {
+      if (observation.transport === "rescue_iscsi") return " · iSCSI transfer";
+      if (observation.transport === "rescue_nfs" || observation.recorded_by === "rescue_nfs") return " · NFS";
+      return "";
+    }
+
     function stageObservation(observation) {
       draftFindingsFromEdac(observation);
       form.elements.snapshot.value = JSON.stringify(observation);
       status.dataset.tone = "warn";
-      status.textContent = `Loaded ${observation.machine_id} observed ${observation.observed_at || "at an unknown time"}. Review the JSON, then draft a finding.`;
+      status.textContent = `Loaded ${observation.machine_id} observed ${observation.observed_at || "at an unknown time"}${transportLabel(observation)}. Review the JSON, then draft a finding.`;
     }
 
     if (loadLatest) loadLatest.addEventListener("click", async () => {
@@ -220,7 +226,7 @@ if (typeof document !== "undefined") {
           const select = document.createElement("button");
           select.type = "button";
           select.className = "btn btn-sm";
-          select.textContent = `${observation.machine_id} · ${observation.observed_at || "time unknown"}`;
+          select.textContent = `${observation.machine_id} · ${observation.observed_at || "time unknown"}${transportLabel(observation)}`;
           select.addEventListener("click", () => stageObservation(observation));
           item.appendChild(select);
           const note = annotation.get(`${observation.machine_id}|${observation.observed_at}`);

@@ -121,11 +121,14 @@ out=$(mktemp /tmp/rescue-reports.XXXXXXXX)
 rescue-work export > "$out" && sha256sum "$out"
 ```
 
-Only transfer a successful export. Record the checksum and alias separately.
-Copy that one file byte-for-byte using an approved private channel before
-leaving the RAM session. On the hub compare the checksum with the independent
-record, check the target against the operator's assignment and use an existing
-private staging directory outside any export, watched directory or web root.
+Only transfer a successful export. If the three collector times are more
+than 15 minutes apart, the export refuses to emit a bundle; collect all
+three again in one rescue session and retry. Record the checksum and alias
+separately. Copy that one file byte-for-byte using an approved private
+channel before leaving the RAM session. On the hub compare the checksum
+with the independent record, check the target against the operator's
+assignment and use an existing private staging directory outside any export,
+watched directory or web root.
 From the application directory run
 
 ```sh
@@ -150,9 +153,60 @@ A v1 archive has exactly four UTF-8 JSON lines terminated by LF, at most
 and digest include the line's LF. The next three lines are the complete
 `inventory.json`, `edac.json` and `clock.json` collector results, in that
 order, each at most 8,192 bytes. A completed unavailable reading is valid.
+The three observation times must be no more than 15 minutes apart. This
+bounded coherence check rejects obviously mixed partial sets; it is not proof
+that a rapid reboot did not occur inside that window.
 
 The receiver reconstructs the manifest, rejects duplicate keys and checks
 every target, timestamp, digest and collector schema before renaming a private
-temporary tree. A malformed set publishes nothing. Checksums detect changes
-but cannot authenticate the sender. These reports do not demonstrate
-persistence across a reboot. That requires the [R06 trial](../../plans/REMOTE-ACCEPTANCE-2026-12-19.md#r06).
+temporary tree. A malformed or incoherent set publishes nothing. Checksums
+detect changes but cannot authenticate the sender. These reports do not
+demonstrate persistence across a reboot. That requires the [R06 trial](../../plans/REMOTE-ACCEPTANCE-2026-12-19.md#r06).
+
+### Import a reviewed run
+
+After the [manual transfer](#manual-iscsi-report-transfer), verify the manifest
+against the expected alias and independent checksum record. Keep the run in a
+private operator-owned directory. Use the same release and the same three store
+paths as the hub. Their parent directories must already exist.
+
+```sh
+python3 scripts/rescue_handoff.py --target "$EXPECTED_ALIAS" --import-run "$REVIEWED_RUN"
+```
+
+The receiver checks every file again before the first append. It uses the
+validated bytes in memory. A file changed after staging, extra entry, link,
+unknown transport or mismatched machine rejects the transfer. The source
+cannot choose the output stores. The importer uses the normal
+`KVM_INVENTORY_PATH`, `KVM_EDAC_PATH` and `KVM_CLOCK_PATH` settings or their
+existing defaults.
+
+Each count in `{"inventory":1,"edac":1,"clock":1}` is independent. Zero means
+no insertion. Appends are locked per store. An I/O failure can leave some
+stores updated. Correct the storage fault, then retry the **same run** to
+complete missing histories. A retry cannot duplicate a receipt. Older data,
+different payloads at the same timestamp and equal-time manual records block
+replacement. A matching observation at the same timestamp arriving over a
+second transport retains both receipts in arrival order. The last accepted
+row remains the displayed one. The one-day future limit still applies.
+
+### Trace the transport
+
+The Linux collector remains in `source`. The receiver sets `transport` and
+`recorded_by` itself. The original NFS timers never interpret a staged run
+as an export. Legacy NFS rows with only `recorded_by: rescue_nfs` still
+work and are never rewritten. An explicit transport must be `rescue_nfs`
+or `rescue_iscsi` and agree with the writer. The label describes the route
+used to import the report. It does not authenticate the hardware.
+
+| Offline example | Store and authenticated reader | UI evidence |
+|---|---|---|
+| NFS inventory for `fixture`, then the same DMI snapshot via the handoff | Inventory JSONL keeps both receipts. `GET /api/inventory/fixture` returns the latest `linux_dmi` observation. | Inventory shows NFS first, then iSCSI transfer for the same alias and observation time. |
+| Equal EDAC snapshots on both paths | EDAC JSONL → `/api/diagnostics/edac/history` and `/latest` keep `linux_edac`. | Diagnose lists both transports. Loading a row preserves its origin for review without creating a finding. |
+| Equal PTP discovery snapshots on both paths | Clock JSONL → `/api/diagnostics/clock/history` and `/latest` keep `linux_ptp_sysfs`. | The clock panel shows the latest transport and available devices. Synchronization remains unmeasured. |
+
+The [pipeline](../tests/test_rescue_t9_pipeline.py),
+[API](../tests/test_inventory_api.py) and
+[browser](../tests/rescue_transport.test.cjs) fixtures exercise these paths.
+For [DISK06](../../plans/AGENT-TASKS-2026-12-19.md#disk06), retain a redacted
+receipt count and operator observations separately from the reboot marker.
