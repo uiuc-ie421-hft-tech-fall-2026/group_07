@@ -663,15 +663,17 @@ if (typeof document !== "undefined") {
       reload.addEventListener("click", () => {
         if (typeof location !== "undefined" && location.reload) location.reload();
       });
+      const dismiss = document.createElement("button");
+      dismiss.type = "button";
+      dismiss.textContent = "Dismiss";
+      dismiss.addEventListener("click", () => {
+        if (banner.remove) banner.remove();
+        else banner.hidden = true;
+      });
       banner.appendChild(text);
       banner.appendChild(reload);
-      if (document.body) {
-        if (document.body.insertBefore && document.body.children && document.body.children.length) {
-          document.body.insertBefore(banner, document.body.children[0]);
-        } else if (document.body.appendChild) {
-          document.body.appendChild(banner);
-        }
-      }
+      banner.appendChild(dismiss);
+      if (document.body && document.body.appendChild) document.body.appendChild(banner);
     }
 
     function publish() {
