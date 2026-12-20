@@ -28,6 +28,7 @@ import pcie  # noqa: E402
 import supermicro  # noqa: E402
 import redfish  # noqa: E402
 import server  # noqa: E402
+import power_inventory  # noqa: E402
 import storage_inventory  # noqa: E402
 import threshold_inventory  # noqa: E402
 import targets  # noqa: E402
@@ -82,8 +83,18 @@ def resources():
                  "RelatedItem": [{"@odata.id": "/redfish/v1/Chassis/1/PCIeSlots"}]}],
             "Fans": [{"Name": "FAN1", "Reading": 5400, "ReadingUnits": "RPM", "Status": {"Health": "OK"}}]},
         "/redfish/v1/Chassis/1/Power": {
+            "@odata.id": "/redfish/v1/Chassis/1/Power",
             "Voltages": [{"Name": "12V", "ReadingVolts": 12.1, "Status": {"Health": "OK"}}],
-            "PowerControl": [{"Name": "System Power", "PowerConsumedWatts": 610}]},
+            "PowerControl": [{"Name": "System Power", "PowerConsumedWatts": 610, "PowerCapacityWatts": 1200,
+                              "PowerMetrics": {"IntervalInMin": 15, "MinConsumedWatts": 0,
+                                               "MaxConsumedWatts": 810, "AverageConsumedWatts": 540}}],
+            "PowerSupplies": [
+                {"MemberId": "ps0", "Name": "PSU 1", "PowerSupplyType": "AC", "LineInputVoltageType": "ACMidLine",
+                 "LineInputVoltage": 208, "PowerInputWatts": 640, "PowerOutputWatts": 600,
+                 "FirmwareVersion": "1.2", "Model": "PWS-1K", "Status": {"Health": "OK", "State": "Enabled"}},
+                {"MemberId": "ps1", "Name": "PSU 2", "PowerSupplyType": "AC",
+                 "PowerOutputWatts": 0,
+                 "Status": {"Health": "Critical", "State": "StandbyOffline"}}]},
         "/redfish/v1/Managers": {"Members": [{"@odata.id": "/redfish/v1/Managers/1"}]},
         "/redfish/v1/Managers/1": {
             "FirmwareVersion": "5.10", "Manufacturer": "Contoso", "Model": "BMC9",
@@ -449,6 +460,30 @@ class RedfishDriverTests(unittest.TestCase):
             "Members": [{"@odata.id": "evil.example/bmc"}]}
         with self.assertRaises(IpmiError):
             redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
+
+    def test_power_inventory_distinguishes_zero_missing_and_inactive(self):
+        result = self.driver.power_inventory()
+        self.assertEqual((result["supply_count"], result["inactive_supply_count"]), (2, 1))
+        ps0 = next(s for s in result["supplies"] if s["supply_id"] == "ps0")
+        self.assertEqual((ps0["input_watts"], ps0["line_input_volts"], ps0["active"]), (640, 208, True))
+        ps1 = next(s for s in result["supplies"] if s["supply_id"] == "ps1")
+        self.assertEqual((ps1["active"], ps1["state"]), (False, "StandbyOffline"))
+        # A published zero output stays numeric zero.
+        self.assertEqual((ps1["output_watts"], ps1["output_known"]), (0, True))
+        # Input watts and line voltage were never published for ps1: unknown, not zero.
+        self.assertEqual((ps1["input_watts"], ps1["input_known"]), (None, False))
+        self.assertEqual((ps1["line_input_volts"], ps1["line_input_known"]), (None, False))
+        control = result["consumption"][0]
+        self.assertEqual((control["consumed_watts"], control["min_watts"], control["interval_minutes"]),
+                         (610, 0, 15))
+        self.assertTrue(control["history_known"])
+
+    def test_powerless_board_reports_inventory_unsupported(self):
+        tree = resources()
+        del tree["/redfish/v1/Chassis/1"]["Power"]
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).power_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
 
     def test_sensors_from_thermal_and_power(self):
         sensors = {sensor["name"]: sensor for sensor in self.driver.sensors()}
