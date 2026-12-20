@@ -105,7 +105,7 @@ def resources():
             "LogServices": {"@odata.id": "/redfish/v1/Managers/1/LogServices"}},
         "/redfish/v1/Managers/1/NetworkProtocol": {
             "@odata.id": "/redfish/v1/Managers/1/NetworkProtocol",
-            "SNMP": {"ServiceEnabled": False},
+            "SNMP": {"ProtocolEnabled": False},
             "DynamicDNS": {}},
         "/redfish/v1/AccountService": {
             "@odata.id": "/redfish/v1/AccountService",
@@ -533,6 +533,29 @@ class RedfishDriverTests(unittest.TestCase):
         import json as _json
         self.assertNotIn("fixture-secret", _json.dumps(result))
         self.assertNotIn("cn=bind", _json.dumps(result))
+
+    def test_snmp_protocol_enabled_counts_as_a_readable_setting(self):
+        tree = resources()
+        tree["/redfish/v1/Managers/1/NetworkProtocol"]["SNMP"] = {"ProtocolEnabled": True}
+        # Strip the account providers so SNMP is the only readable signal.
+        tree["/redfish/v1/AccountService"] = {"@odata.id": "/redfish/v1/AccountService"}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).identity_policy()
+        self.assertEqual((result["snmp_enabled"], result["snmp_known"]), (True, True))
+
+    def test_additional_external_account_providers_are_counted(self):
+        tree = resources()
+        tree["/redfish/v1/AccountService"]["AdditionalExternalAccountProviders"] = {
+            "@odata.id": "/redfish/v1/AccountService/ExternalAccountProviders"}
+        tree["/redfish/v1/AccountService/ExternalAccountProviders"] = {
+            "Members": [{"@odata.id": "/redfish/v1/AccountService/ExternalAccountProviders/0"}]}
+        tree["/redfish/v1/AccountService/ExternalAccountProviders/0"] = {
+            "@odata.id": "/redfish/v1/AccountService/ExternalAccountProviders/0",
+            "Id": "0", "AuthenticationType": "RADIUS", "ServiceEnabled": True,
+            "ServiceAddresses": ["radius.example"]}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).identity_policy()
+        self.assertEqual(result["provider_count"], 3)
+        radius = next(p for p in result["providers"] if p["provider"] == "RADIUS")
+        self.assertEqual((radius["enabled"], radius["understood"], radius["server_count"]), (True, True, 1))
 
     def test_board_without_account_service_reports_identity_unsupported(self):
         tree = resources()

@@ -34,6 +34,15 @@ def _bool(value):
     return value if isinstance(value, bool) else None
 
 
+def _enabled(section):
+    """NetworkProtocol sections use ProtocolEnabled; provider objects ServiceEnabled."""
+    if not section:
+        return None
+    if "ProtocolEnabled" in section:
+        return _bool(section.get("ProtocolEnabled"))
+    return _bool(section.get("ServiceEnabled"))
+
+
 def _number(value):
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return value
@@ -73,7 +82,7 @@ def normalize_rule(rule, index, source):
     }
 
 
-def normalize(account_service, network_protocol):
+def normalize(account_service, network_protocol, additional_providers=()):
     """Normalize the AccountService and ManagerNetworkProtocol resources."""
     providers = []
     rules = []
@@ -82,6 +91,11 @@ def normalize(account_service, network_protocol):
         if not isinstance(section, dict) or "ServiceEnabled" not in section and "ServiceAddresses" not in section:
             continue
         providers.append(normalize_provider(name, section, source))
+    for member in additional_providers:
+        member = _obj(member)
+        member_source = _text(member.get("@odata.id")) or source
+        name = _text(member.get("AuthenticationType")) or _text(member.get("Id")) or "ExternalAccountProvider"
+        providers.append(normalize_provider(name, member, member_source))
     # Ordered IP access rules, when a vendor publishes them; order survives normalization.
     for index, rule in enumerate(_items(_obj(account_service).get("IPAccessRules")), start=1):
         rules.append(normalize_rule(rule, index, source))
@@ -93,9 +107,9 @@ def normalize(account_service, network_protocol):
         "providers": providers,
         "rule_count": len(rules),
         "rules": rules,
-        "snmp_enabled": _bool(snmp.get("ServiceEnabled")) if snmp else None,
+        "snmp_enabled": _enabled(snmp),
         "snmp_known": bool(snmp),
-        "dynamic_dns_enabled": _bool(ddns.get("ServiceEnabled")) if ddns else None,
+        "dynamic_dns_enabled": _enabled(ddns),
         "dynamic_dns_known": bool(ddns),
     }
 
@@ -112,13 +126,19 @@ def collect_redfish(client, *, max_age=0):
             raise
     if account_service is None:
         raise IpmiError("Redfish publishes no account service surface", "unsupported")
+    additional = []
+    link = _obj(account_service.get("AdditionalExternalAccountProviders")).get("@odata.id")
+    if isinstance(link, str) and link.startswith("/"):
+        for member in client.members(link, max_age):
+            if isinstance(member, dict):
+                additional.append(member)
     network_protocol = None
     for manager in client.managers(max_age):
         candidate = client.linked(manager, "NetworkProtocol", max_age)
         if candidate is not None:
             network_protocol = candidate
             break
-    result = normalize(account_service, network_protocol)
+    result = normalize(account_service, network_protocol, additional)
     if (not result["providers"] and not result["rules"] and result["snmp_enabled"] is None
             and result["dynamic_dns_enabled"] is None):
         raise IpmiError("Redfish serves no readable external identity policy", "unsupported")
