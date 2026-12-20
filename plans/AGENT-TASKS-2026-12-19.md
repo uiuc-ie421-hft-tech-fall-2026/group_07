@@ -468,11 +468,12 @@
 
 <a id="disk05"></a>
 
-- [ ] **DISK05 · Transport completed reports off a block-backed rescue** · P1 · After [DISK02](#disk02)
+- [x] **DISK05 · Transport completed reports off a block-backed rescue** · P1 · After [DISK02](#disk02)
   - **Implement** — Design a single-target export of completed inventory, EDAC and clock snapshots from the running rescue to separate staging. Reuse `scripts/import_rescue_inventory.py`, `import_rescue_edac.py` and `import_rescue_clock.py` validation. Start with a manually transferred bounded archive and explicit manifest. Avoid a second mount of the writable LUN.
   - **Verify** — Test a directory fixture with partial, duplicate, cross-target, symlink and oversized entries. Ensure only completed files reach a new staging tree and no source can choose a destination path.
   - **Write up** — Manifest schema, exact transfer boundary and retention procedure.
   - [Specific instructions for DISK05](AGENT-TASKS-SPECIFIC-2026-12-19.md#disk05)
+  - **Result · 2026-12-19** — [Issue #147](https://github.com/ShadoHax/ie421fa26/issues/147): `scripts/export_rescue_reports.py` validates a manually transferred tar archive as a whole (manifest digests/sizes, single target, regular members only, bounded sizes) before any write, stages payloads under a fresh per-run tree in importer layout with derived destinations, then imports through the existing three importers. Offline `test_rescue_export` (12/12) passed; offline/fake evidence only, no live rescue acceptance.
 
 <a id="disk06"></a>
 
