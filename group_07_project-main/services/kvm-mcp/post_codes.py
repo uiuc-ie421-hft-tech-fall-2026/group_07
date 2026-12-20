@@ -35,9 +35,12 @@ def _number(value):
 def normalize_entry(entry, position, source):
     """One POST entry at its published position. `position` is the array order, never a sort key."""
     entry = _obj(entry)
+    sequence = _number(entry.get("Sequence"))
+    if sequence is None:
+        sequence = _number(entry.get("SequenceNumber"))
     return {
         "position": position,
-        "sequence": _number(entry.get("Sequence")) or _number(entry.get("SequenceNumber")),
+        "sequence": sequence,
         "code": _text(entry.get("Code")) or _text(entry.get("PostCode")),
         "code_hex": _text(entry.get("CodeHex")),
         "description": _text(entry.get("Description")) or _text(entry.get("Message")),
@@ -46,8 +49,11 @@ def normalize_entry(entry, position, source):
     }
 
 
-def normalize(system_resources):
-    """Normalize POST entries across systems, in published order per system."""
+def normalize(system_resources, log_entries=()):
+    """Normalize POST entries across systems, in published order per system.
+
+    `log_entries` are (source, entries-in-published-order) pairs from POST log services.
+    """
     entries = []
     boot_progress = []
     for system in system_resources:
@@ -57,14 +63,27 @@ def normalize(system_resources):
         if progress:
             boot_progress.append({
                 "last_state": _text(progress.get("LastState")),
-                "last_boot_time": _text(system.get("BootProgressTimestamp"))
-                                  or _text(progress.get("LastBootTime")),
+                "last_boot_time": (_text(progress.get("LastStateTime"))
+                                   or _text(system.get("BootProgressTimestamp"))
+                                   or _text(progress.get("LastBootTime"))),
                 "source": source,
             })
         container = _obj(system.get("PostCodes")) or _obj(_obj(system.get("Oem")).get("PostCodes"))
         raw_entries = _items(container.get("Entries")) or _items(container.get("PostCodes"))
         for position, entry in enumerate(raw_entries, start=1):
             entries.append(normalize_entry(entry, position, source))
+    for source, raw_entries in log_entries:
+        for position, entry in enumerate(raw_entries, start=len(entries) + 1):
+            entry = _obj(entry)
+            entries.append({
+                "position": position,
+                "sequence": None,
+                "code": _text(entry.get("EntryCode")),
+                "code_hex": None,
+                "description": _text(entry.get("Message")),
+                "timestamp": _text(entry.get("Created")),
+                "source": source,
+            })
     return {
         "entry_count": len(entries),
         "entries": entries,
@@ -73,10 +92,52 @@ def normalize(system_resources):
     }
 
 
+def _post_log_entries(client, system, max_age, max_entries=64):
+    """Entries of any system log service whose identity says POST. BMC-local links only."""
+    link = _obj(system.get("LogServices")).get("@odata.id")
+    if not (isinstance(link, str) and link.startswith("/")):
+        return []
+    members = client.members(link, max_age)
+    found = []
+    for service in members:
+        service = _obj(service)
+        identity = " ".join(filter(None, (_text(service.get("Id")), _text(service.get("Name"))))).lower()
+        if "post" not in identity:
+            continue
+        source = _text(service.get("@odata.id")) or "LogService"
+        entries_link = _obj(service.get("Entries")).get("@odata.id")
+        if not (isinstance(entries_link, str) and entries_link.startswith("/")):
+            continue
+        collection = None
+        try:
+            collection = client.get(entries_link, max_age)
+        except IpmiError as error:
+            if error.kind == "unsupported":
+                continue
+            raise
+        entries = []
+        for reference in _items(_obj(collection).get("Members"))[:max_entries]:
+            path = _obj(reference).get("@odata.id")
+            if not (isinstance(path, str) and path.startswith("/")):
+                continue
+            try:
+                entry = client.get(path, max_age)
+            except IpmiError:
+                continue
+            if isinstance(entry, dict):
+                entries.append(entry)
+        if entries:
+            found.append((source, entries))
+    return found
+
+
 def collect_redfish(client, *, max_age=0):
     """Collect POST sequences. A system publishing neither entries nor boot progress is unsupported."""
     systems = [system for system in client.systems(max_age)]
-    result = normalize(systems)
+    log_entries = []
+    for system in systems:
+        log_entries += _post_log_entries(client, system, max_age)
+    result = normalize(systems, log_entries)
     if not result["entries"] and not result["boot_progress"]:
         raise IpmiError("Redfish publishes no POST code surface", "unsupported")
     return result

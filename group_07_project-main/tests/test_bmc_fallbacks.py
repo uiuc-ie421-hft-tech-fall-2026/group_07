@@ -587,6 +587,40 @@ class RedfishDriverTests(unittest.TestCase):
         progress = result["boot_progress"][0]
         self.assertEqual(progress["last_state"], "OSBootStarted")
 
+    def test_sequence_zero_stays_zero_not_null(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["PostCodes"]["Entries"][0]["Sequence"] = 0
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).post_codes()
+        self.assertEqual(result["entries"][0]["sequence"], 0)
+
+    def test_boot_progress_last_state_time_is_preserved(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["BootProgress"]["LastStateTime"] = "2026-12-19T08:01:00Z"
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).post_codes()
+        self.assertEqual(result["boot_progress"][0]["last_boot_time"], "2026-12-19T08:01:00Z")
+
+    def test_post_codes_published_as_a_log_service_are_read(self):
+        tree = resources()
+        del tree["/redfish/v1/Systems/1"]["PostCodes"]
+        tree["/redfish/v1/Systems/1"]["LogServices"] = {"@odata.id": "/redfish/v1/Systems/1/LogServices"}
+        tree["/redfish/v1/Systems/1/LogServices"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/LogServices/POST"}]}
+        tree["/redfish/v1/Systems/1/LogServices/POST"] = {
+            "@odata.id": "/redfish/v1/Systems/1/LogServices/POST",
+            "Id": "POST", "Name": "POST Code Log",
+            "Entries": {"@odata.id": "/redfish/v1/Systems/1/LogServices/POST/Entries"}}
+        tree["/redfish/v1/Systems/1/LogServices/POST/Entries"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/LogServices/POST/Entries/1"},
+                        {"@odata.id": "/redfish/v1/Systems/1/LogServices/POST/Entries/2"}]}
+        tree["/redfish/v1/Systems/1/LogServices/POST/Entries/1"] = {
+            "Message": "Memory initialization", "EntryCode": "0x32", "Created": "2026-12-19T08:00:01Z"}
+        tree["/redfish/v1/Systems/1/LogServices/POST/Entries/2"] = {
+            "Message": "USB device detection", "EntryCode": "0xB4", "Created": "2026-12-19T08:00:03Z"}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).post_codes()
+        self.assertEqual(result["entry_count"], 2)
+        self.assertEqual([e["code"] for e in result["entries"]], ["0x32", "0xB4"])
+        self.assertEqual(result["entries"][0]["timestamp"], "2026-12-19T08:00:01Z")
+
     def test_system_without_post_surface_reports_unsupported(self):
         tree = resources()
         del tree["/redfish/v1/Systems/1"]["PostCodes"]
