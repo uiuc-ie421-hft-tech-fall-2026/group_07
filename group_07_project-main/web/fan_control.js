@@ -418,15 +418,20 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     summary.textContent = headline.text;
     summary.dataset.tone = headline.tone;
     const available = fanModeAvailability(state, role);
+    // A verification flip after startup means the server would reject every write here:
+    // the controls must look as dead as they are, not only fail after confirmation.
+    const verificationGone = typeof window !== "undefined" && window.kvmBmcVerified === false;
+    const staleReason = "Machine verification changed since this page loaded — reload for the current machine.";
     for (const button of buttons) {
       const mode = button.dataset.fanMode;
       button.setAttribute("aria-pressed", String(state.mode === mode));
-      button.disabled = busy || !available[mode]?.enabled;
-      button.title = available[mode]?.reason || "";
+      button.disabled = busy || verificationGone || !available[mode]?.enabled;
+      button.title = verificationGone ? staleReason : available[mode]?.reason || "";
     }
     if (profile) {
       profile.value = state.profile || "balanced";
-      profile.disabled = busy || role === "viewer";
+      profile.disabled = busy || verificationGone || role === "viewer";
+      if (verificationGone) profile.title = staleReason;
     }
     if (note) {
       const reason = state.mode !== "auto" && available.auto.reason ? ` ${available.auto.reason}` : "";
@@ -515,6 +520,16 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     busy = true;
     message = null;
     render();
+    // Startup capabilities can be stale when verification flips while this panel is open:
+    // console_status republishes the live flag, and a false here means the server would
+    // reject the write — refuse honestly instead of offering it.
+    if (typeof window !== "undefined" && window.kvmBmcVerified === false) {
+      busy = false;
+      message = { text: "Machine verification changed since this page loaded — the BMC would reject this. Reload the page for the current machine.", tone: "fault" };
+      render();
+      setTimeout(() => { message = null; render(); }, 8000);
+      return;
+    }
     try {
       const response = await fetch("/api/bmc/fans", {
         method: "POST", credentials: "same-origin",

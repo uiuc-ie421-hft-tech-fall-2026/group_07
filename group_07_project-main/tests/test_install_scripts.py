@@ -187,6 +187,19 @@ class InstallScriptTest(unittest.TestCase):
         repeat = self.install()
         self.assertEqual(repeat.returncode, 0, repeat.stdout + repeat.stderr)
 
+    def test_gpio_override_is_never_seeded_but_an_existing_one_is_kept_private(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.sudo_commands()
+        self.assertIn("chown root:root /etc/kvm/gpio_pinout.conf", commands)
+        self.assertIn("chmod 0600 /etc/kvm/gpio_pinout.conf", commands)
+        self.assertLess(commands.index("chmod 0600 /etc/kvm/gpio_pinout.conf"),
+                        commands.index("systemctl restart kvm-web"))
+        writers = [c for c in commands
+                   if c.split()[:1] in (["install"], ["cp"], ["tee"])
+                   and c.split()[-1] == "/etc/kvm/gpio_pinout.conf"]
+        self.assertEqual(writers, [], "the installer must not write deployment-specific GPIO wiring")
+
     def test_tgt_is_installed_but_kept_stopped_until_iscsi_is_enabled(self):
         # tgt starts listening on every address when installed; ISCSI_ENABLE=0 is the shipped default.
         result = self.install()
@@ -336,14 +349,21 @@ class UsbGadgetScriptTest(unittest.TestCase):
         self.assertNotIn("configured successfully", result.stdout)
 
 
-# Compilers that log their arguments and write an empty output file.
+# Compilers that log their arguments and write an empty output file and dependency file.
 FAKE_COMPILER = r"""#!/bin/bash
 echo "$(basename "$0") $*" >> "$COMPILER_LOG"
 if [[ "$1" == -dumpmachine ]]; then echo "$FAKE_TARGET"; exit 0; fi
+dep=
 while [[ $# -gt 0 ]]; do
     if [[ "$1" == -o ]]; then : > "$2"; fi
+    if [[ "$1" == -MF ]]; then dep=$2; shift; fi
     shift
 done
+if [[ -n "$dep" ]]; then
+    cat > "$dep" <<'EOF'
+fixture.o: client/clientside_usb.cpp client/vendor/cJSON.c client/vendor/cJSON.h client/vendor/mongoose.c client/vendor/mongoose.h
+EOF
+fi
 """
 
 
@@ -374,10 +394,10 @@ class BuildUsbClientsTest(unittest.TestCase):
     def test_linux_client_is_static_and_built_for_x86_64(self):
         result, calls, outputs = self.run_build("x86_64-linux-gnu")
         self.assertEqual(result.returncode, 0, result.stderr)
-        link = [call for call in calls if call.startswith("g++ ")]
+        link = [call for call in calls if call.startswith("g++ ") and "clientside_usb.cpp" in call]
         self.assertEqual(len(link), 1)
         self.assertIn(" -static ", link[0] + " ")
-        self.assertEqual(outputs, ["usb_client", "usb_client.exe"])
+        self.assertEqual(outputs, ["usb_client", "usb_client.exe", "usb_client.manifest.json"])
 
     def test_clients_are_built_with_ipv6(self):
         # Mongoose and the client must agree; V6ONLY lets the IPv4 and IPv6
