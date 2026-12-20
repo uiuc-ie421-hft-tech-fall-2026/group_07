@@ -204,7 +204,7 @@ class RedfishClient:
             return None
         return self.get(first["@odata.id"])
 
-    def members(self, parent, key, limit=64):
+    def members(self, parent, key, limit=64, annotate_path=False):
         link = parent.get(key) if isinstance(parent, dict) else None
         if not isinstance(link, dict) or not link.get("@odata.id"):
             return []
@@ -216,7 +216,10 @@ class RedfishClient:
         for entry in entries[:limit]:
             if isinstance(entry, dict) and entry.get("@odata.id"):
                 try:
-                    resources.append(self.get(entry["@odata.id"]))
+                    resource = self.get(entry["@odata.id"])
+                    if annotate_path and isinstance(resource, dict):
+                        resource = {**resource, "_kvm_resource_path": entry["@odata.id"]}
+                    resources.append(resource)
                 except ProbeError:
                     continue  # one broken member does not blind the rest of the collection
         return resources
@@ -230,10 +233,10 @@ class RedfishClient:
         except ProbeError:
             return None
 
-    def try_members(self, parent, key, limit=64):
+    def try_members(self, parent, key, limit=64, annotate_path=False):
         """members() with the same degradation: a broken collection contributes nothing."""
         try:
-            return self.members(parent, key, limit)
+            return self.members(parent, key, limit, annotate_path=annotate_path)
         except ProbeError:
             return []
 
@@ -350,13 +353,17 @@ class RedfishClient:
         if not sensors:
             sensors = self.thermal_sensors(chassis)
         events = []
+        log_indexes = {}
         log_sequence = 0
         for owner in (manager, system, chassis):
-            for log in self.try_members(owner, "LogServices", limit=8):
+            for log in self.try_members(owner, "LogServices", limit=8, annotate_path=True):
                 log_sequence += 1
                 base_log_name = (self.short_string(log.get("Id"), 64) or self.short_string(log.get("Name"), 64) or
                                  self.short_string(log.get("@odata.id"), 128) or "log")
-                log_name = f"{base_log_name}#{log_sequence}"
+                canonical = self.short_string(log.get("_kvm_resource_path"), 256) or f"unlinked-{log_sequence}"
+                if canonical not in log_indexes:
+                    log_indexes[canonical] = len(log_indexes) + 1
+                log_name = f"{base_log_name}#{log_indexes[canonical]}"
                 for entry in self.try_members(log, "Entries", limit=50):
                     events.append({
                         "id": self.short_string(entry.get("Id")),
