@@ -44,10 +44,13 @@ def cases():
                 "{{mountpoint}} · {{device}}": ("", 60), "{{chip}} · {{sensor}}": ("node_hwmon_temp_celsius", 52)}
     tests = []
     for state, up in (("healthy", "1+0x5"), ("failed", "1+0x4 0"), ("stale", "1+0x3 _ _"),
-                      ("no-sensors", "1+0x5")):
+                      ("no-sensors", "1+0x5"), ("no-cpu", "1+0x5")):
         inputs = [dict(series[0], values=up)] + series[1:]
         if state == "no-sensors":
             inputs = [s for s in inputs if not s["series"].startswith("node_hwmon_")]
+        if state == "no-cpu":
+            inputs = [dict(series, values="0+30x2 _ _ _") if series["series"].startswith("node_cpu_") else series
+                      for series in inputs]
         checks = []
         for panel in data["panels"]:
             for query in panel["targets"]:
@@ -61,7 +64,8 @@ def cases():
                     tags += "," + SENSOR
                 labels = f"{name}{{{tags}}}"
                 samples = [{"labels": labels, "value": value}]
-                if state == "stale" or (state == "no-sensors" and panel["id"] == 8):
+                if (state == "stale" or (state == "no-sensors" and panel["id"] == 8)
+                        or (state == "no-cpu" and legend == "CPU")):
                     samples = []
                 if state == "failed":
                     samples = [{"labels": labels, "value": 0}] if legend == "Scrape" else []
@@ -102,7 +106,7 @@ class DashboardTest(unittest.TestCase):
                 self.assertIn(build.SCRAPE, target["expr"])
                 for selector in target["expr"].split("{")[1:]:
                     self.assertTrue(selector.startswith(build.HOST))
-        self.assertEqual(sum(len(t["promql_expr_test"]) for t in cases()["tests"]), 38)
+        self.assertEqual(sum(len(t["promql_expr_test"]) for t in cases()["tests"]), 47)
 
 
 if __name__ == "__main__":

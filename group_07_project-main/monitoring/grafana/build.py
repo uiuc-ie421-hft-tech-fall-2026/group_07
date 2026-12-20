@@ -17,7 +17,8 @@ def live(expr):
 
 
 UPTIME = live(f"(node_time_seconds{{{HOST}}} - node_boot_time_seconds{{{HOST}}}) >= 0")
-CPU = live(f'100 * (1 - avg by(job, instance) (rate(node_cpu_seconds_total{{{HOST},mode="idle"}}[5m])))')
+CPU_COUNTER = f'node_cpu_seconds_total{{{HOST},mode="idle"}}'
+CPU = live(f'(100 * (1 - avg by(job, instance) (rate({CPU_COUNTER}[5m])))) and on(job, instance) (count by(job, instance) ({CPU_COUNTER}) > 0)')
 RAM = live(f"100 * (1 - node_memory_MemAvailable_bytes{{{HOST}}} / (node_memory_MemTotal_bytes{{{HOST}}} > 0))")
 DISKS = HOST + ',fstype!~"tmpfs|devtmpfs|squashfs|overlay|ramfs|nsfs|iso9660",device_error!="1"'
 STORAGE = live(f"100 * (1 - node_filesystem_avail_bytes{{{DISKS}}} / (node_filesystem_size_bytes{{{DISKS}}} > 0))")

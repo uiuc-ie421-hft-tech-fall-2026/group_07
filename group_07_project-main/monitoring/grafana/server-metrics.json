@@ -176,7 +176,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "(100 * (1 - avg by(job, instance) (rate(node_cpu_seconds_total{job=\"$job\",instance=\"$instance\",mode=\"idle\"}[5m])))) and on(job, instance) ((up{job=\"$job\",instance=\"$instance\"} and (time() - timestamp(up{job=\"$job\",instance=\"$instance\"}) < 120)) == 1)",
+          "expr": "((100 * (1 - avg by(job, instance) (rate(node_cpu_seconds_total{job=\"$job\",instance=\"$instance\",mode=\"idle\"}[5m])))) and on(job, instance) (count by(job, instance) (node_cpu_seconds_total{job=\"$job\",instance=\"$instance\",mode=\"idle\"}) > 0)) and on(job, instance) ((up{job=\"$job\",instance=\"$instance\"} and (time() - timestamp(up{job=\"$job\",instance=\"$instance\"}) < 120)) == 1)",
           "format": "time_series",
           "instant": true,
           "legendFormat": "CPU",
@@ -351,7 +351,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "(100 * (1 - avg by(job, instance) (rate(node_cpu_seconds_total{job=\"$job\",instance=\"$instance\",mode=\"idle\"}[5m])))) and on(job, instance) ((up{job=\"$job\",instance=\"$instance\"} and (time() - timestamp(up{job=\"$job\",instance=\"$instance\"}) < 120)) == 1)",
+          "expr": "((100 * (1 - avg by(job, instance) (rate(node_cpu_seconds_total{job=\"$job\",instance=\"$instance\",mode=\"idle\"}[5m])))) and on(job, instance) (count by(job, instance) (node_cpu_seconds_total{job=\"$job\",instance=\"$instance\",mode=\"idle\"}) > 0)) and on(job, instance) ((up{job=\"$job\",instance=\"$instance\"} and (time() - timestamp(up{job=\"$job\",instance=\"$instance\"}) < 120)) == 1)",
           "format": "time_series",
           "instant": false,
           "legendFormat": "CPU",
