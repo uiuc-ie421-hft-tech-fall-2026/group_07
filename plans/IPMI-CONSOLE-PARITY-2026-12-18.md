@@ -62,7 +62,7 @@ The first slice therefore closes real representation and coverage gaps rather th
 | Network configuration write | **missing** | No static/DHCP, VLAN, DNS, hostname, IPv6, or LAN-interface write exists. |
 | Dynamic DNS | **missing** | No read or write. |
 | SMTP server settings | **missing** | No read or write. Again, hub notifications are not BMC SMTP parity. |
-| SSL certificate inspect/upload | **missing** | No certificate expiry/identity read and no upload. This is one of the clearest remaining operational gaps. |
+| SSL certificate inspect/upload | **partial** | [PAR07 #129](https://github.com/ShadoHax/ie421fa26/issues/129) adds an offline metadata-only X.509 inspection adapter (identity, fingerprint and validity state), but there is still no BMC retrieval path, browser/API surface, or upload. This remains one of the clearest operational gaps. |
 | User list | **partial** | IPMI `user list` is modeled. Before this branch it was only embedded in `get_bmc_network`; the slice adds dedicated read-only `get_bmc_users`. It reports IDs, names, channel privilege, callin, link-auth, and IPMI-messaging flags, never passwords. |
 | User add/modify/delete | **missing** | No write path. The ATEN form and IPMI user commands both need careful privilege and password handling before this is safe. |
 | Port/service enable settings | **partial** | PAR06 ([#141](https://github.com/ShadoHax/ie421fa26/issues/141)) reads per-service enable/port from Redfish `ManagerNetworkProtocol` offline; each service independent, disabled keeps its port. SSL redirect and writes unmodeled. |

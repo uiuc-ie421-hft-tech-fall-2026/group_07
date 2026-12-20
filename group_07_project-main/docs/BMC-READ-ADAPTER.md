@@ -31,13 +31,15 @@ Statuses:
 | Status | Meaning | Bounded reasons |
 |---|---|---|
 | `supported` | The read completed and every required safe field is present. | none |
-| `unsupported` | The target or driver does not offer the read. | `capability_absent`, `driver_unsupported` |
+| `unsupported` | The target, parser or input format does not offer the read. | `capability_absent`, `driver_unsupported`, `unsupported_format` |
 | `partial` | Safe data exists, but required data is absent or an allowlisted value has the wrong type. | `missing_fields`, `malformed_fields` |
 | `denied` | Local policy or BMC authorization refused the read. | `policy_denied`, `bmc_denied` |
 | `unavailable` | The transport timed out/failed or the response was not the expected object shape. | `transport_timeout`, `transport_error`, `malformed_response` |
 
 `policy_denied` and `capability_absent` are classified before the driver is
-called. Driver error text is not copied into the result; only these bounded
+called. A focused adapter may raise `ReadFailure` when it has already reduced
+a parser or format failure to one of these public status/reason pairs; its
+text is still never copied. Driver error text is not copied into the result; only these bounded
 reason codes are returned, so credentials or endpoint details in an exception
 cannot leak through the adapter.
 
@@ -78,6 +80,8 @@ operational network secrets. The initial files are:
 - `x10-power.json` — complete synthetic X10 power-state read.
 - `unsupported-power.json` — unsupported capability; the test asserts zero
   driver invocations.
+- `x509-public.pem` — public synthetic certificate for PAR07 metadata reads;
+  no private key is present.
 
 Each fixture names its `operation`, `server`, `driver`, `source`, raw
 scrubbed input and expected safe output or expected refusal. PAR03–PAR10
