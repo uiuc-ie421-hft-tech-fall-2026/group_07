@@ -156,15 +156,18 @@ def _get_optional(client, path, max_age):
 
 
 def _linked_members(client, link, max_age, max_pages=8):
-    """Fetch a collection's member resources, following pagination. Returns (items, advertised_count)."""
+    """Fetch a collection's member resources, following pagination.
+
+    The count is only meaningful when the collection itself was read. An advertised
+    collection that 404s may have any number of members, so it makes the inventory
+    unavailable rather than either empty or one fabricated unresolved member.
+    """
     references = []
     page = link
-    pages_read = 0
     for _page in range(max_pages):
         collection = _get_optional(client, page, max_age)
         if collection is None:
-            break
-        pages_read += 1
+            raise IpmiError(f"Redfish collection {link} is unreadable", "unavailable")
         references += [_obj(member).get("@odata.id") for member in _items(collection.get("Members"))]
         page = _obj(collection).get("Members@odata.nextLink")
         if not _local_path(page):
@@ -172,9 +175,8 @@ def _linked_members(client, link, max_age, max_pages=8):
     advertised = len(references)
     references = [reference for reference in references if _local_path(reference)]
     # Rejected (non-local) references were still advertised: count them as unreadable,
-    # never as absent hardware. An advertised collection whose first page cannot be
-    # read is likewise unresolved, not an honestly empty collection.
-    unresolved = advertised - len(references) + (0 if pages_read else 1)
+    # never as absent hardware.
+    unresolved = advertised - len(references)
     items = []
     for reference in references:
         resource = _get_optional(client, reference, max_age)

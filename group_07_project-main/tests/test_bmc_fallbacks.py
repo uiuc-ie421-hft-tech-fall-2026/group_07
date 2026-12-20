@@ -508,6 +508,19 @@ class RedfishDriverTests(unittest.TestCase):
         with self.assertRaises(IpmiError):
             redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
 
+    def test_unreadable_linked_controller_collection_is_unavailable_not_counted(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
+        tree["/redfish/v1/Systems/1/Storage"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0"}]}
+        tree["/redfish/v1/Systems/1/Storage/RAID0"] = {
+            "@odata.id": "/redfish/v1/Systems/1/Storage/RAID0",
+            "Id": "RAID0", "Name": "RAID Controller",
+            "Controllers": {"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Controllers"}}
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
+        self.assertEqual(caught.exception.kind, "unavailable")
+
     def test_paginated_controller_collection_is_fully_read(self):
         tree = resources()
         tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
