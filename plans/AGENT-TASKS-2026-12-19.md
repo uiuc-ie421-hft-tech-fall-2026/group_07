@@ -795,10 +795,11 @@
 
 <a id="fan06"></a>
 
-- [ ] **FAN06 · Verify BIOS plans preserve cooling intent** · P1 · After [FAN02](#fan02)
+- [x] **FAN06 · Verify BIOS plans preserve cooling intent** · P1 · After [FAN02](#fan02)
   - **Implement** — In `services/kvm-hub/bios_optimize.py` and `services/kvm-mcp/bios.py` test recorded-checklist versus Redfish pending writes, current thermal policy, snapshot drift, missing ETag and conditional conflict. Preserve admin approval per batch.
   - **Verify** — `make test-bios-optimize` and `node --test tests/bios_ui.test.cjs`. Reject changed or stale batch, do not reboot on apply, verify actual values only on fresh post-boot evidence.
   - **Write up** — Before/pending/verified table and exact manual reboot gate.
+  - **Offline result · 2026-12-20** — [Issue #211](https://github.com/ShadoHax/ie421fa26/issues/211), tested ref `devin/211-fan06-bios-cooling-intent`: Redfish fixture evidence is `SysProfile=PerfPerWattOptimizedDapc` / `ProcVirtualization=Disabled` before, `SysProfile=PerfOptimized` / `ProcVirtualization=Enabled` pending after approval, `pending` rather than applied before reset, and verified only after the fake post-boot read. Pending-write, attribute-snapshot, endpoint-metadata, cooling-policy, batch, exact-readback (including complete future-settings projection) and ETag conflicts now close the batch to a fresh review rather than retrying it; apply performs only the BIOS PATCH and no reboot. Checklist approval remains zero-write, but its manual gate is unchanged: follow the approved checklist, save/reset, power fully off for 30 s, power on, re-enter setup, record the values again, then Verify. `make test-bios-optimize` passed 33/33, `node --test tests/bios_ui.test.cjs` passed 7/7, and `make test-repo` passed 8/8; offline fakes only, with W04/R12 live acceptance still open.
   - [Specific instructions for FAN06](AGENT-TASKS-SPECIFIC-2026-12-19.md#fan06)
 
 <a id="exp"></a>

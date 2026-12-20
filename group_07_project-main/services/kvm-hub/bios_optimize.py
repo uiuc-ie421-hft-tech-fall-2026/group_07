@@ -28,6 +28,7 @@ waits longer than APPROVAL_TTL_S expires. A rollback is a new plan back to the p
 approved the same way.
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -69,6 +70,27 @@ def iso(seconds):
 
 def copy(value):
     return json.loads(json.dumps(value, default=str))
+
+
+def plan_batch(plan):
+    """A stable fingerprint of the exact reviewed batch an approval belongs to."""
+    material = {"server": plan.get("server"), "method": plan.get("method"), "changes": [
+        {key: change.get(key) for key in ("id", "attribute", "from", "to", "raw_from", "raw_to", "check_only")}
+        for change in plan.get("changes") or []]}
+    material["cooling"] = plan.get("cooling")
+    if plan.get("method") == "redfish":
+        redfish = plan.get("redfish") or {}
+        material["write"] = redfish.get("changes")
+        material["settings_path"] = redfish.get("settings_path")
+        material["apply_times"] = redfish.get("apply_times")
+        material["bios_version"] = redfish.get("bios_version")
+        material["pending"] = redfish.get("pending")
+        material["snapshot"] = redfish.get("snapshot")
+    else:
+        material["steps"] = [{key: step.get(key) for key in ("n", "kind", "text", "how", "keys", "check", "setting")}
+                             for step in plan.get("steps") or []]
+    encoded = json.dumps(material, sort_keys=True, separators=(",", ":"), default=str).encode()
+    return hashlib.sha256(encoded).hexdigest()[:24]
 
 
 class BiosOptimizer:
@@ -220,7 +242,8 @@ class BiosOptimizer:
         source, found, info, record = self._current(server, driver)
         result = {"server": server, "source": source, "record": record,
                   "settings": {key: {k: v for k, v in value.items() if k in
-                                     ("status", "value", "attribute", "raw", "read_only", "display", "candidates")}
+                                     ("status", "value", "attribute", "raw", "pending", "pending_raw", "read_only",
+                                      "display", "candidates")}
                                for key, value in found.items()}}
         if info is not None:
             result.update({"bios_version": info.get("bios_version"),
@@ -244,32 +267,73 @@ class BiosOptimizer:
         except Exception as error:  # a slow or absent BMC only costs the plan its warnings
             return None, str(error)[:200]
 
-    def _fan_policy(self, server, warn):
-        """Check the identity around the read. The sidecar controls only one machine."""
+    def _cooling_policy(self, server):
+        """(snapshot, warning) for the fan controller's current intent.
+
+        The snapshot is the policy the person reviews with the BIOS batch. It deliberately excludes
+        measurements, engagement and fault telemetry: a control mode, profile, target, limit, duty
+        floor or protection change makes the review stale, while ordinary temperature movement does not."""
         tuner = getattr(self.hub, "thermal", None)
         if tuner is None:
-            return
+            return {"available": False, "reason": "unconfigured"}, None
         try:
-            before = tuner.machine(server)
-            report = tuner.report()
-            if not same_machine(before, tuner.machine(server)):
+            before = copy(tuner.machine(server))
+            report = copy(tuner.report())
+            if not same_machine(before, copy(tuner.machine(server))):
                 raise ValueError("controller changed")
             policy = report["policy"]
             mode, profile = policy["mode"], policy["profile"]
             if mode not in ("auto", "advise", "bmc") or not isinstance(profile, str) or not profile:
                 raise ValueError("unknown policy")
+            snapshot = {"available": True, "machine": before, "mode": mode, "profile": profile,
+                        "control_enabled": policy.get("control_enabled"), "classes": policy.get("classes") or [],
+                        "targets": policy.get("targets") or {}, "min_duty": policy.get("min_duty"),
+                        "fan_min_duty": policy.get("fan_min_duty"), "zones": policy.get("zones") or [],
+                        "safety": policy.get("safety") or {}}
             text = f"Fan policy for {server}: {mode}, {profile[:40]} profile."
             cpu = next((c for c in policy["classes"] if c["class"] == "cpu"), None)
             if cpu:
                 text += f" CPU target {cpu['effective_target']:g} °C, limit {cpu['limit']:g} °C."
             if report.get("fault"):
-                warn("fan_policy", text + " Fan controller fault. Check cooling before approval.", "high")
+                warning = ("fan_policy", text + " Fan controller fault. Check cooling before approval.", "high")
             elif mode == "auto" and (report.get("engaged") is not True or policy.get("control_enabled") is not True):
-                warn("fan_policy", text + " Automatic control is not confirmed active. Check cooling before approval.")
+                warning = ("fan_policy", text + " Automatic control is not confirmed active. Check cooling before approval.")
             else:
-                warn("fan_policy", text, "info")
+                warning = ("fan_policy", text, "info")
+            return snapshot, warning
         except (TuningError, KeyError, ValueError, TypeError, AttributeError, OSError):
-            warn("fan_policy", f"No verified fan policy for {server}. Check cooling on this machine.", "info")
+            return {"available": False, "reason": "unverified"}, (
+                "fan_policy", f"No verified fan policy for {server}. Check cooling on this machine.", "info")
+
+    def _fan_policy(self, server, warn):
+        """Check the identity around the read. The sidecar controls only one machine."""
+        snapshot, warning = self._cooling_policy(server)
+        if warning:
+            warn(*warning)
+        return snapshot
+
+    @staticmethod
+    def _same_cooling(reviewed, now):
+        if not isinstance(reviewed, dict) or not isinstance(now, dict):
+            return False
+        if reviewed.get("available") is not True or now.get("available") is not True:
+            return reviewed == now
+        if not same_machine(reviewed.get("machine"), now.get("machine")):
+            return False
+        compare = lambda value: {key: item for key, item in value.items() if key != "machine"}
+        return compare(reviewed) == compare(now)
+
+    def _cooling_difference(self, plan):
+        now, _ = self._cooling_policy(plan["server"])
+        if not self._same_cooling(plan.get("cooling"), now):
+            return ("the fan policy or its target changed since this batch was reviewed; make a new plan so an "
+                    "admin reviews the current cooling intent")
+        return None
+
+    def _review_difference(self, plan):
+        if plan.get("batch") != plan_batch(plan):
+            return "the reviewed batch no longer matches the plan; make a new plan"
+        return self._cooling_difference(plan)
 
     def _warnings(self, server, settings_list, items, source, info, record):
         warnings = []
@@ -277,7 +341,7 @@ class BiosOptimizer:
         def warn(kind, text, severity="warning"):
             warnings.append({"kind": kind, "severity": severity, "text": text})
 
-        self._fan_policy(server, warn)
+        cooling = self._fan_policy(server, warn)
         overview, error = self._overview(server)
         battery = False
         if overview is None:
@@ -329,7 +393,7 @@ class BiosOptimizer:
                           "ambiguous": "matches several attributes (" + ", ".join(item.get("candidates", [])) + ")",
                           "read_only": "is read-only on this BMC"}[item["status"]]
                 warn("setting", f"{item['label']} {detail}; check it by hand.")
-        return warnings, battery
+        return warnings, battery, cooling
 
     def _build(self, server, settings_list, profile, kind, actor, driver=None):
         source, found, info, record = self._current(server, driver)
@@ -340,8 +404,9 @@ class BiosOptimizer:
             changes, notes = bios.redfish_changes(items, info)
             redfish = {"settings_path": info.get("settings_path"), "apply_times": info.get("apply_times"),
                        "changes": changes, "registry": info.get("registry_entries") is not None,
-                       "bios_version": info.get("bios_version")}
-        warnings, battery = self._warnings(server, settings_list, items, source, info, record)
+                       "bios_version": info.get("bios_version"), "pending": copy(info.get("pending") or {}),
+                       "snapshot": copy(info.get("attributes") or {})}
+        warnings, battery, cooling = self._warnings(server, settings_list, items, source, info, record)
         method = "redfish" if source == "redfish" else "checklist"
         steps = None
         if method == "checklist":
@@ -361,7 +426,8 @@ class BiosOptimizer:
                 "recorded_by": (record or {}).get("recorded_by"), "reviewed": (record or {}).get("reviewed"),
                 "bios_version": (record or {}).get("bios_version") or (info or {}).get("bios_version")},
             "items": items, "changes": changes, "notes": notes, "warnings": warnings, "redfish": redfish,
-            "steps": steps, "conversation": None, "approval": None, "apply": None, "verification": None,
+            "cooling": cooling, "steps": steps, "conversation": None, "approval": None, "apply": None,
+            "verification": None,
             "rollback_of": None, "detail": None,
         }
 
@@ -389,6 +455,7 @@ class BiosOptimizer:
                       "no settings are known: record them first")
             raise BiosError(f"nothing to change on {server}: {reason}", 409)
         plan["id"] = f"b{time.time_ns():x}"[:25]
+        plan["batch"] = plan_batch(plan)
         target = self.hub.targets[server]
         blocked = None
         if plan["method"] == "redfish" and not plan["redfish"]["settings_path"]:
@@ -458,7 +525,8 @@ class BiosOptimizer:
                 return
             plan = copy(plan)
         now = self.clock()
-        approval = {"decision": "approved" if approved else "declined", "by": user, "at": now}
+        approval = {"decision": "approved" if approved else "declined", "by": user, "at": now,
+                    "batch": plan.get("batch")}
         if not approved:
             self._update(plan_id, state="declined", approval=approval, detail=f"{user} declined; nothing was done.")
             self._note(plan, f"{user} declined. Nothing was changed on {plan['server']}.")
@@ -469,6 +537,12 @@ class BiosOptimizer:
             self._note(plan, "This plan had expired, so nothing was done. Make a new one.", kind="error")
             return
         if plan["method"] == "checklist":
+            review_difference = self._review_difference(plan)
+            if review_difference:
+                detail = "Not approved for use: " + review_difference + "."
+                self._update(plan_id, state="apply_failed", approval=approval, stale=True, detail=detail)
+                self._note(plan, detail, kind="error")
+                return
             # Verify wants a record made after this; which one was latest says so even if the clock steps.
             approval["after_record"] = (self.latest_record(plan["server"]) or {}).get("id")
             self._update(plan_id, state="approved", approval=approval,
@@ -511,6 +585,9 @@ class BiosOptimizer:
                     "decision") != "approved":
                 raise IpmiError(f"plan {plan_id} is {plan['state']}; only a plan a person approved on the Hub page "
                                 "can be applied", "denied")
+            if plan.get("stale"):
+                raise IpmiError(f"plan {plan_id} is stale; make a new plan so an admin reviews the current state",
+                                "denied")
             plan["state"] = "applying"
             self._save()
             plan = copy(plan)
@@ -523,28 +600,73 @@ class BiosOptimizer:
             client = self._redfish_client(plan["server"], driver)
             if client is None:
                 raise IpmiError("the BMC no longer answers over Redfish", "unsupported")
+            if plan.get("batch") != plan_batch(plan) or (plan.get("approval") or {}).get("batch") != plan.get("batch"):
+                raise IpmiError("the approved batch no longer matches the plan; make a new plan", "conflict")
+            cooling_difference = self._cooling_difference(plan)
+            if cooling_difference:
+                raise IpmiError(cooling_difference, "conflict")
             info = bios.read_redfish(client, registry=False)
-            drifted = [c["attribute"] for c in plan["changes"]
-                       if info["attributes"].get(c["attribute"]) != c["raw_from"]]
+            if (info.get("settings_path") != plan["redfish"].get("settings_path") or
+                    list(info.get("apply_times") or ()) != list(plan["redfish"].get("apply_times") or ()) or
+                    info.get("bios_version") != plan["redfish"].get("bios_version")):
+                raise IpmiError("the BMC's BIOS version, settings endpoint or supported apply times changed since "
+                                "the plan was made; make a new plan", "conflict")
+            reviewed_snapshot = (plan["redfish"].get("snapshot") or
+                                 {c["attribute"]: c["raw_from"] for c in plan["changes"]})
+            drifted = sorted((set(info["attributes"]) - set(reviewed_snapshot)) |
+                             {attribute for attribute, reviewed in reviewed_snapshot.items()
+                              if info["attributes"].get(attribute) != reviewed})
             if drifted:
                 raise IpmiError("the settings changed since the plan was made (" + ", ".join(drifted) +
-                                "); make a new plan", "invalid")
+                                "); make a new plan", "conflict")
+            reviewed_pending = plan["redfish"].get("pending") or {}
+            if (info.get("pending") or {}) != reviewed_pending:
+                names = sorted(set(info.get("pending") or {}) | set(reviewed_pending))
+                raise IpmiError("the BMC's pending BIOS writes changed since the plan was made (" +
+                                ", ".join(names[:8]) + "); make a new plan", "conflict")
             result = bios.apply_redfish(client, info.get("settings_path") or plan["redfish"]["settings_path"],
                                         plan["redfish"]["changes"], info.get("apply_times") or ())
         except IpmiError as error:
-            plan = self._update(plan_id, state="apply_failed", detail=f"Not written: {error}")
+            stale = error.kind == "conflict"
+            detail = f"Not written: {error}"
+            if stale and "make a new plan" not in detail:
+                detail += "; make a new plan so an admin reviews the current state"
+            fields = {"state": "apply_failed", "detail": detail}
+            if stale:
+                fields["stale"] = True
+            plan = self._update(plan_id, **fields)
             self._note(plan, f"The BIOS settings were not written: {error}", kind="error")
             raise
         missing = [key for key, value in plan["redfish"]["changes"].items()
                    if result["pending"] is not None and result["pending"].get(key) != value]
-        snapshot = {c["attribute"]: c["raw_from"] for c in plan["changes"]}
+        expected_pending = dict(reviewed_pending)
+        expected_pending.update(plan["redfish"]["changes"])
+        actual_pending = result.get("pending_all")
+        # Some firmware's settings resource is a complete future BIOS resource rather than a delta.
+        # Compare the same effective-pending projection read_redfish reviews before approval.
+        actual_effective = ({key: value for key, value in actual_pending.items()
+                             if info["attributes"].get(key) != value}
+                            if isinstance(actual_pending, dict) else None)
+        unconfirmed = None
+        if actual_effective is None:
+            unconfirmed = "the BMC did not expose its pending BIOS settings after the write"
+        elif actual_effective != expected_pending:
+            different = sorted(key for key in set(actual_effective) | set(expected_pending)
+                               if actual_effective.get(key) != expected_pending.get(key))
+            unconfirmed = ("the BMC's pending BIOS settings do not match the approved batch (" +
+                           ", ".join(different[:8]) + ")")
+        apply_evidence = {"at": self.clock(), "sent": result["sent"], "apply_time": result["apply_time"],
+                          "pending": result["pending"], "pending_state": actual_effective, "not_pending": missing,
+                          "snapshot": copy(info.get("attributes") or {})}
+        if unconfirmed:
+            detail = ("The approved write is not confirmed: " + unconfirmed + ". Do not retry this batch; make a "
+                      "new plan so an admin reviews the BMC's actual pending state.")
+            plan = self._update(plan_id, state="apply_failed", stale=True, detail=detail, apply=apply_evidence)
+            self._note(plan, detail, kind="error")
+            raise IpmiError("the BMC did not confirm the approved pending BIOS values; make a new plan", "conflict")
         detail = ("Written to the BMC's pending BIOS settings; they take effect at the next reset. Reset the server "
                   "(a power action with its own approval), then press Verify.")
-        if missing:
-            detail += " The BMC does not list " + ", ".join(missing) + " as pending; Verify after the reset will tell."
-        plan = self._update(plan_id, state="pending_reboot", detail=detail,
-                            apply={"at": self.clock(), "sent": result["sent"], "apply_time": result["apply_time"],
-                                   "pending": result["pending"], "not_pending": missing, "snapshot": snapshot})
+        plan = self._update(plan_id, state="pending_reboot", detail=detail, apply=apply_evidence)
         self._note(plan, detail)
         return {"server": plan["server"], "plan": plan_id, "state": plan["state"], "sent": result["sent"],
                 "pending": result["pending"]}

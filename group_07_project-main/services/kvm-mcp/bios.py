@@ -393,8 +393,24 @@ def resolve(setting_id, attributes, registry=None):
 
 
 def redfish_current(info):
-    """{setting id: resolution} for every catalog setting, from read_redfish's result."""
-    return {key: resolve(key, info["attributes"], info.get("registry_entries")) for key in SETTINGS}
+    """{setting id: resolution} for every catalog setting, from read_redfish's result.
+
+    When the BMC already holds a pending value for the attribute, the resolution carries it beside
+    the current one as `pending_raw` and its canonical form as `pending`. Pending values are not
+    evidence of what is in effect; they are what the next reset would apply."""
+    pending = info.get("pending") or {}
+    registry = info.get("registry_entries")
+    found = {}
+    for key in SETTINGS:
+        resolution = resolve(key, info["attributes"], registry)
+        attribute = resolution.get("attribute")
+        if attribute in pending:
+            raw = pending[attribute]
+            resolution["pending_raw"] = raw
+            resolution["pending"] = canonical(SETTINGS[key], attribute, raw,
+                                              (registry or {}).get(attribute))
+        found[key] = resolution
+    return found
 
 
 def apply_redfish(client, settings_path, changes, apply_times=()):
@@ -415,7 +431,7 @@ def apply_redfish(client, settings_path, changes, apply_times=()):
         future = None
     pending = {key: future.get(key) for key in changes} if isinstance(future, dict) else None
     return {"settings_path": settings_path, "sent": changes, "apply_time": body.get("@Redfish.SettingsApplyTime"),
-            "pending": pending}
+            "pending": pending, "pending_all": dict(future) if isinstance(future, dict) else None}
 
 
 # --- comparison --------------------------------------------------------------------------
@@ -440,7 +456,7 @@ def compare_targets(settings_list, current, source):
         found = current.get(setting_id) or {"status": "missing" if source == "redfish" else "not_recorded"}
         item = {"id": setting_id, "label": spec["label"], "target": target, "importance": importance, "why": why,
                 "current": found.get("value"), "order": spec["order"]}
-        for key in ("attribute", "raw", "display", "candidates", "path", "item"):
+        for key in ("attribute", "raw", "pending", "pending_raw", "display", "candidates", "path", "item"):
             if found.get(key) is not None:
                 item[key] = found[key]
         if found["status"] == "missing":
