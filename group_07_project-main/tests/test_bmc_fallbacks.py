@@ -28,6 +28,7 @@ import pcie  # noqa: E402
 import supermicro  # noqa: E402
 import redfish  # noqa: E402
 import server  # noqa: E402
+import threshold_inventory  # noqa: E402
 import targets  # noqa: E402
 import web  # noqa: E402
 
@@ -203,6 +204,53 @@ class RedfishDriverTests(unittest.TestCase):
     def setUp(self):
         self.client = client()
         self.driver = redfish.RedfishDriver(TARGET, client=self.client)
+
+    def test_threshold_inventory_preserves_zero_and_missing_separately(self):
+        result = self.driver.threshold_inventory()
+        records = {(r["sensor_name"], r["kind"]): r for r in result["records"]}
+        cpu_critical = records[("CPU1 Temp", "upper_critical")]
+        self.assertEqual((cpu_critical["present"], cpu_critical["value"], cpu_critical["unit"]),
+                         (True, 95, "degrees C"))
+        fan_lower = records[("FAN1", "lower_critical")]
+        self.assertEqual((fan_lower["present"], fan_lower["value"]), (False, None))
+        self.assertIsNot(fan_lower["value"], 0)
+        self.assertEqual(result["sources"], ["Chassis/Thermal+Power"])
+
+    def test_zero_threshold_stays_numeric_and_carries_unit_time_and_measured(self):
+        result = threshold_inventory.normalize(
+            thermal={"Temperatures": [{
+                "Name": "Inlet", "MemberId": "t0", "ReadingCelsius": 24,
+                "UpperThresholdCritical": 0, "ReadingTime": "2026-11-21T09:30:00+00:00"}]},
+        )
+        record = next(r for r in result["records"] if r["kind"] == "upper_critical")
+        self.assertEqual((record["present"], record["value"]), (True, 0))
+        self.assertEqual((record["unit"], record["firmware_time"], record["measured_value"]),
+                         ("degrees C", "2026-11-21T09:30:00+00:00", 24))
+        self.assertEqual(result["zero_count"], 1)
+        missing = threshold_inventory.normalize(thermal={"Temperatures": [{"Name": "Inlet"}]})
+        upper = next(r for r in missing["records"] if r["kind"] == "upper_critical")
+        self.assertEqual((upper["present"], upper["value"]), (False, None))
+        self.assertEqual(missing["zero_count"], 0)
+
+    def test_newer_sensor_collection_thresholds_use_sensor_ids(self):
+        tree = resources()
+        tree["/redfish/v1/Chassis/1"]["Sensors"] = {"@odata.id": "/redfish/v1/Chassis/1/Sensors"}
+        tree["/redfish/v1/Chassis/1/Sensors"] = {"Members": [{"@odata.id": "/redfish/v1/Chassis/1/Sensors/Inlet"}]}
+        tree["/redfish/v1/Chassis/1/Sensors/Inlet"] = {
+            "Id": "Inlet", "Name": "Inlet Temp", "ReadingType": "Temperature", "Reading": 24,
+            "ReadingUnits": "Cel", "Thresholds": {"UpperCritical": {"Reading": 45}}}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).threshold_inventory()
+        record = next(r for r in result["records"] if r["kind"] == "upper_critical")
+        self.assertEqual((record["sensor_id"], record["value"], record["unit"]), ("Inlet", 45, "Cel"))
+        self.assertEqual(result["sources"], ["Chassis/Sensors"])
+
+    def test_sensorless_board_reports_thresholds_unsupported(self):
+        tree = resources()
+        del tree["/redfish/v1/Chassis/1"]["Thermal"]
+        del tree["/redfish/v1/Chassis/1"]["Power"]
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).threshold_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
 
     def test_sensors_from_thermal_and_power(self):
         sensors = {sensor["name"]: sensor for sensor in self.driver.sensors()}
@@ -387,6 +435,17 @@ class MalformedRedfishTest(unittest.TestCase):
 
 
 class FallbackTests(unittest.TestCase):
+    def test_ipmi_driver_uses_redfish_for_threshold_inventory_when_present(self):
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
+        result = driver.threshold_inventory()
+        self.assertTrue(any(r["sensor_name"] == "CPU1 Temp" for r in result["records"]))
+        self.assertTrue(driver.capabilities()["threshold_inventory"])
+        bare = ipmi.IpmiDriver(TARGET, runner=tool)
+        self.assertFalse(bare.capabilities()["threshold_inventory"])
+        with self.assertRaises(IpmiError):
+            bare.threshold_inventory()
+
     def test_unreachable_ipmi_reads_over_redfish(self):
         tool = FakeIpmitool(stderr=UNREACHABLE)
         driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
