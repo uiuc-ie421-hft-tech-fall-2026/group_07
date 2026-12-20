@@ -1226,6 +1226,41 @@ class HubApiTest(GatewayCase):
         self.assertEqual((record["tool"], record["ok"]), ("power", True))
         self.assertTrue(record["actor"].startswith("console:"))
 
+    def test_identify_is_timed_target_bound_and_audited_once(self):
+        path = "/hub/api/bmc/x9-lab/identify"
+        fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]
+        endpoint = next(item["endpoint"] for item in fleet["servers"] if item["name"] == "x9-lab")
+        confirm = {"server": "x9-lab", "host": "127.0.0.1", "seconds": 15, "endpoint": endpoint}
+        body = {"seconds": 15, "confirm": confirm}
+        viewer = {"Cookie": "session=view"}
+        self.assertEqual(self.json_request("POST", path, body)[0], 401)
+        self.assertEqual(self.json_request("POST", path, body, viewer)[0], 403)
+        self.assertEqual(self.json_request("POST", path.replace("x9-lab", "missing"), body, self.OPERATOR)[0], 404)
+        self.assertEqual(self.json_request("POST", path, body, {**self.OPERATOR, "Content-Type": "text/plain"})[0], 415)
+        for invalid in (-1, 256, 1.5, "15", True, None):
+            self.assertEqual(self.json_request("POST", path, {"seconds": invalid, "confirm": confirm}, self.OPERATOR)[0], 400)
+        for wrong in (None, dict(confirm, host="127.0.0.2"), dict(confirm, server="x10"), dict(confirm, seconds=30)):
+            self.assertEqual(self.json_request("POST", path, dict(body, confirm=wrong), self.OPERATOR)[0], 409)
+        # A reconfigured endpoint invalidates the confirmation, exactly like power.
+        target = self.service.hub.targets["x9-lab"]
+        with mock.patch.dict(target, {"redfish": "https://other.invalid:8443"}):
+            self.assertEqual(self.json_request("POST", path, body, self.OPERATOR)[0], 409)
+        audited_before = len(self.work.audit.read_text().splitlines()) if self.work.audit.exists() else 0
+        status, result = self.json_request("POST", path, body, self.OPERATOR)
+        self.assertEqual(status, 200)
+        self.assertIn("identify", result["bmc_reply"])
+        lines = self.work.audit.read_text().splitlines() if self.work.audit.exists() else []
+        records = [json.loads(line) for line in lines[audited_before:]]
+        identify = [entry for entry in records if entry["tool"] == "identify_led"]
+        self.assertEqual(len(identify), 1)
+        self.assertTrue(identify[0]["actor"].startswith("console:"))
+        # seconds=0 is the honest off request and also passes once confirmed.
+        off = {"seconds": 0, "confirm": dict(confirm, seconds=0)}
+        self.assertEqual(self.json_request("POST", path, off, self.OPERATOR)[0], 200)
+        # read-only targets refuse before any driver invocation.
+        target["access"] = "read"
+        self.assertEqual(self.json_request("POST", path, body, self.ADMIN)[0], 403)
+
     def test_virtual_media_from_the_servers_page(self):
         class FakeMedia:
             family = "fake"

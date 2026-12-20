@@ -540,8 +540,39 @@
     group.appendChild(el("span", { class: "summary-meta fleet-power-note" }, powerStateNote(server.power)));
     if (state) group.appendChild(el("span", { class: state.error ? "fleet-error fleet-power-result" : "summary-meta fleet-power-result",
       role: state.error ? "alert" : "status" }, state.message));
+    // Bounded chassis identify (PAR13): one fixed finite duration, target-bound confirmation,
+    // disabled while a request is pending. Physical confirmation that the LED is really
+    // blinking is a separate observation the page cannot make — it stays an unfilled field.
+    const identify = identifyState.get(server.name);
+    const identifyButton = el("button", { class: "btn", type: "button" }, "Blink identify LED (15 s)");
+    identifyButton.title = "Blink the chassis identify LED for 15 seconds, then it goes out by itself.";
+    identifyButton.disabled = !!identify?.busy;
+    if (identify?.busy) identifyButton.title = "An identify request is already in progress.";
+    identifyButton.addEventListener("click", async () => {
+      if (identifyState.get(server.name)?.busy) return;
+      if (!root.confirm("Blink the identify LED of " + server.name + " (BMC " + destination + ") for 15 seconds?")) return;
+      identifyState.set(server.name, { busy: true, message: "Identify requested…" });
+      renderPage(page.data);
+      try {
+        const confirm = { server: server.name, host: server.host, endpoint: route, seconds: 15 };
+        await api("bmc/" + encodeURIComponent(server.name) + "/identify",
+          { method: "POST", body: JSON.stringify({ seconds: 15, confirm }) });
+        identifyState.set(server.name, { message: "Identify request accepted by the BMC. The LED blinks for 15 seconds." });
+      } catch (error) {
+        identifyState.set(server.name, { error: true, message: "Identify unconfirmed: " + error.message });
+      }
+      renderPage(page.data);
+    });
+    group.appendChild(identifyButton);
+    group.appendChild(el("span", { class: "summary-meta fleet-identify-seen" },
+      "LED seen blinking: " + (identify?.seen || "not observed")));
+    if (identify) group.appendChild(el("span", { class: identify.error ? "fleet-error fleet-power-result" : "summary-meta fleet-power-result",
+      role: identify.error ? "alert" : "status" }, identify.message));
     return group;
   }
+
+  // Keep identify pending state with its target across polls and navigation.
+  const identifyState = new Map();
 
   // Keep memtest pending state, stale-check guard and replies with their target across polls.
   const memtestState = new Map();
