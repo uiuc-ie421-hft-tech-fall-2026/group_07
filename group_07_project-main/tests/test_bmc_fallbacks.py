@@ -53,6 +53,14 @@ def resources():
             "Actions": {"#ComputerSystem.Reset": {
                 "target": "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset",
                 "ResetType@Redfish.AllowableValues": ["On", "ForceOff", "GracefulShutdown", "ForceRestart"]}},
+            "BootProgress": {"LastState": "OSBootStarted"},
+            "PostCodes": {"Entries": [
+                {"Sequence": 3, "Code": "0xB4", "Description": "USB device detection",
+                 "Timestamp": "2026-12-19T08:00:03Z"},
+                {"Sequence": 1, "Code": "0x32", "Description": "Memory initialization",
+                 "Timestamp": "2026-12-19T08:00:01Z"},
+                {"Sequence": 2, "Code": "0xB4", "Description": "USB device detection, first pass",
+                 "Timestamp": "2026-12-19T08:00:02Z"}]},
             "PCIeDevices": [{"@odata.id": "/redfish/v1/Systems/1/PCIeDevices/gpu0"},
                             {"@odata.id": "/redfish/v1/Systems/1/PCIeDevices/nic0"}]},
         "/redfish/v1/Systems/1/PCIeDevices/gpu0": {
@@ -562,6 +570,29 @@ class RedfishDriverTests(unittest.TestCase):
         del tree["/redfish/v1/AccountService"]
         with self.assertRaises(IpmiError) as caught:
             redfish.RedfishDriver(TARGET, client=client(tree)).identity_policy()
+        self.assertEqual(caught.exception.kind, "unsupported")
+
+    def test_post_codes_keep_published_order_and_repeats_distinct(self):
+        result = self.driver.post_codes()
+        self.assertEqual(result["entry_count"], 3)
+        # Published order is preserved verbatim — never sorted by sequence number.
+        self.assertEqual([e["sequence"] for e in result["entries"]], [3, 1, 2])
+        self.assertEqual([e["position"] for e in result["entries"]], [1, 2, 3])
+        # The repeated 0xB4 at two sequence positions stays two distinct events.
+        repeated = [e for e in result["entries"] if e["code"] == "0xB4"]
+        self.assertEqual(len(repeated), 2)
+        self.assertNotEqual(repeated[0]["sequence"], repeated[1]["sequence"])
+        # Original timestamps pass through untouched.
+        self.assertEqual(result["entries"][0]["timestamp"], "2026-12-19T08:00:03Z")
+        progress = result["boot_progress"][0]
+        self.assertEqual(progress["last_state"], "OSBootStarted")
+
+    def test_system_without_post_surface_reports_unsupported(self):
+        tree = resources()
+        del tree["/redfish/v1/Systems/1"]["PostCodes"]
+        del tree["/redfish/v1/Systems/1"]["BootProgress"]
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).post_codes()
         self.assertEqual(caught.exception.kind, "unsupported")
 
     def test_sensors_from_thermal_and_power(self):

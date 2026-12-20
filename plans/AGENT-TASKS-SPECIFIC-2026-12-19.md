@@ -1521,11 +1521,12 @@
 
 <a id="par18"></a>
 
-- [ ] **PAR18 · Model POST code sequences** · P2 · After [PAR02](#par02)
+- [x] **PAR18 · Model POST code sequences** · P2 · After [PAR02](#par02)
   - **Implement** — Add a small independent parser under `services/kvm-mcp/` for BIOS POST codes preserving sequence order and original timestamps. Repeated codes with different sequence numbers stay distinct.
   - **Verify** — Fixtures with out-of-order sequence numbers, repeated codes and an absent POST source. Never reorder or deduplicate by code value.
   - **Write up** — Result table for the POST domain.
   - [Specific instructions for PAR18](AGENT-TASKS-SPECIFIC-2026-12-19.md#par18)
+  - **Result · 2026-12-19** — [Issue #160](https://github.com/ShadoHax/ie421fa26/issues/160): `services/kvm-mcp/post_codes.py` preserves published entry order and original timestamps; repeated codes stay distinct, out-of-order sequences are reported as published, absent POST surface is unsupported. Offline `test_bmc_fallbacks` + `ReadAdapterTest` passed; fixture-only evidence.
 
 <a id="adm"></a>
 
