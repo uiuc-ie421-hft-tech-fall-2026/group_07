@@ -428,19 +428,19 @@ marker_contents() {
 }
 
 # Convert the collectors' fixed UTC timestamp shape without depending on one
-# date implementation. The rescue image and the Linux test shell both provide
-# POSIX arithmetic, sed and expr.
+# date implementation.
 iso_epoch() {
     split=$(printf '%s' "$1" | sed -n 's/^\([0-9][0-9][0-9][0-9]\)-\([0-9][0-9]\)-\([0-9][0-9]\)T\([0-9][0-9]\):\([0-9][0-9]\):\([0-9][0-9]\)Z$/\1 \2 \3 \4 \5 \6/p')
     [ -n "$split" ] || return 1
     set -- $split
     [ "$#" -eq 6 ] || return 1
-    year=$(expr "$1" + 0)
-    month=$(expr "$2" + 0)
-    day=$(expr "$3" + 0)
-    hour=$(expr "$4" + 0)
-    minute=$(expr "$5" + 0)
-    second=$(expr "$6" + 0)
+    # Prefix the validated digits to prevent octal parsing of leading zeros.
+    year=$((1$1 - 10000))
+    month=$((1$2 - 100))
+    day=$((1$3 - 100))
+    hour=$((1$4 - 100))
+    minute=$((1$5 - 100))
+    second=$((1$6 - 100))
     [ "$year" -ge 1 ] && [ "$month" -ge 1 ] && [ "$month" -le 12 ] || return 1
     case "$month" in
         1 | 3 | 5 | 7 | 8 | 10 | 12) month_days=31 ;;
