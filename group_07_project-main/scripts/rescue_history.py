@@ -88,8 +88,20 @@ def append(store, records, transport):
             line = (json.dumps(row, separators=(",", ":")) + "\n").encode()
             if len(line) > 16384:
                 raise ValueError("normalized observation exceeds reader limit")
-            if os.write(fd, line) != len(line):
-                raise OSError("short snapshot store write")
+            # A write may accept a prefix before failing (for example when the
+            # store fills). Roll that prefix back while the exclusive lock is
+            # held so a retry cannot concatenate its complete JSON row onto it.
+            start = os.fstat(fd).st_size
+            try:
+                written = 0
+                while written < len(line):
+                    count = os.write(fd, line[written:])
+                    if count <= 0:
+                        raise OSError("short snapshot store write")
+                    written += count
+            except OSError:
+                os.ftruncate(fd, start)
+                raise
             os.fsync(fd)
             previous[name] = (at, {transport: record})
             imported += 1

@@ -247,6 +247,34 @@ class T9Pipeline(unittest.TestCase):
         self.assertEqual(self.import_all(), zeros)
         self.assertEqual([len(self.records(k)) for k in importers], [2, 2, 2])
 
+    def test_short_store_write_is_rolled_back_before_retry(self):
+        self.collect_iscsi()
+        run = self.stage()
+        store = self.root / "inventory.jsonl"
+        existing = json.dumps({"machine_id": "other", "observed_at": "2026-12-01T00:00:00Z"}) + "\n"
+        store.write_text(existing)
+        rescue_history = handoff.rescue_history
+        real_write = rescue_history.os.write
+        calls = []
+        def failing_write(fd, data):
+            calls.append(len(data))
+            if len(calls) == 1:
+                return real_write(fd, bytes(data[:11]))
+            raise OSError(28, "No space left on device")
+        records = [json.loads((run / CONFIG["target_id"] / "inventory.json").read_text())]
+        rescue_history.os.write = failing_write
+        try:
+            with self.assertRaises(OSError):
+                rescue_history.append(store, records, rescue_history.ISCSI)
+        finally:
+            rescue_history.os.write = real_write
+        self.assertEqual(store.read_text(), existing)
+        self.assertEqual(rescue_history.append(store, records, rescue_history.ISCSI), 1)
+        lines = store.read_text().splitlines(keepends=True)
+        self.assertEqual(lines[0], existing)
+        self.assertTrue(lines[1].endswith("\n"))
+        self.assertEqual(json.loads(lines[1])["transport"], "rescue_iscsi")
+
     def test_retry_finishes_only_missing_histories_and_rejects_unknown_labels(self):
         source = self.collect_iscsi()
         run = self.stage()
