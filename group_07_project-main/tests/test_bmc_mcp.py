@@ -399,6 +399,16 @@ class ReadAdapterTest(unittest.TestCase):
         self.assertEqual((result.status, result.reason), ("unsupported", "capability_absent"))
         self.assertEqual(driver.calls, 0)
 
+
+    def test_clock_capability_report_is_honored_before_driver_invocation(self):
+        fixture = self.fixture("x10-clock.json")
+        driver = self.ClockDriver(fixture["raw"])
+        driver.capabilities = lambda: {"clock_inventory": False}
+        result = clock_inventory.read_clock_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], clock=lambda: 1700000000.25)
+        self.assertEqual((result.status, result.reason), ("unsupported", "capability_absent"))
+        self.assertEqual(driver.calls, 0)
+
     def test_missing_required_property_is_partial_and_preserves_safe_fields(self):
         result = read_adapter.adapt_read(
             "inventory",

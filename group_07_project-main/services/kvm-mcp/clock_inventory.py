@@ -193,7 +193,9 @@ def collect_redfish(client, *, include_details=False, max_age=0, observed_at=Non
     if not managers:
         raise IpmiError("Redfish lists no manager", "unsupported")
     manager = managers[0]
-    manager_path = manager.get("@odata.id") if isinstance(manager.get("@odata.id"), str) else None
+    manager_path = manager.get("@odata.id")
+    if not isinstance(manager_path, str) or not manager_path.startswith("/"):
+        manager_path = None
     network_protocol = None
     if manager_path:
         network_protocol = _optional_get(client, manager_path.rstrip("/") + "/NetworkProtocol", max_age)
@@ -238,6 +240,9 @@ def read_clock_inventory(driver, *, server, driver_family, include_details=False
     """Run the clock/destination inventory through the shared PAR02 read boundary."""
     if supported is None:
         supported = callable(getattr(driver, "clock_inventory", None))
+        capabilities = getattr(driver, "capabilities", None)
+        if supported and callable(capabilities):
+            supported = bool(capabilities().get("clock_inventory"))
     return read_adapter.adapt_read(
         "clock_event_destinations",
         lambda: driver.clock_inventory(include_details=include_details),
