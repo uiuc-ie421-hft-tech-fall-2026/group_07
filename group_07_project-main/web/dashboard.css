@@ -43,3 +43,15 @@
 .dash-actions { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 4px; }
 .dash-actions .btn { position: relative; z-index: 2; flex: 1; text-decoration: none; }
 @media (max-width: 700px) { .dash { padding: 12px; } .dash-grid { grid-template-columns: 1fr; } }
+
+/* Fixed at the top: in-flow insertion breaks the full-height non-scrollable console shell,
+   and anything fixed can in principle cover something — so the banner stays small, sits in
+   the top strip, and is dismissible. Dismissal is safe because the banner is only a reminder:
+   the actual protection lives in the write paths, which read window.kvmBmcVerified. */
+.capability-flip-banner {
+  position: fixed; top: 0.35rem; left: 50%; transform: translateX(-50%); z-index: 300;
+  display: flex; gap: 0.6rem; align-items: center;
+  max-width: min(42rem, 92vw);
+  padding: 0.45rem 0.8rem; border: 1px solid #a33; border-radius: 6px;
+  background: #2a1214; color: #f3d8d8;
+}
