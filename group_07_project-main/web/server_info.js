@@ -38,8 +38,10 @@
       // nothing useful sits at the top level besides `server`.
       const rows = [];
       const fru = body.fru && typeof body.fru === "object" ? body.fru : {};
-      const machine = [fru["Product Manufacturer"], fru["Product Name"]].filter(Boolean).join(" ")
-        || fru["Board Product"];
+      const product = [fru["Product Manufacturer"], fru["Product Name"]].filter(Boolean).join(" ");
+      const board = fru["Board Product"];
+      // A manufacturer without a product name must not hide the board model — report both.
+      const machine = product && board && !product.includes(board) ? product + " / " + board : product || board;
       if (machine) rows.push(["Machine", String(machine)]);
       const serial = fru["Product Serial"] || fru["Board Serial"] || fru["Chassis Serial"];
       if (serial) rows.push(["Serial", String(serial)]);
