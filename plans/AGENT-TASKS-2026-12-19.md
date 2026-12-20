@@ -79,10 +79,11 @@
 
 <a id="rel05"></a>
 
-- [ ] **REL05 · Detect stale downloads before publishing** · P1 · After [REL04](#rel04)
+- [x] **REL05 · Detect stale downloads before publishing** · P1 · After [REL04](#rel04)
   - **Implement** — In `scripts/build_usb_clients.sh` emit a sidecar manifest of normalized input digests, tool versions and output hashes. Add a test under `tests/` and register it in `Makefile`. Keep release downloads independent of cross-compilers on the Pi.
   - **Verify** — Change a copied input, a vendor header and one artifact byte separately. Each must invalidate the manifest. Verify the clean manifest without a rebuild.
   - **Write up** — Which inputs are protected and how to regenerate.
+  - **Offline result · 2026-12-19** — [Issue #113](https://github.com/ShadoHax/ie421fa26/issues/113): compiler dependency files enumerate `clientside_usb.cpp`, `mongoose.c/.h`, `cJSON.c/.h` and the build script; the sidecar records those sorted digests, toolchain versions and both output hashes. `make test-usb-client-manifest` passed 8/8, `make test-install-scripts` 43/43, `make test-usb-client` and `make test-repo` 8/8 passed. Verification is read-only and needs no compiler; physical drive acceptance remains open.
   - [Specific instructions for REL05](AGENT-TASKS-SPECIFIC-2026-12-19.md#rel05)
 
 <a id="rel06"></a>
@@ -206,7 +207,7 @@
 
 <a id="ui05"></a>
 
-- [ ] **UI05 · Exercise signed WHEP from the browser path** · P1 · After [UI01](#ui01)
+- [x] **UI05 · Exercise signed WHEP from the browser path** · P1 · After [UI01](#ui01)
   - **Implement** — Use `config/Caddyfile`, `src/auth.cpp` and `tests/test_kvm_api.py` to build an isolated proxy-to-fixture test with a real generated token. Handle query forwarding, short expiry and cookie precedence without recording token text.
   - **Verify** — `make test-kvm-api test-integration` plus a loopback proxy test. Positive cookie-free offer reaches the fake media upstream, while an expired, wrong-path or missing token does not.
   - **Write up** — HTTP status at each hop and the remaining stream test.
@@ -246,7 +247,7 @@
 
 <a id="con02"></a>
 
-- [ ] **CON02 · Validate viewer identity behind the embedded console** · P0 · After [CON01](#con01)
+- [x] **CON02 · Validate viewer identity behind the embedded console** · P0 · After [CON01](#con01)
   - **Implement** — Coordinate with #4 before touching `web/app.js` or `web/bmc-console.html`. Simulate two eligible machines with no default. Exercise server picker, pending readiness, same-target takeover, denied newcomer, expiry and return to the first tab.
   - **Verify** — `make test-bmc-video test-frontend`. A late 503 must not move selection. Invalid admission cannot displace an existing viewer. Distinct targets remain independent. Verify browser path at R04.
   - **Write up** — Event sequence with labels, access state and clear owner of remaining live checks.
@@ -317,7 +318,7 @@
 
 <a id="vid04"></a>
 
-- [ ] **VID04 · Exercise a stalled remote publisher** · P1 · After [VID03](#vid03)
+- [x] **VID04 · Exercise a stalled remote publisher** · P1 · After [VID03](#vid03)
   - **Implement** — Use `scripts/remote_snapshot_loop.sh`, `scripts/capture_node_start.sh` and `tests/test_capture_receiver.py` with a disposable stream. Interrupt mid-frame, restart the publisher, swap timing and reconnect. Keep heartbeat tied to completed frames.
   - **Verify** — `make test-capture-receiver test-video-health test-video-snapshot test-monitor`. Stale frame must stop serving, trigger a single alert, and recover with a new image. Measure the stale interval against T6.
   - **Write up** — Timeline of heartbeat, snapshot response and alert clearance.
@@ -333,7 +334,7 @@
 
 <a id="vid06"></a>
 
-- [ ] **VID06 · Validate consent and source selection for screen reads** · P1 · After [CON03](#con03), [VID05](#vid05)
+- [x] **VID06 · Validate consent and source selection for screen reads** · P1 · After [CON03](#con03), [VID05](#vid05)
   - **Implement** — In `services/kvm-hub/screen_read.py` and `web/screen_read.js` trace the selected server, browser frame, preview and capture fallback. Add fixtures for unlinked capture, stale generation, provider off, blank screen and cached result.
   - **Verify** — `make test-screen-read test-hub-gateway` and `node --test tests/screen_read_ui.test.cjs`. Assert zero provider calls when disallowed and no raw screen text in audit.
   - **Write up** — Source precedence and safe R10 sampling protocol.
@@ -372,10 +373,11 @@
 
 <a id="med04"></a>
 
-- [ ] **MED04 · Test a second vendor without promising console support** · P2 · After [MED03](#med03)
+- [x] **MED04 · Test a second vendor without promising console support** · P2 · After [MED03](#med03)
   - **Implement** — Use `services/kvm-mcp/dell.py`, `redfish.py` and `tests/test_bmc_fallbacks.py` for a sanitized non-Supermicro fixture. Exercise discovery, power state, inventory, SEL and media capability selection. Leave unsupported console dialects unavailable.
   - **Verify** — `make test-bmc-mcp test-bmc-video`. No ATEN traffic to a configured incompatible driver. Missing links degrade one capability only.
   - **Write up** — Supported methods, unsupported rows and physical vendor needed for acceptance.
+  - **Result · 2026-12-19** — [#105](https://github.com/ShadoHax/ie421fa26/issues/105) adds a sanitized Dell-like fixture with one system, one manager and one SEL event. Discovery selects the Dell driver without a console endpoint; unreachable IPMI now falls back to Redfish inventory as it already did for power, sensors and SEL, with Redfish inventory/log reads labeled `source: "redfish"` and hardware profiles preserving that label instead of misclassifying the fallback as FRU. Standard media keeps the collection-supplied `CD` identity without reading system-owned media unnecessarily; a missing collection is unsupported and a malformed member is unavailable while power, inventory and SEL remain readable. The incompatible driver produces zero ATEN logins or sessions. `make test-bmc-mcp` passed 185 tests, `make test-bmc-video` passed 107 and `test_hardware_profile` passed 32. No physical non-Supermicro vendor actuation or acceptance is claimed.
   - [Specific instructions for MED04](AGENT-TASKS-SPECIFIC-2026-12-19.md#med04)
 
 <a id="boot"></a>
@@ -577,10 +579,11 @@
 
 <a id="pin01"></a>
 
-- [ ] **PIN01 · Preserve deployment-specific pin selection** · P1 · No preceding task
+- [x] **PIN01 · Preserve deployment-specific pin selection** · P1 · No preceding task
   - **Implement** — Trace the default `config/gpio_pinout.conf` lookup from `src/main.cpp`. Add an explicit locally managed override with strict validation and disabled defaults. Keep private site values out of Git. Document migration and rollback in `docs/GPIO.md`.
   - **Verify** — `make test-system test-install-scripts test-release-deploy`. Test absent override, malformed values, duplicate lines and old release rollback. Config errors must not activate example pins.
   - **Write up** — Chosen precedence and upgrade behavior.
+  - **Result · 2026-12-19** — [#111](https://github.com/ShadoHax/ie421fa26/issues/111) integrates the persistent override with current `main` and re-verifies the offline deliverable. `/etc/kvm/gpio_pinout.conf` wins wholesale when present; packaged pins ship disabled; malformed, duplicate, truncated or incompatible mappings fail closed with zero fake GPIO or `pinctrl` actuation; installer/activation fixtures preserve the local file outside releases across rollback. Integrated verification passed `test-kvm-api` 78 tests, `test-system` 37 tests, `test-install-scripts`/`test_system_units` 44 tests and `test-release-deploy` 48 tests. No deployment or physical GPIO actuation is claimed; W08/R10 migration and acceptance remain open.
   - [Specific instructions for PIN01](AGENT-TASKS-SPECIFIC-2026-12-19.md#pin01)
 
 <a id="pin02"></a>
@@ -761,7 +764,7 @@
 
 <a id="fan05"></a>
 
-- [ ] **FAN05 · Validate tuning rollback and stale evidence** · P1 · After [FAN02](#fan02)
+- [x] **FAN05 · Validate tuning rollback and stale evidence** · P1 · After [FAN02](#fan02)
   - **Implement** — Extend `services/kvm-hub/thermal_tuning.py` and `tests/test_thermal_tuning.py` with a fake clock, changed sidecar, drifted policy, missing data, approval timeout and breached limit at recheck.
   - **Verify** — `make test-thermal-tuning test-bmc-fans`. Simulate the 30-minute recheck, including restart across the interval. No tuning on unverified identity. A failed revert remains visible.
   - **Write up** — Proposal-through-recheck timeline, with R12 still separate.

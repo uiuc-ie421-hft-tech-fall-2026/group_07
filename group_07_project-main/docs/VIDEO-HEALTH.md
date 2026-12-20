@@ -6,6 +6,30 @@ The stream script removes the prior heartbeat at startup, so a restarted publish
 
 The same FFmpeg capture splits frames into the RTSP stream and one JPEG per second at `/run/kvm/last_frame.jpg`. The image muxer atomically replaces the file after each complete frame. Authenticated `GET /api/agent/snapshot` serves it with `Cache-Control: no-store`; it returns 503 when missing, empty, or older than three seconds. `KVM_FRAME_SNAPSHOT` overrides the path in both processes for tests. This endpoint is a read-only input for agent observation. The hub's screen reader (`read_screen`, docs/SCREEN-READING.md) reads the same file directly for a server marked `capture = 1`.
 
+## Stalled remote publisher timeline (VID04)
+
+`tests/test_video_snapshot.py` → `SnapshotLoopTest` exercises `scripts/remote_snapshot_loop.sh`
+with a stand-in producer, so the timeline below is pinned offline rather than asserted:
+
+1. **startup** — no heartbeat file and no snapshot exist; readers answer 503 (no evidence at all).
+2. **complete frame A** — the snapshot appears atomically (temp file + rename, the way
+   `ffmpeg -atomic_writing` writes) and the heartbeat appears with it; both carry the same moment.
+3. **truncated frame B** — a frame the producer cannot finish decoding yields no output at all:
+   the snapshot still serves A byte-for-byte, the heartbeat timestamp does not move, and no
+   partial file is ever visible at the snapshot path.
+4. **stall** — while no new frame completes, the heartbeat simply stops advancing; readers
+   (the snapshot route, the video-health aggregate, and through it the monitor's single
+   `video_stale` alert) cross their freshness windows on the heartbeat's last moment, not on
+   wall-clock guesses, so exactly one stale transition occurs and it clears once, on recovery.
+5. **valid frame C** — snapshot digest and heartbeat advance together; the stale alert clears.
+6. **producer exit** — the loop removes the heartbeat, so readers stop serving immediately even
+   though the last image stays on disk (freshness is the heartbeat's job); the loop then restarts
+   the producer after its backoff.
+7. **shutdown** — terminating the loop kills the child writer: no ffmpeg process survives.
+
+Measuring the resulting stale interval against the real hardware timing budget (T6) remains a
+manual acceptance step; the offline fixture proves ordering and exclusivity, not real-time latency.
+
 ## Console picker and fallback behavior (VID02)
 
 `web/capture_eligibility.js` holds the single pure eligibility function; the picker in

@@ -263,8 +263,44 @@ function overviewTriage(state) {
   };
 }
 
+function overviewVitalsItems(state, options) {
+  if (typeof kvmServerVitals === "undefined" || !kvmServerVitals) return [];
+  const opts = options || {};
+  const servers = Array.isArray(state?.fleet?.servers) ? state.fleet.servers : [];
+  let targetName = opts.assigned || null;
+  const match = /^#console=([^&]+)$/.exec(opts.hash || "");
+  if (match) {
+    try { targetName = decodeURIComponent(match[1]); } catch { targetName = null; }
+  }
+  const selected = targetName ? servers.find((server) => server && server.name === targetName) || null
+    : (typeof consoleFleetBmc === "function" ? consoleFleetBmc(state) : null);
+  const useBmcSidecar = state?.capabilities?.bmc === true && !match;
+  const machines = Array.isArray(state?.inventory?.machines) ? state.inventory.machines : [];
+  const latestMachine = machines.length ? machines[machines.length - 1] : null;
+  const inventoryMachine = selected
+    ? (selected.inventory_id ? machines.find((m) => m && m.machine_id === selected.inventory_id) || null : null)
+    : (useBmcSidecar ? latestMachine : null);
+  if (selected || useBmcSidecar) {
+    return kvmServerVitals.serverVitalsModel(selected || {}, {
+      sensors: useBmcSidecar ? state?.bmcSensors?.sensors : undefined,
+      observedAt: useBmcSidecar ? state?.bmc?.observed_at : undefined,
+      stale: useBmcSidecar ? state?.bmc?.stale !== false : undefined,
+      pollSeconds: state?.fleet?.poll_seconds,
+      recovery: state?.recovery,
+      inventoryMachine,
+      hubStorage: state?.hubStorage,
+      tempUnit: opts.tempUnit,
+      nowS: opts.nowS,
+    });
+  }
+  const hubItem = state?.hubStorage ? kvmServerVitals.hubStorageVital(state.hubStorage, opts) : null;
+  return hubItem ? [hubItem] : [];
+}
+
 if (typeof document !== "undefined") {
   document.addEventListener("DOMContentLoaded", () => {
+    const vitalsSection = document.getElementById("overview-vitals-section");
+    const vitalsList = document.getElementById("overview-vitals");
     const table = document.getElementById("overview-status");
     const updated = document.getElementById("overview-updated");
     const triageCard = document.getElementById("triage-card");
@@ -281,6 +317,36 @@ if (typeof document !== "undefined") {
       rendered[key] = signature;
       return true;
     }
+
+    let latestState = null;
+    let assignedServer = null;
+    const rackScene = typeof document.querySelector === "function" ? document.querySelector(".rack-scene") : null;
+    function readAssigned(layout) {
+      const item = layout?.racks?.flatMap((rack) => rack.items || []).find((entry) => entry && entry.console === true);
+      const next = item?.server || null;
+      if (next === assignedServer) return;
+      assignedServer = next;
+      if (latestState) renderVitals(latestState, true);
+    }
+    if (rackScene) {
+      readAssigned(rackScene.rackLayout);
+      rackScene.addEventListener("rack:layout", (event) => readAssigned(event.detail));
+    }
+
+    function renderVitals(state, force = false) {
+      if (!vitalsList || typeof kvmServerVitals === "undefined" || !kvmServerVitals) return;
+      const hash = typeof location !== "undefined" ? location.hash || "" : "";
+      const items = overviewVitalsItems(state, { hash, assigned: assignedServer });
+      if (!force && !changed("vitals", items)) return;
+      if (force) rendered.vitals = JSON.stringify(items) ?? "";
+      kvmServerVitals.renderVitalsStrip(vitalsList, items);
+      if (vitalsSection) vitalsSection.hidden = items.length === 0;
+    }
+
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("hashchange", () => { if (latestState) renderVitals(latestState, true); });
+    }
+    document.addEventListener("kvm-temp-unit", () => { if (latestState) renderVitals(latestState, true); });
 
     function openTab(tab) {
       const button = document.querySelector(`[data-tab-button="${tab}"]`);
@@ -325,6 +391,8 @@ if (typeof document !== "undefined") {
 
     document.addEventListener("console:status", (event) => {
       const state = event.detail;
+      latestState = state;
+      renderVitals(state);
       const rows = table ? overviewRows(state) : null;
       if (table && changed("rows", rows)) {
         table.replaceChildren(...rows.map((item) =>

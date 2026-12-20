@@ -734,11 +734,18 @@ class IpmiDriver:
                 "last_add_time": info.get("Last Add Time"), "events": parse_sel(text)}
 
     def inventory(self):
+        shortcut = self._skip_ipmi(lambda driver: driver.inventory())
+        if shortcut is not _SKIP:
+            return shortcut
+        try:
+            bmc = self.bmc_info()
+        except IpmiError as error:
+            return self._fallback(error, self.FALLBACK_READ, lambda driver: driver.inventory())
         fru = parse_colon_block(self._optional("fru", "print", "0", timeout=30) or "")
         keep = ("Chassis Type", "Chassis Part Number", "Chassis Serial", "Board Mfg Date", "Board Mfg",
                 "Board Product", "Board Serial", "Board Part Number", "Product Manufacturer", "Product Name",
                 "Product Part Number", "Product Version", "Product Serial", "Product Asset Tag")
-        return {"bmc": self.bmc_info(), "fru": {key: fru[key] for key in keep if key in fru}}
+        return {"bmc": bmc, "fru": {key: fru[key] for key in keep if key in fru}}
 
     def board_name(self, inventory=None):
         fru = (inventory or self.inventory())["fru"]

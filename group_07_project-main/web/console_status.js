@@ -597,6 +597,7 @@ if (typeof document !== "undefined") {
     }
 
     const state = { observation: null, triagePreview: null, netboot: null, netdisk: null, capabilities: null, fleet: null, alerts: null,
+                    hubStorage: null, recovery: null,
                     bmc: undefined, bmcSensors: null, inventory: null, lastAudit: null, me: null, updatedAt: null };
     let previewLoadedAt = 0;
 
@@ -746,6 +747,8 @@ if (typeof document !== "undefined") {
         load("netdisk", "/api/netdisk/status"),
         load("inventory", "/api/inventory"),
         load("fleet", "/hub/api/fleet"),
+        load("recovery", "/hub/api/agent/recovery"),
+        load("hubStorage", "/api/device/storage"),
         load("alerts", "/api/alerts"),
         getJson("/api/audit?limit=1").then((entries) => {
           state.lastAudit = Array.isArray(entries) && entries.length ? entries[entries.length - 1] : null;

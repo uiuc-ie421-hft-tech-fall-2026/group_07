@@ -4,11 +4,12 @@
     <meta charset="utf-8" />
     <title>Hub · Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <script src="ui_prefs.js?v=screen1"></script>
+    <script src="ui_prefs.js?v=temp1"></script>
     <link rel="stylesheet" href="styles.css?v=wake1" />
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <script src="ai_banner.js?v=psu1" defer></script>
     <script src="hub.js?v=experiment1" defer></script>
+    <script src="webcam_audio.js" defer></script>
     <style>
       body.hub-page { overflow: auto; height: auto; min-height: 100vh; }
       .hub-main { max-width: 1100px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-5); }
@@ -50,6 +51,10 @@
       .hub-check { display: flex; gap: var(--space-2); align-items: center; color: var(--text-dim); align-self: end; min-height: var(--control-h); }
       .hub-topbar-link { color: var(--text-dim); text-decoration: none; margin-left: var(--space-3); }
       .hub-topbar-link:hover { color: var(--text); }
+      .webcam-chart { display: block; width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--border-subtle); background: #101927; }
+      .webcam-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); font-size: 12px; color: var(--text-dim); }
+      .webcam-legend-swatch { display: inline-block; width: 12px; height: 3px; vertical-align: middle; margin-right: 5px; }
+      .webcam-spectrum-key { width: min(180px, 40vw); height: 10px; background: linear-gradient(90deg, #17213b, #263d79, #863b8b, #e0713f, #fff0a7); border-radius: 2px; }
       [hidden] { display: none !important; }
     </style>
   </head>
@@ -86,8 +91,22 @@
         <h2 id="camera-title">Camera</h2>
         <div class="hub-row">
           <a class="btn btn-primary" id="hub-camera-view" href="/whep/webcam/" target="_blank" rel="noopener">View camera</a>
-          <span class="hub-note">Opens the hub webcam in a new tab when configured.</span>
+          <span class="hub-note">The player starts muted. Unmute it to hear the webcam microphone when configured.</span>
         </div>
+        <div class="hub-row">
+          <h3>Microphone · last 5 minutes</h3>
+          <span id="webcam-audio-status" class="hub-note" role="status">Checking microphone…</span>
+          <output id="webcam-audio-level" class="hub-mono">— dBFS</output>
+        </div>
+        <canvas id="webcam-volume-chart" class="webcam-chart" width="800" height="180" role="img" aria-label="Microphone RMS and peak volume over the last five minutes, in dBFS"></canvas>
+        <div class="webcam-legend">
+          <span><span class="webcam-legend-swatch" style="background:#63dfce"></span>RMS</span>
+          <span><span class="webcam-legend-swatch" style="background:#f5b76b"></span>Peak</span>
+          <span>Relative to digital full scale</span>
+        </div>
+        <h3>Audio spectrogram</h3>
+        <canvas id="webcam-spectrogram" class="webcam-chart" width="800" height="260" role="img" aria-label="Microphone spectrogram over the last five minutes, frequency 0 to 8 kilohertz"></canvas>
+        <div class="webcam-legend"><span>−90 dBFS</span><span class="webcam-spectrum-key" aria-hidden="true"></span><span>0 dBFS</span></div>
       </section>
 
       <!-- Connect a PC -->
