@@ -370,7 +370,9 @@ class VideoTokenIntegrationTests(unittest.TestCase):
         self.assertEqual(self.proxy.post_offer(f"/whep/hdmi/whep?token={token}"), 200)
         offers = list(self.proxy.offers)
         self.assertEqual(len(offers), 1)
-        self.assertEqual(offers[0][0], f"/whep/hdmi/whep?token={token}")
+        # Compare without naming the token in the assertion: a failure must not print it.
+        self.assertEqual(offers[0][0].split("?token=")[0], "/whep/hdmi/whep")
+        self.assertTrue(offers[0][0].endswith(token), "upstream path does not carry the issued token")
 
         # The same token anywhere else, malformed or missing never reaches it.
         self.assertEqual(self.proxy.post_offer(f"/api/inventory?token={token}"), 401)
