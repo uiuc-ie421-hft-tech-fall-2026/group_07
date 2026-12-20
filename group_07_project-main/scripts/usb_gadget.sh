@@ -13,6 +13,12 @@ set -euo pipefail
 GADGET_ROOT=${USB_GADGET_ROOT:-/sys/kernel/config/usb_gadget}
 UDC_DIR=${UDC_DIR:-/sys/class/udc}
 MODPROBE=${MODPROBE:-modprobe}
+STORAGE_PROFILE=${USB_GADGET_STORAGE_PROFILE:-single}
+
+case "$STORAGE_PROFILE" in
+    single|dual) ;;
+    *) echo "usb_gadget: USB_GADGET_STORAGE_PROFILE must be single or dual" >&2; exit 1 ;;
+esac
 
 # The gadget framework; a no-op when it is built into the kernel or already loaded.
 "$MODPROBE" libcomposite
@@ -33,6 +39,7 @@ if [ -d "$GADGET_ROOT/pikvm" ]; then
     # Remove functions
     rmdir functions/hid.usb0 2>/dev/null || true
     rmdir functions/hid.usb1 2>/dev/null || true
+    rmdir functions/mass_storage.usb0/lun.1 2>/dev/null || true
     rmdir functions/mass_storage.usb0 2>/dev/null || true
     rmdir functions/ncm.usb0 2>/dev/null || true
 
@@ -103,6 +110,16 @@ echo 0 > functions/mass_storage.usb0/lun.0/cdrom
 echo 0 > functions/mass_storage.usb0/lun.0/ro
 echo 1 > functions/mass_storage.usb0/lun.0/removable 
 echo "" > functions/mass_storage.usb0/lun.0/file
+if [ "$STORAGE_PROFILE" = dual ]; then
+    # The opt-in prototype presents both media as read-only. It adds no USB
+    # endpoints; the second LUN is a SCSI-level descriptor difference.
+    echo 1 > functions/mass_storage.usb0/lun.0/ro
+    mkdir -p functions/mass_storage.usb0/lun.1
+    echo 0 > functions/mass_storage.usb0/lun.1/cdrom
+    echo 1 > functions/mass_storage.usb0/lun.1/ro
+    echo 1 > functions/mass_storage.usb0/lun.1/removable
+    echo "" > functions/mass_storage.usb0/lun.1/file
+fi
 ln -s functions/mass_storage.usb0 configs/c.1/
 
 # 9. Enable Gadget on exactly one controller, the first. A busy controller fails the write.

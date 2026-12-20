@@ -102,7 +102,7 @@ rest of this document measures.
 |---|---|---|
 | Research note: which boards enumerate USB-net in firmware | **Not built** | Read-only probe tooling, a redacted intake template and a dated evidence-empty compatibility matrix exist; no board has been probed, so there are no evidence rows. |
 | iPXE over CDC-NCM without target RJ45 | **Not built** | Profile-switch software exists but is off; no target has ever enumerated the NCM function. |
-| Composite descriptor/bandwidth limits documented | **Done** | A dated endpoint budget is documented from upstream Linux 6.6 driver assumptions; the vendor kernel and descriptors still need verification. |
+| Composite descriptor/bandwidth limits documented | **Done** | A dated endpoint budget is documented from upstream Linux 6.6 driver assumptions; the vendor kernel and descriptors still need verification. [USB06 #238](https://github.com/ShadoHax/ie421fa26/issues/238) also documents the offline dual-LUN result: adding a SCSI LUN does not add USB endpoints, but real controller/kernel/firmware evidence is still absent. |
 | Clear fallback to physical NIC | **Done** | Physical NIC is and remains the primary path. |
 
 **Verdict: unproven on targets — the probe tooling and compatibility matrix exist, and enumeration research is the cheap first step.**

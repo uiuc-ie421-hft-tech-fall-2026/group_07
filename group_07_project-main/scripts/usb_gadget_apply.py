@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 
@@ -59,6 +60,138 @@ def profile_for(functions):
         if sorted(wanted) == ordered:
             return profile
     return "custom"
+
+
+def mass_storage_luns(root):
+    """Return mass-storage LUN state keyed by numeric index."""
+    base = Path(root) / "functions/mass_storage.usb0"
+    if not base.is_dir():
+        return {}
+    result = {}
+    for child in sorted(base.iterdir()):
+        if not child.is_dir() or not child.name.startswith("lun.") or not child.name[4:].isdigit():
+            continue
+        values = {}
+        for name in ("file", "ro", "removable", "cdrom"):
+            path = child / name
+            values[name] = path.read_text().strip() if path.is_file() else None
+        index = int(child.name[4:])
+        result[index] = {"index": index, "file": values["file"] or "",
+                         "ro": None if values["ro"] is None else values["ro"] == "1",
+                         "removable": None if values["removable"] is None else values["removable"] == "1",
+                         "cdrom": None if values["cdrom"] is None else values["cdrom"] == "1"}
+    return result
+
+
+def active_mass_media(root):
+    return {index: state["file"] for index, state in mass_storage_luns(root).items() if state["file"]}
+
+
+def _normalize_lun_requests(luns, requests):
+    if isinstance(requests, dict):
+        normalized = {}
+        for raw_index, raw_path in requests.items():
+            text = str(raw_index)
+            if not text.isdigit():
+                raise ValueError("LUN indexes must be numeric")
+            index = int(text)
+            if index in normalized:
+                raise ValueError("duplicate LUN index")
+            if index not in luns:
+                raise ValueError(f"LUN {index} is unavailable")
+            normalized[index] = raw_path
+        return normalized
+    if len(luns) == 1:
+        return {next(iter(luns)): requests}
+    raise ValueError("an explicit LUN index is required when more than one LUN exists")
+
+
+def _media_identity(raw_path, index):
+    path = Path(str(raw_path))
+    if not path.is_absolute():
+        raise ValueError(f"LUN {index} backing media must be an absolute path")
+    try:
+        info = path.stat()
+    except OSError as error:
+        raise ValueError(f"LUN {index} backing medium is absent: {path}") from error
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"LUN {index} backing medium must be a regular file fixture")
+    return {"input": str(path), "resolved": str(path.resolve()),
+            "device": info.st_dev, "inode": info.st_ino, "size": info.st_size}
+
+
+def plan_lun_media(root, requests):
+    """Validate explicit read-only LUN media changes before any fixture write.
+
+    A scalar path is the backward-compatible single-LUN form. With multiple
+    LUNs the caller must provide a mapping such as {0: image_a, 1: image_b};
+    empty values eject that medium. This function performs no mutation.
+    """
+    root = Path(root)
+    luns = mass_storage_luns(root)
+    if not luns:
+        raise ValueError("mass-storage LUN descriptors are unavailable")
+    if len(luns) > 1 and any(state["ro"] is not True for state in luns.values()):
+        raise ValueError("dual-LUN media requires read-only LUN descriptors")
+    normalized = _normalize_lun_requests(luns, requests)
+    prospective = {index: state["file"] for index, state in luns.items()}
+    request_identities = {}
+    writes = []
+    for index, raw_path in sorted(normalized.items()):
+        raw_text = "" if raw_path is None else str(raw_path)
+        attaching = bool(raw_text.strip())
+        identity = _media_identity(raw_text, index) if attaching else None
+        if identity:
+            request_identities[index] = identity
+            prospective[index] = identity["resolved"]
+        else:
+            prospective[index] = ""
+        current = luns[index]["file"]
+        writes.append({"lun": index, "action": "attach" if attaching else "eject",
+                       "current": current, "target": None if identity is None else identity["resolved"],
+                       "identity": identity, "changed": (identity["resolved"] if identity else "") != current,
+                       "flags": {"ro": luns[index]["ro"], "removable": luns[index]["removable"],
+                                 "cdrom": luns[index]["cdrom"]}})
+    attachments = {}
+    resolved_paths = {}
+    for index, media in sorted(prospective.items()):
+        if not media:
+            continue
+        identity = request_identities.get(index)
+        if identity is None:
+            identity = _media_identity(media, index)
+        key = (identity["device"], identity["inode"])
+        if key in attachments:
+            raise ValueError("two LUN names resolve to the same backing file")
+        attachments[key] = index
+        resolved = identity["resolved"]
+        if resolved in resolved_paths:
+            raise ValueError("two LUN names resolve to the same backing file")
+        resolved_paths[resolved] = index
+    return {"luns": luns, "multi_lun": len(luns) > 1, "writes": writes,
+            "udc_cycle_required": any(write["changed"] for write in writes),
+            "live_rebind": "rejected_unbind_required", "applied": False,
+            "live_usb_controller": "unchanged"}
+
+
+def apply_lun_media_fixture(root, requests):
+    """Apply validated media writes to a fake ConfigFS tree only.
+
+    This prototype deliberately refuses a bound gadget: production callers must
+    unbind/rebind around any media change, and this helper does not emulate or
+    perform that controller transition.
+    """
+    root = Path(root)
+    planned = plan_lun_media(root, requests)
+    udc = root / "UDC"
+    if udc.is_file() and udc.read_text().strip():
+        raise ValueError("unbind the gadget before changing LUN media")
+    for write in planned["writes"]:
+        target = write["target"] or ""
+        (root / f"functions/mass_storage.usb0/lun.{write['lun']}/file").write_text(target)
+    return {**planned, "applied": True, "after": mass_storage_luns(root),
+            "fixture_only": True, "live_usb_controller": "unchanged"}
+
 
 
 def endpoint_requirements(functions=ACM_COMPOSITION):
@@ -150,8 +283,6 @@ def acm_assessment(root, controller=None):
                 "usb_host_access_is_not_authorization": True,
                 "evidence_boundary": "USB ACM enumeration or data is serial-gadget evidence only, never BMC SOL evidence"},
             "target_enumeration": "unverified", "live_usb_controller": "unchanged"}
-
-
 def plan(root, profile):
     if profile not in FUNCTIONS:
         raise ValueError("unknown USB profile")
@@ -170,13 +301,13 @@ def plan(root, profile):
         if not (root / "functions" / name).is_dir():
             raise ValueError(f"USB function {name} is unavailable")
     no_op = sorted(wanted) == current
-    lun = root / "functions/mass_storage.usb0/lun.0/file"
-    media_active = ("mass_storage.usb0" in current and lun.is_file() and bool(lun.read_text().strip()))
-    if media_active and not no_op:
+    active_media = active_mass_media(root) if "mass_storage.usb0" in current else {}
+    if active_media and not no_op:
         raise ValueError("eject the mounted USB image before switching USB profiles")
     removes_ncm = "ncm.usb0" in current and "ncm.usb0" not in wanted
     return {"profile": profile, "current_profile": profile_for(current), "current": current,
-            "wanted": list(wanted), "no_op": no_op, "active_media": media_active,
+            "wanted": list(wanted), "no_op": no_op, "active_media": bool(active_media),
+            "active_media_luns": active_media,
             "bound_udc": (root / "UDC").read_text().strip(),
             "network_configuration": "unchanged", "target_enumeration": "unverified",
             "network_dependency": "possible_active_use_unknown" if removes_ncm else "none",

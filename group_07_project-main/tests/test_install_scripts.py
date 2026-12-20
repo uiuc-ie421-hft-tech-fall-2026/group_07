@@ -348,6 +348,39 @@ class UsbGadgetScriptTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("configured successfully", result.stdout)
 
+    def make_configfs(self):
+        self.gadgets.mkdir()
+        self.udc.mkdir()
+        (self.udc / "fe980000.usb").touch()
+
+    def test_default_storage_profile_remains_single_lun(self):
+        self.make_configfs()
+        result = self.run_gadget()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        function = self.gadgets / "pikvm" / "functions/mass_storage.usb0"
+        self.assertTrue((function / "lun.0").is_dir())
+        self.assertFalse((function / "lun.1").exists())
+        self.assertEqual((function / "lun.0/ro").read_text(), "0\n")
+
+    def test_dual_storage_profile_creates_independent_read_only_luns(self):
+        self.make_configfs()
+        result = self.run_gadget(USB_GADGET_STORAGE_PROFILE="dual")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        function = self.gadgets / "pikvm" / "functions/mass_storage.usb0"
+        for index in (0, 1):
+            lun = function / f"lun.{index}"
+            self.assertEqual((lun / "ro").read_text(), "1\n")
+            self.assertEqual((lun / "removable").read_text(), "1\n")
+            self.assertEqual((lun / "cdrom").read_text(), "0\n")
+            self.assertEqual((lun / "file").read_text(), "\n")
+
+    def test_unknown_storage_profile_fails_before_creating_the_gadget(self):
+        self.make_configfs()
+        result = self.run_gadget(USB_GADGET_STORAGE_PROFILE="unknown")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("single or dual", result.stderr)
+        self.assertFalse((self.gadgets / "pikvm").exists())
+
 
 # Compilers that log their arguments and write an empty output file and dependency file.
 FAKE_COMPILER = r"""#!/bin/bash

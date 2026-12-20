@@ -134,6 +134,49 @@ enumeration before treating NCM as a usable boot path. The read-only
 `scripts/probe_usb_ncm.py` reports kernel
 and gadget capability without requiring `--apply`.
 
+## Dual-LUN storage prototype
+
+`scripts/usb_gadget.sh` keeps its default `single` storage layout. Setting
+`USB_GADGET_STORAGE_PROFILE=dual` before running it is an opt-in prototype
+layout: it creates `mass_storage.usb0/lun.1`, marks both LUNs read-only and
+removable, and leaves both backing files empty. It does not change any HID or
+NCM function and does not enable the layout in the web UI or persistent boot
+profile configuration.
+
+`scripts/usb_gadget_apply.py` now understands every mass-storage LUN when a
+profile transition is planned, so media exported through either LUN blocks a
+hot profile switch before the UDC write. A backing path staged while the
+mass-storage function is not linked is not exported and does not block
+leaving `netboot`. Its media prototype keeps the legacy
+single-LUN scalar request for a one-LUN gadget. Once a second LUN exists,
+requests must name explicit numeric LUNs. Backing identities are resolved
+before any fixture write; two names for the same file, an absent medium, a
+non-read-only dual-LUN descriptor, or a still-bound gadget are refused with
+no partial writes. `apply_lun_media_fixture` is deliberately fixture-only:
+production callers must own the UDC unbind/rebind and this helper performs no
+live USB-controller action.
+
+A second LUN is a SCSI-level descriptor difference inside the same USB mass
+storage interface. It does not add interrupt or bulk endpoints and does not
+increase the endpoint budget; the device still uses the mass-storage bulk-IN
+and bulk-OUT pair. That calculation is not hardware proof. Real controller
+endpoint evidence, kernel multi-LUN behavior, target firmware boot-menu
+behavior, and OS enumeration must be captured before enabling this layout.
+
+Remaining UI work is deliberately open: `src/main.cpp` still writes only
+`lun.0`; there is no per-LUN API or media-page selection, no independent
+eject controls, no label/identity display, no persistent configuration, and
+no production serialization of media writes with the gadget rebind. Those
+pieces need one design before any admin UI exposes the prototype.
+
+T2 acceptance remains manual. Under the approved R07 procedure, use two
+disposable read-only fixture files on an approved target, record controller
+endpoint evidence and exact board/firmware/port identity, confirm both LUN
+identities through the target USB/SCSI view, eject A while B remains
+unchanged, and test normal restoration plus an abrupt client disconnect.
+No part of that acceptance has run; this card is offline fixture evidence
+only.
+
 ## Check Linux enumeration on the target
 
 Copy the standalone `scripts/probe_usb_ncm.py` to the Linux server attached
