@@ -1202,6 +1202,30 @@ test("a flipped-off capability clears its evidence in the same tab, and a stale 
   assert.equal(latest.detail.bmc, undefined);
 });
 
+test("a committed capability flip reloads once so startup-configured panels restart from the truth", async () => {
+  const document = documentDouble({});
+  const intervals = [];
+  let bmcFlag = true;
+  let reloads = 0;
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble,
+    location: { replace() {}, reload() { reloads += 1; } },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    window: { addEventListener() {} },
+    fetch: async (url) => {
+      if (url === "/api/capabilities") return { ok: true, status: 200, json: async () => ({ bmc: bmcFlag, gpio: false }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(reloads, 0);  // the first established answer only initializes, never reloads
+  bmcFlag = false;
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(reloads, 1);  // a committed off-flip reloads once: no panel may offer dead writes
+});
+
 test("a failed capability refresh keeps the setup-reachable unknown state instead of stale truth", async () => {
   const document = documentDouble({});
   const intervals = [];

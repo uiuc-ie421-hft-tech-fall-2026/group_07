@@ -634,6 +634,25 @@ if (typeof document !== "undefined") {
       }
     }
 
+    // Panels that read capabilities once at startup (bmc_monitoring, fan_control) cannot
+    // reconfigure themselves when verification flips: after enabling, their controls stay
+    // absent; after disabling, an open panel would keep offering writes the server now
+    // rejects. The consistent answer is one reload on a committed flip — rare in practice,
+    // and every panel then starts from the truth. A null (unknown/failed) answer is never
+    // a flip, and the first established answer only initializes.
+    let establishedBmcFlag;
+    function reloadOnCapabilityFlip() {
+      const current = state.capabilities && state.capabilities.bmc === true;
+      if (!state.capabilities) return;
+      if (establishedBmcFlag === undefined) {
+        establishedBmcFlag = current;
+        return;
+      }
+      if (current !== establishedBmcFlag && typeof location !== "undefined" && location.reload) {
+        location.reload();
+      }
+    }
+
     function publish() {
       state.bmcVideoSource = typeof window !== "undefined" && window.__bmcVideoSource === true;
       state.bmcVideoViewOnly = state.bmcVideoSource && window.__bmcVideoViewOnly === true;
@@ -649,6 +668,7 @@ if (typeof document !== "undefined") {
         }
       }
       if (title) title.textContent = consoleMachineTitle(state);
+      reloadOnCapabilityFlip();
       document.dispatchEvent(new CustomEvent("console:status", { detail: state }));
     }
     document.addEventListener("bmc:source", publish);
