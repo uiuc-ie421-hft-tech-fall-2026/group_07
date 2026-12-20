@@ -337,7 +337,8 @@
 
 <a id="con03"></a>
 
-- [ ] **CON03 · Exercise frame invalidation through every reader** · P1 · After [CON01](#con01)
+- [x] **CON03 · Exercise frame invalidation through every reader** · P1 · After [CON01](#con01)
+  - **Offline evidence** — [#186](https://github.com/ShadoHax/ie421fa26/issues/186) · `codex/186-frame-invalidation`. A1 and B1 stay separate across reversed writes. After 40 s both agent frames expire and previews retain their age. B2 alone resumes at age zero. Browser fixtures cover sleep during encoding, disconnect and takeover. R04 remains open.
   - **Open** — [`services/kvm-hub/hub.py`](../group_07_project-main/services/kvm-hub/hub.py) → `store_console_frame` · [`tests/test_snapshots.py`](../group_07_project-main/tests/test_snapshots.py) → `HubSnapshotTest` · [Short card](AGENT-TASKS-2026-12-19.md#con03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_snapshots.HubSnapshotTest`
   - **Implement** — Extend `tests/test_hub_gateway.py` and `tests/test_snapshots.py` with interleaved named frames, target switch during encoding, sleep for 40 seconds, disconnect, takeover and wake. Compare frame share, dashboard preview and agent freshness.

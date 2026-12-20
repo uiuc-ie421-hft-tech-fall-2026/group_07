@@ -590,10 +590,8 @@ class HubService:
                     os.replace(tmp, path)
                     replaced = True
                     self.console_frame_committed[host] = generation
-            if replaced:
-                # Only the published frame feeds the dashboard: a generation that lost the
-                # race is older than what is in place, and noting it would show stale video.
-                self.snapshots.note(server, data, None, "hub browser console", "browser console")
+                    # Keep dashboard publication in the same order as file replacement.
+                    self.snapshots.note(server, data, None, "hub browser console", "browser console")
         finally:
             if not replaced:
                 try:

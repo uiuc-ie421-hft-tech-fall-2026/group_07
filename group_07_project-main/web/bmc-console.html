@@ -48,7 +48,10 @@
     // sharing stops until a new full frame arrives and the hub's copy ages out meanwhile.
     let sharedFrameCanvas = null;
     function invalidateSharedFrame() {
-      if (sharedFrameCanvas) sharedFrameCanvas.kvmCompleteFrame = false;
+      if (sharedFrameCanvas) {
+        sharedFrameCanvas.kvmCompleteFrame = false;
+        sharedFrameCanvas.kvmEpoch = (sharedFrameCanvas.kvmEpoch || 0) + 1;
+      }
       sharedFrameCanvas = null;
     }
     function clearPause() {
@@ -217,6 +220,7 @@
           const canvas = document.getElementById("screen").querySelector?.("canvas");
           if (canvas) {
             canvas.kvmCompleteFrame = true;
+            canvas.kvmDecoded = (canvas.kvmDecoded || 0) + 1;
             sharedFrameCanvas = canvas;
           }
         }

@@ -451,7 +451,7 @@ class ScreenReader:
         self.picked = {}                         # provider -> the model it picked when none is set
         self.readings = self._load()
         self.stats = {"model_calls": 0, "cache_hits": 0, "local": 0, "rate_limited": 0, "no_vision": 0}
-        self.frame_listeners = []                # f(server, image, mime, source) for each frame read() grabs
+        self.frame_listeners = []                # f(server, image, mime, source, taken) for each frame read() grabs
 
     # Persistence: the last reading per server, and its frame, for the Servers page.
 
@@ -591,9 +591,10 @@ class ScreenReader:
             raise ScreenError(f"source must be one of {', '.join(SOURCES)}", "invalid")
         image, mime, info = self.grab(server, source, driver)
         if image is not None:
+            taken = self.clock() - info.get("age_seconds", 0)
             for listener in self.frame_listeners:  # the dashboard's snapshots, whatever the model says
                 try:
-                    listener(server, image, mime, info.get("source") or "bmc preview")
+                    listener(server, image, mime, info.get("source") or "bmc preview", taken)
                 except Exception:
                     pass
         if image is None:
@@ -606,7 +607,8 @@ class ScreenReader:
         reading = dict(reading, server=server, source=info.get("source"), read_at=now_iso(self.clock()))
         if image is not None:
             reading["frame"] = dict({key: value for key, value in info.items() if key != "source"},
-                                    sha256=hashlib.sha256(image).hexdigest(), mime=mime, bytes=len(image))
+                                    taken_at=now_iso(taken), sha256=hashlib.sha256(image).hexdigest(),
+                                    mime=mime, bytes=len(image))
         if not reading.get("rate_limited"):
             self._save(server, reading, image, mime)  # a stale answer keeps the frame it was read from
         return reading

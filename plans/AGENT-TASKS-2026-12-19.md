@@ -254,7 +254,8 @@
 
 <a id="con03"></a>
 
-- [ ] **CON03 · Exercise frame invalidation through every reader** · P1 · After [CON01](#con01)
+- [x] **CON03 · Exercise frame invalidation through every reader** · P1 · After [CON01](#con01)
+  - **Offline evidence** — [#186](https://github.com/ShadoHax/ie421fa26/issues/186) · `codex/186-frame-invalidation`. A1 and B1 stay separate across reversed writes. After 40 s both agent frames expire and previews retain their age. B2 alone resumes at age zero. Browser fixtures cover sleep during encoding, disconnect and takeover. R04 remains open.
   - **Implement** — Extend `tests/test_hub_gateway.py` and `tests/test_snapshots.py` with interleaved named frames, target switch during encoding, sleep for 40 seconds, disconnect, takeover and wake. Compare frame share, dashboard preview and agent freshness.
   - **Verify** — `make test-hub-gateway test-snapshots test-screen-read`. No old image becomes fresh by resending. Reverse upload order and verify no wrong-target publication or temporary file leak.
   - **Write up** — Frame source, generation and age at every transition.
