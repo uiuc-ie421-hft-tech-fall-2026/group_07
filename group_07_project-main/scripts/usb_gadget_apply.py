@@ -134,28 +134,51 @@ def plan_lun_media(root, requests):
     if len(luns) > 1 and any(state["ro"] is not True for state in luns.values()):
         raise ValueError("dual-LUN media requires read-only LUN descriptors")
     normalized = _normalize_lun_requests(luns, requests)
-    existing = {index: str(Path(state["file"]).resolve())
-                for index, state in luns.items() if state["file"]}
+    prospective = {index: state["file"] for index, state in luns.items()}
+    request_identities = {}
     writes = []
-    identities = {}
     for index, raw_path in sorted(normalized.items()):
         raw_text = "" if raw_path is None else str(raw_path)
         attaching = bool(raw_text.strip())
         identity = _media_identity(raw_text, index) if attaching else None
         if identity:
-            key = (identity["device"], identity["inode"])
-            if key in identities:
-                raise ValueError("two LUN names resolve to the same backing file")
-            if any(other != index and existing_path == identity["resolved"]
-                   for other, existing_path in existing.items()):
-                raise ValueError("two LUN names resolve to the same backing file")
-            identities[key] = index
+            request_identities[index] = identity
+            prospective[index] = identity["resolved"]
+        else:
+            prospective[index] = ""
         current = luns[index]["file"]
         writes.append({"lun": index, "action": "attach" if attaching else "eject",
                        "current": current, "target": None if identity is None else identity["resolved"],
                        "identity": identity, "changed": (identity["resolved"] if identity else "") != current,
                        "flags": {"ro": luns[index]["ro"], "removable": luns[index]["removable"],
                                  "cdrom": luns[index]["cdrom"]}})
+    attachments = {}
+    resolved_paths = {}
+    for index, media in sorted(prospective.items()):
+        if not media:
+            continue
+        identity = request_identities.get(index)
+        if identity is None:
+            path = Path(media)
+            resolved = str(path.resolve())
+            try:
+                info = path.stat()
+            except OSError:
+                info = None
+            if info is not None and stat.S_ISREG(info.st_mode):
+                identity = {"input": str(path), "resolved": resolved,
+                            "device": info.st_dev, "inode": info.st_ino, "size": info.st_size}
+            else:
+                identity = {"input": str(path), "resolved": resolved, "device": None, "inode": None}
+        key = (identity["device"], identity["inode"])
+        if key != (None, None):
+            if key in attachments:
+                raise ValueError("two LUN names resolve to the same backing file")
+            attachments[key] = index
+        resolved = identity["resolved"]
+        if resolved in resolved_paths:
+            raise ValueError("two LUN names resolve to the same backing file")
+        resolved_paths[resolved] = index
     return {"luns": luns, "multi_lun": len(luns) > 1, "writes": writes,
             "udc_cycle_required": any(write["changed"] for write in writes),
             "live_rebind": "rejected_unbind_required", "applied": False,

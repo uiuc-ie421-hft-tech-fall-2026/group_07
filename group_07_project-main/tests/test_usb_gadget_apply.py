@@ -476,6 +476,19 @@ class UsbProfilesTest(unittest.TestCase):
             profiles.apply_lun_media_fixture(self.root, {1: str(alias)})
         self.assertEqual((base / "lun.1/file").read_text(), "")
 
+    def test_dual_lun_rejects_hard_link_of_already_attached_medium_in_partial_request(self):
+        self.make_dual_luns()
+        first, _ = self.media_files()
+        alias = Path(self.temp.name) / "hard-link-to-a.iso"
+        alias.hardlink_to(first)
+        base = self.root / "functions/mass_storage.usb0"
+        (base / "lun.0/file").write_text(str(first))
+        self.unbind()
+        with self.assertRaisesRegex(ValueError, "same backing file"):
+            profiles.apply_lun_media_fixture(self.root, {1: str(alias)})
+        self.assertEqual((base / "lun.0/file").read_text(), str(first))
+        self.assertEqual((base / "lun.1/file").read_text(), "")
+
     def test_absent_medium_is_rejected_before_any_write(self):
         self.make_dual_luns()
         first, _ = self.media_files()
