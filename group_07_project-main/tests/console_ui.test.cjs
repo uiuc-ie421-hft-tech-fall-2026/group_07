@@ -1139,10 +1139,135 @@ test("a failed capabilities check is retried, and BMC health is polled once it a
   const latest = document.events.filter((event) => event.type === "console:status").at(-1);
   assert.equal(latest.detail.capabilities.bmc, true);
 
-  // Once known, capabilities are not asked for again.
+  // Known capabilities are still re-read every slow cycle (UI04): settings and profile
+  // changes must reach the panels without a page reload.
   await intervals.find((entry) => entry.delay === 15000).handler();
   for (let i = 0; i < 5; i++) await settle();
-  assert.equal(calls.filter((url) => url === "/api/capabilities").length, 3);
+  assert.equal(calls.filter((url) => url === "/api/capabilities").length, 4);
+});
+
+test("a flipped-off capability clears its evidence in the same tab, and a stale reply cannot re-enable it", async () => {
+  const document = documentDouble({});
+  const intervals = [];
+  let bmcFlag = true;
+  const pending = [];
+  let holdFirst = false;
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble, location: { replace() {} },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    setTimeout: (handler) => handler(),
+    window: { addEventListener() {} },
+    fetch: async (url) => {
+      if (url === "/api/capabilities") {
+        if (holdFirst) {
+          return new Promise((resolve) => pending.push(resolve));
+        }
+        return { ok: true, status: 200, json: async () => ({ bmc: bmcFlag, gpio: false }) };
+      }
+      if (url === "/api/bmc/health") return { ok: true, status: 200, json: async () => ({ reachable: true, stale: false, power: { state: "on" } }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 5; i++) await settle();
+  let latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.capabilities.bmc, true);
+  assert.ok(latest.detail.bmc && latest.detail.bmc.reachable === true);
+
+  // The flag flips off: BMC health evidence from the earlier configuration clears immediately,
+  // and the health endpoints are no longer polled.
+  bmcFlag = false;
+  const healthCallsBefore = 0;
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.capabilities.bmc, false);
+  assert.equal(latest.detail.bmc, undefined);
+
+  // A slow older reply (feature still enabled) resolving after the newer disabled answer
+  // must leave the newer state unchanged.
+  bmcFlag = false;
+  holdFirst = true;
+  const slow = intervals.find((entry) => entry.delay === 15000).handler();  // starts the held A reply
+  for (let i = 0; i < 3; i++) await settle();
+  holdFirst = false;
+  await intervals.find((entry) => entry.delay === 15000).handler();  // B completes with bmc false
+  for (let i = 0; i < 5; i++) await settle();
+  // now resolve the held older reply with bmc TRUE — it is stale and must be dropped
+  for (const resolve of pending.splice(0)) resolve({ ok: true, status: 200, json: async () => ({ bmc: true, gpio: false }) });
+  await slow;
+  for (let i = 0; i < 5; i++) await settle();
+  latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.capabilities.bmc, false);
+  assert.equal(latest.detail.bmc, undefined);
+});
+
+test("a committed capability flip banners instead of reloading and publishes the live flag", async () => {
+  const document = documentDouble({}, { body: element("body") });
+  const intervals = [];
+  let bmcFlag = true;
+  let reloads = 0;
+  const window = { addEventListener() {} };
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble,
+    location: { replace() {}, reload() { reloads += 1; } },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    window,
+    fetch: async (url) => {
+      if (url === "/api/capabilities") return { ok: true, status: 200, json: async () => ({ bmc: bmcFlag, gpio: false }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(reloads, 0);  // never a forced reload: unsaved-edit protection must not be fought
+  assert.equal(window.kvmBmcVerified, true);
+  bmcFlag = false;
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(reloads, 0);
+  assert.equal(window.kvmBmcVerified, false);  // write paths read this and refuse dead writes
+  const banner = document.body.children.find((child) => child.id === "capability-flip-banner");
+  assert.ok(banner, "the flip surfaces as a banner offering an explicit reload");
+  assert.ok(banner.children.some((child) => child.tag === "button" && typeof child.listeners.click === "function"));
+  // dismissing acknowledges this flip: later polls must not recreate the banner unchanged
+  const dismiss = banner.children.filter((child) => child.tag === "button").pop();
+  dismiss.listeners.click();
+  const before = document.body.children.length;
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(document.body.children.length, before);
+  assert.ok(!document.body.children.some((child) => child.id === "capability-flip-banner" && !child.hidden));
+});
+
+test("a failed capability refresh keeps the setup-reachable unknown state instead of stale truth", async () => {
+  const document = documentDouble({});
+  const intervals = [];
+  let fail = false;
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble, location: { replace() {} },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    window: { addEventListener() {} },
+    fetch: async (url) => {
+      if (url === "/api/capabilities") {
+        if (fail) return { ok: false, status: 503, json: async () => ({}) };
+        return { ok: true, status: 200, json: async () => ({ bmc: true, gpio: false }) };
+      }
+      if (url === "/api/bmc/health") return { ok: true, status: 200, json: async () => ({ reachable: true, stale: false }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(document.events.filter((event) => event.type === "console:status").at(-1).detail.capabilities.bmc, true);
+  fail = true;
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  const latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  // the failed read is unknown, not last-known-true: no panel may act as if BMC were verified
+  assert.equal(latest.detail.capabilities, null);
+  assert.equal(latest.detail.failed.capabilities, true);
+  assert.equal(latest.detail.bmc, undefined);
 });
 
 test("power controls wait for the hub to say what it can do", async () => {
