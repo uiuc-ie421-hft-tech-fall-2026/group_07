@@ -1,0 +1,134 @@
+{
+  "description": "Synthetic scrubbed X10 storage inventory; no real host, credential, serial or network secret.",
+  "operation": "storage_inventory",
+  "server": "x10-lab",
+  "driver": "supermicro",
+  "source": "driver.storage_inventory",
+  "raw": {
+    "controller_count": 1,
+    "volume_count": 1,
+    "drive_count": 2,
+    "inactive_drive_count": 1,
+    "controllers": [
+      {
+        "controller_id": "sc0",
+        "name": "Embedded RAID",
+        "present": true,
+        "health": "ok",
+        "state": "Enabled",
+        "speed_gbps": 12,
+        "protocol": null,
+        "durable_name": "ctl-fixture",
+        "firmware_version": "1.0",
+        "backplane_key": "fixture-secret"
+      }
+    ],
+    "volumes": [
+      {
+        "volume_id": "v0",
+        "name": "System volume",
+        "present": true,
+        "capacity_bytes": 0,
+        "capacity_known": true,
+        "raid_type": "RAID1",
+        "state": "Enabled",
+        "health": "ok",
+        "source": "/redfish/v1/Systems/1/Storage/RAID0"
+      }
+    ],
+    "drives": [
+      {
+        "drive_id": "d0",
+        "name": "Bay 0",
+        "present": true,
+        "active": true,
+        "state": "Enabled",
+        "health": "ok",
+        "capacity_bytes": 960000000000,
+        "capacity_known": true,
+        "protocol": "SAS",
+        "media_type": "SSD",
+        "source": "/redfish/v1/Systems/1/Storage/RAID0"
+      },
+      {
+        "drive_id": "d1",
+        "name": "Bay 1",
+        "present": true,
+        "active": false,
+        "state": "StandbyOffline",
+        "health": "critical",
+        "capacity_bytes": 960000000000,
+        "capacity_known": true,
+        "protocol": "SAS",
+        "media_type": "SSD",
+        "source": "/redfish/v1/Systems/1/Storage/RAID0"
+      }
+    ],
+    "unresolved_controller_count": 0,
+    "unresolved_volume_count": 0,
+    "unresolved_drive_count": 0
+  },
+  "expected_fields": {
+    "controller_count": 1,
+    "volume_count": 1,
+    "drive_count": 2,
+    "inactive_drive_count": 1,
+    "controllers": [
+      {
+        "controller_id": "sc0",
+        "name": "Embedded RAID",
+        "present": true,
+        "health": "ok",
+        "state": "Enabled",
+        "speed_gbps": 12,
+        "protocol": null,
+        "durable_name": "ctl-fixture",
+        "firmware_version": "1.0"
+      }
+    ],
+    "volumes": [
+      {
+        "volume_id": "v0",
+        "name": "System volume",
+        "present": true,
+        "capacity_bytes": 0,
+        "capacity_known": true,
+        "raid_type": "RAID1",
+        "state": "Enabled",
+        "health": "ok",
+        "source": "/redfish/v1/Systems/1/Storage/RAID0"
+      }
+    ],
+    "drives": [
+      {
+        "drive_id": "d0",
+        "name": "Bay 0",
+        "present": true,
+        "active": true,
+        "state": "Enabled",
+        "health": "ok",
+        "capacity_bytes": 960000000000,
+        "capacity_known": true,
+        "protocol": "SAS",
+        "media_type": "SSD",
+        "source": "/redfish/v1/Systems/1/Storage/RAID0"
+      },
+      {
+        "drive_id": "d1",
+        "name": "Bay 1",
+        "present": true,
+        "active": false,
+        "state": "StandbyOffline",
+        "health": "critical",
+        "capacity_bytes": 960000000000,
+        "capacity_known": true,
+        "protocol": "SAS",
+        "media_type": "SSD",
+        "source": "/redfish/v1/Systems/1/Storage/RAID0"
+      }
+    ],
+    "unresolved_controller_count": 0,
+    "unresolved_volume_count": 0,
+    "unresolved_drive_count": 0
+  }
+}
