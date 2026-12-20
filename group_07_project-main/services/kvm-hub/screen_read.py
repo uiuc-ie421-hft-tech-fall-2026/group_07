@@ -604,9 +604,11 @@ class ScreenReader:
                     pass
         if image is None:
             reading = {"state": "blank_or_asleep", "text_lines": [], "fields": {}, "confidence": 0.5,
-                       "summary": ("The BMC produced no preview image. On the X9 this is how a host display that "
-                                   "has gone to sleep looks; it is not by itself a fault. A key press through the "
-                                   "console wakes it."), "method": "local", "cached": False}
+                       "summary": ("The BMC produced no preview image. Most often this is a host display that "
+                                   "has gone to sleep; that is not by itself a fault, and a key press through "
+                                   "the console wakes it. It can also mean the host is powered off or has no "
+                                   "video output, or another iKVM session holds the console."),
+                       "method": "local", "cached": False}
         else:
             reading = self.interpret(image, mime, server)
         reading = dict(reading, server=server, host=self._host_of(server), source=info.get("source"),

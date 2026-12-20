@@ -87,13 +87,30 @@ function dashAttention(server, limit = 3) {
 // An X9's preview is off while an iKVM viewer (the browser console) holds its only session.
 const DASH_BUSY = "the BMC preview is off while its console is open";
 
+// Why the BMC made no preview image, in a few words. A powered-off host needs no other reason;
+// otherwise it is usually the host display asleep (a foreign iKVM session holding the console
+// looks the same to the BMC). The long version — not a fault, a key press wakes it — lives in
+// the screen reading on the server's details page.
+function dashNoPreview(power) {
+  return String(power || "").toLowerCase() === "off" ? "the host is powered off" :
+    "no video signal, usually a sleeping display";
+}
+
+// Why the last snapshot try failed, as the tile shows it: the hub's own words, except the two
+// kinds the tile can say better — busy and no_preview.
+function dashSnapshotWhy(snap, power) {
+  if (snap?.error_kind === "busy") return DASH_BUSY;
+  if (snap?.error_kind === "no_preview") return dashNoPreview(power);
+  return snap?.error;
+}
+
 // "Taken 2 min ago · BMC preview", with why it is an older frame when it is. `elapsed` is the
 // seconds since the hub answered (the age it gave was right then); loading, that a new snapshot
-// is being asked for.
-function dashSnapshotLine(snap, elapsed = 0, loading = false) {
+// is being asked for. `power` is the fleet's power reading, for the no-preview reason.
+function dashSnapshotLine(snap, elapsed = 0, loading = false, power = null) {
   if (!snap || !snap.has_frame) {
     if (loading) return "Taking a snapshot…";
-    if (snap?.error) return `No snapshot: ${snap.error_kind === "busy" ? DASH_BUSY : snap.error}`;
+    if (snap?.error) return `No snapshot: ${dashSnapshotWhy(snap, power)}`;
     return snap ? "No snapshot yet" : "Checking for a snapshot…";
   }
   const parts = [`Taken ${dashAge((snap.age_s || 0) + Math.max(0, elapsed))}`];
@@ -101,7 +118,7 @@ function dashSnapshotLine(snap, elapsed = 0, loading = false) {
   if (snap.kept_by === "screen reading") parts.push("from the last screen reading");
   if (loading) parts.push("taking a new one…");
   else if (snap.error_kind === "busy") parts.push(`${DASH_BUSY}, so this is the newest frame kept`);
-  else if (snap.error) parts.push(`new snapshot failed: ${snap.error}`);
+  else if (snap.error) parts.push(`new snapshot failed: ${dashSnapshotWhy(snap, power)}`);
   return parts.join(" · ");
 }
 
@@ -130,7 +147,7 @@ function dashTileModel(name, server, snap, elapsed = 0, loading = false) {
     attention: attention.shown,
     more: attention.more,
     image: dashImageUrl(name, snap),
-    shotLine: dashSnapshotLine(snap, elapsed, loading),
+    shotLine: dashSnapshotLine(snap, elapsed, loading, server?.power),
     loading,
     // An old picture, or one kept because the last try failed, is dimmed so it is not read as live.
     shotStale: !!snap?.has_frame && (age > 600 || !!snap.error),
