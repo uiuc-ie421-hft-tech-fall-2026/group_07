@@ -154,6 +154,14 @@ class UsbClientManifestTest(unittest.TestCase):
         manifest_path.write_text(json.dumps(manifest))
         self.assert_verify_fails(root, "outputs do not match usb_client and usb_client.exe")
 
+    def test_manifest_cannot_drop_a_required_header_from_verification(self):
+        root = self.copy_fixture("missing-input-root")
+        manifest_path = root / "downloads" / "usb_client.manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["inputs"] = [entry for entry in manifest["inputs"] if entry["path"] != "client/vendor/cJSON.h"]
+        manifest_path.write_text(json.dumps(manifest))
+        self.assert_verify_fails(root, "manifest inputs omit required input: client/vendor/cJSON.h")
+
     def test_manifest_rejects_path_traversal_before_reading_inputs(self):
         root = self.copy_fixture("traversal-root")
         manifest_path = root / "downloads" / "usb_client.manifest.json"

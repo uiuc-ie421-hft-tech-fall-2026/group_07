@@ -134,6 +134,10 @@ def verify_manifest(manifest_path, root):
     try:
         inputs = read_entry_list(manifest, "inputs")
         outputs = read_entry_list(manifest, "outputs")
+        input_paths = {path for path, _ in inputs}
+        missing_inputs = sorted(set(INPUTS) - input_paths)
+        if missing_inputs:
+            raise ValueError("manifest inputs omit required input: " + missing_inputs[0])
         if {path for path, _ in outputs} != set(OUTPUTS):
             raise ValueError("manifest outputs do not match usb_client and usb_client.exe")
     except ValueError as error:
