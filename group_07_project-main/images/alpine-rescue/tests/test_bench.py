@@ -1,8 +1,8 @@
 """Host-side tests for rescue-bench and rescue-bench-report: real shell, tiny phases, no target.
 
-The runner's phases are seconds-granular, so the functional tests run compressed workloads in
-real time (a few seconds each) rather than faking the clock: the timing behavior under test is
-the real behavior. The abort tests send real signals.
+The functional tests run compressed workloads against real monotonic time. The CPU fixture
+also controls the calendar timestamps to verify that calendar sampling does not set throughput.
+The abort tests send real signals.
 """
 
 import json
@@ -95,6 +95,21 @@ class BenchTest(unittest.TestCase):
     # ---- functional runs ------------------------------------------------------------------------
 
     def test_cpu_run_completes_with_consistent_report(self):
+        # Let the calendar advance a minute per sample while workers use real uptime.
+        clock = self.root / "date"
+        (self.root / "tick").write_text("1800000000\n")
+        clock.write_text("""#!/bin/sh
+if [ "$1" = '+%s' ]; then
+    counter="${0%/*}/tick"
+    read -r tick < "$counter"
+    echo "$((tick + 60))" > "$counter"
+    echo "$tick"
+else
+    command -p date "$@"
+fi
+""")
+        clock.chmod(0o700)
+        self.env["PATH"] = os.pathsep.join((str(self.root), self.env["PATH"]))
         self.write_spec(self.cpu_spec())
         result = self.run_bench()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -113,9 +128,13 @@ class BenchTest(unittest.TestCase):
         self.assertGreater(load["work"], 0)
         self.assertEqual(load["workers"], 2)
         self.assertEqual(load["load_kind"], "cpu")
-        # units_per_s is work over worker wall time; the window is close to that in a clean run.
-        self.assertAlmostEqual(load["units_per_s"], load["work"] / max(load["end"] - load["start"], 1),
-                               delta=load["units_per_s"] * 0.5)
+        self.assertEqual(load["end"] - load["start"], 60)
+        # Workers start and finish within the monotonic phase window. Their
+        # elapsed integer seconds are clamped to one before the rate is rounded.
+        elapsed_max = max(load["monotonic"][1] - load["monotonic"][0], 1)
+        self.assertGreater(load["units_per_s"], 0)
+        self.assertGreaterEqual(load["units_per_s"], load["work"] / elapsed_max - 0.00005)
+        self.assertLessEqual(load["units_per_s"], load["work"])
         # Phase windows are sequential: the report is the timeline of what actually happened.
         self.assertLessEqual(report["phases"]["settle"]["end"], load["start"])
         self.assertLessEqual(load["end"], report["phases"]["recovery"]["start"])
