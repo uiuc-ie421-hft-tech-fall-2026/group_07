@@ -372,14 +372,15 @@
 
 <a id="con06"></a>
 
-- [ ] **CON06 · Check server power independently of the sidecar** · P1 · After [UI01](#ui01)
-  - **Open** — [`services/kvm-hub/hub.py`](../group_07_project-main/services/kvm-hub/hub.py) → `dispatch` · [`tests/test_hub_gateway.py`](../group_07_project-main/tests/test_hub_gateway.py) → `FleetTest` · [Short card](AGENT-TASKS-2026-12-19.md#con06)
-  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hub_gateway.FleetTest`
+- [x] **CON06 · Check server power independently of the sidecar** · P1 · After [UI01](#ui01)
+  - **Open** — [`services/kvm-hub/hub.py`](../group_07_project-main/services/kvm-hub/hub.py) → `dispatch` · [`tests/test_hub_gateway.py`](../group_07_project-main/tests/test_hub_gateway.py) → `HubApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#con06)
+  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hub_gateway.HubApiTest`
   - **Implement** — Test `bmc/<server>/power` handling in `services/kvm-hub/hub.py` and selected controls in `web/servers.js`. Confirm target identity, fresh role, exact typed name and access before dispatch. Keep sidecar permission independent.
   - **First step** — Set up A as read-only, B as controllable and the global sidecar with the opposite policy. Record every invocation of the fake driver. Resolve the selected ID and compare the confirmation to the resolved name immediately before dispatch.
   - **Check the result** — Submit the wrong name, a stale role, the correct name on A and finally an authorized B request. Expect a single B invocation. Compare target, outcome and actor in the audit records without including a credential.
   - **Verify** — `make test-hub-gateway` and `node --test tests/servers_focus_ui.test.cjs`. Use swapped endpoints, target read-only, revoked actor, stale confirmation and a lost reply. Verify one dispatch at most and accurate audit.
   - **Write up** — Per-target versus sidecar results. No live actuation.
+  - **Result · 2026-12-19** — [#103](https://github.com/ShadoHax/ie421fa26/issues/103) requires the Servers-page operator to type the exact target name before power dispatch, keeps `{server, host, action, endpoint}` bound to the current target and proves explicit per-target access independent of the legacy sidecar. Offline fixtures cover a wrong typed name, a stale role, read-only target A, a swapped endpoint, authorized target B and a lost reply: no negative case invokes the driver, while the success and lost reply are audited with actor, target and outcome and without credentials. `make test-hub-gateway` passed 169 tests and `node --test tests/servers_focus_ui.test.cjs` passed 16. No live actuation.
 
 <a id="vid"></a>
 
