@@ -94,7 +94,7 @@ class RescueEdacImportTest(unittest.TestCase):
         self.assertEqual(module.import_snapshots(self.export, self.store), 1)
         with contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(module.import_snapshots(self.export, self.store), 0)
-        self.assertIn("not newer than stored", err.getvalue())
+        self.assertIn("already imported", err.getvalue())
         # A future-dated record already in the store does not hold back a newer, correct snapshot.
         stored = dict(self.data, observed_at="2099-01-01T00:00:00Z", recorded_by="rescue_nfs")
         with self.store.open("a") as handle:
