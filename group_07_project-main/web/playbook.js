@@ -207,6 +207,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!current?.id) return;
     const button = action.querySelector("button");
     const session = await run("/action", { id: current.id, note: actionNote.value }, "", button);
+    if (button) button.disabled = false;
     if (session) actionNote.value = "";
   });
   const initialSerial = actionSerial;

@@ -142,6 +142,7 @@ test("manual work is recorded only after takeover and displayed as operator repo
   await form.listeners.submit({ preventDefault() {} });
   assert.equal(calls.at(-1)[0], "/hub/api/agent/playbook/action");
   assert.equal(JSON.parse(calls.at(-1)[1].body).note, "Checked cable");
+  assert.equal(submit.disabled, false);
   assert.match(nodes["playbook-status"].textContent, /Operator-reported work.*Checked cable/);
 });
 
