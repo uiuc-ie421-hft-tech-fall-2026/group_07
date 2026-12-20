@@ -36,12 +36,16 @@ evaluation: `cohort` (`operator`, `agent_assisted` or `agent_unassisted`),
 boolean separate from the existence of a recovery timestamp. These fields are claims
 to check against retained evidence; the scorer does not authenticate the reviewer.
 
-`wider_evaluation` keeps this wider report outside the binding M8 review. Cohort
-tables are split into `hardware` and `replay` so synthetic rows never pool with real
-runs. They count operator and agent first-choice correctness, verified/not-verified
-and missing resolution marks, total and per-phase time-to-recovery medians in seconds,
-missing phase counts, and raw evidence references. Boot-mode and link figures include
-only completed hardware rows that carry those labels.
+`wider_evaluation` keeps this wider report outside the binding M8 review. Explicit
+`operator` cohort baselines also stay outside the M8 agent-trial counts and hardware
+review rows, while remaining visible in the wider cohort and matched-comparison
+report. Cohort tables are split into `hardware` and `replay` so synthetic rows never
+pool with real runs. They count operator and agent first-choice correctness only
+when the recorded choice and every expected test are recognized by the current agent
+catalog; verified/not-verified and missing resolution marks, total and per-phase
+time-to-recovery medians in seconds, missing phase counts, and raw evidence references
+remain independent of that catalog check. Boot-mode and link figures include only
+completed hardware rows that carry those labels.
 
 A timing comparison is attempted only when exactly one operator row and exactly one
 agent row share the same `scenario_key`, `environment` and `outcome_criterion` in

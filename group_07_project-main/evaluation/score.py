@@ -146,13 +146,21 @@ def median(values):
     return values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2
 
 
-def choice_stats(rows, field):
-    values = [row[field] for row in rows if row[field] is not None]
-    return {"count": len(values), "correct_count": sum(values),
-            "correct_rate": (sum(values) / len(values) if values else None)}
+def choice_stats(rows, first_field, correct_field, catalog):
+    observed = [row for row in rows if row[first_field] is not None]
+    comparable = []
+    for row in observed:
+        comparable_evidence = (catalog is not None and row[first_field] in catalog
+                               and all(test in catalog for test in row["expected_first_tests"]))
+        if comparable_evidence:
+            comparable.append(row[correct_field])
+    return {"count": len(observed), "comparable_count": len(comparable),
+            "uncomparable_count": len(observed) - len(comparable),
+            "correct_count": sum(comparable),
+            "correct_rate": (sum(comparable) / len(comparable) if comparable else None)}
 
 
-def cohort_report(rows):
+def cohort_report(rows, catalog):
     verified_true = sum(row["verified_resolution"] is True for row in rows)
     verified_false = sum(row["verified_resolution"] is False for row in rows)
     verified_known = verified_true + verified_false
@@ -163,8 +171,8 @@ def cohort_report(rows):
         phases[name] = {"count": len(present), "missing_count": len(rows) - len(present),
                         "median_s": median(present), "unit": "seconds"}
     return {"run_count": len(rows),
-            "operator_first_choice": choice_stats(rows, "operator_first_test_correct"),
-            "agent_first_choice": choice_stats(rows, "first_test_correct"),
+            "operator_first_choice": choice_stats(rows, "operator_first_test", "operator_first_test_correct", catalog),
+            "agent_first_choice": choice_stats(rows, "agent_first_test", "first_test_correct", catalog),
             "verified_resolution": {"verified_count": verified_true, "not_verified_count": verified_false,
                                     "missing_count": len(rows) - verified_known,
                                     "rate_when_recorded": verified_true / verified_known if verified_known else None},
@@ -261,13 +269,13 @@ def matched_comparisons(rows):
             "speedup_claim": "not_computed"}
 
 
-def wider_evaluation(rows):
+def wider_evaluation(rows, catalog):
     hardware = [row for row in rows if row["mode"] == "hardware"]
     cohorts = {"hardware": {}, "replay": {}}
     for row in rows:
         cohorts[row["mode"]].setdefault(row["cohort"] or "unspecified", []).append(row)
     return {"boundary": "wider evaluation only; binding M8 acceptance remains the separate hardware review",
-            "cohorts": {mode: {name: cohort_report(items) for name, items in sorted(groups.items())}
+            "cohorts": {mode: {name: cohort_report(items, catalog) for name, items in sorted(groups.items())}
                         for mode, groups in cohorts.items()},
             "matched_operator_agent_comparison": matched_comparisons(rows),
             "boot_mode_figures": context_figures(hardware, "boot_mode"),
@@ -345,7 +353,7 @@ def score(document):
     review["hardware_cases_awaiting_review"] = [row["scenario_id"] for row in hardware]
     review["human_review_count_pending"] = len(hardware)
     review["incomplete"] = unfinished
-    return {"runs": runs, "review": review, "wider_evaluation": wider_evaluation(runs), "summary": {
+    return {"runs": runs, "review": review, "wider_evaluation": wider_evaluation(runs, catalog), "summary": {
         "hardware_median_time_to_recovery_s": median,
         "unrecognized_test_ids": None if catalog is None else sorted(used - set(catalog)),
         "run_count": len(runs), "hardware_run_count": len(hardware),

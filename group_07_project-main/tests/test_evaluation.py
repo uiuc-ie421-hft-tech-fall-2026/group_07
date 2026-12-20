@@ -293,6 +293,18 @@ class EvaluationTest(unittest.TestCase):
         empty = evaluation.score({"runs": []})["wider_evaluation"]
         self.assertEqual(empty["matched_operator_agent_comparison"]["status"], "unavailable_no_matched_pairs")
 
+    def test_wider_first_choice_does_not_credit_unrecognized_tests(self):
+        row = self.wider_run("unknown-test", "agent_unassisted", "unknown-test", 0, 3)
+        row["expected_first_tests"] = ["not-a-real-test"]
+        row["agent_first_test"] = "not-a-real-test"
+        report = evaluation.score({"runs": [row]})
+        stats = report["wider_evaluation"]["cohorts"]["hardware"]["agent_unassisted"]["agent_first_choice"]
+        self.assertEqual(stats["count"], 1)
+        self.assertEqual(stats["comparable_count"], 0)
+        self.assertEqual(stats["uncomparable_count"], 1)
+        self.assertEqual(stats["correct_count"], 0)
+        self.assertIsNone(stats["correct_rate"])
+
     def test_wider_comparison_rejects_mismatched_or_ambiguous_joins(self):
         operator = self.wider_run("operator-case", "operator", "case", 0, 4, agent_first_test=None)
         wrong_environment = self.wider_run("wrong-env", "agent_assisted", "case", 10, 11,
