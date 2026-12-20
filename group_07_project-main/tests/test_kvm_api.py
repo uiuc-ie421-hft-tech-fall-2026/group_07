@@ -599,6 +599,17 @@ class GpioChardevTest(unittest.TestCase):
         status, body = self.post("/api/power")
         self.assertEqual((status, body["error"]), (503, "not_configured"), body)
 
+    def test_a_writerless_fifo_override_is_rejected_without_blocking_startup(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\n")
+        self.events(clear=True)
+        override = Path(self.server.env["KVM_GPIO_PINOUT_OVERRIDE"])
+        override.parent.mkdir(parents=True, exist_ok=True)
+        os.mkfifo(override)
+        self.server.restart()
+        self.assertEqual(self.events(), [])
+        status, body = self.post("/api/power")
+        self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+
     def test_rejected_configs_disable_every_output_before_any_request(self):
         cases = {
             "malformed pin": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:not-a-line\nRESET_PIN=gpiochip0:2\n",

@@ -341,6 +341,44 @@ void disable_all_gpio_pins(GpioConfig &cfg) {
   cfg.power_led_pin = GpioPin{};
 }
 
+bool read_config_file(const char *path, std::string *contents) {
+  contents->clear();
+  // O_NONBLOCK keeps a writerless FIFO from parking kvm-web before its HTTP
+  // listener starts. fstat then rejects the FIFO anyway; the flag is only the
+  // nonblocking open boundary. Once opened, the fd pins the file actually read.
+  int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+  if (fd < 0) {
+    std::cerr << "GPIO config error: could not open " << path << std::endl;
+    return false;
+  }
+  struct stat st {};
+  bool okay = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+  if (!okay) {
+    std::cerr << "GPIO config error: " << path << " is not a regular file" << std::endl;
+    close(fd);
+    return false;
+  }
+  char block[4096];
+  while (true) {
+    ssize_t count = read(fd, block, sizeof block);
+    if (count < 0 && errno == EINTR) continue;
+    if (count < 0) {
+      std::cerr << "GPIO config error: could not finish reading " << path << std::endl;
+      okay = false;
+      break;
+    }
+    if (count == 0) break;
+    if (contents->size() + static_cast<size_t>(count) > 65536) {
+      std::cerr << "GPIO config error: " << path << " is too large" << std::endl;
+      okay = false;
+      break;
+    }
+    contents->append(block, static_cast<size_t>(count));
+  }
+  close(fd);
+  return okay;
+}
+
 // Every configured role must be compatible with the selected backend and name
 // a distinct electrical line. This validation is deliberately independent of
 // whether a role is an input or an output: sharing one line would make a
@@ -466,11 +504,9 @@ bool gpio_load_config(const char *path, GpioConfig *out) {
   *out = GpioConfig{};
   GpioConfig parsed;
   std::string backend = "auto";
-  std::ifstream infile(path);
-  if (!infile.is_open()) {
-    std::cerr << "GPIO config error: could not open " << path << std::endl;
-    return false;
-  }
+  std::string contents;
+  if (!read_config_file(path, &contents)) return false;
+  std::istringstream infile(contents);
 
   bool valid = true;
   int line_number = 0;
