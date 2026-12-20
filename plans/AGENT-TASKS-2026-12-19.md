@@ -1028,10 +1028,11 @@
 
 <a id="par03"></a>
 
-- [ ] **PAR03 · Complete network inventory reads** · P1 · After [PAR02](#par02)
+- [x] **PAR03 · Complete network inventory reads** · P1 · After [PAR02](#par02)
   - **Implement** — Extend `services/kvm-mcp/ipmi.py` or a focused adapter for hostname, address source, both IP families, DNS, VLAN, LAN mode, link and management ports where the fixture supports them. Preserve existing fields. Omit SNMP communities.
   - **Verify** — Test dual stack, omitted gateway, unknown LAN mode, invalid port, truncated replies and secret-shaped fields. Missing must remain unknown.
   - **Write up** — Per-generation availability list and migration notes.
+  - **Result · 2026-12-20** — [Issue #133](https://github.com/ShadoHax/ie421fa26/issues/133) adds `parse_lan6_config` and the focused `network_inventory` adapter: hostname, address source, IPv4/IPv6, DNS, VLAN including numeric zero, LAN mode, link state and RMCP port are merged from standard IPMI and read-only ATEN fixtures without copying SNMP communities or credential-shaped data. Offline `ParserTest` passed 10/10 and `make test-bmc-mcp` 199/199. No network write, deployment or live status is claimed.
   - [Specific instructions for PAR03](AGENT-TASKS-SPECIFIC-2026-12-19.md#par03)
 
 <a id="par04"></a>
