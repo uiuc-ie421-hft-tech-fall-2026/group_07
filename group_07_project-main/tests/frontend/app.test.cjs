@@ -962,11 +962,18 @@ test("remote-only capture with no local device keeps the picker and never claims
   } } });
   assert.doesNotMatch(h.byId("stage-capture").textContent, /No video capture device/);
   await h.document.fire("console:status", { detail: { observation: {
-    hardware: { capture_device: true },
+    hardware: { capture_device: false },
     video_health: { ok: true, capture_mode: "webcam", capture_mode_state: "configured", frame_freshness: "fresh" },
   } } });
   assert.equal(h.byId("bmc-server").options.some((option) => /^Hub capture/.test(option.textContent)), false,
     "a webcam pipeline is never server capture");
+  // The probe never moves through any of this (false throughout): eligibility flips alone must
+  // re-render the picker. Back to a configured remote pipeline, hub capture returns.
+  await h.document.fire("console:status", { detail: { observation: {
+    hardware: { capture_device: false },
+    video_health: { ok: true, capture_mode: "remote", capture_mode_state: "configured", frame_freshness: "fresh" },
+  } } });
+  assert.match(h.byId("bmc-server").options[0].textContent, /^Hub capture/);
 });
 
 test("a BMC still being checked is asked again a few times, then left alone", async () => {

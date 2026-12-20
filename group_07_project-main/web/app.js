@@ -698,11 +698,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.addEventListener("console:status", (event) => {
     const observation = event.detail?.observation;
     const device = observation?.hardware?.capture_device;
-    const previous = captureDevice;
+    // The probe is only one input to eligibility now: capture can flip available or gone with
+    // the device node unchanged (a remote pipeline configuring, frames starting or stopping),
+    // so the picker follows the eligibility answer itself.
+    const previouslyAvailable = captureInfo().available;
     captureDevice = typeof device === "boolean" ? device : null;
     captureVideo = observation?.video_health || null;
     captureHardware = observation?.hardware || null;
-    if (previous !== captureDevice) renderServerPicker();
+    if (previouslyAvailable !== captureInfo().available) renderServerPicker();
     renderStage();
   });
 
