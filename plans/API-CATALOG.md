@@ -237,7 +237,7 @@ a BMC. Continue, image inspection and verify stay bound to the session's origina
 power/LED observations remain unlinked until a physical mapping is verified; automated
 power evidence comes only from the selected BMC. A memory finding is used only when its
 machine ID matches the target's linked inventory ID.
-Implemented in `services/kvm-hub/playbook.py` and `services/kvm-hub/hub.py` with offline tests ([#77](https://github.com/ShadoHax/ie421fa26/issues/77)); UI wiring (AG03) and live acceptance (R10) remain open.
+Implemented in `services/kvm-hub/playbook.py` and `services/kvm-hub/hub.py` with offline tests ([#77](https://github.com/ShadoHax/ie421fa26/issues/77)); the console UI sends the displayed target and endpoint revision after AG03 ([#130](https://github.com/ShadoHax/ie421fa26/issues/130)). Live acceptance (R10) remains open.
 
 | Method | Path | Notes |
 |---|---|---|

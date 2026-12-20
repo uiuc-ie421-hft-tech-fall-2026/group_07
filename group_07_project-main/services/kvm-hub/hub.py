@@ -1790,6 +1790,17 @@ class Handler(BaseHTTPRequestHandler):
                 preview_args = {"server": names[0]} if names else {}
                 return self.send_json(200, service.playbook.preview(self.headers.get("Cookie", ""), name,
                                                                     **preview_args))
+            if path == "agent/playbook/cmos-proposal" and method == "GET":
+                # Read-only and inert: evidence for a decision a person takes in the admin flow.
+                if not need("operator"):
+                    return
+                names = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query,
+                                              keep_blank_values=True).get("server")
+                if names is not None and (len(names) != 1 or not names[0].strip()):
+                    return self.send_json(400, {"error": "name one server for the CMOS proposal"})
+                proposal_args = {"server": names[0]} if names else {}
+                return self.send_json(200, service.playbook.cmos_proposal(self.headers.get("Cookie", ""), name,
+                                                                          **proposal_args))
             if path == "agent/playbook" and method == "POST":
                 if not need("operator"):
                     return

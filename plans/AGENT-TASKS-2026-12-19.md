@@ -598,7 +598,7 @@
 
 <a id="pin03"></a>
 
-- [ ] **PIN03 · Add a supervised CMOS proposal boundary** · P1 · After [PIN02](#pin02), [AG02](#ag02)
+- [x] **PIN03 · Add a supervised CMOS proposal boundary** · P1 · After [PIN02](#pin02), [AG02](#ag02)
   - **Implement** — Specify a target-bound proposal in `services/kvm-hub/playbook.py` and `web/playbook.js`. Bind physical mapping and fresh off evidence to the reviewed plan. Keep the actual confirmation in the existing admin flow. Never expose automatic CMOS actuation or persist a confirmation token.
   - **Verify** — `make test-playbook test-hub-gateway test-frontend`. Deny unknown mapping, on state, stale approval, actor change and replay. A simulated admin handoff must still require the product interlock.
   - **Write up** — Exact manual boundary and attended-only T5/T11 proof.
@@ -867,10 +867,11 @@
 
 <a id="ag03"></a>
 
-- [ ] **AG03 · Keep diagnosis tied to the displayed machine** · P1 · After [AG02](#ag02)
+- [x] **AG03 · Keep diagnosis tied to the displayed machine** · P1 · After [AG02](#ag02)
   - **Implement** — Wire `web/playbook.js` to the selected target and show scope, proposed test, evidence source and timestamp before running. Prevent stale preview or result application after switch. Display manual-only steps explicitly.
   - **Verify** — `node --test tests/playbook_ui.test.cjs tests/diagnostic_run_ui.test.cjs`. Switch machines during preview, remove one, change proposed test and take over. Verify no cross-server history or follow-up.
   - **Write up** — UI sequence for one complete read-only M7 workflow.
+  - **Result · 2026-12-19** — [#130](https://github.com/ShadoHax/ie421fa26/issues/130) binds the supervised playbook panel to the `#console=<server>` machine. `console_status.js` requests target-specific previews and serializes overlapping replies; `playbook.js` displays target, proposed test, evidence scope and observation time, echoes server/endpoint revision on start, invalidates preview and in-flight UI actions on target switch, keeps mismatched or unbound legacy sessions inert, labels manual-only steps, and discards pending follow-up success after takeover. `node --test tests/playbook_ui.test.cjs tests/diagnostic_run_ui.test.cjs` passed 10/10 and `make test-frontend` passed 367/367. DOM/fake-server evidence only; R10 live acceptance remains open.
   - [Specific instructions for AG03](AGENT-TASKS-SPECIFIC-2026-12-19.md#ag03)
 
 <a id="ag04"></a>

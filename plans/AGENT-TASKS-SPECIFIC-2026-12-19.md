@@ -792,7 +792,7 @@
 
 <a id="pin03"></a>
 
-- [ ] **PIN03 · Add a supervised CMOS proposal boundary** · P1 · After [PIN02](#pin02), [AG02](#ag02)
+- [x] **PIN03 · Add a supervised CMOS proposal boundary** · P1 · After [PIN02](#pin02), [AG02](#ag02)
   - **Open** — [`services/kvm-hub/playbook.py`](../group_07_project-main/services/kvm-hub/playbook.py) → `preview` · [`web/playbook.js`](../group_07_project-main/web/playbook.js) · [Short card](AGENT-TASKS-2026-12-19.md#pin03)
   - **Baseline** — `node --test tests/playbook_ui.test.cjs`
   - **Implement** — Specify a target-bound proposal in `services/kvm-hub/playbook.py` and `web/playbook.js`. Bind physical mapping and fresh off evidence to the reviewed plan. Keep the actual confirmation in the existing admin flow. Never expose automatic CMOS actuation or persist a confirmation token.
@@ -1142,7 +1142,7 @@
 
 <a id="ag03"></a>
 
-- [ ] **AG03 · Keep diagnosis tied to the displayed machine** · P1 · After [AG02](#ag02)
+- [x] **AG03 · Keep diagnosis tied to the displayed machine** · P1 · After [AG02](#ag02)
   - **Open** — [`web/playbook.js`](../group_07_project-main/web/playbook.js) → `expectedTest` · [`tests/playbook_ui.test.cjs`](../group_07_project-main/tests/playbook_ui.test.cjs) · [Short card](AGENT-TASKS-2026-12-19.md#ag03)
   - **Baseline** — `node --test tests/playbook_ui.test.cjs`
   - **Implement** — Wire `web/playbook.js` to the selected target and show scope, proposed test, evidence source and timestamp before running. Prevent stale preview or result application after switch. Display manual-only steps explicitly.
@@ -1150,6 +1150,7 @@
   - **Check the result** — Return B's preview before A's, then make B's expected test change. A's response must be ignored and B must require fresh review. Confirm takeover cancels any pending automatic UI progression.
   - **Verify** — `node --test tests/playbook_ui.test.cjs tests/diagnostic_run_ui.test.cjs`. Switch machines during preview, remove one, change proposed test and take over. Verify no cross-server history or follow-up.
   - **Write up** — UI sequence for one complete read-only M7 workflow.
+  - **Result · 2026-12-19** — [#130](https://github.com/ShadoHax/ie421fa26/issues/130) binds the supervised playbook panel to the `#console=<server>` machine. `console_status.js` requests target-specific previews and serializes overlapping replies; `playbook.js` displays target, proposed test, evidence scope and observation time, echoes server/endpoint revision on start, invalidates preview and in-flight UI actions on target switch, keeps mismatched or unbound legacy sessions inert, labels manual-only steps, and discards pending follow-up success after takeover. `node --test tests/playbook_ui.test.cjs tests/diagnostic_run_ui.test.cjs` passed 10/10 and `make test-frontend` passed 367/367. DOM/fake-server evidence only; R10 live acceptance remains open.
 
 <a id="ag04"></a>
 

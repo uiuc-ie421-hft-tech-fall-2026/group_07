@@ -1421,3 +1421,60 @@ test("overview vitals strip separates Hub storage from target storage, avoids re
   assert.deepEqual(Object.keys(rows), ["hub-storage"]);
   assert.match(text(rows["hub-storage"]), /Hub · stale/);
 });
+
+
+test("playbook preview follows the displayed server and drops an older target reply", async () => {
+  const document = documentDouble({});
+  const calls = [];
+  const intervals = [];
+  const windowListeners = {};
+  const location = { hash: "#console=lab-a", replace() {} };
+  const pendingPreview = new Map();
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble, location,
+    window: { addEventListener(name, handler) { windowListeners[name] = handler; } },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    fetch: async (url) => {
+      calls.push(url);
+      if (url.startsWith("/hub/api/agent/playbook/preview")) {
+        return { ok: true, status: 200, json: () => new Promise((resolve) => pendingPreview.set(url, resolve)) };
+      }
+      const body = url === "/api/capabilities" ? { bmc: false, gpio: false } : {};
+      return { ok: true, status: 200, json: async () => body };
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 5; i++) await settle();
+  const first = "/hub/api/agent/playbook/preview?server=lab-a";
+  assert.ok(calls.includes(first));
+
+  location.hash = "#console=lab-b";
+  windowListeners.hashchange();
+  for (let i = 0; i < 5; i++) await settle();
+  const second = "/hub/api/agent/playbook/preview?server=lab-b";
+  assert.ok(calls.includes(second));
+  pendingPreview.get(first)({ next_test: { id: "read_bmc_sensors" },
+    target: { server: "lab-a", endpoint_revision: "old" }, evidence_scope: ["selected-bmc"] });
+  for (let i = 0; i < 5; i++) await settle();
+  let latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.notEqual(latest.detail.triagePreview?.target?.server, "lab-a");
+
+  pendingPreview.get(second)({ next_test: { id: "read_bmc_events" },
+    target: { server: "lab-b", endpoint_revision: "new" }, evidence_scope: ["selected-bmc"] });
+  for (let i = 0; i < 5; i++) await settle();
+  latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.triagePreview?.target?.server, "lab-b");
+  assert.equal(latest.detail.triagePreview?.next_test?.id, "read_bmc_events");
+
+  location.hash = "#console";
+  windowListeners.hashchange();
+  for (let i = 0; i < 5; i++) await settle();
+  const bare = "/hub/api/agent/playbook/preview";
+  assert.ok(calls.includes(bare));
+  assert.equal(document.events.filter((event) => event.type === "console:status").at(-1).detail.triagePreview, null);
+  pendingPreview.get(bare)({ next_test: { id: "read_bmc_sensors" },
+    target: { server: "lab-a", endpoint_revision: "legacy" }, evidence_scope: ["selected-bmc"] });
+  for (let i = 0; i < 5; i++) await settle();
+  latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.triagePreview?.target?.server, "lab-a");
+});
