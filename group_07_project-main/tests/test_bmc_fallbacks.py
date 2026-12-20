@@ -23,6 +23,7 @@ SERVICE = ROOT / "services/kvm-mcp"
 sys.path.insert(0, str(SERVICE))
 
 import certificate_metadata  # noqa: E402
+import clock_inventory  # noqa: E402
 import detect  # noqa: E402
 import dell  # noqa: E402
 import ipmi  # noqa: E402
@@ -87,8 +88,15 @@ def resources():
             "PowerControl": [{"Name": "System Power", "PowerConsumedWatts": 610}]},
         "/redfish/v1/Managers": {"Members": [{"@odata.id": "/redfish/v1/Managers/1"}]},
         "/redfish/v1/Managers/1": {
+            "@odata.id": "/redfish/v1/Managers/1",
             "FirmwareVersion": "5.10", "Manufacturer": "Contoso", "Model": "BMC9",
+            "DateTime": "2026-11-21T09:30:00", "DateTimeOffset": "+00:00",
+            "Syslog": {"Enabled": True, "Servers": [
+                {"Index": 1, "Enabled": True, "Address": "192.0.2.20", "Port": 514,
+                 "Protocol": "UDP", "Password": "fixture-secret"}]},
             "LogServices": {"@odata.id": "/redfish/v1/Managers/1/LogServices"}},
+        "/redfish/v1/Managers/1/NetworkProtocol": {
+            "NTP": {"ProtocolEnabled": True, "NTPServers": ["192.0.2.5"]}},
         "/redfish/v1/Managers/1/LogServices": {"Members": [{"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL"}]},
         "/redfish/v1/Managers/1/LogServices/SEL": {
             "Entries": {"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL/Entries"}},
@@ -280,6 +288,78 @@ class RedfishDriverTests(unittest.TestCase):
         status = self.driver.chassis_status()
         self.assertEqual((status["power"], status["chassis_intrusion"]), ("on", False))
 
+
+    def test_clock_inventory_normalizes_time_and_restricts_destination_details(self):
+        result = self.driver.clock_inventory()
+        self.assertEqual(result["clock"]["local_time"], "2026-11-21T09:30:00")
+        self.assertEqual(result["clock"]["utc_instant"], "2026-11-21T09:30:00Z")
+        self.assertEqual(result["clock"]["qualification"], "normalized")
+        self.assertEqual((result["ntp"]["present"], result["ntp"]["enabled"], result["ntp"]["server_count"]),
+                         (True, True, 1))
+        self.assertEqual(result["syslog"]["destination_count"], 1)
+        self.assertEqual(result["syslog"]["destinations"], [{"index": 1, "enabled": True}])
+        self.assertNotIn("192.0.2.20", json.dumps(result))
+        self.assertNotIn("fixture-secret", json.dumps(result))
+
+        restricted = self.driver.clock_inventory(include_details=True)
+        destination = restricted["restricted"]["syslog"]["destinations"][0]
+        self.assertEqual((destination["address"], destination["port"], destination["protocol"]),
+                         ("192.0.2.20", 514, "udp"))
+        self.assertEqual(restricted["restricted"]["ntp"]["servers"], ["192.0.2.5"])
+        self.assertNotIn("fixture-secret", json.dumps(restricted))
+
+    def test_clock_offsets_and_unknown_zone_are_not_confused(self):
+        def inventory(offset):
+            return clock_inventory.normalize(
+                {"DateTime": "2026-11-21T12:00:00", "DateTimeOffset": offset}, observed_at=0)["clock"]
+        plus_two = inventory("+02:00")
+        utc = inventory("+00:00")
+        self.assertEqual(plus_two["utc_instant"], "2026-11-21T10:00:00Z")
+        self.assertEqual(utc["utc_instant"], "2026-11-21T12:00:00Z")
+        unknown = inventory(None)
+        self.assertEqual((unknown["utc_instant"], unknown["qualification"]), (None, "unqualified"))
+        conflict = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00+00:00", "DateTimeOffset": "+02:00"})["clock"]
+        self.assertEqual(conflict["qualification"], "conflicting_offset")
+
+    def test_disabled_ntp_does_not_erase_clock_or_empty_destinations(self):
+        result = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00", "DateTimeOffset": "+00:00"},
+            {"NTP": {"ProtocolEnabled": False, "NTPServers": []}},
+            {"Enabled": False, "Servers": []},
+            observed_at=1795255200.0,
+        )
+        self.assertEqual(result["clock"]["utc_instant"], "2026-11-21T12:00:00Z")
+        self.assertEqual(result["clock"]["clock_skew_seconds"], 7200.0)
+        self.assertEqual((result["ntp"]["enabled"], result["ntp"]["server_count"]), (False, 0))
+        self.assertEqual((result["syslog"]["enabled"], result["syslog"]["destination_count"]), (False, 0))
+
+    def test_fractional_clock_seconds_are_preserved_in_instant_and_skew(self):
+        result = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00.500", "DateTimeOffset": "+00:00"},
+            observed_at=1795262400.25,
+        )["clock"]
+        self.assertEqual(result["utc_instant"], "2026-11-21T12:00:00.500000Z")
+        self.assertEqual(result["clock_skew_seconds"], 0.25)
+        whole = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00", "DateTimeOffset": "+00:00"})["clock"]
+        self.assertEqual(whole["utc_instant"], "2026-11-21T12:00:00Z")
+
+    def test_inconsistent_syslog_flags_and_multiple_destinations_stay_visible(self):
+        result = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00"},
+            syslog={"Enabled": False, "Servers": [
+                {"Index": 2, "Enabled": True, "Address": "192.0.2.30", "Port": "1514"},
+                {"Enabled": False, "Address": "logs.example", "Port": 514}]},
+            include_details=True,
+        )
+        self.assertTrue(result["syslog"]["inconsistent_flags"])
+        self.assertEqual(result["syslog"]["destinations"], [{"index": 2, "enabled": True},
+                                                             {"index": 2, "enabled": False}])
+        restricted = result["restricted"]["syslog"]["destinations"]
+        self.assertEqual(restricted[0]["port"], 1514)
+        self.assertEqual(restricted[1]["index"], 2)
+
     def test_bad_credentials_are_an_auth_error(self):
         with self.assertRaises(IpmiError) as caught:
             redfish.RedfishDriver(TARGET, client=client(status=401)).power_state()
@@ -415,6 +495,20 @@ class FallbackTests(unittest.TestCase):
         driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client(status=503))
         driver.ipmi_down_until = float("inf")
         self.assertEqual(driver.power_state(), "on")
+
+
+    def test_ipmi_driver_uses_redfish_for_clock_inventory_when_present(self):
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
+        result = driver.clock_inventory()
+        self.assertEqual(result["clock"]["utc_instant"], "2026-11-21T09:30:00Z")
+        self.assertEqual(tool.calls, [])
+        self.assertTrue(driver.capabilities()["clock_inventory"])
+        without = ipmi.IpmiDriver(TARGET, runner=tool)
+        self.assertFalse(without.capabilities()["clock_inventory"])
+        with self.assertRaises(IpmiError) as caught:
+            without.clock_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
 
     def test_unreachable_ipmi_power_goes_over_redfish(self):
         rf = client()
