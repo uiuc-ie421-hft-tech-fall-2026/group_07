@@ -59,6 +59,11 @@ test("settle explains denials and permanent incapability differently", () => {
   const system = rowsFor("system", { server: "x9-lab", fru: { "Product Manufacturer": "Supermicro",
     "Product Name": "X9DRi-LN4+", "Product Serial": "S123456" }, bmc: { "Firmware Revision": "3.91" } });
   assert.deepEqual(system, [["Machine", "Supermicro X9DRi-LN4+"], ["Serial", "S123456"], ["BMC firmware", "3.91"]]);
+  // manufacturer without a product name keeps the board model visible instead of dropping it
+  const partial = rowsFor("system", { fru: { "Product Manufacturer": "Supermicro", "Board Product": "X9DRi-LN4+" } });
+  assert.deepEqual(partial, [["Machine", "Supermicro / X9DRi-LN4+"]]);
+  assert.deepEqual(rowsFor("system", { fru: { "Product Manufacturer": "Supermicro", "Product Name": "X9", "Board Product": "X9DRi" } }),
+    [["Machine", "Supermicro X9 / X9DRi"]]);
 });
 
 test("a slow reply for server A never lands in server B's panel", async () => {
