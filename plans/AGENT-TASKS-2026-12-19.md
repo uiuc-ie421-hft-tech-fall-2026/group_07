@@ -292,10 +292,11 @@
 
 <a id="vid01"></a>
 
-- [ ] **VID01 · Distinguish remote video from local camera discovery** · P1 · No preceding task
+- [x] **VID01 · Distinguish remote video from local camera discovery** · P1 · No preceding task
   - **Implement** — In `src/main.cpp` preserve `capture_device` as the local hardware observation. Add an explicit configured capture mode and independently report heartbeat freshness. Use a trusted setting available to the web process, with a documented unknown state. Update the API contract.
   - **Verify** — `make test-agent-observation test-video-health test-video-snapshot`. Remote fresh with zero local devices, local device with zero frames, missing config and stale heartbeat must be distinguishable.
   - **Write up** — JSON fixtures, config source and compatibility behavior.
+  - **Result · 2026-12-19** — [#100](https://github.com/ShadoHax/ie421fa26/issues/100) adds `capture_mode`/`capture_mode_state` and `frame_freshness` to video health while preserving the boolean `ok`, number-or-null `last_frame_age_s` and boolean `hardware.capture_device`. The trusted mode comes from `KVM_CAPTURE_MODE` or `/etc/kvm/capture-hub.env`; missing or invalid configuration is explicit `unknown`. Offline fixtures distinguish fresh remote frames with no local device, a local device with missing or stale heartbeat, missing/invalid configuration and untrusted frame age. `make test-agent-observation test-video-health test-video-snapshot` passed 2+2+1 tests. No deployment or live capture acceptance is claimed.
   - [Specific instructions for VID01](AGENT-TASKS-SPECIFIC-2026-12-19.md#vid01)
 
 <a id="vid02"></a>

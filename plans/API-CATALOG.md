@@ -344,9 +344,9 @@ Not a kvm-web JSON API, but part of the contract:
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/api/video/token` | `{url, token, expires_in}` for players that struggle with cookies. Any signed-in role. 60 s, reusable for the HDMI WHEP offer and its session resource (`?token=` appended); `/api/auth/verify` accepts it only for those paths in Caddy's `X-Forwarded-Uri`. The separate webcam viewer requires a signed-in browser session. Bound to the issuing session (ends at sign-out or role change); ≤ 8 per session. (**exists**; see `docs/AUTH.md`) |
-| GET | `/api/video/health` | `{ok, last_frame_age_s}` based on tee mtime |
+| GET | `/api/video/health` | `{ok, last_frame_age_s, capture_mode, capture_mode_state, frame_freshness}`; `ok`/`last_frame_age_s` keep their old boolean/number-or-null types, while mode and freshness separately report trusted capture configuration and heartbeat age (see `docs/VIDEO-HEALTH.md`) |
 | GET | `/api/agent/snapshot` | Authenticated JPEG still from the existing capture process; 503 if missing or older than 3 seconds. |
-| GET | `/api/agent/observation` | Authenticated read-only power LED state and video heartbeat with observation time, input status, `action_in_progress` and the latest memory finding; no BMC inference. |
+| GET | `/api/agent/observation` | Authenticated read-only power LED state and the same video health object with observation time, input status, `action_in_progress` and the latest memory finding; `hardware.capture_device` remains only the local `/dev/video*` probe, with no BMC or remote-capture inference. |
 
 Stall signal for UI: if `last_frame_age_s > 2.5`, show stall banner (replaces guessing from MediaMTX alone).
 
