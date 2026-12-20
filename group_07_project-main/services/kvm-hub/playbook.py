@@ -318,7 +318,7 @@ class Playbook:
                 "sampled_at": sampled_at,
                 "wiring_evidence": "The rack layout assigns the console (its capture and input cabling) "
                                    "to this machine; whether the CMOS pin harness is wired there is a "
-                                   "physical fact the operator confirms in the attended review.",
+                                   "physical fact the operator verifies in the attended review.",
                 "reason": "The target is being diagnosed through the supervised playbook and reports "
                           "power off; a CMOS clear may recover corrupt firmware settings.",
                 "manual_recovery": "After a clear, expect the machine to lose firmware settings: boot "
