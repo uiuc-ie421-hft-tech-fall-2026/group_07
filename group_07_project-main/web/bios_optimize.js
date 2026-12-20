@@ -7,7 +7,7 @@
   const STATE_LABELS = {
     preview: "Preview", awaiting_approval: "Waiting for approval", approved: "Approved", declined: "Declined",
     expired: "Expired", superseded: "Replaced", withdrawn: "Withdrawn", blocked: "Blocked", applying: "Writing…",
-    apply_failed: "Not written", pending_reboot: "Pending reset", verified: "Verified", mismatch: "Not in effect",
+    apply_failed: "Stopped", pending_reboot: "Pending reset", verified: "Verified", mismatch: "Not in effect",
   };
   const ITEM_LABELS = {
     ok: "Already set", change: "Change", unknown: "Not known", unsupported: "Not on this board",
@@ -28,6 +28,14 @@
   function valueLabel(value) {
     if (value === null || value === undefined || value === "") return "—";
     return String(value).replace(/_/g, " ");
+  }
+
+  // A pending canonical value beside its current one. When the BMC's raw pending value is not one
+  // the catalog understands, say so rather than treating it as absent or applied.
+  function pendingLabel(setting) {
+    if (!setting || !Object.prototype.hasOwnProperty.call(setting, "pending_raw")) return "—";
+    if (setting.pending !== undefined && setting.pending !== null) return valueLabel(setting.pending);
+    return `unknown (${JSON.stringify(setting.pending_raw)})`;
   }
 
   // What the "Current settings" lede says about where the values came from.
@@ -96,8 +104,8 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { planStateLabel, planTone, itemStatusLabel, valueLabel, sourceLine, recordPayload, changeLine,
-      summaryLine, planActions };
+    module.exports = { planStateLabel, planTone, itemStatusLabel, valueLabel, pendingLabel, sourceLine, recordPayload,
+      changeLine, summaryLine, planActions };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -205,10 +213,16 @@
     for (const [key, setting] of Object.entries(state.data.settings || {})) {
       const found = (settings.settings || {})[key];
       let where = settings.source === "record" ? "recorded" : "";
-      if (found && found.attribute) where = `${found.attribute} = ${JSON.stringify(found.raw)}`;
+      if (found && found.attribute) {
+        where = `${found.attribute} = ${JSON.stringify(found.raw)}`;
+        if (Object.prototype.hasOwnProperty.call(found, "pending_raw")) {
+          where += `; pending ${JSON.stringify(found.pending_raw)}`;
+        }
+      }
       if (found && found.status === "ambiguous") where = "several attributes: " + (found.candidates || []).join(", ");
       if (found && found.status === "missing") where = "not on this board";
-      body.append(row(setting.label, valueLabel(found && found.value), el("span", where, "bios-mono")));
+      body.append(row(setting.label, valueLabel(found && found.value), pendingLabel(found),
+        el("span", where, "bios-mono")));
     }
     renderRecordForm(settings.record);
   }
@@ -223,7 +237,7 @@
       return li;
     }), ...(plan.notes || []).map((n) => el("li", n)));
     $("bios-plan-body").replaceChildren(...(plan.items || []).map((item) => row(
-      item.label, valueLabel(item.current), valueLabel(item.target), itemStatusLabel(item.status),
+      item.label, valueLabel(item.current), pendingLabel(item), valueLabel(item.target), itemStatusLabel(item.status),
       `${item.importance}: ${item.why}`)));
     const steps = $("bios-plan-steps");
     steps.hidden = !plan.steps;

@@ -153,15 +153,21 @@ class RedfishClient:
         except ValueError as error:
             raise IpmiError(f"Redfish returned invalid JSON for {path}", "failed") from error
 
+    def get_with_headers(self, path):
+        """(resource, response headers) from a fresh GET, for callers that need validator metadata."""
+        headers = {}
+        value = self._send(path, reply_headers=headers)
+        if not isinstance(value, dict):
+            raise IpmiError(f"Redfish returned something other than an object for {path}", "failed")
+        self.cache[path] = (time.monotonic(), value)
+        return value, headers
+
     def get(self, path, max_age=0):
         """GET one resource. With max_age, reuse a copy fetched at most that many seconds ago."""
         cached = self.cache.get(path)
         if max_age and cached and time.monotonic() - cached[0] <= max_age:
             return cached[1]
-        value = self._send(path)
-        if not isinstance(value, dict):
-            raise IpmiError(f"Redfish returned something other than an object for {path}", "failed")
-        self.cache[path] = (time.monotonic(), value)
+        value, _ = self.get_with_headers(path)
         return value
 
     def post(self, path, body):
@@ -174,23 +180,27 @@ class RedfishClient:
         tag = headers.get("etag") or (value.get("@odata.etag") if isinstance(value, dict) else None)
         return tag if isinstance(tag, str) and tag else None
 
-    def patch(self, path, body):
-        """PATCH, adding If-Match only when the BMC asks for it (HTTP 428): Supermicro X11 and later
-        refuse a PATCH of Bios settings, and some account and boot resources, without one. The
-        ETag comes from a fresh GET; with none, If-Match: * (any version), which those BMCs accept.
-        Try the collection's spelling first. Only when the BMC redirects that write may a prior
-        safe GET's same-origin canonical spelling be used as the fallback."""
+    def patch(self, path, body, if_match=None):
+        """PATCH a resource. With `if_match`, send exactly that validator and never replace it with a
+        fresher one: a caller that reviewed a snapshot must win or lose against that snapshot, never
+        overwrite a concurrent change by accident. Without one, keep the legacy Redfish fallback of
+        adding If-Match only when the BMC asks for it (HTTP 428), using a fresh ETag or *; callers with
+        no reviewed snapshot have no stronger version to bind to.
+
+        Try the collection's spelling first. Only when the BMC redirects that write may a prior safe
+        GET's same-origin canonical spelling be used as the fallback."""
         canonical = self.read_redirects.get(path)
         attempts = [path]
         if canonical and canonical != path:
             attempts.append(canonical)
+        anchored = {"If-Match": if_match} if if_match else None
         for index, attempt in enumerate(attempts):
             try:
-                return self._send(attempt, body, method="PATCH")
+                return self._send(attempt, body, method="PATCH", extra_headers=anchored)
             except IpmiError as error:
                 if error.kind == "write_redirect" and index + 1 < len(attempts):
                     continue
-                if error.kind != "precondition":
+                if error.kind != "precondition" or anchored:
                     raise
             self.cache.pop(attempt, None)
             return self._send(attempt, body, method="PATCH",

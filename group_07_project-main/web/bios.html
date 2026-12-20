@@ -7,7 +7,7 @@
     <script src="ui_prefs.js?v=rack1"></script>
     <link rel="stylesheet" href="styles.css?v=wake1" />
     <script src="poll.js?v=snap2" defer></script>
-    <script src="bios_optimize.js?v=bios1" defer></script>
+    <script src="bios_optimize.js?v=bios2" defer></script>
     <style>
       body.bios-page { overflow: auto; height: auto; min-height: 100vh; }
       .bios-main { max-width: 1100px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-4); }
@@ -105,7 +105,7 @@
         <h2 id="bios-current-title">Current settings</h2>
         <p id="bios-source" class="bios-lede">Pick a server and read its settings.</p>
         <table class="bios-table">
-          <thead><tr><th>Setting</th><th>Value</th><th>Where it comes from</th></tr></thead>
+          <thead><tr><th>Setting</th><th>Current</th><th>Pending at reset</th><th>Where it comes from</th></tr></thead>
           <tbody id="bios-settings-body"></tbody>
         </table>
         <details id="bios-record">
@@ -129,7 +129,7 @@
         <p id="bios-plan-summary" class="bios-lede">Compare a server with a profile to see what would change.</p>
         <ul id="bios-plan-warnings" class="bios-warnings" aria-label="Warnings"></ul>
         <table class="bios-table">
-          <thead><tr><th>Setting</th><th>Now</th><th>Profile wants</th><th>Status</th><th>Why</th></tr></thead>
+          <thead><tr><th>Setting</th><th>Now</th><th>Pending at reset</th><th>Profile wants</th><th>Status</th><th>Why</th></tr></thead>
           <tbody id="bios-plan-body"></tbody>
         </table>
         <ol id="bios-plan-steps" class="bios-steps" aria-label="Checklist" hidden></ol>
