@@ -360,7 +360,7 @@ class RedfishClient:
                 log_sequence += 1
                 base_log_name = (self.short_string(log.get("Id"), 64) or self.short_string(log.get("Name"), 64) or
                                  self.short_string(log.get("@odata.id"), 128) or "log")
-                canonical = self.short_string(log.get("_kvm_resource_path"), 256) or f"unlinked-{log_sequence}"
+                canonical = log.get("_kvm_resource_path") if isinstance(log.get("_kvm_resource_path"), str) else f"unlinked-{log_sequence}"
                 if canonical not in log_indexes:
                     log_indexes[canonical] = len(log_indexes) + 1
                 log_name = f"{base_log_name}#{log_indexes[canonical]}"
