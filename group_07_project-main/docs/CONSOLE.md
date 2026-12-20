@@ -70,6 +70,42 @@ CMOS clear is offered to administrators only. The operator types `CLEAR CMOS`, t
 - Rescue storage rows are preparation checks on the Pi. Target mount and persistence are never shown as verified by the console.
 - A memory finding is recorded evidence. An EDAC draft is capped below certainty and is only recorded when the operator submits the form.
 
+## How one viewer's identity follows it from selection to takeover or expiry
+
+BMC video moves through three hands — the dashboard (`web/app.js`), the console
+page (`web/bmc-console.html`) and the frame sharing (`web/console_frames.js`) —
+and each hand re-validates who it is acting for before consuming anything:
+
+- **Selection.** `app.js` keeps a monotonic `selection` counter, captured before
+  every asynchronous step. A readiness answer that arrives after the picker
+  moved on is discarded unread: it keyed its result under the server it asked
+  about, so a late 200 for one server can never open — or close — another's
+  console. A recheck timer fires only while the selection it was scheduled for
+  is still current.
+- **Load generation.** Each load of the console page carries a number in its
+  URL fragment. The dashboard consumes a `bmc-video` report only when its load
+  is the current one and it came from the frame's own window at the same
+  origin, so an unloaded page's late "connected" or "busy" changes nothing.
+- **Viewer handle.** Inside the console page every callback — connect, first
+  frame, screen-off, invalidation, close — first checks `viewer !== current`:
+  a replaced viewer's dying events cannot end or corrupt its successor. Only a
+  page's first connection asks the bridge for a takeover; a retry never does,
+  so a newcomer refused by the incumbent's bridge does not displace it.
+- **Frame sharing.** A frame is uploaded only under the server the console was
+  showing when encoding began. If the operator switched servers, reloaded the
+  same console, or the canvas was invalidated (display asleep, session dropped,
+  another viewer took over) before the JPEG finished, the encoded bytes are
+  dropped and reach neither server's endpoint. The close-time copy is the one
+  exception: captured atomically as the console leaves, it is still sent under
+  the server it showed. The hub's 403 ends sharing for the page entirely.
+
+`tests/frontend/console_frames.test.cjs` exercises the sharing hand end to end
+(server switch, same-server reload, invalidation, expiry, refusal, overlapping
+ticks); `tests/frontend/app.test.cjs` covers the selection hand (late readiness
+after a picker switch, two eligible servers with no default) and
+`tests/frontend/bmc_console.test.cjs` the viewer hand (first-attempt takeover,
+denied newcomer, handle validation on every callback).
+
 ## Testing
 
 The Monitoring tab lists individual DIMM temperatures above the full sensor

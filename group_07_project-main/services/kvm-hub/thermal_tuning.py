@@ -314,9 +314,10 @@ class ThermalTuner:
 
     def _new_plan(self, kind, changes, policy, actor, note, machine, reasons, warnings, loosens, summary=None,
                   rollback_of=None):
+        # The full current override map, not only the keys this change touches: the revert
+        # must restore the whole before-state, including pre-existing owner overrides.
         before = {"profile": policy["profile"],
-                  "targets": {name: (policy.get("targets") or {}).get(name)
-                              for name in (changes.get("targets") or {})}}
+                  "targets": dict(policy.get("targets") or {})}
         note = (str(note).strip()[:500] or None) if note else None
         return {"id": f"t{time.time_ns():x}"[:25], "kind": kind, "state": "preview", "created_at": self.clock(),
                 "created_by": actor, "note": note, "machine": copy(machine), "changes": copy(changes),
@@ -443,9 +444,13 @@ class ThermalTuner:
             drifted = []
             if plan["changes"].get("profile") and policy["profile"] != plan["before"]["profile"]:
                 drifted.append(f"profile is {policy['profile']}")
+            live_targets = policy.get("targets") or {}
             for name, old in plan["before"]["targets"].items():
-                if (policy.get("targets") or {}).get(name) != old:
+                if live_targets.get(name) != old:
                     drifted.append(f"{name} target")
+            for name in live_targets:
+                if name not in plan["before"]["targets"]:
+                    drifted.append(f"{name} target added")
             if drifted:
                 raise TuningError("the thermal policy changed since the plan was made (" + ", ".join(drifted) +
                                   "); ask for a new suggestion", 409)
@@ -514,21 +519,76 @@ class ThermalTuner:
                 self.agents.record_alert(f"Fan tuning plan {plan_id}: {detail}", plan.get("conversation"))
             return plan
 
+    @staticmethod
+    def _restoration_targets(before_targets, applied_targets):
+        """The target map that exactly restores a before-state through the sidecar's merge semantics:
+        overrides the apply introduced are named with a null value, clearing them back to default."""
+        targets = dict(before_targets or {})
+        for name in applied_targets or {}:
+            if name not in targets:
+                targets[name] = None
+        return targets
+
+    def _policy_drift(self, expected):
+        """How the live policy differs from `expected` ({profile, targets}); [] when it matches."""
+        try:
+            policy = self.sidecar.request("GET", "/thermal-policy")
+        except TuningError as error:
+            raise TuningError(f"the current policy cannot be read ({error})") from error
+        drifted = []
+        if expected.get("profile") and policy.get("profile") != expected["profile"]:
+            drifted.append(f"profile is {policy.get('profile')}")
+        live = policy.get("targets") or {}
+        wanted_targets = expected.get("targets") or {}
+        for name, wanted in wanted_targets.items():
+            if live.get(name) != wanted:
+                drifted.append(f"{name} target")
+        # An owner edit can add a target the plan never touched: missing keys drift both ways.
+        for name in live:
+            if name not in wanted_targets:
+                drifted.append(f"{name} target added")
+        return drifted
+
+    def _fail_revert(self, plan, why):
+        detail = f"{plan['detail']} Putting the previous policy back failed ({why}): restore it on the BMC tab."
+        self._audit("thermal_revert", "thermal-tuning", ok=False, plan=plan["id"], error=why)
+        self.agents.record_alert(f"ALERT: fan tuning plan {plan['id']} went out of bounds and could not be "
+                                 f"reverted: {why}", plan.get("conversation"))
+        plan = self._update(plan["id"], detail=detail)
+        self._note(plan, detail, kind="error")
+        return plan
+
     def _revert(self, plan):
-        """Put the policy from before a loosening plan back. It only tightens cooling again."""
-        body = {"targets": dict(plan["before"]["targets"])} if plan["before"]["targets"] else {}
+        """Put the policy from before a loosening plan back. It only tightens cooling again — but never
+        over an intervening edit: if the live policy no longer is the one this plan applied, someone
+        else owns it now and the failed revert stays visible instead of overwriting them."""
+        # The sidecar merges posted targets, so restoring exactly means naming every override the
+        # apply added that the before-policy did not have — a null value clears it back to default.
+        targets = self._restoration_targets(plan["before"]["targets"], (plan.get("apply") or {}).get("targets"))
+        body = {"targets": targets} if targets else {}
         if plan["changes"].get("profile"):
             body["profile"] = plan["before"]["profile"]
+        applied = plan.get("apply") or {}
+        if applied.get("targets") is not None or applied.get("profile"):
+            expected = {"profile": applied.get("profile"), "targets": applied.get("targets") or {}}
+            try:
+                drifted = self._policy_drift(expected)
+            except TuningError as error:
+                return self._fail_revert(plan, str(error))
+            if drifted:
+                return self._fail_revert(plan, "the policy changed since this plan was applied (" +
+                                         ", ".join(drifted) + "); not overwriting an intervening edit")
         try:
             self.sidecar.request("POST", "/thermal-policy", {**body, "admin": True})
         except TuningError as error:
-            detail = f"{plan['detail']} Putting the previous policy back failed ({error}): restore it on the BMC tab."
-            self._audit("thermal_revert", "thermal-tuning", ok=False, plan=plan["id"], error=str(error))
-            self.agents.record_alert(f"ALERT: fan tuning plan {plan['id']} went out of bounds and could not be "
-                                     f"reverted: {error}", plan.get("conversation"))
-            plan = self._update(plan["id"], detail=detail)
-            self._note(plan, detail, kind="error")
-            return plan
+            return self._fail_revert(plan, str(error))
+        # Readback: a write the controller cannot confirm is a failed revert, not a restore.
+        try:
+            drifted = self._policy_drift({"profile": body.get("profile"), "targets": body.get("targets") or {}})
+        except TuningError as error:
+            return self._fail_revert(plan, f"readback after the revert failed: {error}")
+        if drifted:
+            return self._fail_revert(plan, "readback after the revert disagrees (" + ", ".join(drifted) + ")")
         detail = f"{plan['detail']} The previous policy is back ({self.describe(body)})."
         self._audit("thermal_revert", "thermal-tuning", plan=plan["id"], restored=body)
         self.agents.record_alert(f"Fan tuning plan {plan['id']} let a sensor reach its limit; the previous policy is "
@@ -547,11 +607,22 @@ class ThermalTuner:
         machine = self.machine()
         self._same(plan, machine, legacy=True)
         policy = self.sidecar.request("GET", "/thermal-policy")
+        applied = plan.get("apply") or {}
+        if applied.get("targets") is not None or applied.get("profile"):
+            # The inversion below is only honest when the live policy still is what the original plan
+            # applied: undoing then restores exactly the inverse. Once it drifted, absolute before-values
+            # can loosen cooling in a class the plan never touched, so the same evidence rule as the
+            # apply and the revert applies — a rollback never acts on a policy someone else changed.
+            drifted = self._policy_drift({"profile": applied.get("profile"), "targets": applied.get("targets") or {}})
+            if drifted:
+                raise TuningError("the thermal policy changed since this plan was applied (" +
+                                  ", ".join(drifted) + "); roll back by editing the policy on the BMC tab instead", 409)
         changes = {}
         if plan["changes"].get("profile"):
             changes["profile"] = plan["before"]["profile"]
-        if plan["before"]["targets"]:
-            changes["targets"] = dict(plan["before"]["targets"])
+        restoration = self._restoration_targets(plan["before"]["targets"], (plan.get("apply") or {}).get("targets"))
+        if restoration:
+            changes["targets"] = restoration
         # A suggestion either tightens or loosens cooling (tuning.py never mixes the two), so undoing it
         # does the opposite.
         rollback = self._new_plan("rollback", changes, policy, actor, None, machine,

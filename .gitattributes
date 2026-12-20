@@ -25,3 +25,4 @@ group_07_project-main/system/**/*.service text eol=lf
 group_07_project-main/system/**/*.timer text eol=lf
 group_07_project-main/config/Caddyfile text eol=lf
 group_07_project-main/config/*.conf* text eol=lf
+group_07_project-main/web/usb_client.manifest.json text eol=lf

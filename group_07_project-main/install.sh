@@ -13,7 +13,7 @@ fi
 
 echo "Installing build, password hashing, HTTPS and video capture dependencies..."
 sudo apt-get update
-sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv python3-websockets ipmitool avahi-daemon ffmpeg v4l-utils smartmontools tgt
+sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv python3-websockets python3-cryptography ipmitool avahi-daemon ffmpeg v4l-utils smartmontools tgt
 
 # system/kvm-bmc-video.service runs its bridge with /usr/bin/python3. The package name alone does
 # not promise the websockets 13 API the bridge imports, so check that exact import before building.
@@ -42,6 +42,14 @@ sudo chmod 2750 /etc/kvm/secrets
 if sudo test -f /etc/kvm/bmc-targets.ini && ! sudo test -L /etc/kvm/bmc-targets.ini; then
     sudo chown root:kvmconf /etc/kvm/bmc-targets.ini
     sudo chmod 0640 /etc/kvm/bmc-targets.ini
+fi
+# /etc/kvm/gpio_pinout.conf is the operator's release-independent GPIO override.
+# Never seed or overwrite its site wiring here; only keep an existing regular
+# file private to root, since kvm-web runs as root and release files must stay
+# free of deployment-specific pin numbers.
+if sudo test -f /etc/kvm/gpio_pinout.conf && ! sudo test -L /etc/kvm/gpio_pinout.conf; then
+    sudo chown root:root /etc/kvm/gpio_pinout.conf
+    sudo chmod 0600 /etc/kvm/gpio_pinout.conf
 fi
 sudo find /etc/kvm/secrets -type d -exec chown root:kvmconf {} +
 sudo find /etc/kvm/secrets -type d -exec chmod 2750 {} +

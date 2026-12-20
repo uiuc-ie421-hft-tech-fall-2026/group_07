@@ -208,7 +208,7 @@ test-video-snapshot: $(BUILD_DIR)/kvm-web-test
 .PHONY: test-capture-receiver
 test: test-capture-receiver
 test-capture-receiver:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_capture_receiver
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_capture_receiver test_webcam_audio
 
 test-agent-observation: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_agent_observation
@@ -260,6 +260,12 @@ endif
 FRONTEND_TESTS := $(wildcard tests/*.test.cjs tests/frontend/*.test.cjs)
 test-frontend:
 	"$(NODE)" --test $(FRONTEND_TESTS)
+
+# The download client's sidecar manifest verifies copied inputs and artifacts without compilers.
+.PHONY: test-usb-client-manifest
+test: test-usb-client-manifest
+test-usb-client-manifest:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_usb_client_manifest
 
 # The native disk client's NBD handling, against temporary image files only.
 .PHONY: test-usb-client
