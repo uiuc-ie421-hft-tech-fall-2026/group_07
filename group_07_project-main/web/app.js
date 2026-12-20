@@ -291,6 +291,16 @@ document.addEventListener("DOMContentLoaded", async () => {
   let bmcWatchdog = null;
   let rackMachine = window.rackConsoleMachine;  // {machine, loaded} from rack.js, until then undefined
   let captureDevice = null;    // the hub's capture_device from console:status (null: not known)
+  let captureVideo = null;     // video_health from the same event: mode and freshness, not the local probe
+  let captureHardware = null;  // hardware block from the same event
+  // VID02: one eligibility answer drives every capture decision below. The local device probe
+  // alone never decides — in remote mode there is no local device by design.
+  function captureInfo() {
+    if (typeof captureEligibility !== "function") {
+      return { state: "unknown", available: captureDevice !== false, mode: null, detail: "" };
+    }
+    return captureEligibility(captureVideo, captureHardware);
+  }
   let shownTarget;             // the target the console last set itself up for
   let selection = 0;           // bumps on every change of target, so a late answer for an earlier one is dropped
 
@@ -580,7 +590,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const choices = servers.map(server => [server.name, server.viewOnly ? server.name + " (view only)" : server.name]);
     // The empty route is a source, never another BMC. Keep bare links usable without
     // silently changing the machine receiving keyboard or mouse input.
-    const noCapture = captureDevice === false && servers.length > 0;
+    const noCapture = !captureInfo().available && servers.length > 0;
     if (!noCapture || !target) {
       const label = noCapture ? (bmcList.default ? "Default BMC · " + bmcList.default : "Choose a server")
         : bmcList?.default ? "Hub capture / default BMC" : "Hub capture";
@@ -604,7 +614,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const plan = consolePlan();
     // Capture gets a few seconds to connect before the stage calls itself empty, so a normal
     // page load does not flash the panel.
-    const connecting = plan.capture && !whepConnected && whepFailures === 0 && captureDevice !== false &&
+    const connecting = plan.capture && !whepConnected && whepFailures === 0 && captureInfo().available &&
       Date.now() - whepStartedAt < STAGE_GRACE_MS;
     if (connecting && !stageTimer) stageTimer = setTimeout(() => { stageTimer = null; renderStage(); }, STAGE_GRACE_MS);
     const showing = window.__bmcVideoSource || (plan.capture && whepConnected) || connecting;
@@ -613,7 +623,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const set = (id, text) => { const node = document.getElementById(id); if (node) node.textContent = text; };
     const machine = rackMachine?.machine;
     const mapped = machine && machine !== "@console" ? machine : null;
-    set("stage-target", plan.target || (captureDevice === false ? plan.bmc || "No server selected" : mapped || "Hub capture"));
+    set("stage-target", plan.target || (!captureInfo().available ? plan.bmc || "No server selected" : mapped || "Hub capture"));
     const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
     const lead = (text) => text.replace(/^the /, "The ");  // server names keep their case
     const whose = plan.bmc ? `${plan.bmc}'s` : "the default server's";
@@ -636,7 +646,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       : bmcProgress === "connected" ? "Connected. Waiting up to 20 seconds for the first video frame…"
       : `Connecting to ${whose} BMC video…`);
     set("stage-capture", !plan.capture ? plan.captureWhy
-      : captureDevice === false ? "No video capture device is detected on the hub"
+      : !captureInfo().available ? captureInfo().detail
       : whepConnected ? "Connected"
       : `Not connected (${connectionStatus?.innerText || "waiting"})`);
   }
@@ -686,9 +696,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   document.addEventListener("console:status", (event) => {
-    const device = event.detail?.observation?.hardware?.capture_device;
+    const observation = event.detail?.observation;
+    const device = observation?.hardware?.capture_device;
     const previous = captureDevice;
     captureDevice = typeof device === "boolean" ? device : null;
+    captureVideo = observation?.video_health || null;
+    captureHardware = observation?.hardware || null;
     if (previous !== captureDevice) renderServerPicker();
     renderStage();
   });

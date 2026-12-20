@@ -222,8 +222,12 @@ function consoleAlerts(state) {
   const video = state.observation?.video_health;
   const hardware = state.observation?.hardware;
   if (!state.bmcVideoSource && video && video.ok === false && power !== "off") {
+    // The capture mode decides what missing frames mean: only local mode may read the local
+    // device probe as evidence, and a remote pipeline with no frames is a pipeline problem,
+    // never a missing camera.
+    const capture = captureEligibility(video, hardware);
     add("video_stale", "warn", "No fresh video from the target",
-        hardware?.capture_device === false ? "No video capture device is detected on the hub."
+        capture.state === "unavailable" ? capture.detail + "."
           : power === "on" ? "The target reports power on but frames are not arriving."
           : "Frames are not arriving and the power state is unknown.");
   }
