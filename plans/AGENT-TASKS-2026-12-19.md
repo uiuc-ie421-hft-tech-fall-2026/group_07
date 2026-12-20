@@ -183,10 +183,11 @@
 
 <a id="ui02"></a>
 
-- [ ] **UI02 · Enforce a revoked role in an open page** · P0 · After [UI01](#ui01)
+- [x] **UI02 · Enforce a revoked role in an open page** · P0 · After [UI01](#ui01)
   - **Implement** — Extend `web/console_status.js` and `web/power_controls.js` only where stale actions remain enabled. Refresh role on session change, stop pending actions on 401/403 and discard late responses from the prior identity. Server authorization remains authoritative.
   - **Verify** — `make test-frontend test-system`. Simulate logout, demotion while a confirmation is open and delayed success from a previous session. Confirm no follow-up action or misleading enabled control.
   - **Write up** — Role transition table and outstanding browser checks.
+  - **Result · 2026-12-19** — [#125](https://github.com/ShadoHax/ie421fa26/issues/125) re-reads `/api/auth/me` on slow and requested refreshes without the short shared cache, serializes overlapping identity answers, and publishes identity generation/refresh evidence. Power controls capture that generation when a confirmation opens, close it on user/role change, fail closed after 401/403, require a fresh identity answer before re-enabling after 403, and discard late mutation success from the prior identity. [`docs/CONSOLE.md`](../group_07_project-main/docs/CONSOLE.md) now carries the role-transition table and real-browser gaps. `make test-frontend` passed 367/367 and `make test-system` 37/37; DOM/fake-server evidence only, with no live browser or hardware acceptance claimed.
   - [Specific instructions for UI02](AGENT-TASKS-SPECIFIC-2026-12-19.md#ui02)
 
 <a id="ui03"></a>

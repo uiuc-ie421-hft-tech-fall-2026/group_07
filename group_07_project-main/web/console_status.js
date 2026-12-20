@@ -597,9 +597,10 @@ if (typeof document !== "undefined") {
     }
 
     const state = { observation: null, triagePreview: null, netboot: null, netdisk: null, capabilities: null, fleet: null, alerts: null,
-                     hubStorage: null, recovery: null,
-                     bmc: undefined, bmcSensors: null, inventory: null, lastAudit: null, me: null, updatedAt: null,
-                     consoleTarget: null, triagePreviewRequestTarget: null };
+                    hubStorage: null, recovery: null,
+                    bmc: undefined, bmcSensors: null, inventory: null, lastAudit: null, me: null, updatedAt: null,
+                    consoleTarget: null, triagePreviewRequestTarget: null,
+                    identityGeneration: 0, identityRefresh: 0 };
     let previewLoadedAt = 0;
     let previewRequestSerial = 0;
     const CONSOLE_SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -612,11 +613,14 @@ if (typeof document !== "undefined") {
       try { name = decodeURIComponent(match[1]); } catch { name = null; }
       return name && CONSOLE_SERVER_NAME.test(name) ? name : null;
     }
+    let meRequestSerial = 0;
+    let meAnsweredSerial = 0;
+    let identityKey = null;
 
     // poll.js: shared timing (hidden-tab pause, performance mode) and one shared answer for the
     // documents several modules read at load. Absent (unit tests), plain timers and fetches.
     const poll = typeof kvmPoll !== "undefined" ? kvmPoll : null;
-    const SHARED = new Set(["/api/capabilities", "/api/auth/me", "/hub/api/fleet"]);
+    const SHARED = new Set(["/api/capabilities", "/hub/api/fleet"]);
 
     async function getJson(path) {
       if (poll && SHARED.has(path)) {
@@ -634,6 +638,40 @@ if (typeof document !== "undefined") {
       }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.json();
+    }
+
+    // Identity answers can overlap when a slow timer fires while an earlier read is still open.
+    // Only the newest completed answer may publish; an older admin answer must not re-enable
+    // controls after a newer answer has already reported demotion.
+    function noteIdentity(me) {
+      const user = typeof me?.user === "string" ? me.user : "";
+      const role = typeof me?.role === "string" ? me.role : "";
+      const key = `${user}\0${role}`;
+      if (key === identityKey) return;
+      identityKey = key;
+      state.identityGeneration += 1;
+    }
+
+    async function loadIdentity() {
+      const serial = ++meRequestSerial;
+      try {
+        const me = await getJson("/api/auth/me");
+        if (serial < meAnsweredSerial) return true;  // stale: a newer answer already won
+        meAnsweredSerial = serial;
+        state.me = me;
+        state.identityRefresh += 1;
+        delete state.failed.me;
+        noteIdentity(me);
+        return true;
+      } catch (error) {
+        if (serial >= meAnsweredSerial) {
+          meAnsweredSerial = serial;
+          state.me = null;
+          state.failed.me = true;
+          noteIdentity(null);
+        }
+        return false;
+      }
     }
 
     // state.failed names the reads whose last attempt failed (their value is then null), so a view
@@ -792,6 +830,7 @@ if (typeof document !== "undefined") {
         state.bmcSensors = null;
       }
       const jobs = [
+        loadIdentity(),
         load("netboot", "/api/netboot"),
         load("netdisk", "/api/netdisk/status"),
         load("inventory", "/api/inventory"),
@@ -828,7 +867,7 @@ if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshSlow(); });
 
     (async () => {
-      await Promise.all([load("capabilities", "/api/capabilities"), load("me", "/api/auth/me")]);
+      await load("capabilities", "/api/capabilities");
       await Promise.all([refreshFast(), refreshSlow()]);
       if (poll) {
         // Paused while the tab is hidden; 3x slower in performance mode.
