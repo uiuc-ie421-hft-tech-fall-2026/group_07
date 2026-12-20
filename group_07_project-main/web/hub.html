@@ -270,6 +270,23 @@
         </form>
         <p id="agent-sdk-note" class="hub-note hub-warn" hidden>The Anthropic Python package is missing on the hub; re-run install.sh to add it.</p>
 
+        <section id="grant-panel" hidden>
+          <h3>Delegation preview</h3>
+          <p class="hub-note">These local checks show what your saved grant would allow. Nothing runs or leaves the hub.
+            An administrator can create or renew a grant for 30 minutes. Operators can narrow or pause their own grants.</p>
+          <label class="hub-field">Server <select id="grant-target"></select></label>
+          <div class="hub-row">
+            <label><input type="checkbox" id="grant-sensors"> Read sensors</label>
+            <label><input type="checkbox" id="grant-inventory"> Collect inventory</label>
+          </div>
+          <p class="hub-note" id="grant-state"></p>
+          <div class="hub-row">
+            <button class="btn" id="grant-save" type="button">Save preview</button>
+            <button class="btn" id="grant-pause" type="button">Pause</button>
+            <button class="btn" id="grant-reload" type="button">Refresh</button>
+          </div>
+          <p class="hub-note" id="grant-notice" role="status"></p>
+        </section>
         <h3>Alerts</h3>
         <div id="agent-alerts" class="hub-note">No alerts.</div>
 

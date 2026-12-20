@@ -934,7 +934,8 @@
 
 <a id="ag08"></a>
 
-- [ ] **AG08 · Implement verification and stop states for repair** · P2 · After [AG07](#ag07)
+- [x] **AG08 · Implement verification and stop states for repair** · P2 · After [AG07](#ag07)
+  - **2026-12-20** [AG08 #236](https://github.com/ShadoHax/ie421fa26/issues/236) · Offline on `codex/236-repair-stop`. The repair journal blocks replay and requires independent boot evidence after a supervised reset. R04/R07 live proof remains open.
   - **Implement** — In the AG07 module connect approved steps to the existing gateway using an injected executor. Store the plan ID, evidence, phase and terminal status. Require an observed boot result, handle timeout as unknown, expose takeover and no automatic replay.
   - **Verify** — Test fake success, rejected approval, takeover during wait, lost reply, restart after dispatch and wrong screen. `make test-playbook test-hub-gateway`. Assert rollback occurs only at known-safe phases.
   - **Write up** — Trace and live-proof checklist for the second original F5 playbook.
@@ -1011,7 +1012,8 @@
 
 <a id="del02"></a>
 
-- [ ] **DEL02 · Persist and preview a grant with no device calls** · P2 · After [DEL01](#del01)
+- [x] **DEL02 · Persist and preview a grant with no device calls** · P2 · After [DEL01](#del01)
+  - **2026-12-20** [DEL02 #232](https://github.com/ShadoHax/ie421fa26/issues/232) · Offline on `codex/232-grant-preview`. Owner grants persist with revision checks, diagnostic previews and takeover pause. Scheduling and execution remain out of scope.
   - **Implement** — Add a versioned store and preview handler in `services/kvm-hub/` separate from chat configuration. Require current admin role for widening and revision checks on replacement. Expose denial reasons in `web/hub.js` with owner-visible pause.
   - **Verify** — `make test-hub-gateway test-frontend`. Test stale saves, expiry, manual takeover, target rename and background chat with broad permissions. Use a spy that fails on any device call.
   - **Write up** — Preview payload, actor restrictions and revocation semantics.
@@ -1019,7 +1021,8 @@
 
 <a id="del03"></a>
 
-- [ ] **DEL03 · Schedule diagnostics only** · P3 · After [DEL02](#del02)
+- [x] **DEL03 · Schedule diagnostics only** · P3 · After [DEL02](#del02)
+  - **2026-12-20** [DEL03 #250](https://github.com/ShadoHax/ie421fa26/issues/250) · Offline on `codex/250-diagnostic-queue`. The offline sensor queue deduplicates alerts and local slots across restart with durable budgets. Live scheduling still requires R14. [Module](../group_07_project-main/services/kvm-hub/delegation_queue.py) · [Tests](../group_07_project-main/tests/test_delegation_queue.py) · [Offline contract](../group_07_project-main/docs/DELEGATION.md)
   - **Implement** — Use a deterministic queue in a new hub module. Deduplicate a trigger per target, store UTC execution windows with an explicit display timezone, and enforce turn, call, time and spending budgets across resume. Start with one read-only diagnostic.
   - **Verify** — Test repeated/missing local hour, restart, duplicate alert, missed window, scope loss and pause. Assert no control calls, no repeated charge and no export without consent.
   - **Write up** — Schedule ledger and skip reasons.
@@ -1027,7 +1030,8 @@
 
 <a id="del04"></a>
 
-- [ ] **DEL04 · Model exclusive reservations and crash recovery** · P3 · After [DEL03](#del03)
+- [x] **DEL04 · Model exclusive reservations and crash recovery** · P3 · After [DEL03](#del03)
+  - **2026-12-20** [DEL04 #251](https://github.com/ShadoHax/ie421fa26/issues/251) · Offline on `codex/251-reservation-recovery`. A simulated identify step shares target locks with manual operations and reconciles uncertain outcomes by reading only. R14 and separate action approvals remain open. [Module](../group_07_project-main/services/kvm-hub/delegation_reservations.py) · [Tests](../group_07_project-main/tests/test_delegation_reservations.py) · [Offline contract](../group_07_project-main/docs/DELEGATION.md)
   - **Implement** — Prototype transactional step IDs, target leases, budget reservations and audit intent with a fake executor. Include manual operation contention, cancellation and restart after dispatch. Limit examples to a timed identify LED and separately reviewed planned-start design.
   - **Verify** — Test competing run, audit unavailable, lost reply, stale shutdown record, takeover and actor demotion. Unknown outcome triggers reconciliation reads only. Keep production dispatch disconnected.
   - **Write up** — Concurrency trace and separate owner gates for each future action.
@@ -1162,7 +1166,8 @@
 
 <a id="par15"></a>
 
-- [ ] **PAR15 · Complete event review and save** · P2 · After [PAR11](#par11), [OPS03](#ops03)
+- [x] **PAR15 · Complete event review and save** · P2 · After [PAR11](#par11), [OPS03](#ops03)
+  - **2026-12-20** [PAR15 #239](https://github.com/ShadoHax/ie421fa26/issues/239) · Offline on `codex/239-event-review`. Recent event review now filters and exports redacted pages separately from archive approval. Firmware acknowledgement writes remain unavailable.
   - **Implement** — Extend event UI with bounded pagination/filtering, redacted export, and acknowledgement state only for supported firmware. Link to existing archived clear approval. Never conflate hide, acknowledge and erase.
   - **Verify** — Test duplicated pages, late entries, malformed times, unsupported acknowledgement and stale clear proposal. Verify filtering never mutates the underlying log.
   - **Write up** — Timeline and exported-field whitelist.

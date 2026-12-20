@@ -382,3 +382,11 @@ test("routine clear approvals hide Approve/Decline for viewers, restrict operato
   assert.equal(findButton(adminPage.nodes["chat-log"], "Decline"), null);
   assert.match(text(adminPage.nodes["chat-log"]), /alice declined clear_event_log/);
 });
+
+test("grant summaries show review reasons without target identifiers", () => {
+  const { grantSummary } = require("../web/hub.js");
+  const text = grantSummary({ revision: 3, paused: true, binding: "private",
+    decisions: { read_sensors: "target_revision_changed", collect_inventory: "paused" } });
+  assert.match(text, /Paused.*Sensors — target revision changed.*Inventory — paused/);
+  assert.doesNotMatch(text, /private/);
+});

@@ -172,8 +172,17 @@
     return (scopes || []).map((scope) => scope.title + ": " + (scope.lines || []).join(" "));
   }
 
+  function grantSummary(row) {
+    if (!row.revision) return "No saved preview.";
+    const labels = { read_sensors: "Sensors", collect_inventory: "Inventory" };
+    const decisions = Object.entries(row.decisions).map(([task, reason]) =>
+      labels[task] + " — " + (reason === "propose" ? "eligible" : reason.replaceAll("_", " ")));
+    return [row.paused ? "Paused" : "Expires " + new Date(row.expires_at * 1000).toLocaleString(),
+      ...decisions].join(" · ");
+  }
+
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { memoryLine, conversationLabel, runReplyNote, snippetFor, describeEvent, modelGroups, parseChoice,
+    module.exports = { grantSummary, memoryLine, conversationLabel, runReplyNote, snippetFor, describeEvent, modelGroups, parseChoice,
       keyOptions, autoLabel, OTHER_MODEL, screenProvider, screenModelPlaceholder, screenWarning, screenUsageLine,
       screenBody, approvalView, decisionBody, scopeLines };
   }
@@ -846,9 +855,57 @@
     }
   }
 
+  function wireGrants() {
+    const panel = $("grant-panel");
+    if (!panel) return;
+    const target = $("grant-target"), save = $("grant-save"), pause = $("grant-pause");
+    const reload = $("grant-reload"), note = $("grant-notice");
+    const inputs = { read_sensors: $("grant-sensors"), collect_inventory: $("grant-inventory") };
+    let data, row;
+    function render() {
+      row = data.grants.find(item => item.server === target.value);
+      for (const [task, input] of Object.entries(inputs)) input.checked = !!row?.tasks.includes(task);
+      save.disabled = !row?.binding || data.role === "viewer" ||
+        (data.role !== "admin" && (!row.revision || row.paused));
+      pause.disabled = !row?.revision || row.paused || data.role === "viewer";
+      save.textContent = data.role === "admin" ? "Save for 30 minutes" : "Save narrower scope";
+      $("grant-state").textContent = data.owner + " · " + (row ? grantSummary(row) : "No servers configured.");
+    }
+    async function update(action) {
+      const server = target.value;
+      const body = action && { action, server, revision: row.revision };
+      if (action === "save") Object.assign(body, { binding: row.binding,
+        tasks: Object.keys(inputs).filter(key => inputs[key].checked),
+        expires_at: data.role === "admin" ? Math.floor(Date.now() / 1000) + 1800 : row.expires_at });
+      target.disabled = save.disabled = pause.disabled = reload.disabled = true;
+      note.textContent = "";
+      try {
+        data = await api("agent/grants", body && { method: "POST", body: JSON.stringify(body) });
+        target.replaceChildren(...data.grants.map(item => el("option", { value: item.server }, item.server)));
+        if (data.grants.some(item => item.server === server)) target.value = server;
+        render();
+      } catch (error) {
+        data = row = null;
+        target.replaceChildren();
+        $("grant-state").textContent = "";
+        note.textContent = error.message + " Refresh to review current permissions.";
+      } finally {
+        panel.hidden = false;
+        target.disabled = !data || !data.grants.length;
+        reload.disabled = false;
+      }
+    }
+    target.onchange = () => { note.textContent = ""; render(); };
+    save.onclick = () => update("save");
+    pause.onclick = () => update("pause");
+    reload.onclick = () => update();
+    update();
+  }
+
   // Wiring ------------------------------------------------------------------------------------
 
   document.addEventListener("DOMContentLoaded", () => {
+    wireGrants();
     document.querySelectorAll("[data-os]").forEach((button) => button.addEventListener("click", () => {
       state.os = button.dataset.os;
       document.querySelectorAll("[data-os]").forEach((other) =>
