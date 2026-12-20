@@ -195,12 +195,14 @@ Within each arm the same run cycle repeats `runs_per_arm` times:
 
 ### Integration gaps, honestly
 
-- **The netboot write is refused in production today.** kvm-web's monitor token is read-only by
-  design and there is no service-write grant for `/api/boot/select`; the refusal aborts the boot
-  attempt with the exact reason recorded. Closing it is a small authz addition (the service-token
-  mechanism already exists) and an EXP06 prerequisite.
-- **The selection cannot be cleared back to local-disk boot through the API.** When the menu had
-  no selection before arming, restore can only reselect another image; the alert says so plainly.
+- **The netboot-write service grant now exists in code (#76).** kvm-web writes a scoped service
+  token (`/run/kvm/netboot.token`, following the monitor/audit-token pattern) authorizing exactly
+  `POST /api/boot/select` and the new `POST /api/boot/clear`; a bad token never falls through to
+  session auth, sessions keep full access, and the audit names the credential. The orchestrator
+  carries it for the menu writes. Until deployed, production still refuses as before.
+- **The selection can now be cleared back to local-disk boot.** `POST /api/boot/clear` empties
+  the selection with the same write/persist/rollback discipline as a selection; restore after a
+  run with no prior selection is one POST instead of the recorded failure it was.
 - **Experiments bind to the one server the hub's fan controller watches** (the telemetry source),
   identified by BMC-reported board/serial/GUID — the same binding as fan tuning. Multi-server
   experiments need per-server telemetry first.
