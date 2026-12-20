@@ -1515,10 +1515,11 @@
 
 <a id="par17"></a>
 
-- [ ] **PAR17 · Model PMBus and power-consumption detail** · P2 · After [PAR02](#par02)
+- [x] **PAR17 · Model PMBus and power-consumption detail** · P2 · After [PAR02](#par02)
   - **Implement** — Add a small independent parser under `services/kvm-mcp/` for power-supply input/output rails, PMBus readings and consumption history. Preserve original unit, source, history and unsupported state.
   - **Verify** — Fixtures with a missing rail, valid zero reading and inactive supply. Do not merge with the existing flat power sensors.
   - **Write up** — Result table for the power domain.
+  - **Result · 2026-12-20** — [Issue #150](https://github.com/ShadoHax/ie421fa26/issues/150) adds `power_inventory.py` and the PAR02 `power_inventory` read. Supplies and consumption are independent families: published zero watts/volts stay numeric zero while unpublished values stay null with explicit `_known` flags; inactive supplies keep records with `active: false`; firmware aggregate history keeps its interval; a powerless board is unsupported rather than empty. Serials never pass the allowlist. See [BMC-POWER-INVENTORY.md](../group_07_project-main/docs/BMC-POWER-INVENTORY.md); no write, deployment or Live status is claimed.
   - [Specific instructions for PAR17](AGENT-TASKS-SPECIFIC-2026-12-19.md#par17)
 
 <a id="par18"></a>
