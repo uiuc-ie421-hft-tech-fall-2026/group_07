@@ -336,14 +336,21 @@ class UsbGadgetScriptTest(unittest.TestCase):
         self.assertNotIn("configured successfully", result.stdout)
 
 
-# Compilers that log their arguments and write an empty output file.
+# Compilers that log their arguments and write an empty output file and dependency file.
 FAKE_COMPILER = r"""#!/bin/bash
 echo "$(basename "$0") $*" >> "$COMPILER_LOG"
 if [[ "$1" == -dumpmachine ]]; then echo "$FAKE_TARGET"; exit 0; fi
+dep=
 while [[ $# -gt 0 ]]; do
     if [[ "$1" == -o ]]; then : > "$2"; fi
+    if [[ "$1" == -MF ]]; then dep=$2; shift; fi
     shift
 done
+if [[ -n "$dep" ]]; then
+    cat > "$dep" <<'EOF'
+fixture.o: client/clientside_usb.cpp client/vendor/cJSON.c client/vendor/cJSON.h client/vendor/mongoose.c client/vendor/mongoose.h
+EOF
+fi
 """
 
 
@@ -374,10 +381,10 @@ class BuildUsbClientsTest(unittest.TestCase):
     def test_linux_client_is_static_and_built_for_x86_64(self):
         result, calls, outputs = self.run_build("x86_64-linux-gnu")
         self.assertEqual(result.returncode, 0, result.stderr)
-        link = [call for call in calls if call.startswith("g++ ")]
+        link = [call for call in calls if call.startswith("g++ ") and "clientside_usb.cpp" in call]
         self.assertEqual(len(link), 1)
         self.assertIn(" -static ", link[0] + " ")
-        self.assertEqual(outputs, ["usb_client", "usb_client.exe"])
+        self.assertEqual(outputs, ["usb_client", "usb_client.exe", "usb_client.manifest.json"])
 
     def test_clients_are_built_with_ipv6(self):
         # Mongoose and the client must agree; V6ONLY lets the IPv4 and IPv6
