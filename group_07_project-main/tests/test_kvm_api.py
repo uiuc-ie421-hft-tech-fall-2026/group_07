@@ -490,6 +490,12 @@ class GpioChardevTest(unittest.TestCase):
         (self.server.work / "config" / "gpio_pinout.conf").write_text(config)
         self.server.restart()
 
+    def write_override(self, config):
+        override = Path(self.server.env["KVM_GPIO_PINOUT_OVERRIDE"])
+        override.parent.mkdir(parents=True, exist_ok=True)
+        override.write_text(config)
+        return override
+
     def events(self, clear=False):
         lines = self.gpio_log.read_text().splitlines() if self.gpio_log.exists() else []
         if clear and self.gpio_log.exists():
@@ -539,18 +545,110 @@ class GpioChardevTest(unittest.TestCase):
         commands = self.server.command_log.read_text() if self.server.command_log.exists() else ""
         self.assertNotIn("pinctrl", commands)
 
+    def test_absent_override_uses_the_packaged_mapping(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\n")
+        self.assertFalse(Path(self.server.env["KVM_GPIO_PINOUT_OVERRIDE"]).exists())
+        self.assertEqual(self.events(), ["request gpiochip0:1 out=1"])
+
+    def test_the_shipped_packaged_defaults_are_valid_and_disabled(self):
+        packaged = Path(__file__).resolve().parents[1] / "config" / "gpio_pinout.conf"
+        self.start(packaged.read_text())
+        status, body = self.post("/api/power")
+        self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+        self.assertEqual(self.events(), [])
+        commands = self.server.command_log.read_text() if self.server.command_log.exists() else ""
+        self.assertEqual(commands, "")
+        log = (self.server.root / "kvm-web.log").read_text(encoding="utf-8", errors="replace")
+        self.assertIn("GPIO config source: packaged default", log)
+        self.assertNotIn("GPIO config error", log)
+
+    def test_local_override_replaces_the_packaged_mapping_wholesale(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nRESET_PIN=gpiochip0:3\n")
+        self.events(clear=True)
+        self.write_override("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:2\n")
+        self.server.restart()
+        # Neither the packaged power line nor its reset line is armed: the override
+        # is the complete mapping, not a set of per-key substitutions.
+        self.assertEqual(self.events(clear=True), ["request gpiochip0:2 out=1"])
+        self.assertEqual(self.post("/api/power"), (200, {"status": "triggered"}))
+        self.assertEqual(self.events(), ["set gpiochip0:2 0", "set gpiochip0:2 1"])
+
+    def test_an_explicitly_disabled_override_wins_over_a_packaged_output(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\n")
+        self.events(clear=True)
+        self.write_override("GPIO_BACKEND=chardev\nPOWER_PIN=-1\n")
+        self.server.restart()
+        status, body = self.post("/api/power")
+        self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+        self.assertEqual(self.events(), [])
+        status, _, raw = self.server.request("/api/capabilities")
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(raw)["gpio"])
+
+    def test_rejected_configs_disable_every_output_before_any_request(self):
+        cases = {
+            "malformed pin": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:not-a-line\nRESET_PIN=gpiochip0:2\n",
+            "duplicate key": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nPOWER_PIN=gpiochip0:2\nRESET_PIN=gpiochip0:3\n",
+            "duplicate electrical line": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nRESET_PIN=gpiochip0:1\n",
+            "truncated chip reference": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:\nRESET_PIN=gpiochip0:2\n",
+            "truncated assignment": "GPIO_BACKEND=chardev\nPOWER_PIN\nRESET_PIN=gpiochip0:2\n",
+            "empty value": "GPIO_BACKEND=chardev\nPOWER_PIN=\nRESET_PIN=gpiochip0:2\n",
+            "bad pulse width": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nPOWER_PRESS_MS=200ms\nRESET_PIN=gpiochip0:2\n",
+            "bad led polarity": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nPOWER_LED_ACTIVE_HIGH=perhaps\nRESET_PIN=gpiochip0:2\n",
+            "unknown key": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nPOWER_BUTTON_PIN=gpiochip0:4\nRESET_PIN=gpiochip0:2\n",
+        }
+        for name, config in cases.items():
+            with self.subTest(name=name):
+                self.start(config)
+                self.assertEqual(self.events(), [])
+                status, body = self.post("/api/power")
+                self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+                status, body = self.post("/api/reset")
+                self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+
+    def test_an_invalid_override_never_falls_back_to_packaged_example_pins(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nRESET_PIN=gpiochip0:3\n")
+        self.events(clear=True)
+        self.write_override("GPIO_BACKEND=chardev\n"
+                            "POWER_PIN=gpiochip0:2\n"
+                            "POWER_PIN=gpiochip0:4\n"
+                            "RESET_PIN=gpiochip0:5\n")
+        self.server.restart()
+        self.assertEqual(self.events(), [])
+        status, body = self.post("/api/power")
+        self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+        status, body = self.post("/api/reset")
+        self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+
+    def test_a_rejected_pinctrl_config_runs_no_commands(self):
+        self.start("GPIO_BACKEND=pinctrl\nPOWER_PIN=3\nPOWER_PIN=4\nRESET_PIN=5\n")
+        status, body = self.post("/api/power")
+        self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+        commands = self.server.command_log.read_text() if self.server.command_log.exists() else ""
+        self.assertEqual(commands, "")
+        self.assertEqual(self.events(), [])
+
     def test_a_named_pin_is_found_on_whichever_chip_has_it(self):
         self.start("GPIO_BACKEND=chardev\nPOWER_PIN=PH9\n", chips={0: ["PA0", "PA1"], 1: ["PL0", "PL1", "PH9"]})
         self.assertEqual(self.events(clear=True), ["request gpiochip1:2 out=1"])
         self.assertEqual(self.post("/api/power"), (200, {"status": "triggered"}))
         self.assertEqual(self.events(), ["set gpiochip1:2 0", "set gpiochip1:2 1"])
 
-    def test_a_missing_or_repeated_name_drives_nothing_and_reports_an_error(self):
+    def test_a_missing_or_repeated_name_rejects_everything_before_any_output(self):
         self.start("GPIO_BACKEND=chardev\nPOWER_PIN=PH9\nRESET_PIN=PZ1\n",
                    chips={0: ["PH9", "PA1"], 1: ["PH9"]})
-        # Configured, so not "not wired" (503), but unusable.
-        self.assertEqual(self.post("/api/power")[0], 500)
-        self.assertEqual(self.post("/api/reset"), (500, {"error": "gpio_error", "message": "reset pulse failed"}))
+        # The hardware no longer matches the chosen mapping. Rather than arming
+        # the other line or guessing, every control is disabled before a request.
+        self.assertEqual(self.post("/api/power")[0], 503)
+        self.assertEqual(self.post("/api/reset"),
+                         (503, {"error": "not_configured", "message": "RESET_PIN not set"}))
+        self.assertEqual(self.events(), [])
+
+    def test_a_missing_numeric_line_rejects_everything_before_any_output(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nRESET_PIN=gpiochip0:99\n")
+        self.assertEqual(self.post("/api/power")[0], 503)
+        self.assertEqual(self.post("/api/reset"),
+                         (503, {"error": "not_configured", "message": "RESET_PIN not set"}))
         self.assertEqual(self.events(), [])
 
     def test_a_failed_release_requests_the_line_again_and_reports_an_error(self):
@@ -633,9 +731,9 @@ class GpioChardevTest(unittest.TestCase):
         self.assertEqual(self.set_events(), [])
         self.assertEqual([row["result"] for row in self.audit_records()], ["denied_power_on"])
 
-    def test_pinctrl_backend_refuses_chip_pins(self):
+    def test_pinctrl_backend_rejects_chip_pins_before_any_command(self):
         self.start("GPIO_BACKEND=pinctrl\nPOWER_PIN=gpiochip0:3\n")
-        self.assertEqual(self.post("/api/power")[0], 500)
+        self.assertEqual(self.post("/api/power")[0], 503)
         commands = self.server.command_log.read_text() if self.server.command_log.exists() else ""
         self.assertNotIn("pinctrl", commands)
         self.assertEqual(self.events(), [])
