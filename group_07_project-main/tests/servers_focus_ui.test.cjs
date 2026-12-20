@@ -7,7 +7,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { focusFrom, mentions, focusedSummary, selectsCard, bmcPowerAvailability, powerUnavailableReason } = require("../web/servers.js");
+const { focusFrom, mentions, focusedSummary, selectsCard, bmcPowerAvailability, powerUnavailableReason,
+  memtestAvailability, memtestUnavailableReason } = require("../web/servers.js");
 const { serverHeadline, forServer, findingLine } = require("../web/routine.js");
 const { element, text, documentDouble, CustomEventDouble, settle } = require("./dom_double.cjs");
 
@@ -118,13 +119,13 @@ async function openPage(hash, summary, canControl = false, power = "on") {
   for (const [id, node] of Object.entries(nodes)) node.id = id;
   nodes["servers-main"].children = SECTIONS.map((id) => nodes[id]);
   nodes["summary-title"].textContent = "Fleet summary";
-  const document = documentDouble(nodes, { body: { dataset: { page: "servers" } },
+  const document = documentDouble(nodes, { body: { dataset: { page: "servers" } }, readyState: "loading",
     createTextNode: (value) => ({ textContent: value, children: [] }) });
   const location = { hash, search: "", pathname: "/servers.html" };
   const pushed = [];
   const events = {};
   const fleet = { can_control: canControl, total: 2, counts: { attention: 2 }, poll_seconds: 120, agent: { provider: "anthropic" },
-    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" }, access: "control", state: "attention", power, attention: ["VBAT is non-recoverable"] },
+    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443", driver: "supermicro-x9" }, access: "control", state: "attention", power, attention: ["VBAT is non-recoverable"] },
       { name: "x9-lab", host: "192.0.2.9", access: "read", state: "attention", power: "off", attention: ["FAN2 is warning"] }],
     summary: summary || { ...SUMMARY, servers: { ...SUMMARY.servers, x10: "<b>On</b>; VBAT is non-recoverable" } } };
   const context = vm.createContext({
@@ -139,7 +140,7 @@ async function openPage(hash, summary, canControl = false, power = "on") {
   await document.ready();
   await settle();
   assert.equal(nodes["fleet-error"].textContent, "", "the page rendered without an error");
-  return { nodes, document, location, events, pushed, context };
+  return { nodes, document, location, events, pushed, context, fleet };
 }
 
 function expectFleetWide(nodes) {
@@ -422,8 +423,8 @@ test("power buttons disable inapplicable actions; power itself is the card's dot
   // The attention badge names its severity.
   assert.match(text(findIn(onCard, (node) => node.className === "status-badge")), /CRITICAL - needs attention/);
   assert.deepEqual(shown.buttons.map(button => button.textContent),
-    ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off"]);
-  assert.deepEqual(shown.buttons.map(button => button.disabled), [true, false, false, false, false]);
+    ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off", "Blink identify LED (15 s)"]);
+  assert.deepEqual(shown.buttons.map(button => button.disabled), [true, false, false, false, false, false]);
   assert.equal(shown.buttons[0].title, "The server is already on.");
   assert.match(text(shown.group), /Hard reset keeps power applied; power cycle removes power first/);
 
@@ -433,7 +434,7 @@ test("power buttons disable inapplicable actions; power itself is the card's dot
   const offCard = off.nodes["selected-card"].children[0];
   assert.equal(findIn(offCard, (node) => node.className === "fleet-dot").attributes["data-power"], "off");
   assert.equal(findIn(offCard, (node) => node.className === "fleet-dot-note"), undefined);
-  assert.deepEqual(shown.buttons.map(button => button.disabled), [false, true, true, true, true]);
+  assert.deepEqual(shown.buttons.map(button => button.disabled), [false, true, true, true, true, false]);
   assert.equal(shown.buttons[1].title, "The server is already off.");
   assert.match(text(shown.group), /Only Power on is available while the server is off/);
 
@@ -446,7 +447,7 @@ test("power buttons disable inapplicable actions; power itself is the card's dot
   assert.equal(unknownDot.attributes["aria-label"], "Power unknown");
   // Only now does the note appear next to the dot: the dot alone cannot say why.
   assert.equal(findIn(unknownCard, (node) => node.className === "fleet-dot-note").textContent, "Power unknown");
-  assert.deepEqual(shown.buttons.map(button => button.disabled), [true, true, true, true, true]);
+  assert.deepEqual(shown.buttons.map(button => button.disabled), [true, true, true, true, true, false]);
   assert.equal(shown.buttons[0].title, "The BMC has not reported whether the server is on or off.");
   assert.match(text(shown.group), /until the BMC reports whether the server is on or off/);
 });
@@ -461,7 +462,48 @@ test("power actions are for the selected writable BMC only and require confirmat
   const hardReset = () => buttons().find(button => button.textContent === "Hard reset");
   assert.match(text(selected), /BMC · 192.0.2.10/);
   assert.deepEqual(buttons().map(item => item.textContent),
-    ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off"]);
+    ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off", "Blink identify LED (15 s)"]);
+  const requests = [];
+  const original = context.fetch;
+  context.fetch = async (url, options) => {
+    if (options?.method === "POST") requests.push([url, JSON.parse(options.body)]);
+    return original(url, options);
+  };
+  const prompts = [];
+  context.prompt = message => {
+    prompts.push(message);
+    assert.match(message, /Hard reset x10 .*192.0.2.10.*6623.*bmc:8443/);
+    assert.match(message, /without cutting power/);
+    assert.match(message, /Unsaved data/);
+    assert.match(message, /Type x10 to confirm/);
+    return "x9-lab";
+  };
+  await hardReset().listeners.click();
+  assert.equal(requests.length, 0);
+  assert.equal(prompts.length, 1);
+  context.prompt = () => "x10 ";
+  await hardReset().listeners.click();
+  assert.equal(requests.length, 0);
+  context.prompt = () => "x10";
+  const sent = hardReset().listeners.click();
+  assert.ok(hardReset().disabled);
+  await sent;
+  await settle();
+  assert.deepEqual(requests, [["/hub/api/bmc/x10/power",
+    { action: "reset", confirm: { action: "reset", server: "x10", host: "192.0.2.10",
+      endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443", driver: "supermicro-x9" } } }],
+    ["/hub/api/fleet/refresh", { server: "x10" }]]);
+  assert.match(text(selected), /Hard reset sent/);
+  location.hash = "#server-x9-lab";
+  events.hashchange();
+  assert.equal(controls(), undefined);
+  assert.doesNotMatch(text(selected), /Hard reset sent/);
+});
+
+test("the identify request is timed, target-bound and single-submission", async () => {
+  const { nodes, context } = await openPage("#server-x10", null, true);
+  const selected = nodes["selected-card"];
+  const identify = () => powerControls(nodes).buttons.find(button => /identify LED/.test(button.textContent));
   const requests = [];
   const original = context.fetch;
   context.fetch = async (url, options) => {
@@ -469,24 +511,422 @@ test("power actions are for the selected writable BMC only and require confirmat
     return original(url, options);
   };
   context.confirm = message => {
-    assert.match(message, /Hard reset x10 .*192.0.2.10.*6623.*bmc:8443/);
-    assert.match(message, /without cutting power/);
-    assert.match(message, /Unsaved data/);
-    return false;
+    assert.match(message, /identify LED of x10 .*192.0.2.10/);
+    return true;
   };
-  await hardReset().listeners.click();
-  assert.equal(requests.length, 0);
-  context.confirm = () => true;
-  const sent = hardReset().listeners.click();
-  assert.ok(hardReset().disabled);
+  const sent = identify().listeners.click();
+  assert.ok(identify().disabled);  // a second click while pending cannot submit again
   await sent;
   await settle();
-  assert.deepEqual(requests, [["/hub/api/bmc/x10/power",
-    { action: "reset", confirm: { action: "reset", server: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" } } }],
-    ["/hub/api/fleet/refresh", { server: "x10" }]]);
-  assert.match(text(selected), /Hard reset sent/);
+  assert.deepEqual(requests, [["/hub/api/bmc/x10/identify",
+    { seconds: 15, confirm: { seconds: 15, server: "x10", host: "192.0.2.10", endpoint: { driver: "supermicro-x9", ipmi_port: 6623, redfish: "https://bmc:8443" } } }]]);
+  assert.match(text(selected), /Identify request accepted/);
+  // the physical observation stays a separate, unfilled field — the page cannot see the LED
+  assert.match(text(selected), /LED seen blinking: not observed/);
+  // a driver note (Redfish: no timed blink) replaces the automatic-shutoff promise
+  const noted = await openPage("#server-x10", null, true);
+  const notedIdentify = () => powerControls(noted.nodes).buttons.find(button => /identify LED/.test(button.textContent));
+  const originalNoted = noted.context.fetch;
+  noted.context.fetch = async (url, options) => {
+    if (options?.method === "POST" && url.includes("/identify")) {
+      return { ok: true, status: 200, json: async () => ({ note: "Redfish has no timed blink; the LED stays on until turned off (seconds=0)" }) };
+    }
+    return originalNoted(url, options);
+  };
+  noted.context.confirm = () => true;
+  await notedIdentify().listeners.click();
+  await settle();
+  const notedText = text(noted.nodes["selected-card"]);
+  assert.match(notedText, /stays on until turned off/);
+  assert.doesNotMatch(notedText, /The LED blinks for 15 seconds\."/);
+  // declined confirmation sends nothing
+  context.confirm = () => false;
+  requests.length = 0;
+  await identify().listeners.click();
+  assert.equal(requests.length, 0);
+});
+
+const MEMTEST_ISO = "smb://192.0.2.5/vmedia/memtest86plus.iso";
+
+function memtestControls(nodes) {
+  const group = nodes["selected-card"].children[0].children.find(child => child.className === "fleet-memtest");
+  const button = group ? group.children.find(child => child.tag === "button") : undefined;
+  const message = group ? group.children.find(child => child.attributes.id === "fleet-memtest-message") : undefined;
+  return { group, button, message };
+}
+
+async function openMemtestPage({ power = "on", memtestImage = MEMTEST_ISO, canControl = true, access = "control",
+  checkedEpoch = 100, postResponder = null, hash = "#server-x10" } = {}) {
+  const nodes = Object.fromEntries([...HTML.matchAll(/id="([^"]+)"/g)].map(m => [m[1], element()]));
+  for (const [id, node] of Object.entries(nodes)) node.id = id;
+  nodes["servers-main"].children = SECTIONS.map((id) => nodes[id]);
+  const document = documentDouble(nodes, { body: { dataset: { page: "servers" } }, readyState: "loading",
+    createTextNode: (value) => ({ textContent: value, children: [] }) });
+  const location = { hash, search: "", pathname: "/servers.html" };
+  const requests = [];
+  const fleet = { can_control: canControl, total: 2, counts: { attention: 2 }, poll_seconds: 120, agent: { provider: "anthropic" },
+    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { driver: "supermicro-x9", ipmi_port: 6623, redfish: "https://bmc:8443" },
+      access, state: "off", power, attention: [], memtest_image: memtestImage, checked_epoch: checkedEpoch },
+    { name: "x9-lab", host: "192.0.2.9", access: "read", state: "off", power: "off", attention: [] }],
+    summary: SUMMARY };
+  const context = vm.createContext({
+    document, location, URLSearchParams, CustomEvent: CustomEventDouble, setTimeout() {}, clearTimeout() {},
+    confirm: () => { throw new Error("unexpected confirm"); },
+    history: { pushState(state, title, url) { location.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; } },
+    fetch: async (url, options) => {
+      if (options?.method === "POST") {
+        const body = JSON.parse(options.body || "{}");
+        requests.push([url, body]);
+        if (postResponder) return postResponder(url, body);
+      }
+      return { ok: true, status: 200, json: async () => (url === "/hub/api/routine" ? ROUTINE : fleet) };
+    },
+    addEventListener() {},
+  });
+  for (const name of ["page_controls.js", "servers.js", "routine.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../web", name), "utf8"), context);
+  }
+  await document.ready();
+  await settle();
+  return { nodes, context, requests, fleet };
+}
+
+test("memtest availability requires confirmed off power and a configured image", () => {
+  assert.deepEqual(memtestAvailability({ power: "on", memtest_image: MEMTEST_ISO }), {
+    available: false, state: "on", image: MEMTEST_ISO,
+    reason: "Power down this server before running memtest.",
+  });
+  for (const power of [null, undefined, "", "unknown", "powering-on"]) {
+    const check = memtestAvailability({ power, memtest_image: MEMTEST_ISO });
+    assert.equal(check.available, false);
+    assert.equal(check.state, "unknown");
+    assert.match(check.reason, /confirm this server is powered off/i);
+  }
+  assert.equal(memtestUnavailableReason({ power: "off", memtest_image: "" }),
+    "No memtest image is configured for this server. Set memtest_image under vmedia_sources in bmc-targets.ini.");
+  assert.deepEqual(memtestAvailability({ power: "off", memtest_image: MEMTEST_ISO }), {
+    available: true, state: "ready", image: MEMTEST_ISO, reason: "",
+  });
+});
+
+test("Run memtest is greyed out and explains why on hover and click when on, unknown or unconfigured", async () => {
+  const on = await openMemtestPage({ power: "on" });
+  const onUi = memtestControls(on.nodes);
+  assert.equal(onUi.button.textContent, "Run memtest");
+  assert.equal(onUi.button.disabled, false, "uses aria-disabled so hover and click still fire");
+  assert.equal(onUi.button.getAttribute("aria-disabled"), "true");
+  assert.match(onUi.button.className, /\bis-unavailable\b/);
+  assert.equal(onUi.button.title, "Power down this server before running memtest.");
+  assert.equal(onUi.button.getAttribute("aria-describedby"), "fleet-memtest-message");
+  await onUi.button.listeners.click();
+  assert.equal(on.requests.length, 0);
+  const onAfter = memtestControls(on.nodes);
+  assert.equal(onAfter.message.attributes.role, "alert");
+  assert.equal(onAfter.message.textContent, "Power down this server before running memtest.");
+
+  const unknown = await openMemtestPage({ power: null });
+  const unknownUi = memtestControls(unknown.nodes);
+  assert.equal(unknownUi.button.getAttribute("aria-disabled"), "true");
+  assert.match(unknownUi.button.className, /\bis-unavailable\b/);
+  assert.match(unknownUi.button.title, /Confirm this server is powered off/i);
+  await unknownUi.button.listeners.click();
+  assert.equal(unknown.requests.length, 0);
+  const unknownAfter = memtestControls(unknown.nodes);
+  assert.equal(unknownAfter.message.attributes.role, "alert");
+  assert.match(unknownAfter.message.textContent, /Confirm this server is powered off/i);
+
+  const missing = await openMemtestPage({ power: "off", memtestImage: null });
+  const missingUi = memtestControls(missing.nodes);
+  assert.equal(missingUi.button.getAttribute("aria-disabled"), "true");
+  assert.match(missingUi.button.className, /\bis-unavailable\b/);
+  assert.match(missingUi.button.title, /No memtest image is configured/);
+  await missingUi.button.listeners.click();
+  assert.equal(missing.requests.length, 0);
+  assert.equal(memtestControls(missing.nodes).message.attributes.role, "alert");
+  assert.match(memtestControls(missing.nodes).message.textContent, /memtest_image/);
+});
+
+test("Run memtest is hidden from viewers and read-only targets", async () => {
+  const viewer = await openMemtestPage({ power: "off", canControl: false });
+  assert.equal(memtestControls(viewer.nodes).group, undefined);
+  const readonly = await openMemtestPage({ power: "off", access: "read" });
+  assert.equal(memtestControls(readonly.nodes).group, undefined);
+});
+
+test("Run memtest on a powered-off server confirms, submits once, and surfaces 409 rejections", async () => {
+  const ready = await openMemtestPage({ power: "off" });
+  const ui = memtestControls(ready.nodes);
+  assert.equal(ui.button.getAttribute("aria-disabled"), undefined);
+  assert.doesNotMatch(ui.button.className, /\bis-unavailable\b/);
+  const confirmations = [];
+  ready.context.confirm = (message) => {
+    confirmations.push(message);
+    assert.match(message, /Run memtest on x10/);
+    assert.match(message, new RegExp(MEMTEST_ISO.replace(/[/.:]/g, "\\$&")));
+    assert.match(message, /one-time CD boot override/);
+    assert.match(message, /re-check that the BMC reports power off/);
+    return false;
+  };
+  await ui.button.listeners.click();
+  assert.equal(confirmations.length, 1);
+  assert.equal(ready.requests.length, 0);
+
+  ready.context.confirm = () => true;
+  const first = memtestControls(ready.nodes).button.listeners.click();
+  const second = memtestControls(ready.nodes).button.listeners.click();
+  await Promise.all([first, second]);
+  await settle();
+  assert.deepEqual(ready.requests, [
+    ["/hub/api/vmedia/x10", { action: "memtest", confirm: { server: "x10", image: MEMTEST_ISO } }],
+    ["/hub/api/fleet/refresh", { server: "x10" }],
+  ]);
+  const done = memtestControls(ready.nodes);
+  assert.match(done.message.textContent, /Command accepted; boot result unknown/);
+  assert.doesNotMatch(done.message.textContent, /booted successfully|memtest passed/i);
+  assert.equal(done.button.getAttribute("aria-disabled"), "true");
+
+  await done.button.listeners.click();
+  assert.equal(ready.requests.length, 2, "stale submission blocks immediate retry until refreshed");
+
+  const conflicted = await openMemtestPage({
+    power: "off",
+    postResponder: async (url) => url.endsWith("/vmedia/x10")
+      ? { ok: false, status: 409, json: async () => ({ error: "boot stopped at power_state: power down this server first" }) }
+      : { ok: true, status: 202, json: async () => ({ checking: ["x10"] }) },
+  });
+  conflicted.context.confirm = () => true;
+  await memtestControls(conflicted.nodes).button.listeners.click();
+  await settle();
+  const failed = memtestControls(conflicted.nodes);
+  assert.equal(failed.message.attributes.role, "alert");
+  assert.match(failed.message.textContent, /power down this server first/);
+  assert.equal(conflicted.requests.length, 2, "triggers refresh after 409 rejection");
+});
+
+const { selectHottestTemp, serverVitalsModel, formatUptime } = require("../web/server_vitals.js");
+
+function vitalsById(container) {
+  return Object.fromEntries(container.children.map((row) => [row.dataset.vital, row]));
+}
+
+async function openVitalsPage({ serverOverrides = {}, recovery = null, hash = "#server-x10", nowMs = 1_800_000_000_000 } = {}) {
+  const nodes = Object.fromEntries([...HTML.matchAll(/id="([^"]+)"/g)].map((m) => [m[1], element()]));
+  for (const [id, node] of Object.entries(nodes)) node.id = id;
+  delete nodes["ui-settings-btn"];
+  nodes["servers-main"].children = SECTIONS.map((id) => nodes[id]);
+  const document = documentDouble(nodes, { body: { dataset: { page: "servers" } }, readyState: "loading",
+    createTextNode: (value) => ({ textContent: value, children: [] }) });
+  const location = { hash, search: "", pathname: "/servers.html" };
+  const fleet = {
+    can_control: false, total: 2, counts: { ok: 2 }, poll_seconds: 120, agent: { provider: "off" },
+    servers: [
+      {
+        name: "x10", host: "192.0.2.10", access: "read", state: "ok", power: "on", attention: [],
+        hottest: { name: "CPU1 Temp", value: 47, status: "ok" },
+        checked_epoch: nowMs / 1000 - 15,
+        ...serverOverrides,
+      },
+      { name: "x9-lab", host: "192.0.2.9", access: "read", state: "ok", power: "off", attention: [] },
+    ],
+    summary: null,
+  };
+  const storageData = new Map();
+  const localStorage = {
+    getItem: (key) => (storageData.has(key) ? storageData.get(key) : null),
+    setItem: (key, value) => storageData.set(key, String(value)),
+    removeItem: (key) => storageData.delete(key),
+  };
+  const events = {};
+  const FakeDate = Object.assign(function () { return new Date(nowMs); }, { now: () => nowMs, parse: Date.parse });
+  const context = vm.createContext({
+    document, location, localStorage, URLSearchParams, CustomEvent: CustomEventDouble, Date: FakeDate,
+    setTimeout() {}, clearTimeout() {},
+    history: { pushState(state, title, url) { location.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; } },
+    fetch: async (url) => {
+      if (url === "/hub/api/agent/recovery") {
+        return recovery ? { ok: true, status: 200, json: async () => recovery }
+          : { ok: false, status: 404, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => (url === "/hub/api/routine" ? ROUTINE : fleet) };
+    },
+    addEventListener(type, callback) { events[type] = callback; },
+  });
+  context.window = context;
+  for (const name of ["ui_prefs.js", "page_controls.js", "server_vitals.js", "servers.js", "routine.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../web", name), "utf8"), context);
+  }
+  await document.ready();
+  await settle();
+  return { nodes, document, context, location, events };
+}
+
+test("selected server vitals strip shows real hottest temp, OS check, honest Not reported metrics, and switches C/F live", async () => {
+  const { nodes, context, location, events } = await openVitalsPage({
+    recovery: {
+      monitor: {
+        x10: { os_check: "ssh:192.0.2.10:22", last_check: { ok: true, detail: "SSH-2.0-OpenSSH", latency_ms: 12 } },
+      },
+    },
+  });
+  const strip = nodes["selected-vitals"];
+  assert.equal(strip.hidden, false);
+  let rows = vitalsById(strip);
+  assert.deepEqual(Object.keys(rows), ["cpu", "memory", "storage", "hottest", "os", "uptime"]);
+  assert.match(text(rows.cpu), /CPU usage.*Not reported.*No OS agent/);
+  assert.match(text(rows.memory), /Memory usage.*Not reported.*No OS agent/);
+  assert.match(text(rows.storage), /Storage usage.*Not reported.*No OS agent/);
+  assert.match(text(rows.hottest), /47 °C.*CPU1 Temp · just now/);
+  assert.match(text(rows.os), /Not reported.*OS check: OK · 12 ms/);
+  assert.match(text(rows.uptime), /Uptime.*Not reported.*No OS agent/);
+  // No power dot duplicated inside the vitals strip.
+  assert.equal(findIn(strip, (node) => node.className === "fleet-dot"), undefined);
+
+  // Switch temperature unit to Fahrenheit via uiPrefs: live kvm-temp-unit update re-renders 47 °C -> 116.6 °F.
+  context.uiPrefs.set("tempUnit", "F");
+  rows = vitalsById(strip);
+  assert.match(text(rows.hottest), /116\.6 °F/);
+  assert.doesNotMatch(text(rows.hottest), /47 °C/);
+
+  // Switching to an unconfigured server shows OS check: Not configured and No temp reported.
   location.hash = "#server-x9-lab";
   events.hashchange();
-  assert.equal(controls(), undefined);
-  assert.doesNotMatch(text(selected), /Hard reset sent/);
+  rows = vitalsById(strip);
+  assert.match(text(rows.hottest), /No temp reported/);
+  assert.match(text(rows.os), /Not reported.*OS check: Not configured/);
+
+  // Returning to no focus hides the selected vitals strip.
+  location.hash = "";
+  events.hashchange();
+  assert.equal(strip.hidden, true);
+});
+
+test("vitals strip formats reported target usage as used/max without duplicate total rows and renders XSS safely", () => {
+  const nowS = 1_800_000_000;
+  const server = {
+    name: "x10",
+    hottest: { name: "CPU1 Temp", value: 47, status: "ok" },
+    checked_epoch: nowS - 600,  // stale (> 300 s)
+    os_name: "<script>alert(1)</script> Debian 12",
+    usage: {
+      cpu: { used: 3.5, max: 16, unit: "cores" },
+      memory: { used_bytes: 16 * 1024 ** 3, total_bytes: 64 * 1024 ** 3 },
+      storage: { used_bytes: 100 * 1024 ** 3, total_bytes: 500 * 1024 ** 3 },
+      uptime_s: 90120,
+    },
+  };
+  assert.equal(formatUptime(90120), "1d 1h 2m");
+  const items = serverVitalsModel(server, { tempUnit: "C", nowS, pollSeconds: 120 });
+  const byId = Object.fromEntries(items.map((item) => [item.id, item]));
+  assert.deepEqual(items.map((item) => item.id), ["cpu", "memory", "storage", "hottest", "os", "uptime"]);
+  assert.equal(byId.cpu.value, "3.5 / 16 cores (22%)");
+  assert.equal(byId.memory.value, "16.0 / 64.0 GiB (25%)");
+  assert.equal(byId.storage.value, "100 / 500 GiB (20%)");
+  assert.equal(byId.hottest.badge, "stale");
+  assert.equal(byId.hottest.tone, "warn");
+  assert.equal(byId.os.value, "<script>alert(1)</script> Debian 12");
+  assert.equal(byId.uptime.value, "1d 1h 2m");
+});
+
+test("hottest sensor rejects non-Celsius, malformed, and unavailable readings and escapes labels", async () => {
+  const nowS = 1_800_000_000;
+  // Raw sensor arrays must have explicit Celsius units; F/missing/NaN/bool/unavailable are ignored.
+  assert.equal(selectHottestTemp({ name: "x10" }, {
+    nowS,
+    sensors: [
+      { name: "HotF", value: 180, unit: "F", status: "ok" },
+      { name: "HotDegF", value: 160, unit: "°F", status: "ok" },
+      { name: "Kelvin", value: 330, unit: "K", status: "ok" },
+      { name: "NoUnit", value: 200 },
+      { name: "NaN", value: NaN, unit: "C" },
+      { name: "Bool", value: true, unit: "C" },
+      { name: "Unavail", value: 99, unit: "C", status: "unavailable" },
+    ],
+  }), null);
+  // Explicit non-Celsius unit on legacy server.hottest is rejected too.
+  assert.equal(selectHottestTemp({ name: "x10", hottest: { name: "HotF", value: 180, unit: "F" } }, { nowS }), null);
+
+  // Valid Celsius sensor beats hotter-numbered F sensor; XSS label is kept literal as text.
+  const picked = selectHottestTemp({ name: "x10" }, {
+    nowS,
+    observedAt: nowS - 10,
+    sensors: [
+      { name: "HotF", value: 180, unit: "F", status: "ok" },
+      { name: "<img src=x onerror=1>", value: 42, unit: "degrees C", status: "warning" },
+    ],
+  });
+  assert.equal(picked.name, "<img src=x onerror=1>");
+  assert.equal(picked.valueC, 42);
+  assert.equal(picked.unit, "C");
+  assert.equal(picked.status, "warning");
+  assert.equal(picked.stale, false);
+
+  const xss = await openVitalsPage({
+    serverOverrides: { hottest: { name: "<img src=x>", value: 42, status: "warning" }, checked_epoch: nowS - 900 },
+    nowMs: nowS * 1000,
+  });
+  const hottestRow = vitalsById(xss.nodes["selected-vitals"]).hottest;
+  assert.equal(hottestRow.dataset.tone, "warn");
+  assert.match(text(hottestRow), /<img src=x>/);
+  assert.match(text(hottestRow), /stale/);
+});
+
+test("vitals strip reflects node_exporter pending CPU, stale badge, and scrape errors honestly", () => {
+  const pending = serverVitalsModel({
+    name: "x9-lab",
+    os_name: "Ubuntu 24.04",
+    usage: {
+      source: "node_exporter",
+      stale: false,
+      error: null,
+      memory: { used_bytes: 8 * 1024 ** 3, total_bytes: 32 * 1024 ** 3 },
+      uptime_s: 3660,
+    },
+  }, { tempUnit: "C" });
+  const p = Object.fromEntries(pending.map((item) => [item.id, item]));
+  assert.equal(p.cpu.value, "Pending");
+  assert.equal(p.cpu.detail, "Waiting for next sample");
+  assert.equal(p.memory.value, "8.0 / 32.0 GiB (25%)");
+  assert.equal(p.memory.badge, "");
+  assert.equal(p.storage.value, "Not reported");
+  assert.equal(p.storage.detail, "Not in exporter output");
+  assert.equal(p.os.value, "Ubuntu 24.04");
+  assert.equal(p.uptime.value, "1h 1m");
+
+  const stale = serverVitalsModel({
+    name: "x9-lab",
+    usage: {
+      source: "node_exporter",
+      stale: true,
+      error: "timed out",
+      cpu: { percent: 25 },
+    },
+  }, { tempUnit: "C" });
+  const s = Object.fromEntries(stale.map((item) => [item.id, item]));
+  assert.equal(s.cpu.value, "25%");
+  assert.equal(s.cpu.badge, "stale");
+  assert.equal(s.cpu.tone, "warn");
+  assert.equal(s.memory.value, "Not reported");
+  assert.equal(s.memory.detail, "timed out");
+  assert.equal(s.memory.tone, "warn");
+});
+
+test("a filtered fleet never offers setup and removing the last server restores the link", async () => {
+  const { nodes, document, location, fleet } = await openPage("");
+  location.search = "?filter=attention";
+  for (const server of fleet.servers) server.state = "ok";
+  document.dispatchEvent({ type: "visibilitychange" });
+  await settle();
+  assert.equal(nodes["fleet-empty"].hidden, false);
+  assert.equal(nodes["fleet-filter-empty"].hidden, false);
+  assert.equal(nodes["fleet-unconfigured"].hidden, true);
+  fleet.total = 0;
+  fleet.servers = [];
+  document.dispatchEvent({ type: "visibilitychange" });
+  await settle();
+  assert.equal(nodes["fleet-filter-empty"].hidden, true);
+  assert.equal(nodes["fleet-unconfigured"].hidden, false);
+  assert.match(HTML, /<a id="fleet-setup-link"[^>]+href="#fleet-setup"/);
+  assert.match(HTML, /<section id="fleet-setup"[^>]+tabindex="-1"/);
+  assert.match(HTML, /\/etc\/kvm\/bmc-targets\.ini/);
+  assert.match(HTML, /operator role alone cannot change/);
 });

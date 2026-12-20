@@ -1,0 +1,146 @@
+id,shape,x_mm,z_mm,width_mm,height_mm,diameter_mm,basis,position_estimate_mm
+PSU_1,rect,7.746,4.16,74.5,41.0,,PWS-751P-1R: 73.5 x 40 body + 0.5 clearance per side,1.0
+PSU_2,rect,84.221,4.16,74.5,41.0,,PWS-751P-1R: 73.5 x 40 body + 0.5 clearance per side,1.0
+LAN_1,rect,164.399,27.712,13.5,15.3,,LL1 rear photo; rotated RJ45 apertures + clearance,1.5
+LAN_2,rect,179.563,27.712,13.5,15.3,,LL1 rear photo; rotated RJ45 apertures + clearance,1.5
+LAN_3,rect,164.399,10.135,13.5,15.3,,LL1 rear photo; rotated RJ45 apertures + clearance,1.5
+LAN_4,rect,179.563,10.135,13.5,15.3,,LL1 rear photo; rotated RJ45 apertures + clearance,1.5
+USB_upper,rect,198.453,19.759,13.048,6.125,,QRG-1702 rear line drawing + clearance,1.0
+USB_lower,rect,198.453,11.322,13.048,6.341,,QRG-1702 rear line drawing + clearance,1.0
+IPMI,rect,214.029,7.211,17.807,11.1,,QRG-1702 rear line drawing + clearance,1.0
+PCIe_LP,rect,241.72,26.249,68.862,16.509,,QRG-1702 rear line drawing + clearance,1.0
+PCIe_FH_upper,rect,328.471,26.682,98.933,16.076,,QRG-1702 rear line drawing + clearance,1.0
+PCIe_FH_lower,rect,328.471,6.346,98.933,16.076,,QRG-1702 rear line drawing + clearance,1.0
+COM,poly,,,,,,QRG center; designed D-shell clearance,1.0
+COM_jackscrew_-1,circle,237.263,14.168,,,3.5,24.99 mm DE-shell screw pitch; 3.5 mm clearance,1.0
+COM_jackscrew_+1,circle,262.253,14.168,,,3.5,24.99 mm DE-shell screw pitch; 3.5 mm clearance,1.0
+VGA,poly,,,,,,QRG center; designed D-shell clearance,1.0
+VGA_jackscrew_-1,circle,277.718,14.168,,,3.5,24.99 mm DE-shell screw pitch; 3.5 mm clearance,1.0
+VGA_jackscrew_+1,circle,302.708,14.168,,,3.5,24.99 mm DE-shell screw pitch; 3.5 mm clearance,1.0
+UID,circle,270.094,11.139,,,4.5,QRG center; designed button clearance,1.0
+clamp_LP_23,circle,233.5,23.0,,,3.4,new M3 clamp-strip fastening,0.0
+clamp_LP_48,circle,233.5,48.0,,,3.4,new M3 clamp-strip fastening,0.0
+clamp_FH_left_5,circle,323.0,5.0,,,3.4,new M3 clamp-strip fastening,0.0
+clamp_FH_left_48,circle,323.0,48.0,,,3.4,new M3 clamp-strip fastening,0.0
+clamp_FH_right_5,circle,434.0,5.0,,,3.4,new M3 clamp-strip fastening,0.0
+clamp_FH_right_48,circle,434.0,48.0,,,3.4,new M3 clamp-strip fastening,0.0
+seam_4,circle,4.0,50.0,,,3.4,new fastening to backing strip at panel seam,0.0
+seam_110,circle,110.0,50.0,,,3.4,new fastening to backing strip at panel seam,0.0
+seam_222.5,circle,222.5,50.0,,,3.4,new fastening to backing strip at panel seam,0.0
+seam_335,circle,335.0,50.0,,,3.4,new fastening to backing strip at panel seam,0.0
+seam_441,circle,441.0,50.0,,,3.4,new fastening to backing strip at panel seam,0.0
+vent_0_0,rect,18.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_1,rect,38.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_2,rect,58.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_3,rect,78.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_4,rect,98.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_5,rect,118.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_6,rect,138.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_7,rect,158.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_8,rect,178.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_9,rect,198.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_10,rect,218.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_11,rect,238.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_12,rect,258.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_13,rect,278.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_14,rect,298.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_15,rect,318.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_16,rect,338.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_17,rect,358.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_18,rect,378.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_19,rect,398.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_0_20,rect,418.0,64.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_0,rect,18.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_1,rect,38.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_2,rect,58.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_3,rect,78.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_4,rect,98.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_5,rect,118.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_6,rect,138.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_7,rect,158.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_8,rect,178.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_9,rect,198.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_10,rect,218.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_11,rect,238.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_12,rect,258.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_13,rect,278.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_14,rect,298.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_15,rect,318.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_16,rect,338.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_17,rect,358.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_18,rect,378.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_19,rect,398.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_1_20,rect,418.0,76.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_0,rect,18.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_1,rect,38.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_2,rect,58.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_3,rect,78.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_4,rect,98.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_5,rect,118.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_6,rect,138.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_7,rect,158.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_8,rect,178.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_9,rect,198.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_10,rect,218.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_11,rect,238.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_12,rect,258.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_13,rect,278.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_14,rect,298.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_15,rect,318.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_16,rect,338.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_17,rect,358.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_18,rect,378.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_19,rect,398.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_2_20,rect,418.0,88.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_0,rect,18.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_1,rect,38.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_2,rect,58.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_3,rect,78.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_4,rect,98.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_5,rect,118.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_6,rect,138.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_7,rect,158.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_8,rect,178.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_9,rect,198.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_10,rect,218.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_11,rect,238.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_12,rect,258.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_13,rect,278.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_14,rect,298.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_15,rect,318.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_16,rect,338.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_17,rect,358.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_18,rect,378.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_19,rect,398.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_3_20,rect,418.0,100.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_0,rect,18.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_1,rect,38.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_2,rect,58.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_3,rect,78.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_4,rect,98.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_5,rect,118.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_6,rect,138.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_7,rect,158.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_8,rect,178.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_9,rect,198.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_10,rect,218.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_11,rect,238.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_12,rect,258.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_13,rect,278.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_14,rect,298.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_15,rect,318.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_16,rect,338.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_17,rect,358.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_18,rect,378.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_19,rect,398.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+vent_4_20,rect,418.0,112.0,14.0,8.0,,new upper exhaust perforation,0.0
+upper_mount_4_56,circle,4.0,56.0,,,3.4,new upper panel fastening,0.0
+upper_mount_4_128,circle,4.0,128.0,,,3.4,new upper panel fastening,0.0
+upper_mount_110_56,circle,110.0,56.0,,,3.4,new upper panel fastening,0.0
+upper_mount_110_128,circle,110.0,128.0,,,3.4,new upper panel fastening,0.0
+upper_mount_222.5_56,circle,222.5,56.0,,,3.4,new upper panel fastening,0.0
+upper_mount_222.5_128,circle,222.5,128.0,,,3.4,new upper panel fastening,0.0
+upper_mount_335_56,circle,335.0,56.0,,,3.4,new upper panel fastening,0.0
+upper_mount_335_128,circle,335.0,128.0,,,3.4,new upper panel fastening,0.0
+upper_mount_441_56,circle,441.0,56.0,,,3.4,new upper panel fastening,0.0
+upper_mount_441_128,circle,441.0,128.0,,,3.4,new upper panel fastening,0.0

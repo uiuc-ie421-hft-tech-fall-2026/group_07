@@ -14,6 +14,7 @@
 | [02-image-catalog-http.md](02-image-catalog-http.md) | Image store, HTTP file server, menu / selection API |
 | [03-iscsi-persistent.md](03-iscsi-persistent.md) | iSCSI targets for persistent disks / unattended installs |
 | [04-minimal-live-images.md](04-minimal-live-images.md) | Tiny LiveCD/rescue modes; size tuning |
+| [05-utility-image-recipes.md](05-utility-image-recipes.md) | Reproducible Debian Live, memtest86+, and Clonezilla recipes; catalog gaps and R07 criteria |
 
 **Related (extended):** [07-diskless-netboot](../07-diskless-netboot/) (PXE→NFS/iSCSI on Pi NVMe), [06-usb-gadget-extensions](../06-usb-gadget-extensions/) (PXE over USB-NCM, no Ethernet cable).
 

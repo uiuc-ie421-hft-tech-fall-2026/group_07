@@ -84,7 +84,18 @@ Every commit takes minutes. Run commits in the background and meanwhile do other
 
 Required environment for `git commit` to work correctly with the hook (git-bash):
 
+**CRITICAL — the exports must be evaluated at the worktree ROOT (the directory containing
+`group_07_project-main/`), never inside the application directory.** If `$(pwd -W)` resolves to
+`.../group_07_project-main`, the relative `.githooks` path no longer resolves and git commits
+with NO hook at all — silently, with a clean-looking two-line log. It happened: three untested
+commits, one of which also recorded mass tree deletions because `git add` ran under the wrong
+`GIT_WORK_TREE`. Stage all files BEFORE exporting anything; never run `git add`/`git rm` under
+the exported env. After committing, verify the hook actually ran: the output must contain
+"Running the full regression suite against staged files" and be large (~150 KB). A commit log of
+a few lines means the hook was bypassed — do not push it.
+
 ```bash
+cd <worktree-root>   # the dir with group_07_project-main/ in it — REQUIRED
 export MSYS_NO_PATHCONV=1
 export GIT_DIR=$(cygpath -m "$(git rev-parse --git-dir)") GIT_WORK_TREE=$(pwd -W)
 export CPATH=/root/.cache/kvm-dev/argon/root/usr/include \
@@ -138,11 +149,20 @@ bash group_07_project-main/scripts/deploy_to_hub.sh sshin@100.94.42.24
 **Post-deploy verification checklist:**
 
 ```bash
-ssh sshin@100.94.42.24 "readlink /opt/pikvm; systemctl is-active kvm-web kvm-hub kvm-bmc kvm-bmc-video; systemctl list-units --failed --no-legend"
+ssh sshin@100.94.42.24 "readlink /opt/pikvm; systemctl is-active kvm-web kvm-hub; systemctl list-units --failed --no-legend; python3 /opt/pikvm/scripts/startup_state_report.py"
 curl -skI --resolve orangepi4pro.taild8fc1b.ts.net:443:100.94.42.24 https://orangepi4pro.taild8fc1b.ts.net/ | head -3
+# Only when the BMC sidecar is configured and expected on this installation:
+ssh sshin@100.94.42.24 "curl -fsS --max-time 3 http://127.0.0.1:8002/fans"
 ```
 
-Fan control runs inside `kvm-bmc`; current releases have no separate `kvm-fancontrol` unit.
+Treat `kvm-web`, `kvm-hub` and the HTTPS response as core readiness. In the startup report,
+review `summary.missing_required_units`, `failed_units` and `restart_risks` before calling a
+release healthy. Check optional services against this installation's configuration: an absent
+camera or disabled optional timer is not a failed core service. An `active_disabled` sidecar
+is running now but will not return after restart; resolve that startup risk with the operator.
+Fan control runs inside `kvm-bmc`, not a standalone `kvm-fancontrol` unit. When the sidecar is
+expected, inspect its `/fans` result (`mode`, `engaged`, `fault`, `observed_at`) for fan-control
+intent and freshness; a running unit alone does not confirm safe ownership or hand-back.
 Note: bare `localhost` fails the TLS handshake on the hub (no SNI) — use the resolve form above.
 
 ## Live-system safety rules (hard constraints)

@@ -583,16 +583,37 @@ class Notifier:
             names.append("email")
         return names
 
-    def send(self, events):
-        """Deliver one batch to every channel. Returns {channel: "ok" | error text}."""
+    def send(self, events, only=None):
+        """Deliver one batch to the selected channels. Returns {channel: "ok" | error text}."""
+        results = {}
+        for channel in ("webhook", "email"):
+            if only is not None and channel not in only:
+                continue
+            if channel == "webhook" and not self.config.get("webhook_url"):
+                continue
+            if channel == "email" and not (self.config.get("smtp_host") and self.config.get("smtp_to")):
+                continue
+            results.update(self.send_channel(events, channel))
+        return results
+
+    def send_channel(self, events, channel):
+        """Deliver one batch to one canonical channel, without touching its peers.
+
+        The monitor uses this for retries: once a webhook or mail server has accepted a
+        batch, only the channels that have not accepted it are tried again.
+        """
         hub = self.config.get("hub_name", "hub")
         subject, body = summarize(hub, events)
-        results = {}
-        if self.config.get("webhook_url"):
-            results["webhook"] = self._attempt("webhook", self._webhook, subject, body, events)
-        if self.config.get("smtp_host") and self.config.get("smtp_to"):
-            results["email"] = self._attempt("email", self._email, subject, body)
-        return results
+        if channel == "webhook":
+            if not self.config.get("webhook_url"):
+                return {"webhook": "failed: NoDestination"}
+            return {"webhook": self._attempt("webhook", self._webhook, subject, body, events)}
+        if channel == "email":
+            if not (self.config.get("smtp_host") and self.config.get("smtp_to")):
+                return {"email": "failed: NoDestination"}
+            return {"email": self._attempt("email", self._email, subject, body)}
+        # Do not echo an unknown name back: a caller mistake must not become a stored key.
+        return {"send": "failed: NoDestination"}
 
     @staticmethod
     def _attempt(channel, deliver, *args):
@@ -701,7 +722,9 @@ class Monitor:
         self.monotonic_clock = monotonic_clock
         self.tracker = Tracker(config.get("raise_after", 2), config.get("clear_after", 2), config.get("remind_s", 3600))
         self.recent = []
-        self.outbox = []   # batches waiting for delivery: [events, attempts]
+        # Batches waiting for delivery. New batches are channel-aware mappings;
+        # legacy [events, attempts] pairs from version-2 state remain supported.
+        self.outbox = []
         self.last_delivery = None            # most recent attempt, successful or not
         self.last_delivery_success = None    # most recent batch every configured channel accepted
         self.last_delivery_failure = None
@@ -717,6 +740,77 @@ class Monitor:
         self.saved_tracking = None
         self._load_tracking()
 
+    def _selective_channels(self):
+        """Canonical channel keys when this notifier can deliver to one channel at a time."""
+        if not callable(getattr(self.notifier, "send_channel", None)):
+            return []
+        configured = self.notifier.channels()
+        configured = configured if isinstance(configured, (list, tuple)) else []
+        expected = expected_result_channels(configured)
+        # Duplicates collapse in expected_result_channels, and unknown custom names do not
+        # map to a canonical key. Both use the legacy all-channel retry path instead.
+        return expected if expected and len(expected) == len(configured) else []
+
+    def _new_outbox_batch(self, events):
+        channels = self._selective_channels()
+        if channels:
+            return {"events": events, "channels": {channel: {"attempts": 0} for channel in channels},
+                    "results": {}, "exhausted": False, "counted": False}
+        return [events, 0]
+
+    def _legacy_outbox_batch(self, events, attempts):
+        """Move an old batch onto channel-aware retries when the notifier supports them."""
+        channels = self._selective_channels()
+        if not channels:
+            return [events, attempts]
+        return {"events": events, "channels": {channel: {"attempts": attempts} for channel in channels},
+                "results": {}, "exhausted": False, "counted": False}
+
+    def _load_selective_batch(self, events, meta):
+        """Restore the channel-aware half of one saved batch, or None when it is malformed."""
+        if not isinstance(meta, dict):
+            return None
+        raw_channels = meta.get("channels")
+        if not isinstance(raw_channels, dict) or not raw_channels:
+            return None
+        channels = {}
+        for channel, state in raw_channels.items():
+            attempts = state.get("attempts") if isinstance(state, dict) else None
+            if (channel not in ("webhook", "email") or
+                    not isinstance(attempts, int) or isinstance(attempts, bool) or
+                    not 0 <= attempts < self.MAX_DELIVERY_ATTEMPTS):
+                return None
+            channels[channel] = {"attempts": attempts}
+        results = {}
+        raw_results = meta.get("results") if isinstance(meta.get("results"), dict) else {}
+        for channel, result in raw_results.items():
+            if channel in ("webhook", "email"):
+                results[channel] = public_result_text(result)
+        return {"events": events, "channels": channels, "results": results,
+                "exhausted": meta.get("exhausted") is True, "counted": meta.get("counted") is True}
+
+    def _outbox_for_save(self):
+        """Keep version-2 batches readable while saving per-channel retry progress beside them.
+
+        An older monitor reading only ``outbox`` can still deliver the batch (at the cost of
+        repeating a channel that may already have accepted it). This monitor reads the companion
+        table and retries only channels still marked pending.
+        """
+        batches = []
+        channel_state = []
+        any_selective = False
+        for batch in self.outbox:
+            if isinstance(batch, dict):
+                attempts = [state["attempts"] for state in batch["channels"].values()]
+                batches.append([batch["events"], max(attempts, default=0)])
+                channel_state.append({"channels": batch["channels"], "results": batch["results"],
+                                      "exhausted": batch["exhausted"], "counted": batch["counted"]})
+                any_selective = True
+            else:
+                batches.append(batch)
+                channel_state.append(None)
+        return batches, channel_state if any_selective else []
+
     def _load_tracking(self):
         if not self.tracking_path:
             return
@@ -731,11 +825,17 @@ class Monitor:
             return
         self.tracker.load(data)
         outbox = data.get("outbox") if isinstance(data.get("outbox"), list) else []
-        self.outbox = [[batch[0], batch[1]] for batch in outbox[-20:]
-                       if isinstance(batch, list) and len(batch) == 2 and isinstance(batch[0], list) and batch[0]
-                       and all(is_event(event) for event in batch[0])
-                       and isinstance(batch[1], int) and not isinstance(batch[1], bool)
-                       and 0 <= batch[1] < self.MAX_DELIVERY_ATTEMPTS]
+        batches = [[batch[0], batch[1]] for batch in outbox[-20:]
+                   if isinstance(batch, list) and len(batch) == 2 and isinstance(batch[0], list) and batch[0]
+                   and all(is_event(event) for event in batch[0])
+                   and isinstance(batch[1], int) and not isinstance(batch[1], bool)
+                   and 0 <= batch[1] < self.MAX_DELIVERY_ATTEMPTS]
+        channel_state = data.get("outbox_channels") if isinstance(data.get("outbox_channels"), list) else []
+        self.outbox = []
+        for index, (events, attempts) in enumerate(batches):
+            meta = channel_state[index] if index < len(channel_state) else None
+            restored = self._load_selective_batch(events, meta)
+            self.outbox.append(restored if restored is not None else self._legacy_outbox_batch(events, attempts))
         recent = data.get("recent") if isinstance(data.get("recent"), list) else []
         self.recent = [event for event in recent if is_event(event)][-self.RECENT:]
         delivery = data.get("delivery") if isinstance(data.get("delivery"), dict) else {}
@@ -758,9 +858,12 @@ class Monitor:
         delivery = {"last_attempt": self.last_delivery, "last_success": self.last_delivery_success,
                     "last_failure": self.last_delivery_failure, "last_retry_exhausted": self.last_retry_exhausted,
                     "retry_exhausted_batches": self.retry_exhausted_batches}
-        text = json.dumps({"version": 2, **self.tracker.dump(), "outbox": self.outbox, "recent": self.recent,
-                           "delivery": delivery},
-                          sort_keys=True, separators=(",", ":"))
+        outbox, outbox_channels = self._outbox_for_save()
+        saved = {"version": 2, **self.tracker.dump(), "outbox": outbox, "recent": self.recent,
+                 "delivery": delivery}
+        if outbox_channels:
+            saved["outbox_channels"] = outbox_channels
+        text = json.dumps(saved, sort_keys=True, separators=(",", ":"))
         if text == self.saved_tracking:
             return      # unchanged: spare the SD card
         path = self.tracking_path
@@ -823,7 +926,7 @@ class Monitor:
                 self._history(event)
             self.recent = self.recent[-self.RECENT:]
             if notify and self.notifier.channels():
-                self.outbox.append([notify, 0])
+                self.outbox.append(self._new_outbox_batch(notify))
             self._deliver(now, mono_now)
             return events
         except Exception:
@@ -835,10 +938,61 @@ class Monitor:
             self._write_state(now, mono_now)
             self._save_tracking()
 
+    def _send_channel_once(self, channel, events):
+        try:
+            results = self.notifier.send_channel(events, channel)
+        except Exception as error:  # count it as a failed attempt so the cap still applies
+            return f"failed: {error.__class__.__name__}"
+        if not isinstance(results, dict) or channel not in results:
+            return "failed: NoResult"
+        # The normalized form is what may be persisted. Free-form text can quote endpoints
+        # or credentials, so only its outcome class survives even inside the private outbox.
+        return public_result_text(results[channel])
+
+    def _deliver_selective(self, batch, now, mono_now):
+        """Try only the channels that have not accepted this batch yet."""
+        newly_exhausted = False
+        for channel in list(batch["channels"]):
+            state = batch["channels"][channel]
+            result = self._send_channel_once(channel, batch["events"])
+            batch["results"][channel] = result
+            state["attempts"] += 1
+            if result == "ok":
+                del batch["channels"][channel]
+            elif state["attempts"] >= self.MAX_DELIVERY_ATTEMPTS:
+                del batch["channels"][channel]
+                batch["exhausted"] = True
+                newly_exhausted = True
+        results = dict(batch["results"])
+        complete = not batch["channels"]
+        delivered = complete and bool(results) and all(result == "ok" for result in results.values())
+        record = timed_record(now, mono_now, results=public_delivery_results(results), ok=delivered)
+        self.last_delivery = record
+        if delivered:
+            self.last_delivery_success = record
+        else:
+            self.last_delivery_failure = record
+        if newly_exhausted:
+            self.last_retry_exhausted = record
+            if not batch.get("counted"):
+                # The counter is per notification batch, not per channel. A batch that
+                # reached webhook but exhausted mail is still one lost batch.
+                self.retry_exhausted_batches += 1
+                batch["counted"] = True
+
     def _deliver(self, now, mono_now):
         remaining = []
         expected = expected_result_channels(self.notifier.channels())
         for batch in self.outbox[-20:]:
+            if isinstance(batch, dict):
+                self._deliver_selective(batch, now, mono_now)
+                if batch["channels"]:
+                    remaining.append(batch)
+                elif batch["exhausted"] and not batch.get("counted"):
+                    # A migrated or hand-written batch may already have had a channel
+                    # exhausted before the immediate counter existed.
+                    self.retry_exhausted_batches += 1
+                continue
             events, attempts = batch
             try:
                 results = self.notifier.send(events)

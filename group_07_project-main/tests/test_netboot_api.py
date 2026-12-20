@@ -5,11 +5,13 @@ import importlib.util
 from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import socket
 import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 
 from server_fixture import NETBOOT_HOST, ServerFixture
@@ -515,6 +517,7 @@ class NetbootApiTest(unittest.TestCase):
             self.assertEqual(json.loads(self.request("/api/boot-images")[2])["catalogStatus"], "degraded")
             for path, method, data in (
                 ("/api/boot/select", "POST", {"id": local["id"]}),
+                ("/api/boot/clear", "POST", {}),
                 ("/api/boot-images/import", "POST", {"source": "local", "filename": "local.img", "name": "Again"}),
                 ("/api/boot-images/upload/start", "POST", {"filename": "new.img", "size": 6}),
                 (f"/api/boot-images/{local['id']}", "DELETE", None),
@@ -876,6 +879,342 @@ class NetbootApiTest(unittest.TestCase):
         self.assertEqual((state["hostStatus"], state["host"]), ("ok", NETBOOT_HOST))
         self.assertNotIn("hostError", state)
 
+    def test_utility_recipe_ipxe_chains_and_missing_asset_gap(self):
+        """Disposable flat-staged utility recipes verify menu chains, assets, guards, and current catalog gaps."""
+        recipes = {
+            "debian-live.ipxe": (
+                "Debian Live (amd64 standard)",
+                (
+                    "#!ipxe\n"
+                    "iseq ${platform} efi goto boot_live\n"
+                    "iseq ${platform} pcbios goto boot_live\n"
+                    "goto unsupported\n"
+                    ":boot_live\n"
+                    "initrd --name debian-live-initrd.img http://${boot-server}/boot-images/debian-live-initrd.img || goto failed\n"
+                    "kernel http://${boot-server}/boot-images/debian-live-vmlinuz initrd=debian-live-initrd.img "
+                    "boot=live components ip=dhcp BOOTIF=01-${netX/mac:hexhyp} "
+                    "fetch=http://${boot-server}/boot-images/debian-live-filesystem.squashfs || goto failed\n"
+                    "boot || goto failed\n"
+                    ":unsupported\n"
+                    "echo Unsupported firmware platform: ${platform}\n"
+                    "goto shell\n"
+                    ":failed\n"
+                    "echo Debian Live boot failed\n"
+                    "goto shell\n"
+                    ":shell\n"
+                    "shell\n"
+                ),
+                ("debian-live-vmlinuz", "debian-live-initrd.img", "debian-live-filesystem.squashfs"),
+            ),
+            "memtest86plus.ipxe": (
+                "memtest86+ (x86_64)",
+                (
+                    "#!ipxe\n"
+                    "iseq ${platform} efi goto boot_efi\n"
+                    "iseq ${platform} pcbios goto boot_bios\n"
+                    "goto unsupported\n"
+                    ":boot_efi\n"
+                    "chain http://${boot-server}/boot-images/mt86plus-x64.efi || goto failed\n"
+                    "goto shell\n"
+                    ":boot_bios\n"
+                    "kernel http://${boot-server}/boot-images/mt86plus-x64.bin || goto failed\n"
+                    "boot || goto failed\n"
+                    ":unsupported\n"
+                    "echo Unsupported firmware platform: ${platform}\n"
+                    "goto shell\n"
+                    ":failed\n"
+                    "echo memtest86+ boot failed\n"
+                    "goto shell\n"
+                    ":shell\n"
+                    "shell\n"
+                ),
+                ("mt86plus-x64.efi", "mt86plus-x64.bin"),
+            ),
+            "clonezilla-live.ipxe": (
+                "Clonezilla Live (menu only)",
+                (
+                    "#!ipxe\n"
+                    "iseq ${platform} efi goto boot_clonezilla\n"
+                    "iseq ${platform} pcbios goto boot_clonezilla\n"
+                    "goto unsupported\n"
+                    ":boot_clonezilla\n"
+                    "initrd --name clonezilla-initrd.img http://${boot-server}/boot-images/clonezilla-initrd.img || goto failed\n"
+                    "kernel http://${boot-server}/boot-images/clonezilla-vmlinuz initrd=clonezilla-initrd.img "
+                    "boot=live union=overlay username=user config components quiet noswap edd=on nomodeset nodmraid "
+                    "ocs_live_run=ocs-live-general ocs_live_batch=no net.ifnames=0 nosplash noprompt ip=dhcp "
+                    "BOOTIF=01-${netX/mac:hexhyp} "
+                    "fetch=http://${boot-server}/boot-images/clonezilla-filesystem.squashfs || goto failed\n"
+                    "boot || goto failed\n"
+                    ":unsupported\n"
+                    "echo Unsupported firmware platform: ${platform}\n"
+                    "goto shell\n"
+                    ":failed\n"
+                    "echo Clonezilla Live boot failed\n"
+                    "goto shell\n"
+                    ":shell\n"
+                    "shell\n"
+                ),
+                ("clonezilla-vmlinuz", "clonezilla-initrd.img", "clonezilla-filesystem.squashfs"),
+            ),
+        }
+
+        for wrapper, (_, script, assets) in recipes.items():
+            (self.images / wrapper).write_text(script, encoding="utf-8")
+            for asset in assets:
+                (self.images / asset).write_bytes(f"fixture:{asset}".encode())
+
+        # Bare .efi / .bin cannot be registered as source=ipxe; source=local mis-emits sanboot instead of chain/kernel.
+        for bare in ("mt86plus-x64.efi", "mt86plus-x64.bin"):
+            with self.subTest(bare_ipxe_rejected=bare):
+                status, _, _ = self.request("/api/boot-images/import", "POST", {
+                    "source": "ipxe", "name": "Bare binary",
+                    "url": f"http://{NETBOOT_HOST}/boot-images/{bare}",
+                })
+                self.assertEqual(status, 400)
+
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "mt86plus-x64.efi", "name": "Wrong loader EFI",
+        })
+        self.assertEqual(status, 201, body)
+        wrong_efi = json.loads(body)["image"]
+        _, _, menu = self.request("/boot/menu.ipxe")
+        self.assertIn(b"sanboot http://${boot-server}/boot-images/mt86plus-x64.efi || goto failed", menu)
+        self.assertNotIn(b"chain http://${boot-server}/boot-images/mt86plus-x64.efi", menu)
+        self.assertEqual(self.request(f"/api/boot-images/{wrong_efi['id']}", "DELETE")[0], 200)
+
+        registered = {}
+        for wrapper, (display_name, script, _) in recipes.items():
+            wrapper_url = f"http://{NETBOOT_HOST}/boot-images/{wrapper}"
+            status, _, body = self.request("/api/boot-images/import", "POST", {
+                "source": "ipxe", "name": display_name, "url": wrapper_url,
+            })
+            self.assertEqual(status, 201, body)
+            entry = json.loads(body)["image"]
+            registered[wrapper] = entry
+            self.assertTrue(entry["available"])
+            self.assertEqual(entry["availability"], "unverified")
+            self.assertEqual(self.request("/api/boot/select", "POST", {"id": entry["id"]})[0], 200)
+            _, _, menu = self.request("/boot/menu.ipxe")
+            self.assertIn(f"chain {wrapper_url} || goto failed".encode(), menu)
+            self.assertNotIn(f"sanboot {wrapper_url}".encode(), menu)
+            self.assertIn(f"choose --default {entry['id']} --timeout 5000 selected || goto shell".encode(), menu)
+            self.assertIn(b"item boot_local Boot from the local disk\n", menu)
+            self.assertIn(b":boot_local\niseq ${platform} pcbios && sanboot --no-describe --drive 0x80 ||\nexit\n", menu)
+            self.assertIn(b":failed\necho Failed to boot the selected image.\ngoto shell\n", menu)
+            self.assertIn("iseq ${platform} efi", script)
+            self.assertIn("iseq ${platform} pcbios", script)
+            self.assertIn("goto unsupported", script)
+            self.assertIn(":unsupported\n", script)
+
+        # Keep installer, Live OS, and utility intent distinct inside the wrapper recipes.
+        self.assertIn("boot=live", recipes["debian-live.ipxe"][1])
+        self.assertNotIn("debian-installer", recipes["debian-live.ipxe"][1])
+        self.assertIn("ocs_live_run=ocs-live-general", recipes["clonezilla-live.ipxe"][1])
+        self.assertIn("ocs_live_batch=no", recipes["clonezilla-live.ipxe"][1])
+        self.assertNotIn("ocs-sr", recipes["clonezilla-live.ipxe"][1])
+
+        # Flat-staged components leak into localFiles today (documented workaround caveat).
+        local_files = {item["filename"] for item in json.loads(self.request("/api/boot-images")[2])["localFiles"]}
+        for _, _, assets in recipes.values():
+            for asset in assets:
+                self.assertIn(asset, local_files)
+
+        menu_path = self.root / "http" / "boot" / "menu.ipxe"
+        asset_server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), boot_assets.make_handler(self.images, menu_path))
+        asset_thread = threading.Thread(target=asset_server.serve_forever, daemon=True)
+        asset_thread.start()
+        try:
+            asset_base = f"http://127.0.0.1:{asset_server.server_port}"
+            for wrapper, (_, script, _) in recipes.items():
+                with urllib.request.urlopen(f"{asset_base}/boot-images/{wrapper}", timeout=3) as response:
+                    self.assertEqual(response.status, 200)
+                    # Current boot_asset_server serves /boot-images/*.ipxe as octet-stream, not text/plain.
+                    self.assertEqual(response.headers.get("Content-Type"), "application/octet-stream")
+                refs = re.findall(r"http://\$\{boot-server\}/boot-images/([A-Za-z0-9._-]+)", script)
+                self.assertTrue(refs, wrapper)
+                for ref in refs:
+                    with self.subTest(wrapper=wrapper, asset=ref):
+                        with urllib.request.urlopen(f"{asset_base}/boot-images/{ref}", timeout=3) as response:
+                            self.assertEqual(response.status, 200)
+                            self.assertEqual(response.read(), f"fixture:{ref}".encode())
+
+            # Deleting a referenced initrd produces 404 on the asset server, yet source=ipxe stays
+            # available/unverified in the catalog until multi-asset manifest checks are implemented.
+            (self.images / "debian-live-initrd.img").unlink()
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(f"{asset_base}/boot-images/debian-live-initrd.img", timeout=3)
+            self.assertEqual(ctx.exception.code, 404)
+            ctx.exception.close()
+
+            images = json.loads(self.request("/api/boot-images")[2])["images"]
+            debian_entry = next(item for item in images if item["id"] == registered["debian-live.ipxe"]["id"])
+            self.assertTrue(debian_entry["available"])
+            self.assertEqual(debian_entry["availability"], "unverified")
+            _, _, menu = self.request("/boot/menu.ipxe")
+            self.assertIn(debian_entry["id"].encode(), menu)
+        finally:
+            asset_server.shutdown()
+            asset_server.server_close()
+            asset_thread.join(timeout=3)
+
+        # Removing all entries leaves an empty menu that escapes straight to the local disk.
+        for entry in registered.values():
+            self.assertEqual(self.request(f"/api/boot-images/{entry['id']}", "DELETE")[0], 200)
+        _, _, menu = self.request("/boot/menu.ipxe")
+        self.assertIn(b"goto boot_local\n", menu)
+        self.assertNotIn(b"choose --default", menu)
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NetbootServiceGrantTest(unittest.TestCase):
+    """The netboot-write service grant (#76): X-KVM-Netboot-Token authorizes exactly
+    POST /api/boot/select and POST /api/boot/clear, nothing else, and a bad token on those
+    paths never falls through to session auth."""
+
+    def setUp(self):
+        password = "grant-test-password"
+        salt = b"grant-test-salt"
+        digest = hashlib.sha256(salt + password.encode()).hexdigest()
+        encoded = f"sha256${salt.hex()}${digest}"
+        self.temp = tempfile.TemporaryDirectory(prefix="netboot-grant-")
+        self.addCleanup(self.temp.cleanup)
+        conf = Path(self.temp.name) / "auth.conf"
+        conf.write_text(f"operator:{encoded}:operator\n")
+        conf.chmod(0o600)
+        env = {"KVM_AUTH_DISABLED": "0", "KVM_AUTH_CONF": str(conf), "KVM_COOKIE_SECURE": "0"}
+        self.server = ServerFixture(extra_env=env)
+        self.addCleanup(self.server.stop)
+        self.server.start()
+        status, headers, body = self.server.request("/api/auth/login", "POST", {
+            "username": "operator", "password": password
+        })
+        self.assertEqual(status, 200, body)
+        self.session = {"Cookie": headers["Set-Cookie"].split(";", 1)[0]}
+        (self.server.images / "bench.img").write_bytes(b"bench image" * 32)
+        status, _, body = self.server.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "bench.img", "name": "Bench"
+        }, self.session)
+        self.assertEqual(status, 201, body)
+        self.image = json.loads(body)["image"]
+
+    def token(self):
+        path = self.server.root / "run" / "netboot.token"
+        self.assertTrue(path.exists(), "kvm-web did not write the netboot service token")
+        return path.read_text().strip()
+
+    def select(self, image_id, headers):
+        return self.server.request("/api/boot/select", "POST", {"id": image_id}, headers)
+
+    def clear(self, headers):
+        return self.server.request("/api/boot/clear", "POST", {}, headers)
+
+    def current_id(self):
+        status, _, body = self.server.request("/api/netboot", headers=self.session)
+        self.assertEqual(status, 200)
+        current = json.loads(body).get("current")
+        return current.get("id") if isinstance(current, dict) else None
+
+    def test_the_token_is_written_mode_0600_and_selects_without_a_session(self):
+        token = self.token()
+        path = self.server.root / "run" / "netboot.token"
+        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
+        grant = {"X-KVM-Netboot-Token": token}
+        status, _, body = self.select(self.image["id"], grant)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.current_id(), self.image["id"])
+        # The audit names the credential, not "anonymous".
+        audit = (self.server.root / "audit.jsonl").read_text()
+        service_events = [json.loads(line) for line in audit.splitlines()
+                          if "netboot_request" in line and "/api/boot/select" in line]
+        self.assertTrue(any(event.get("user") == "netboot-service" for event in service_events),
+                        service_events)
+
+    def test_clear_restores_the_local_disk_default_without_a_session(self):
+        grant = {"X-KVM-Netboot-Token": self.token()}
+        status, _, _ = self.select(self.image["id"], grant)
+        self.assertEqual(status, 200)
+        _, _, menu = self.server.request("/boot/menu.ipxe", headers=self.session)
+        self.assertIn(f"choose --default {self.image['id']} ".encode(), menu)
+        status, _, body = self.clear(grant)
+        self.assertEqual(status, 200, body)
+        self.assertIsNone(self.current_id())
+        _, _, menu = self.server.request("/boot/menu.ipxe", headers=self.session)
+        self.assertIn(b"choose --default boot_local ", menu)
+        # Clearing again is idempotent, not an error.
+        status, _, _ = self.clear(grant)
+        self.assertEqual(status, 200)
+
+    def test_a_bad_token_is_rejected_and_never_falls_through_to_a_session(self):
+        bad = {"X-KVM-Netboot-Token": "0" * 64}
+        status, _, _ = self.select(self.image["id"], bad)
+        self.assertEqual(status, 401)
+        self.assertIsNone(self.current_id())
+        # Even with a valid session cookie present, the explicit bad credential wins:
+        # silently degrading to the session would hide a misconfigured service.
+        both = {"X-KVM-Netboot-Token": "0" * 64, "Cookie": self.session["Cookie"]}
+        status, _, _ = self.select(self.image["id"], both)
+        self.assertEqual(status, 401)
+        self.assertIsNone(self.current_id())
+        # And on the clear path likewise.
+        status, _, _ = self.clear(bad)
+        self.assertEqual(status, 401)
+
+    def test_forwarded_requests_are_refused_even_with_a_valid_token(self):
+        """A session-bypassing write credential must not work through anything Caddy forwards:
+        the forwarding headers themselves disqualify the request, token or not."""
+        grant = {"X-KVM-Netboot-Token": self.token(), "X-Forwarded-For": "203.0.113.9"}
+        status, _, _ = self.select(self.image["id"], grant)
+        self.assertEqual(status, 401)
+        self.assertIsNone(self.current_id())
+        grant = {"X-KVM-Netboot-Token": self.token(), "Forwarded": "for=203.0.113.9"}
+        status, _, _ = self.clear(grant)
+        self.assertEqual(status, 401)
+
+    def test_the_token_grants_nothing_else(self):
+        grant = {"X-KVM-Netboot-Token": self.token()}
+        # Not a read: GETs need a real credential.
+        status, _, _ = self.server.request("/api/netboot", headers=grant)
+        self.assertEqual(status, 401)
+        # Not another write: imports still need a session.
+        status, _, _ = self.server.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "bench.img", "name": "Other"
+        }, grant)
+        self.assertEqual(status, 401)
+        # Not even a GET on the scoped paths themselves (they are POST-only anyway).
+        status, _, _ = self.server.request("/api/boot/select", "GET", None, grant)
+        self.assertEqual(status, 401)
+
+    def test_sessions_keep_full_access_without_the_token(self):
+        status, _, _ = self.select(self.image["id"], self.session)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.current_id(), self.image["id"])
+        status, _, _ = self.clear(self.session)
+        self.assertEqual(status, 200)
+        self.assertIsNone(self.current_id())
+
+    def test_a_wrong_token_file_disables_the_grant_but_not_sessions(self):
+        # KVM_NETBOOT_TOKEN_PATH=off means no grant exists at all: only sessions write.
+        env = {"KVM_AUTH_DISABLED": "0", "KVM_AUTH_CONF": str(Path(self.temp.name) / "auth.conf"),
+               "KVM_COOKIE_SECURE": "0", "KVM_NETBOOT_TOKEN_PATH": "off"}
+        with ServerFixture(extra_env=env) as server:
+            status, headers, body = server.request("/api/auth/login", "POST", {
+                "username": "operator", "password": "grant-test-password"
+            })
+            self.assertEqual(status, 200, body)
+            session = {"Cookie": headers["Set-Cookie"].split(";", 1)[0]}
+            (server.images / "bench.img").write_bytes(b"bench image" * 32)
+            status, _, body = server.request("/api/boot-images/import", "POST", {
+                "source": "local", "filename": "bench.img", "name": "Bench"
+            }, session)
+            self.assertEqual(status, 201, body)
+            image = json.loads(body)["image"]
+            self.assertFalse((server.root / "run" / "netboot.token").exists())
+            status, _, _ = server.request("/api/boot/select", "POST", {"id": image["id"]},
+                                          {"X-KVM-Netboot-Token": "0" * 64})
+            self.assertEqual(status, 401)
+            status, _, _ = server.request("/api/boot/select", "POST", {"id": image["id"]}, session)
+            self.assertEqual(status, 200)

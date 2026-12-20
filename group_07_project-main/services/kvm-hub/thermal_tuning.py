@@ -312,11 +312,89 @@ class ThermalTuner:
                               loosens=suggestion["loosens"], summary=suggestion["summary"])
         return self._propose(plan, actor)
 
+    def validate(self, actor, workload, image, runs_per_arm=2, note=None, server=None):
+        """Validate the current rule-based suggestion by measurement (EXP05): the suggestion becomes the
+        change-set of a measurement experiment instead of going straight to application approval.
+
+        The choreography, honestly: the plan is stored in preview and the experiment starts measuring
+        the baseline at once. The plan's application approval surfaces only when the experiment reaches
+        its change gate — never before, so the baseline always measures the pre-change policy. The person
+        applies the change through the plan's own approval (the only way any thermal change happens),
+        the experiment measures the batch arm, and when the person records the decision the validation
+        ends: validated on keep, refuted on revert (the rollback is proposed, approval-gated like
+        everything else), inconclusive on inconclusive. If the measurement never happens — the plan is
+        declined, the experiment is abandoned — the validation ends incomplete with the reason, and the
+        suggestion is never applied. Nothing here mutates anything itself."""
+        self._expire()
+        with self.lock:
+            enabled = self.state["mode"]["enabled"]
+            busy = [p["id"] for p in self.state["plans"]
+                    if isinstance(p.get("validation"), dict) and p["validation"].get("state") == "measuring"]
+        if not enabled:
+            raise TuningError("fan tuning is off; an admin allows tuning proposals in the console's BMC tab "
+                              "(Tuning suggestion)", 409)
+        if busy:
+            raise TuningError(f"plan {busy[0]} is already being validated by measurement; wait for it or "
+                              "abandon its experiment first", 409)
+        machine = self.machine(server)
+        report = self.report()
+        suggestion = report["proposal"]
+        if suggestion["status"] != "change":
+            raise TuningError("nothing to validate: " + " ".join(suggestion["reasons"] or ["no change suggested"]),
+                              409)
+        policy = report["policy"]
+        note = (str(note).strip()[:500] or None) if note else None
+        plan = self._new_plan("tune", suggestion["changes"], policy, actor, note, machine,
+                              reasons=suggestion["reasons"], warnings=suggestion["warnings"],
+                              loosens=suggestion["loosens"], summary=suggestion["summary"])
+        plan["validation"] = {"experiment": None, "state": "measuring", "detail": None, "evidence": None}
+        self._store(plan)
+        experiments = getattr(self.hub, "experiments", None)
+        if experiments is None:
+            with self.lock:
+                stored = self._plan(plan["id"])
+                stored["state"] = "withdrawn"
+                stored["detail"] = "Not validated: the hub has no experiment orchestrator."
+                stored["validation"] = {"experiment": None, "state": "incomplete",
+                                        "detail": "no experiment orchestrator; the measurement never began",
+                                        "evidence": None}
+                self._save()
+            raise TuningError("the experiment loop is not part of this hub; validation is impossible", 503)
+        description = (f"Fan tuning plan {plan['id']}: {self.describe(plan['changes'])}. When the experiment "
+                       "reaches the change gate, the plan's own approval opens on the Hub page — applying it "
+                       "is the only way the change happens — and approving the experiment's confirmation "
+                       "then records that the change is in effect.")
+        try:
+            experiment = experiments.create(machine.get("target"), workload, image,
+                                            change={"kind": "thermal-plan", "plan": plan["id"],
+                                                    "description": description},
+                                            runs_per_arm=runs_per_arm, note=note, actor=actor)
+        except Exception as error:
+            status = getattr(error, "status", 400)
+            with self.lock:
+                stored = self._plan(plan["id"])
+                stored["state"] = "withdrawn"
+                stored["detail"] = f"Not validated: the experiment could not be created ({str(error)[:200]})"
+                stored["validation"] = {"experiment": None, "state": "incomplete",
+                                        "detail": "the experiment could not be created; the measurement never began",
+                                        "evidence": None}
+                self._save()
+            raise TuningError(f"the validation experiment could not be created: {error}", status) from error
+        experiment_id = experiment["id"]
+        plan = self._update(plan["id"], validation={"experiment": experiment_id, "state": "measuring",
+                                                    "detail": None, "evidence": None})
+        self._audit("thermal_validate", actor, plan=plan["id"], experiment=experiment_id,
+                    changes=plan["changes"], workload=workload, image=image, runs_per_arm=runs_per_arm)
+        self._note(plan, f"Validating by measurement: experiment {experiment_id} measures the baseline "
+                         "first; the application approval opens when the change gate is reached.")
+        return {"plan": plan, "experiment": experiment}
+
     def _new_plan(self, kind, changes, policy, actor, note, machine, reasons, warnings, loosens, summary=None,
                   rollback_of=None):
+        # The full current override map, not only the keys this change touches: the revert
+        # must restore the whole before-state, including pre-existing owner overrides.
         before = {"profile": policy["profile"],
-                  "targets": {name: (policy.get("targets") or {}).get(name)
-                              for name in (changes.get("targets") or {})}}
+                  "targets": dict(policy.get("targets") or {})}
         note = (str(note).strip()[:500] or None) if note else None
         return {"id": f"t{time.time_ns():x}"[:25], "kind": kind, "state": "preview", "created_at": self.clock(),
                 "created_by": actor, "note": note, "machine": copy(machine), "changes": copy(changes),
@@ -326,15 +404,27 @@ class ThermalTuner:
                 "approval": None, "apply": None, "verification": None, "detail": None,
                 "settle_s": self.settle_s}
 
+    def _store(self, plan):
+        with self.lock:
+            self.state["plans"].append(plan)
+            self._save()
+
     def _propose(self, plan, actor):
+        self._store(plan)
+        return self._open_approval(plan, actor)
+
+    def _open_approval(self, plan, actor):
+        """Put a stored plan up for an admin's approval, superseding whatever still waits. Split from
+        _propose so a validation's plan can be stored long before its approval surfaces: the approval
+        of a change under measurement opens only when the experiment's baseline is complete."""
         superseded = []
         with self.lock:
             for old in self.state["plans"]:
                 if old["state"] == "awaiting_approval":
                     old.update(state="superseded", detail=f"Replaced by plan {plan['id']}.")
                     superseded.append(old)
-            plan["state"] = "awaiting_approval"
-            self.state["plans"].append(plan)
+            stored = self._plan(plan["id"])
+            stored["state"] = "awaiting_approval"
             self._save()
         for old in superseded:
             if old.get("conversation"):
@@ -443,9 +533,13 @@ class ThermalTuner:
             drifted = []
             if plan["changes"].get("profile") and policy["profile"] != plan["before"]["profile"]:
                 drifted.append(f"profile is {policy['profile']}")
+            live_targets = policy.get("targets") or {}
             for name, old in plan["before"]["targets"].items():
-                if (policy.get("targets") or {}).get(name) != old:
+                if live_targets.get(name) != old:
                     drifted.append(f"{name} target")
+            for name in live_targets:
+                if name not in plan["before"]["targets"]:
+                    drifted.append(f"{name} target added")
             if drifted:
                 raise TuningError("the thermal policy changed since the plan was made (" + ", ".join(drifted) +
                                   "); ask for a new suggestion", 409)
@@ -514,21 +608,76 @@ class ThermalTuner:
                 self.agents.record_alert(f"Fan tuning plan {plan_id}: {detail}", plan.get("conversation"))
             return plan
 
+    @staticmethod
+    def _restoration_targets(before_targets, applied_targets):
+        """The target map that exactly restores a before-state through the sidecar's merge semantics:
+        overrides the apply introduced are named with a null value, clearing them back to default."""
+        targets = dict(before_targets or {})
+        for name in applied_targets or {}:
+            if name not in targets:
+                targets[name] = None
+        return targets
+
+    def _policy_drift(self, expected):
+        """How the live policy differs from `expected` ({profile, targets}); [] when it matches."""
+        try:
+            policy = self.sidecar.request("GET", "/thermal-policy")
+        except TuningError as error:
+            raise TuningError(f"the current policy cannot be read ({error})") from error
+        drifted = []
+        if expected.get("profile") and policy.get("profile") != expected["profile"]:
+            drifted.append(f"profile is {policy.get('profile')}")
+        live = policy.get("targets") or {}
+        wanted_targets = expected.get("targets") or {}
+        for name, wanted in wanted_targets.items():
+            if live.get(name) != wanted:
+                drifted.append(f"{name} target")
+        # An owner edit can add a target the plan never touched: missing keys drift both ways.
+        for name in live:
+            if name not in wanted_targets:
+                drifted.append(f"{name} target added")
+        return drifted
+
+    def _fail_revert(self, plan, why):
+        detail = f"{plan['detail']} Putting the previous policy back failed ({why}): restore it on the BMC tab."
+        self._audit("thermal_revert", "thermal-tuning", ok=False, plan=plan["id"], error=why)
+        self.agents.record_alert(f"ALERT: fan tuning plan {plan['id']} went out of bounds and could not be "
+                                 f"reverted: {why}", plan.get("conversation"))
+        plan = self._update(plan["id"], detail=detail)
+        self._note(plan, detail, kind="error")
+        return plan
+
     def _revert(self, plan):
-        """Put the policy from before a loosening plan back. It only tightens cooling again."""
-        body = {"targets": dict(plan["before"]["targets"])} if plan["before"]["targets"] else {}
+        """Put the policy from before a loosening plan back. It only tightens cooling again — but never
+        over an intervening edit: if the live policy no longer is the one this plan applied, someone
+        else owns it now and the failed revert stays visible instead of overwriting them."""
+        # The sidecar merges posted targets, so restoring exactly means naming every override the
+        # apply added that the before-policy did not have — a null value clears it back to default.
+        targets = self._restoration_targets(plan["before"]["targets"], (plan.get("apply") or {}).get("targets"))
+        body = {"targets": targets} if targets else {}
         if plan["changes"].get("profile"):
             body["profile"] = plan["before"]["profile"]
+        applied = plan.get("apply") or {}
+        if applied.get("targets") is not None or applied.get("profile"):
+            expected = {"profile": applied.get("profile"), "targets": applied.get("targets") or {}}
+            try:
+                drifted = self._policy_drift(expected)
+            except TuningError as error:
+                return self._fail_revert(plan, str(error))
+            if drifted:
+                return self._fail_revert(plan, "the policy changed since this plan was applied (" +
+                                         ", ".join(drifted) + "); not overwriting an intervening edit")
         try:
             self.sidecar.request("POST", "/thermal-policy", {**body, "admin": True})
         except TuningError as error:
-            detail = f"{plan['detail']} Putting the previous policy back failed ({error}): restore it on the BMC tab."
-            self._audit("thermal_revert", "thermal-tuning", ok=False, plan=plan["id"], error=str(error))
-            self.agents.record_alert(f"ALERT: fan tuning plan {plan['id']} went out of bounds and could not be "
-                                     f"reverted: {error}", plan.get("conversation"))
-            plan = self._update(plan["id"], detail=detail)
-            self._note(plan, detail, kind="error")
-            return plan
+            return self._fail_revert(plan, str(error))
+        # Readback: a write the controller cannot confirm is a failed revert, not a restore.
+        try:
+            drifted = self._policy_drift({"profile": body.get("profile"), "targets": body.get("targets") or {}})
+        except TuningError as error:
+            return self._fail_revert(plan, f"readback after the revert failed: {error}")
+        if drifted:
+            return self._fail_revert(plan, "readback after the revert disagrees (" + ", ".join(drifted) + ")")
         detail = f"{plan['detail']} The previous policy is back ({self.describe(body)})."
         self._audit("thermal_revert", "thermal-tuning", plan=plan["id"], restored=body)
         self.agents.record_alert(f"Fan tuning plan {plan['id']} let a sensor reach its limit; the previous policy is "
@@ -547,11 +696,22 @@ class ThermalTuner:
         machine = self.machine()
         self._same(plan, machine, legacy=True)
         policy = self.sidecar.request("GET", "/thermal-policy")
+        applied = plan.get("apply") or {}
+        if applied.get("targets") is not None or applied.get("profile"):
+            # The inversion below is only honest when the live policy still is what the original plan
+            # applied: undoing then restores exactly the inverse. Once it drifted, absolute before-values
+            # can loosen cooling in a class the plan never touched, so the same evidence rule as the
+            # apply and the revert applies — a rollback never acts on a policy someone else changed.
+            drifted = self._policy_drift({"profile": applied.get("profile"), "targets": applied.get("targets") or {}})
+            if drifted:
+                raise TuningError("the thermal policy changed since this plan was applied (" +
+                                  ", ".join(drifted) + "); roll back by editing the policy on the BMC tab instead", 409)
         changes = {}
         if plan["changes"].get("profile"):
             changes["profile"] = plan["before"]["profile"]
-        if plan["before"]["targets"]:
-            changes["targets"] = dict(plan["before"]["targets"])
+        restoration = self._restoration_targets(plan["before"]["targets"], (plan.get("apply") or {}).get("targets"))
+        if restoration:
+            changes["targets"] = restoration
         # A suggestion either tightens or loosens cooling (tuning.py never mixes the two), so undoing it
         # does the opposite.
         rollback = self._new_plan("rollback", changes, policy, actor, None, machine,
@@ -593,10 +753,107 @@ class ThermalTuner:
         with self.lock:
             return copy(self._plan(plan_id))
 
+    # Measurement validation (EXP05) --------------------------------------------------------------
+
+    # The states a plan passes through only once the change is actually on the machine. A decision
+    # recorded while the plan never reached one means the measurement never included the change.
+    APPLIED_STATES = ("applying", "settling", "unverified", "verified", "out_of_bounds", "reverted")
+
+    def _end_validation(self, plan_id, state, detail, evidence=None):
+        with self.lock:
+            current = self._plan(plan_id)
+            validation = dict(current.get("validation") or {})
+            validation.update(state=state, detail=detail)
+            if evidence is not None:
+                validation["evidence"] = copy(evidence)
+            current["validation"] = validation
+            self._save()
+            out = copy(current)
+        self._audit("thermal_validation", "thermal-tuning", plan=plan_id, validation=state, detail=detail)
+        self._note(out, f"Measurement validation {state}: {detail}",
+                   kind="error" if state in ("refuted", "incomplete") else "assistant")
+        return out
+
+    def _reconcile_validation(self, plan, experiments):
+        """One validation's step: open the application approval when the experiment reaches its change
+        gate, and end the validation honestly when the experiment or the plan reaches an end. Reconciling
+        never actuates anything — the rollback it proposes on a refuted measurement waits for its own
+        approval like every other thermal change."""
+        validation = plan["validation"]
+        experiment_id = validation.get("experiment")
+        try:
+            experiment = experiments.get(experiment_id)
+        except Exception as error:
+            self._end_validation(plan["id"], "incomplete",
+                                 f"the validation experiment {experiment_id} cannot be read ({str(error)[:150]}); "
+                                 "nothing more happens by itself")
+            return
+        state = experiment.get("state")
+        experiment_final = state in ("kept", "reverted", "inconclusive", "abandoned")
+        if experiment_final:
+            decision = ((experiment.get("decision") or {}).get("decision"))
+            evidence = {"experiment": experiment_id, "decision": decision,
+                        "verdict": (experiment.get("summary") or {}).get("result"),
+                        "comparison": experiment.get("comparison")}
+            if state == "abandoned" or decision is None:
+                self._end_validation(plan["id"], "incomplete",
+                                     f"the experiment was {state} before a decision; the measurement does not "
+                                     "exist", evidence)
+                return
+            if plan["state"] not in self.APPLIED_STATES:
+                self._end_validation(plan["id"], "incomplete",
+                                     f"the experiment ended {state} but the change was never applied, so the "
+                                     "measurement does not include it", evidence)
+                return
+            if decision == "keep":
+                self._end_validation(plan["id"], "validated",
+                                     "the measured verdicts support the change and the person recorded keep",
+                                     evidence)
+                return
+            if decision == "revert":
+                ended = self._end_validation(plan["id"], "refuted",
+                                             "the person recorded revert on the measured evidence; the change "
+                                             "never stands", evidence)
+                try:
+                    self.rollback(plan["id"], "thermal-tuning")
+                except TuningError as error:
+                    self._note(ended, f"The rollback could not be proposed: {error}", kind="error")
+                return
+            self._end_validation(plan["id"], "inconclusive",
+                                 "the measurement did not separate the change from the noise", evidence)
+            return
+        if plan["state"] in ("declined", "expired", "withdrawn", "superseded"):
+            self._end_validation(plan["id"], "incomplete",
+                                 f"the plan was {plan['state']} before the change was applied; the experiment "
+                                 "cannot measure it — abandon the experiment or it waits at the change gate")
+            return
+        if state == "awaiting-change" and plan["state"] == "preview":
+            with self.lock:
+                current = self._plan(plan["id"])
+                if current["state"] != "preview":
+                    return
+            self._open_approval(current, "thermal-tuning")
+            self._note(current, f"The experiment's baseline is measured. Applying this plan is the change the "
+                                f"batch arm measures — approve it here, then confirm at the experiment's gate.")
+
+    def _reconcile_validations(self):
+        experiments = getattr(self.hub, "experiments", None)
+        if experiments is None:
+            return
+        with self.lock:
+            watching = [copy(p) for p in self.state["plans"]
+                        if isinstance(p.get("validation"), dict) and p["validation"].get("state") == "measuring"]
+        for plan in watching:
+            try:
+                self._reconcile_validation(plan, experiments)
+            except TuningError as error:
+                print(f"thermal-tuning: validation of {plan['id']} waits: {error}", file=sys.stderr, flush=True)
+
     # Background: check plans whose settling window has passed ------------------------------------
 
     def poll_once(self):
         self._expire()
+        self._reconcile_validations()
         now = self.clock()
         with self.lock:
             due = [p["id"] for p in self.state["plans"] if p["state"] == "settling" and now >= p["apply"]["check_at"]]
@@ -643,6 +900,17 @@ class ThermalTuner:
                 if server is not None and not isinstance(server, str):
                     raise TuningError("server must be a server name")
                 return 201, {"plan": self.propose(user, body.get("note"), server)}
+            if path == "thermal/validate" and method == "POST":
+                need("operator")
+                body = read_json()
+                server = body.get("server")
+                if server is not None and not isinstance(server, str):
+                    raise TuningError("server must be a server name")
+                runs = body.get("runs_per_arm", 2)
+                if not isinstance(runs, int) or isinstance(runs, bool):
+                    raise TuningError("runs_per_arm must be a count of runs")
+                return 201, self.validate(user, body.get("workload"), body.get("image") or "",
+                                          runs_per_arm=runs, note=body.get("note"), server=server)
             match = re.fullmatch(r"thermal/plans/(t[0-9a-f]{8,24})(?:/(verify|rollback|cancel))?", path)
             if match:
                 plan_id, action = match.groups()

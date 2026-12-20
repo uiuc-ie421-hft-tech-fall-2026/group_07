@@ -4,18 +4,21 @@
     <meta charset="utf-8" />
     <title>Servers · Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <script src="ui_prefs.js?v=wake1"></script>
-    <link rel="stylesheet" href="styles.css?v=wake1" />
+    <script src="ui_prefs.js?v=temp1"></script>
+    <link rel="stylesheet" href="styles.css?v=vitals1" />
     <script src="poll.js?v=snap2" defer></script>
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <script src="ai_banner.js?v=psu1" defer></script>
     <script src="hardware_ui.js?v=smbios1" defer></script>
     <script src="page_controls.js?v=layout1" defer></script>
-    <script src="servers.js?v=power-dots1" defer></script>
+    <script src="server_vitals.js?v=vitals2" defer></script>
+    <script src="servers.js?v=vitals1" defer></script>
     <script src="serial.js?v=2" defer></script>
     <script src="routine.js?v=layout1" defer></script>
-    <script src="vmedia.js?v=boot1" defer></script>
-    <script src="screen_read.js?v=raw2" defer></script>
+    <script src="server_info.js?v=par11-1" defer></script>
+    <script src="vmedia_boot_evidence.js?v=boot2" defer></script>
+    <script src="vmedia.js?v=boot2" defer></script>
+    <script src="screen_read.js?v=screen1" defer></script>
     <style>
       body.servers-page { overflow: auto; height: auto; min-height: 100vh; }
       .fleet-main { max-width: 1200px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-4); }
@@ -31,6 +34,9 @@
       .fleet-bar h1 { font-size: 18px; font-weight: 600; }
       .fleet-bar-meta { color: var(--text-dim); display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
       .fleet-note-faint { color: var(--text-faint); font-size: 12px; }
+      #fleet-setup:not(:target) { display: none; }
+      #fleet-setup { margin-top: var(--space-3); overflow-wrap: anywhere; }
+      #fleet-setup ol { padding-left: 1.5em; line-height: 1.6; }
       .summary-card { background: var(--bg-panel); border: 1px solid var(--border); border-left: 3px solid var(--accent);
         border-radius: var(--radius); padding: var(--space-4); display: grid; gap: var(--space-2); }
       .summary-card[data-state="running"] { border-left-color: var(--warn); }
@@ -58,6 +64,9 @@
       .fleet-address { color: var(--text); font: 13px var(--font-mono); overflow-wrap: anywhere; }
       .fleet-power { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
       .fleet-power .fleet-power-note, .fleet-power .fleet-power-result { flex-basis: 100%; }
+      .fleet-memtest { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+      .fleet-memtest .fleet-memtest-note, .fleet-memtest .fleet-memtest-result { flex-basis: 100%; }
+      .btn.is-unavailable { opacity: .55; cursor: not-allowed; color: var(--text-dim); }
       .fleet-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-faint); flex: none; }
       .fleet-dot[data-power="on"] { background: var(--ok); }
       .fleet-dot[data-power="unknown"] { background: var(--warn); }
@@ -164,7 +173,9 @@
           <h1 id="selected-heading" tabindex="-1">Selected server</h1>
           <a id="show-all-servers" href="/servers.html" class="fleet-topbar-link">Show all servers</a>
         </div>
+        <dl id="selected-vitals" class="vitals-strip" aria-label="Selected server vitals" aria-live="polite" hidden></dl>
         <div id="selected-card" aria-live="polite"></div>
+        <div id="server-info-panel" class="server-info-panel" aria-label="Server information" hidden></div>
         <details id="serial-panel" class="summary-card">
           <summary>Serial over LAN</summary>
           <p class="summary-meta">Each request opens a short IPMI session. Enable serial redirection in BIOS first.</p>
@@ -246,6 +257,7 @@
           <button id="vmedia-read" class="btn" type="button">Read the drive</button>
         </div>
         <p id="vmedia-status" class="summary-headline" aria-live="polite"></p>
+        <ul id="vmedia-evidence" class="summary-next" aria-label="Virtual-media boot evidence" hidden></ul>
         <div id="vmedia-form" class="summary-actions" hidden>
           <label>Image URL <input id="vmedia-image" type="text" size="48" spellcheck="false" placeholder="smb://hub/vmedia/file.iso" /></label>
           <button id="vmedia-mount" class="btn" type="button">Insert</button>
@@ -254,6 +266,7 @@
           <label class="routine-toggle" title="Normally the CD boot override applies to the next boot only."><input id="vmedia-persistent" type="checkbox" /> every boot</label>
           <button id="vmedia-boot" class="btn btn-danger" type="button">Boot this image now</button>
         </div>
+        <p id="vmedia-intent" class="summary-meta" aria-live="polite" hidden></p>
         <p id="vmedia-hint" class="summary-meta"></p>
         <p id="vmedia-error" class="fleet-error" hidden></p>
       </section>
@@ -294,7 +307,26 @@
         <p id="screen-error" class="fleet-error" hidden></p>
       </section>
 
-      <p id="fleet-empty" class="fleet-note-faint" hidden>No servers are configured. Add them to /etc/kvm/bmc-targets.ini on the hub (see config/bmc-targets.ini.example), then restart kvm-hub.</p>
+      <div id="fleet-empty" hidden>
+        <p id="fleet-filter-empty" class="fleet-note-faint" hidden>No servers need attention.</p>
+        <div id="fleet-unconfigured">
+          <p class="summary-headline">No servers are configured.</p>
+          <p>Adding a server requires administrator access to the hub’s configuration files.</p>
+          <a id="fleet-setup-link" class="btn" href="#fleet-setup">View server setup instructions</a>
+          <section id="fleet-setup" class="summary-card" aria-labelledby="fleet-setup-title" tabindex="-1">
+            <h2 id="fleet-setup-title">Add a server to the hub</h2>
+            <ol>
+              <li>Ask the hub administrator to edit <code>/etc/kvm/bmc-targets.ini</code> on the hub.
+                The browser operator role alone cannot change this file.</li>
+              <li>Use <code>config/bmc-targets.ini.example</code> as a guide. Add a uniquely named section
+                with the BMC host, user and protected password file. Start with <code>access = read</code>.</li>
+              <li>After saving, have the administrator restart <code>kvm-hub</code> during an approved
+                maintenance window. Refresh Servers and check the new server’s name and status.</li>
+            </ol>
+            <a href="#fleet-setup-link">Close instructions</a>
+          </section>
+        </div>
+      </div>
       <div id="server-grid" class="server-grid" aria-live="polite"></div>
     </main>
   </body>

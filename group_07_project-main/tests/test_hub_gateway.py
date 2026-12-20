@@ -629,6 +629,25 @@ class PlaybookPreviewApiTest(GatewayCase):
         self.assertEqual((status, body["next_test"]["id"]), (200, "read_bmc_sensors"))
         self.assertEqual(seen, [("session=op", "bob")])
 
+    def test_cmos_proposal_route_is_operator_gated_and_passes_server_and_session(self):
+        seen = []
+
+        def cmos_proposal(cookie, actor, server=None):
+            seen.append((cookie, actor, server))
+            return {"status": "denied", "reason": "unmapped"}
+
+        self.service.playbook.cmos_proposal = cmos_proposal
+        path = "/hub/api/agent/playbook/cmos-proposal"
+        self.assertEqual(self.json_request("GET", path)[0], 401)
+        self.assertEqual(self.json_request("GET", path, headers={"Cookie": "session=view"})[0], 403)
+        status, body = self.json_request("GET", path + "?server=lab-a", headers={"Cookie": "session=op"})
+        self.assertEqual((status, body["reason"]), (200, "unmapped"))
+        self.assertEqual(seen, [("session=op", "bob", "lab-a")])
+        # A blank server name is a 400 before any evidence is read.
+        seen.clear()
+        self.assertEqual(self.json_request("GET", path + "?server=", headers={"Cookie": "session=op"})[0], 400)
+        self.assertEqual(seen, [])
+
     def test_followup_route_passes_expected_test_to_supervised_session(self):
         seen = []
 
@@ -643,6 +662,172 @@ class PlaybookPreviewApiTest(GatewayCase):
         status, result = self.json_request("POST", path, body, {"Cookie": "session=op"})
         self.assertEqual((status, result["session"]["state"]), (200, "observed"))
         self.assertEqual(seen, [("p1", "read_bmc_events", "session=op", "bob")])
+
+
+class PlaybookTargetBindingApiTest(GatewayCase):
+    """End-to-end AG01/AG02 target-binding routes through the real Playbook and Hub HTTP API."""
+
+    def _install_fake_bmc_calls(self, warning_servers=("lab-a", "lab-b")):
+        calls = []
+
+        def fake_call(name, arguments, caller=None):
+            server = arguments["server"]
+            host = (self.service.hub.targets.get(server) or {}).get("host")
+            calls.append((name, dict(arguments), dict(caller or {}), host))
+            if name == "server_overview":
+                problems = ([{"name": "VBAT", "unit": "V", "status": "warning"}]
+                            if server in warning_servers else [])
+                return {"sensors": {"problems": problems}}, []
+            if name == "get_sensors":
+                return {"sensors": [{"name": "VBAT", "unit": "V", "status": "warning"}]}, []
+            if name == "get_event_log":
+                return {"events": [{"event": f"{server} VBAT low"}]}, []
+            raise AssertionError(f"unexpected tool {name}")
+
+        self.service.hub.call = fake_call
+        return calls
+
+    @staticmethod
+    def _patch_observation(payload):
+        real_urlopen = urllib.request.urlopen
+
+        class _Resp:
+            def __init__(self, data):
+                self._buf = io.BytesIO(json.dumps(data).encode())
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self, size=-1):
+                return self._buf.read(size)
+
+        def intercept(request, *args, **kwargs):
+            url = request.full_url if hasattr(request, "full_url") else str(request)
+            if url.endswith("/api/agent/observation"):
+                return _Resp(payload)
+            return real_urlopen(request, *args, **kwargs)
+
+        return mock.patch("urllib.request.urlopen", side_effect=intercept)
+
+    def test_zero_one_two_missing_drift_switch_and_unlinked_local_routes(self):
+        calls = self._install_fake_bmc_calls()
+        op_headers = {"Cookie": "session=op"}
+        viewer_headers = {"Cookie": "session=view"}
+
+        # 1. Zero configured targets -> 409 select_target, 0 BMC calls.
+        self.service.hub.targets = {}
+        status, body = self.json_request("GET", "/hub/api/agent/playbook/preview", headers=viewer_headers)
+        self.assertEqual((status, body["error"]), (409, "select_target"))
+        status, body = self.json_request("POST", "/hub/api/agent/playbook", {}, op_headers)
+        self.assertEqual((status, body["error"]), (409, "select_target"))
+        self.assertEqual(calls, [])
+
+        # 2. One legacy target (inventory_id omitted) allows omission and separates evidence scopes.
+        self.service.hub.targets = {"lab-a": {"host": "192.0.2.1", "access": "read"}}
+        with self._patch_observation({"power": {"state": "off", "source": "gpio_led"}}):
+            status, body = self.json_request("GET", "/hub/api/agent/playbook/preview", headers=viewer_headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["target"]["server"], "lab-a")
+        self.assertIsNone(body["target"]["inventory_id"])
+        self.assertEqual(body["evidence_scope"], ["selected-bmc", "hub-console-unlinked"])
+        self.assertFalse(body["local_led_attributed_to_target"])
+        self.assertEqual(body["expected_test"], "read_bmc_sensors")
+
+        # 3. Two targets without ?server= -> 409 select_target; missing alias -> 404 target_missing; blank -> 400.
+        self.service.hub.targets = {
+            "lab-a": {"host": "192.0.2.1", "access": "read"},
+            "lab-b": {"host": "192.0.2.2", "access": "read", "inventory_id": "inv-b"},
+        }
+        before = len(calls)
+        status, body = self.json_request("GET", "/hub/api/agent/playbook/preview", headers=op_headers)
+        self.assertEqual((status, body["error"]), (409, "select_target"))
+        status, body = self.json_request("GET", "/hub/api/agent/playbook/preview?server=gone", headers=op_headers)
+        self.assertEqual((status, body["error"]), (404, "target_missing"))
+        status, body = self.json_request("GET", "/hub/api/agent/playbook/preview?server=", headers=op_headers)
+        self.assertEqual(status, 400)
+        self.assertEqual(len(calls), before)
+
+        # 4. Explicit two-target preview -> start -> continue -> verify keeps every BMC call on lab-b.
+        with self._patch_observation({"power": {"state": "on"}}):
+            status, preview = self.json_request("GET", "/hub/api/agent/playbook/preview?server=lab-b",
+                                                headers=op_headers)
+            self.assertEqual(status, 200)
+            rev_b = preview["target"]["endpoint_revision"]
+
+            # Viewer cannot start a playbook.
+            v_status, _ = self.json_request(
+                "POST", "/hub/api/agent/playbook",
+                {"server": "lab-b", "endpoint_revision": rev_b, "expected_test": preview["expected_test"]},
+                viewer_headers,
+            )
+            self.assertEqual(v_status, 403)
+
+            # Endpoint drift before start -> 409 preview_stale with zero BMC calls.
+            self.service.hub.targets["lab-b"]["host"] = "192.0.2.22"
+            before_drift = len(calls)
+            d_status, d_body = self.json_request(
+                "POST", "/hub/api/agent/playbook",
+                {"server": "lab-b", "endpoint_revision": rev_b, "expected_test": preview["expected_test"]},
+                op_headers,
+            )
+            self.assertEqual((d_status, d_body["error"]), (409, "preview_stale"))
+            self.assertEqual(len(calls), before_drift)
+
+            # Restore endpoint and start validly.
+            self.service.hub.targets["lab-b"]["host"] = "192.0.2.2"
+            s_status, s_body = self.json_request(
+                "POST", "/hub/api/agent/playbook",
+                {"server": "lab-b", "endpoint_revision": rev_b, "expected_test": preview["expected_test"]},
+                op_headers,
+            )
+        self.assertEqual(s_status, 200)
+        session = s_body["session"]
+        self.assertEqual(session["target"]["server"], "lab-b")
+        self.assertEqual(session["state"], "awaiting_next_test")
+
+        # 5. Follow-up cannot switch target to lab-a -> 409 target_changed, 0 BMC calls.
+        before_switch = len(calls)
+        sw_status, sw_body = self.json_request(
+            "POST", "/hub/api/agent/playbook/continue",
+            {"id": session["id"], "server": "lab-a", "expected_test": "read_bmc_events"},
+            op_headers,
+        )
+        self.assertEqual((sw_status, sw_body["error"]), (409, "target_changed"))
+        self.assertEqual(len(calls), before_switch)
+
+        # Valid continue + verify on lab-b.
+        c_status, c_body = self.json_request(
+            "POST", "/hub/api/agent/playbook/continue",
+            {"id": session["id"], "server": "lab-b", "endpoint_revision": rev_b, "expected_test": "read_bmc_events"},
+            op_headers,
+        )
+        self.assertEqual((c_status, c_body["session"]["state"]), (200, "observed"))
+        v_status, v_body = self.json_request(
+            "POST", "/hub/api/agent/playbook/verify",
+            {"id": session["id"], "server": "lab-b", "endpoint_revision": rev_b},
+            op_headers,
+        )
+        self.assertEqual((v_status, v_body["session"]["outcome"]["status"]), (200, "unchanged"))
+
+        # In-place replacement refuses inspect-image -> 409 target_changed.
+        self.service.hub.targets["lab-b"]["host"] = "192.0.2.99"
+        i_status, i_body = self.json_request(
+            "POST", "/hub/api/agent/playbook/inspect-image",
+            {"id": session["id"]},
+            op_headers,
+        )
+        self.assertEqual((i_status, i_body["error"]), (409, "target_changed"))
+        self.assertEqual([c for c in calls if c[3] in ("192.0.2.22", "192.0.2.99")], [])
+        lab_b_calls = [c[0] for c in calls if c[1]["server"] == "lab-b"]
+        self.assertEqual(lab_b_calls, [
+            "server_overview", "server_overview",
+            "get_sensors", "get_sensors",
+            "get_event_log", "get_event_log",
+            "get_sensors",
+        ])
 
 
 class RecoveryApiTest(GatewayCase):
@@ -671,6 +856,25 @@ class RecoveryApiTest(GatewayCase):
     def check(self, check):
         self.assertEqual(check, {"kind": "ssh", "host": "127.0.0.1", "port": 22})
         return {"ok": self.reset_sent(), "detail": "banner" if self.reset_sent() else "timed out"}
+
+    def test_agent_decision_rechecks_a_cached_operator_session(self):
+        approved = []
+        conversation = self.service.agents.open_proposal(
+            "Reset x9-lab", "Approve the reset", {"name": "power", "arguments": {"server": "x9-lab", "action": "reset"}},
+            lambda approve, user, current: approved.append((approve, user)))
+        awaiting = conversation.awaiting
+        decide = {"conversation": conversation.id, "approve": True,
+                  "proposal": awaiting["id"], "digest": awaiting["digest"]}
+        op = {"Cookie": "session=op"}
+        self.assertEqual(self.json_request("GET", f"/hub/api/agent/conversations/{conversation.id}", headers=op)[0], 200)
+        original = dict(FakeConsole.USERS["session=op"])
+        self.addCleanup(lambda: FakeConsole.USERS.__setitem__("session=op", original))
+
+        FakeConsole.USERS["session=op"] = {"user": "bob", "role": "viewer"}
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, op)[0], 403)
+        FakeConsole.USERS.pop("session=op")
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, op)[0], 401)
+        self.assertEqual(approved, [])
 
     def test_operator_approves_a_reset_and_the_run_is_recorded(self):
         op, viewer = {"Cookie": "session=op"}, {"Cookie": "session=view"}
@@ -935,7 +1139,45 @@ class HubApiTest(GatewayCase):
         # The first upload finished last. Its older bytes must not replace the later frame,
         # and both same-directory temporary files must be gone.
         self.assertEqual((frames / "127.0.0.1.jpg").read_bytes(), newer)
+        self.assertEqual(self.service.snapshots.image("x9-lab")[0], newer)
+        self.assertEqual(hub.supermicro.shared_console_frame("127.0.0.1")[0], newer)
         self.assertEqual([path.name for path in frames.iterdir()], ["127.0.0.1.jpg"])
+
+    def test_named_frames_age_out_independently_and_only_a_new_frame_wakes_the_agent(self):
+        frames = self.temp / "named-frames"
+        targets = self.service.hub.targets
+        for name in ("alpha", "beta"):
+            targets[name] = dict(targets["x9-lab"], host=name, web="auto")
+            self.addCleanup(targets.pop, name)
+        snaps = self.service.snapshots
+        now = 1800000000
+        snaps.clock = lambda: now
+        first, second, wake = [b"\xff\xd8\xff\xe0" + bytes([n]) * 128 for n in range(3)]
+
+        def publish(name, data):
+            self.service.store_console_frame(data, server=name)
+            os.utime(frames / (name + ".jpg"), (now, now))
+
+        with mock.patch.dict(os.environ, KVM_CONSOLE_FRAMES=str(frames)), \
+                mock.patch.object(hub.supermicro.time, "time", side_effect=lambda: now):
+            publish("alpha", first)
+            now += 2
+            publish("beta", second)
+            for name, image, age in (("alpha", first, 2), ("beta", second, 0)):
+                self.assertEqual(hub.supermicro.shared_console_frame(name), (image, "image/jpeg", age))
+                self.assertEqual(snaps.image(name)[0], image)
+                self.assertEqual(snaps.meta(name)["source"], "hub browser console")
+            now += 40
+            for name, age in (("alpha", 42), ("beta", 40)):
+                self.assertIsNone(hub.supermicro.shared_console_frame(name))
+                self.assertEqual(snaps.meta(name)["age_s"], age)
+            publish("beta", wake)
+            self.assertIsNone(hub.supermicro.shared_console_frame("alpha"))
+            self.assertEqual(snaps.image("alpha")[0], first)
+            self.assertEqual(snaps.image("beta")[0], wake)
+            self.assertEqual(hub.supermicro.shared_console_frame("beta"), (wake, "image/jpeg", 0))
+            self.assertEqual(self.service.console_frame_committed, {"alpha": 1, "beta": 2})
+            self.assertFalse(list(frames.glob("*.tmp")))
 
     def test_console_frame_replace_failure_cleans_its_temporary_file(self):
         frames = self.temp / "frames-failure"
@@ -962,6 +1204,34 @@ class HubApiTest(GatewayCase):
         status, _ = self.json_request("GET", "/hub/api/bmc/missing/sensors", headers=self.OPERATOR)
         self.assertEqual(status, 404)
         self.assertEqual(self.work.read_state()["power"], "on")
+
+    def test_named_bmc_reads_bind_roles_targets_and_reviewed_fields(self):
+        self.assertEqual(self.json_request("GET", "/hub/api/bmc/x9-lab/boot-device")[0], 401)
+        status, body = self.json_request("GET", "/hub/api/bmc/x9-lab/boot-device",
+                                         headers={"Cookie": "session=view"})
+        self.assertEqual(status, 200)
+        self.assertLessEqual(set(body), {"server", "device", "device_label", "persistent", "efi", "valid"})
+        self.assertEqual(body["server"], "x9-lab")
+        for kind in ("users", "network"):
+            self.assertEqual(self.json_request("GET", "/hub/api/bmc/x9-lab/" + kind,
+                                               headers={"Cookie": "session=view"})[0], 403)
+        self.assertEqual(self.json_request("GET", "/hub/api/bmc/x9-lab/users",
+                                           headers={"Cookie": "session=op"})[0], 403)
+        status, users = self.json_request("GET", "/hub/api/bmc/x9-lab/users",
+                                          headers={"Cookie": "session=admin"})
+        self.assertEqual(status, 200)
+        self.assertLessEqual(set(users), {"server", "channel", "count", "users"})
+        self.assertEqual(users["count"], len(users["users"]))
+        status, network = self.json_request("GET", "/hub/api/bmc/x9-lab/network",
+                                            headers={"Cookie": "session=op"})
+        self.assertEqual(status, 200)
+        self.assertLessEqual(set(network), {"server", "lan", "interface_mode"})
+        self.assertNotIn("users", network)
+        for kind in ("boot-device", "users", "network"):
+            self.assertEqual(self.json_request("GET", "/hub/api/bmc/missing/" + kind,
+                                               headers={"Cookie": "session=admin"})[0], 404)
+        self.assertEqual(self.json_request("GET", "/hub/api/bmc/missing/network",
+                                           headers={"Cookie": "session=view"})[0], 403)
 
     def test_revoked_operator_cannot_use_cached_fleet_role_for_power_or_serial(self):
         for action in ("power", "serial"):
@@ -1012,6 +1282,356 @@ class HubApiTest(GatewayCase):
         record = json.loads(self.work.audit.read_text().splitlines()[-1])
         self.assertEqual((record["tool"], record["ok"]), ("power", True))
         self.assertTrue(record["actor"].startswith("console:"))
+
+    def test_identify_is_timed_target_bound_and_audited_once(self):
+        path = "/hub/api/bmc/x9-lab/identify"
+        fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]
+        endpoint = next(item["endpoint"] for item in fleet["servers"] if item["name"] == "x9-lab")
+        confirm = {"server": "x9-lab", "host": "127.0.0.1", "seconds": 15, "endpoint": endpoint}
+        body = {"seconds": 15, "confirm": confirm}
+        viewer = {"Cookie": "session=view"}
+        self.assertEqual(self.json_request("POST", path, body)[0], 401)
+        self.assertEqual(self.json_request("POST", path, body, viewer)[0], 403)
+        self.assertEqual(self.json_request("POST", path.replace("x9-lab", "missing"), body, self.OPERATOR)[0], 404)
+        self.assertEqual(self.json_request("POST", path, body, {**self.OPERATOR, "Content-Type": "text/plain"})[0], 415)
+        for invalid in (-1, 256, 1.5, "15", True, None):
+            self.assertEqual(self.json_request("POST", path, {"seconds": invalid, "confirm": confirm}, self.OPERATOR)[0], 400)
+        for wrong in (None, dict(confirm, host="127.0.0.2"), dict(confirm, server="x10"), dict(confirm, seconds=30)):
+            self.assertEqual(self.json_request("POST", path, dict(body, confirm=wrong), self.OPERATOR)[0], 409)
+        # A reconfigured endpoint invalidates the confirmation, exactly like power.
+        target = self.service.hub.targets["x9-lab"]
+        with mock.patch.dict(target, {"redfish": "https://other.invalid:8443"}):
+            self.assertEqual(self.json_request("POST", path, body, self.OPERATOR)[0], 409)
+        audited_before = len(self.work.audit.read_text().splitlines()) if self.work.audit.exists() else 0
+        status, result = self.json_request("POST", path, body, self.OPERATOR)
+        self.assertEqual(status, 200)
+        self.assertIn("identify", result["bmc_reply"])
+        lines = self.work.audit.read_text().splitlines() if self.work.audit.exists() else []
+        records = [json.loads(line) for line in lines[audited_before:]]
+        identify = [entry for entry in records if entry["tool"] == "identify_led"]
+        self.assertEqual(len(identify), 1)
+        self.assertTrue(identify[0]["actor"].startswith("console:"))
+        # seconds=0 is the honest off request and also passes once confirmed.
+        off = {"seconds": 0, "confirm": dict(confirm, seconds=0)}
+        self.assertEqual(self.json_request("POST", path, off, self.OPERATOR)[0], 200)
+        # read-only targets refuse before any driver invocation.
+        target["access"] = "read"
+        self.assertEqual(self.json_request("POST", path, body, self.ADMIN)[0], 403)
+
+    def test_boot_device_edit_requires_review_binds_target_and_reads_back(self):
+        path = "/hub/api/bmc/x9-lab/boot-device"
+        fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]
+        endpoint = next(item["endpoint"] for item in fleet["servers"] if item["name"] == "x9-lab")
+        status, before = self.json_request("GET", path, headers=self.OPERATOR)
+        self.assertEqual(status, 200)
+        reviewed = {key: before.get(key) for key in ("device", "device_label", "persistent", "efi", "valid")
+                    if key in before}
+        confirm = {"server": "x9-lab", "host": "127.0.0.1", "device": "cdrom", "persistent": False,
+                   "efi": True, "endpoint": endpoint}
+        body = {"device": "cdrom", "persistent": False, "efi": True, "confirm": confirm, "reviewed": reviewed}
+        viewer = {"Cookie": "session=view"}
+        self.assertEqual(self.json_request("POST", path, body)[0], 401)
+        self.assertEqual(self.json_request("POST", path, body, viewer)[0], 403)
+        self.assertEqual(self.json_request("POST", path.replace("x9-lab", "missing"), body, self.OPERATOR)[0], 404)
+        self.assertEqual(self.json_request("POST", path, body, {**self.OPERATOR, "Content-Type": "text/plain"})[0], 415)
+        self.assertEqual(self.json_request("POST", path, dict(body, device="usb"), self.OPERATOR)[0], 400)
+        self.assertEqual(self.json_request("POST", path, dict(body, persistent="yes"), self.OPERATOR)[0], 400)
+        # no review, wrong confirm, stale review: nothing reaches the driver
+        self.assertEqual(self.json_request("POST", path, {k: v for k, v in body.items() if k != "reviewed"}, self.OPERATOR)[0], 409)
+        self.assertEqual(self.json_request("POST", path, dict(body, confirm=dict(confirm, device="pxe")), self.OPERATOR)[0], 409)
+        stale = dict(body, reviewed=dict(reviewed, device="disk" if before.get("device") != "disk" else "pxe"))
+        self.assertEqual(self.json_request("POST", path, stale, self.OPERATOR)[0], 409)
+        # a consumed/expired override is a different state even with device and mode unchanged
+        if "valid" in reviewed:
+            stale_valid = dict(body, reviewed=dict(reviewed, valid=not reviewed["valid"]))
+            self.assertEqual(self.json_request("POST", path, stale_valid, self.OPERATOR)[0], 409)
+        # a read-only target refuses the change: the setter never runs (reads are legitimate there)
+        bootdev_writes = lambda: [call for call in self.work.read_state().get("calls", [])
+                                  if "bootdev" in " ".join(map(str, call["argv"]))]
+        writes_before = len(bootdev_writes())
+        target = self.service.hub.targets["x9-lab"]
+        target["access"] = "read"
+        self.assertEqual(self.json_request("POST", path, body, self.ADMIN)[0], 403)
+        self.assertEqual(len(bootdev_writes()), writes_before)
+        target["access"] = "control"
+        # lock contention: a held boot lock refuses the edit before anything runs
+        lock = hub.boot_lock(self.service.hub, "x9-lab")
+        lock.acquire()
+        try:
+            self.assertEqual(self.json_request("POST", path, body, self.OPERATOR)[0], 409)
+        finally:
+            lock.release()
+        status, result = self.json_request("POST", path, body, self.OPERATOR)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["readback"]["device"], "cdrom")
+        self.assertEqual(result["readback"]["persistent"], False)
+        self.assertEqual(result["readback"]["efi"], True)
+        self.assertIn("no power action", result["note"])
+        # the fake state shows no power command at any point
+        power_calls = [call for call in self.work.read_state()["calls"]
+                       if any("power" in str(part) or "chassis power" in " ".join(map(str, call["argv"])) for part in [call])]
+        self.assertEqual(self.work.read_state()["power"], "on")
+        # clear (device none) is a first-class reviewed edit too
+        status, current = self.json_request("GET", path, headers=self.OPERATOR)
+        clear_reviewed = {key: current.get(key) for key in ("device", "device_label", "persistent", "efi", "valid") if key in current}
+        clear = {"device": "none", "persistent": False, "efi": False, "reviewed": clear_reviewed,
+                 "confirm": {"server": "x9-lab", "host": "127.0.0.1", "device": "none", "persistent": False,
+                             "efi": False, "endpoint": endpoint}}
+        status, result = self.json_request("POST", path, clear, self.OPERATOR)
+        self.assertEqual((status, result["readback"]["device"]), (200, "none"))
+
+    def fan_write_body(self, endpoint, mode="full", zone=None, percent=None, reviewed=None):
+        body = {"mode": mode, "reviewed": reviewed or {"mode": "standard"},
+                "confirm": {"server": "x9-lab", "host": "127.0.0.1", "mode": mode, "endpoint": endpoint}}
+        if zone is not None:
+            body = {"zone": zone, "percent": percent, "reviewed": reviewed or {"mode": "full"},
+                    "confirm": {"server": "x9-lab", "host": "127.0.0.1", "zone": zone, "percent": percent,
+                                "endpoint": endpoint}}
+        return body
+
+    def test_fan_status_read_carries_ownership_and_write_eligibility(self):
+        path = "/hub/api/bmc/x9-lab/fan-status"
+        self.assertEqual(self.json_request("GET", path)[0], 401)
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=None):
+            status, body = self.json_request("GET", path, headers={"Cookie": "session=view"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["server"], "x9-lab")
+        self.assertIsInstance(body["zones"], list)
+        # an unreachable sidecar is unknown ownership, never permission: every write is dead
+        self.assertIsNone(body["ownership"]["controlled"])
+        self.assertEqual(body["ownership"]["probe"], "unreachable")
+        self.assertFalse(body["writes"]["mode"]["eligible"])
+        self.assertTrue(any("ownership is unknown" in reason for reason in body["writes"]["mode"]["reasons"]))
+        self.assertFalse(body["writes"]["duty"]["eligible"])
+        # secrets and driver internals never pass the field filter
+        self.assertNotIn("password", json.dumps(body))
+        engaged = {"engaged": True, "mode": "auto", "observed_mode": "full", "sample_fresh": True,
+                   "sidecar": {"host": "127.0.0.1", "stale": False}}
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=engaged):
+            status, body = self.json_request("GET", path, headers=self.OPERATOR)
+        self.assertEqual(status, 200)
+        self.assertIs(body["ownership"]["controlled"], True)
+        self.assertTrue(any("compete" in reason for reason in body["writes"]["duty"]["reasons"]))
+        # a sidecar engaged on a DIFFERENT machine is no claim on this one
+        away = dict(engaged, sidecar={"host": "192.0.2.9", "stale": False})
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=away):
+            status, body = self.json_request("GET", path, headers=self.OPERATOR)
+        self.assertIs(body["ownership"]["controlled"], False)
+        self.assertIs(body["ownership"]["controls_this_target"], False)
+
+    def test_fan_write_eligibility_units(self):
+        healthy = {"mode": "standard", "zones": [{"zone": 0, "percent": 40}],
+                   "fans": [{"name": "FAN1", "value": 3375, "units": "RPM"}]}
+        no_ownership = {"controlled": False, "ownership_blocked": False}
+        verdict = hub.fan_write_eligibility(healthy, no_ownership)
+        self.assertIs(verdict["mode"]["eligible"], True)
+        self.assertIs(verdict["duty"]["eligible"], True)
+        # the sensor error carrier is a dict, and that is missing thermal evidence
+        broken = dict(healthy, fans={"error": "timeout"})
+        verdict = hub.fan_write_eligibility(broken, no_ownership)
+        self.assertIs(verdict["mode"]["eligible"], False)
+        self.assertTrue(any("telemetry" in reason for reason in verdict["mode"]["reasons"]))
+        # an unknown duty readback blocks duty writes but not mode writes
+        unknown_duty = dict(healthy, zones=[])
+        verdict = hub.fan_write_eligibility(unknown_duty, no_ownership)
+        self.assertIs(verdict["mode"]["eligible"], True)
+        self.assertIs(verdict["duty"]["eligible"], False)
+        # empty and unreadable-only sensor lists are no thermal evidence either
+        for broken_fans in ([], [{"name": "FAN1", "value": None, "status": "unavailable"}]):
+            verdict = hub.fan_write_eligibility(dict(healthy, fans=broken_fans), no_ownership)
+            self.assertIs(verdict["mode"]["eligible"], False)
+        # an iDRAC's last-set mode is not a verified readback: the driver note blocks writes
+        verdict = hub.fan_write_eligibility(dict(healthy, note="the iDRAC cannot report its fan mode"), no_ownership)
+        self.assertIs(verdict["mode"]["eligible"], False)
+        self.assertTrue(any("cannot report" in reason for reason in verdict["mode"]["reasons"]))
+        verdict = hub.fan_write_eligibility(dict(healthy, mode="unknown"), no_ownership)
+        self.assertIs(verdict["mode"]["eligible"], False)
+
+    def test_fan_ownership_matches_by_numeric_address_and_failures_are_ambiguous(self):
+        state = {"engaged": True, "sidecar": {"host": "192.0.2.10"}}
+        # a DNS-named fleet target and a numeric sidecar host naming the same machine must match
+        ownership = hub.fan_ownership({"host": "bmc-one.lab"}, state,
+                                      resolver=lambda host: {"bmc-one.lab": "192.0.2.10", "192.0.2.10": "192.0.2.10"}.get(host))
+        self.assertIs(ownership["controlled"], True)
+        # genuinely different machines stay unowned
+        ownership = hub.fan_ownership({"host": "bmc-two.lab"}, state,
+                                      resolver=lambda host: {"bmc-two.lab": "192.0.2.11", "192.0.2.10": "192.0.2.10"}.get(host))
+        self.assertIs(ownership["controlled"], False)
+        # an unresolvable name can prove nothing: ambiguous, never a clean bill
+        ownership = hub.fan_ownership({"host": "unresolvable.invalid"}, state,
+                                      resolver=lambda host: "192.0.2.10" if host == "192.0.2.10" else None)
+        self.assertIsNone(ownership["controlled"])
+
+    def test_fan_mode_and_duty_writes_are_reviewed_owned_and_audited(self):
+        fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]
+        endpoint = next(item["endpoint"] for item in fleet["servers"] if item["name"] == "x9-lab")
+        idle = {"engaged": False, "mode": "advise", "sample_fresh": True,
+                "sidecar": {"host": "127.0.0.1", "stale": False}}
+        mode_path = "/hub/api/bmc/x9-lab/fan-mode"
+        duty_path = "/hub/api/bmc/x9-lab/fan-duty"
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=None):
+            # unknown ownership blocks before anything reaches the driver
+            status, body = self.json_request("POST", mode_path,
+                                             self.fan_write_body(endpoint), self.OPERATOR)
+            self.assertEqual(status, 409)
+            self.assertIn("ownership is unknown", body["error"])
+        engaged = {"engaged": True, "mode": "auto", "sidecar": {"host": "127.0.0.1", "stale": False}}
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=engaged):
+            status, body = self.json_request("POST", mode_path, self.fan_write_body(endpoint), self.OPERATOR)
+            self.assertEqual(status, 409)
+            self.assertIn("compete", body["error"])
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=idle):
+            viewer = {"Cookie": "session=view"}
+            body = self.fan_write_body(endpoint)
+            self.assertEqual(self.json_request("POST", mode_path, body)[0], 401)
+            self.assertEqual(self.json_request("POST", mode_path, body, viewer)[0], 403)
+            self.assertEqual(self.json_request("POST", mode_path, dict(body, mode="bogus mode!"), self.OPERATOR)[0], 400)
+            missing = {key: value for key, value in body.items() if key != "reviewed"}
+            self.assertEqual(self.json_request("POST", mode_path, missing, self.OPERATOR)[0], 409)
+            wrong = dict(body, confirm=dict(body["confirm"], host="192.0.2.9"))
+            self.assertEqual(self.json_request("POST", mode_path, wrong, self.OPERATOR)[0], 409)
+            stale = dict(body, reviewed={"mode": "full"})  # the fake starts in standard
+            self.assertEqual(self.json_request("POST", mode_path, stale, self.OPERATOR)[0], 409)
+            status, result = self.json_request("POST", mode_path, body, self.OPERATOR)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["readback"]["mode"], "full")
+            # duty writes need the full mode the previous write armed; reviewed echo now full
+            duty = self.fan_write_body(endpoint, zone=1, percent=50)
+            self.assertEqual(self.json_request("POST", duty_path, dict(duty, percent=101), self.OPERATOR)[0], 400)
+            self.assertEqual(self.json_request("POST", duty_path, dict(duty, zone=2), self.OPERATOR)[0], 400)
+            # 10 percent is below the target's floor; force_low is part of the confirmed decision
+            low = self.fan_write_body(endpoint, zone=1, percent=10)
+            self.assertEqual(self.json_request("POST", duty_path, low, self.OPERATOR)[0], 503)
+            status, result = self.json_request("POST", duty_path, duty, self.OPERATOR)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["applied"]["percent"], 50)
+            duty_writes = [call for call in self.work.read_state().get("calls", [])
+                           if "0x91" in " ".join(map(str, call.get("argv", []))) or "raw" in " ".join(map(str, call.get("argv", [])))]
+            self.assertTrue(self.work.read_state().get("duty"), "the fake BMC recorded the duty write")
+            events = [json.loads(line) for line in self.work.audit.read_text().splitlines() if line.strip()]
+            fan_events = [event for event in events if event.get("tool") == "fan_duty"]
+            self.assertEqual(len(fan_events), 1)
+            self.assertEqual(fan_events[0]["percent"], 50)
+
+    def test_fan_duty_write_refused_boards_and_missing_telemetry_stay_honest(self):
+        fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]
+        endpoint = next(item["endpoint"] for item in fleet["servers"] if item["name"] == "x9-lab")
+        idle = {"engaged": False, "mode": "advise", "sample_fresh": True,
+                "sidecar": {"host": "127.0.0.1", "stale": False}}
+        duty_path = "/hub/api/bmc/x9-lab/fan-duty"
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=idle):
+            # arm full mode first so the duty write itself is what gets exercised
+            status, _ = self.json_request("POST", "/hub/api/bmc/x9-lab/fan-mode",
+                                          self.fan_write_body(endpoint), self.OPERATOR)
+            self.assertEqual(status, 200)
+            state = self.work.read_state()
+            state["no_manual_duty"] = True
+            self.work.state.write_text(json.dumps(state))
+            duty = self.fan_write_body(endpoint, zone=0, percent=60)
+            status, body = self.json_request("POST", duty_path, duty, self.OPERATOR)
+            self.assertEqual(status, 409)  # unsupported is permanent, never a retryable 503
+            self.assertNotIn("duty", self.work.read_state())
+            # sensor readback failure is missing thermal evidence: the write never runs
+            original = self.service.hub.call
+            def no_telemetry(name, arguments, caller=None):
+                result, extra = original(name, arguments, caller=caller)
+                if name == "get_fan_status" and isinstance(result, dict):
+                    result = dict(result, fans={"error": "sensor read timed out"})
+                return result, extra
+            state = self.work.read_state()
+            state.pop("no_manual_duty", None)
+            self.work.state.write_text(json.dumps(state))
+            with mock.patch.object(self.service.hub, "call", side_effect=no_telemetry):
+                status, body = self.json_request("POST", duty_path, duty, self.OPERATOR)
+            self.assertEqual(status, 409)
+            self.assertIn("thermal evidence", body["error"])
+
+    def test_power_dispatch_binds_selected_target_access_and_actor(self):
+        class RecordingPower:
+            def __init__(self):
+                self.calls = []
+                self.error = None
+
+            def capabilities(self):
+                return {"power": True}
+
+            def power(self, action):
+                self.calls.append(("power", action))
+                if self.error:
+                    raise self.error
+                return {"action": action, "power_before": "on", "bmc_reply": "ok"}
+
+        explicit = self.temp / "power-targets.ini"
+        explicit.write_text(f"[hub]\naudit_log = {self.work.audit}\n\n"
+                            "[readonly-a]\nhost = 127.0.0.1\nuser = ADMIN\npassword = not-audit-a\n"
+                            "access = read\ndriver = supermicro-x9\nweb = off\nipmi_port = 1623\n\n"
+                            "[control-b]\nhost = 127.0.0.1\nuser = ADMIN\npassword = not-audit-b\n"
+                            "access = control\ndriver = supermicro-x9\nweb = off\nipmi_port = 2623\n")
+        explicit.chmod(0o600)
+        legacy = self.temp / "sidecar-bmc.conf"
+        legacy.write_text("ENABLED=1\nHOST=192.0.2.200\nUSER=ADMIN\nPASSWORD=not-audit-sidecar\n"
+                          "POWER_ACTIONS=1\n")
+        with mock.patch.object(targets, "DEFAULT_TARGETS_PATH", str(explicit)), \
+                mock.patch.object(targets, "LEGACY_CONFIG_PATH", str(legacy)):
+            loaded = targets.load()
+        # The enabled sidecar would allow power as one global target; the explicit per-target file wins.
+        self.assertEqual(loaded["source"], str(explicit))
+        self.assertEqual(loaded["targets"]["readonly-a"]["access"], "read")
+        self.assertEqual(loaded["targets"]["control-b"]["access"], "control")
+        self.assertNotIn("default", loaded["targets"])
+        hub = self.service.hub
+        hub.targets = loaded["targets"]
+        drivers = {"readonly-a": RecordingPower(), "control-b": RecordingPower()}
+        original_driver = hub.driver
+        hub.driver = lambda server: drivers[server]
+        self.addCleanup(setattr, hub, "driver", original_driver)
+
+        def body_for(name, action="soft"):
+            target = hub.targets[name]
+            return {"action": action,
+                    "confirm": {"server": name, "host": target["host"], "action": action,
+                                "endpoint": targets.control_endpoint(target)}}
+
+        path_a = "/hub/api/bmc/readonly-a/power"
+        path_b = "/hub/api/bmc/control-b/power"
+        body_b = body_for("control-b")
+        wrong_name = dict(body_b, confirm=dict(body_b["confirm"], server="control-B"))
+        self.assertEqual(self.json_request("POST", path_b, wrong_name, self.OPERATOR)[0], 409)
+        with mock.patch.dict(FakeConsole.USERS, {"session=op": {"user": "bob", "role": "viewer"}}):
+            self.assertEqual(self.json_request("POST", path_b, body_b, self.OPERATOR)[0], 403)
+        self.assertEqual(self.json_request("POST", path_a, body_for("readonly-a"), self.OPERATOR)[0], 403)
+        swapped = dict(body_b, confirm=dict(body_b["confirm"],
+                                            endpoint=targets.control_endpoint(hub.targets["readonly-a"])))
+        self.assertEqual(self.json_request("POST", path_b, swapped, self.OPERATOR)[0], 409)
+        self.assertEqual(drivers["readonly-a"].calls, [])
+        self.assertEqual(drivers["control-b"].calls, [])
+
+        status, result = self.json_request("POST", path_b, body_b, self.OPERATOR)
+        self.assertEqual((status, result["server"], result["action"]), (200, "control-b", "soft"))
+        self.assertEqual(drivers["readonly-a"].calls, [])
+        self.assertEqual(drivers["control-b"].calls, [("power", "soft")])
+        records = [json.loads(line) for line in self.work.audit.read_text().splitlines()
+                   if json.loads(line)["tool"] == "power"]
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.assertEqual((record["actor"], record["ok"]), ("console:bob", True))
+        self.assertEqual(record["arguments"], {"server": "control-b", "action": "soft"})
+        self.assertEqual(record["result"]["action"], "soft")
+        self.assertEqual(record["result"]["power_before"], "on")
+        serialized = json.dumps(record)
+        for credential in ("not-audit-a", "not-audit-b", "not-audit-sidecar", "password"):
+            self.assertNotIn(credential, serialized)
+
+        drivers["control-b"].error = mcp.IpmiError("power reply lost")
+        status, result = self.json_request("POST", path_b, body_b, self.OPERATOR)
+        self.assertEqual((status, result["error"]), (503, "power reply lost"))
+        self.assertEqual(drivers["control-b"].calls, [("power", "soft"), ("power", "soft")])
+        records = [json.loads(line) for line in self.work.audit.read_text().splitlines()
+                   if json.loads(line)["tool"] == "power"]
+        self.assertEqual(len(records), 2)
+        self.assertEqual((records[-1]["actor"], records[-1]["ok"], records[-1]["error"]),
+                         ("console:bob", False, "power reply lost"))
+        self.assertEqual(records[-1]["arguments"], {"server": "control-b", "action": "soft"})
 
     def test_virtual_media_from_the_servers_page(self):
         class FakeMedia:
@@ -1177,7 +1797,7 @@ class HubApiTest(GatewayCase):
         self.assertIn("clearing the CD boot override failed", reply["error"])
         self.assertIn("the image was ejected again", reply["error"])
         self.assertNotIn("power", [call[0] for call in media.trace()])
-        self.assertEqual(media.trace()[-2:], [("boot", "none", False, False), ("unmount",)])
+        self.assertEqual(media.trace()[-2:], [("boot", "none", False, None), ("unmount",)])
         audited = [json.loads(line) for line in hub.audit_path.read_text().splitlines()[audit_before:]]
         self.assertEqual([entry["tool"] for entry in audited],
                          ["mount_virtual_media", "set_boot_device", "set_boot_device", "unmount_virtual_media"])
@@ -1205,7 +1825,7 @@ class HubApiTest(GatewayCase):
         self.assertEqual(reply["rollback"]["actions"]["boot_override"]["result"]["device"], "none")
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", False, None), ("mount", image),
                                          ("boot", "cdrom", False, False), ("power_state", "on"),
-                                         ("power", "reset", "on"), ("boot", "none", False, False)])
+                                         ("power", "reset", "on"), ("boot", "none", False, None)])
         self.assertEqual(len([call for call in media.trace() if call[0] == "power"]), 1)
         self.assertNotIn(("unmount",), media.trace())
         media.fail_power = False
@@ -1226,7 +1846,7 @@ class HubApiTest(GatewayCase):
         self.assertNotIn("power", [call[0] for call in media.trace()])
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", True, image), ("mount", image),
                                          ("boot", "cdrom", False, False), ("power_state", "powering off"),
-                                         ("boot", "none", False, False)])
+                                         ("boot", "none", False, None)])
 
         # With a verifiably empty original drive the same pre-dispatch failure ejects only the media
         # this sequence inserted.
@@ -1242,7 +1862,7 @@ class HubApiTest(GatewayCase):
         self.assertEqual(reply["rollback"]["media_decision"], "ejected_image_inserted_by_boot")
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", False, None), ("mount", image),
                                          ("boot", "cdrom", False, False), ("power_state", "powering off"),
-                                         ("boot", "none", False, False), ("unmount",)])
+                                         ("boot", "none", False, None), ("unmount",)])
         media.state_after_mount = None
 
         media.clear_calls()
@@ -1363,7 +1983,7 @@ class HubApiTest(GatewayCase):
         self.assertEqual(reply["rollback"]["media_decision"], "ejected_image_inserted_by_boot")
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", False, None), ("mount", image),
                                          ("boot", "cdrom", False, False), ("power_state", "on"),
-                                         ("boot", "none", False, False), ("unmount",)])
+                                         ("boot", "none", False, None), ("unmount",)])
         self.assertNotIn("power", [call[0] for call in media.trace()])
 
     def test_boot_flag_failure_never_ejects_the_preexisting_exact_image(self):
@@ -1379,7 +1999,7 @@ class HubApiTest(GatewayCase):
         self.assertIn("the previously inserted image remains in the virtual CD", reply["error"])
         self.assertEqual((media.inserted, media.image), (True, image))
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", True, image), ("mount", image),
-                                         ("boot", "cdrom", False, False), ("boot", "none", False, False)])
+                                         ("boot", "cdrom", False, False), ("boot", "none", False, None)])
         self.assertNotIn(("unmount",), media.trace())
         self.assertNotIn("power", [call[0] for call in media.trace()])
 
@@ -1395,7 +2015,7 @@ class HubApiTest(GatewayCase):
         self.assertEqual(reply["rollback"]["actions"]["media"]["ok"], False)
         self.assertIn("ejecting the image during rollback failed", reply["error"])
         self.assertEqual((media.inserted, media.image), (True, image))
-        self.assertEqual(media.trace()[-3:], [("power_state", "on"), ("boot", "none", False, False), ("unmount",)])
+        self.assertEqual(media.trace()[-3:], [("power_state", "on"), ("boot", "none", False, None), ("unmount",)])
         self.assertNotIn("power", [call[0] for call in media.trace()])
 
     def test_uncertain_power_dispatch_has_an_exactly_one_power_call_audit(self):
@@ -1452,6 +2072,87 @@ class HubApiTest(GatewayCase):
         lock.release()
         self.assertEqual(len([call for call in media.trace() if call[0] == "mount"]), 1)
         self.assertEqual(len([call for call in media.trace() if call[0] == "power"]), 1)
+
+    def test_memtest_requires_confirmed_powered_down_target(self):
+        media, path, _ = self.install_boot_media()
+        memtest_url = "smb://10.0.0.1/vmedia/memtest86plus.iso"
+        hub = self.service.hub
+        target = hub.targets["x9-lab"]
+        confirm = {"server": "x9-lab", "image": memtest_url}
+        request = {"action": "memtest", "confirm": confirm}
+
+        self.assertEqual(self.json_request("POST", path, request)[0], 401)
+        self.assertEqual(self.json_request("POST", path, request, headers={"Cookie": "session=view"}),
+                         (403, {"error": "operator role required"}))
+        status, reply = self.json_request("POST", path, request, headers=self.OPERATOR)
+        self.assertEqual(status, 409)
+        self.assertIn("no memtest image is configured", reply["error"])
+        self.assertEqual(media.trace(), [])
+
+        target["memtest_image"] = memtest_url
+        fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]
+        entry = next(item for item in fleet["servers"] if item["name"] == "x9-lab")
+        self.assertEqual(entry["memtest_image"], memtest_url)
+
+        self.assertEqual(self.json_request("POST", path, {"action": "memtest", "image": "smb://10.0.0.1/vmedia/other.iso",
+                                                          "confirm": confirm}, headers=self.OPERATOR)[0], 400)
+        self.assertEqual(self.json_request("POST", path, {"action": "memtest", "persistent": True,
+                                                          "confirm": confirm}, headers=self.OPERATOR)[0], 400)
+        self.assertEqual(self.json_request("POST", path, {"action": "memtest", "efi": "yes",
+                                                          "confirm": confirm}, headers=self.OPERATOR)[0], 400)
+        self.assertEqual(self.json_request("POST", path, {"action": "memtest",
+                                                          "confirm": {"server": "x10", "image": memtest_url}},
+                                           headers=self.OPERATOR)[0], 409)
+        target["access"] = "read"
+        status, _ = self.json_request("POST", path, request, headers=self.OPERATOR)
+        self.assertEqual(status, 403)
+        target["access"] = "control"
+        self.assertEqual(media.trace(), [])
+
+        # Power on: refused with 409 before mounting, arming, or sending any power/reset command.
+        media.state = "on"
+        status, reply = self.json_request("POST", path, request, headers=self.OPERATOR)
+        self.assertEqual((status, reply["step"]), (409, "power_state"))
+        self.assertIn("power down this server before running memtest", reply["error"])
+        self.assertEqual(media.trace(), [("power_state", "on")])
+
+        # Unknown / transitional power states: refused with 409 before any write.
+        for bad_state in (None, "unknown", "powering-on"):
+            media.clear_calls()
+            media.state = bad_state
+            status, reply = self.json_request("POST", path, request, headers=self.OPERATOR)
+            self.assertEqual((status, reply["step"]), (409, "power_state"))
+            self.assertIn("confirm this server is powered off", reply["error"])
+            self.assertEqual(media.trace(), [("power_state", bad_state)])
+
+        # Power turns on or unknown between initial check and post-mount check: 409 + rollback, no power write.
+        for late_state in ("on", "unknown"):
+            media.clear_calls()
+            media.state = "off"
+            media.inserted = False
+            media.image = None
+            media.state_after_mount = late_state
+            status, reply = self.json_request("POST", path, request, headers=self.OPERATOR)
+            self.assertEqual((status, reply["step"]), (409, "power_state"))
+            self.assertTrue(reply["rollback"]["ok"])
+            self.assertFalse(any(call[0] == "power" for call in media.trace()))
+            self.assertFalse(media.inserted)
+        media.state_after_mount = None
+
+        # Confirmed off: mounts configured image, arms one-time CD boot override, and powers on once.
+        media.clear_calls()
+        media.state = "off"
+        media.inserted = False
+        media.image = None
+        status, reply = self.json_request("POST", path, request, headers=self.OPERATOR)
+        self.assertEqual(status, 200, reply)
+        self.assertEqual(reply["image"], memtest_url)
+        self.assertEqual(reply["power_before"], "off")
+        self.assertEqual(reply["power"], {"server": "x9-lab", "action": "on", "power_before": "off", "bmc_reply": "ok"})
+        self.assertEqual(media.trace(), [
+            ("power_state", "off"), ("media_status", False, None), ("mount", memtest_url),
+            ("boot", "cdrom", False, False), ("power_state", "off"), ("power", "on", "off"),
+        ])
 
     def test_ca_download_and_connect_details(self):
         status, headers, raw = self.request("GET", "/ca.crt")

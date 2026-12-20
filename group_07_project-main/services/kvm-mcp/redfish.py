@@ -23,6 +23,7 @@ import time
 from urllib.parse import urljoin, urlsplit
 
 from ipmi import IpmiError
+import vmedia
 import web
 
 MAX_MEMBERS = 64        # per collection; a BMC with more PCIe functions than this is unusual
@@ -94,8 +95,10 @@ class RedfishClient:
         token = base64.b64encode(f"{target.get('user', '')}:{target.get('password', '')}".encode()).decode()
         self.headers = {"Accept": "application/json", "Authorization": "Basic " + token, "OData-Version": "4.0"}
         self.cache = {}
+        self.read_redirects = {}
 
     def _send(self, path, body=None, method=None, extra_headers=None, reply_headers=None):
+        requested_path = path
         headers = dict(self.headers)
         headers.update(extra_headers or {})
         data = None
@@ -114,7 +117,7 @@ class RedfishClient:
             if status not in (301, 302, 303, 307, 308):
                 break
             if data is not None or method not in (None, "GET"):
-                raise IpmiError(f"Redfish {method or 'POST'} {path} redirected a write", "failed")
+                raise IpmiError(f"Redfish {method or 'POST'} {path} redirected a write", "write_redirect")
             location = next((value for key, value in response_headers.items()
                              if str(key).lower() == "location"), None)
             source = urlsplit(self.base + path)
@@ -125,6 +128,8 @@ class RedfishClient:
             path = destination.path + ("?" + destination.query if destination.query else "")
         else:
             raise IpmiError("Redfish GET redirected too many times", "failed")
+        if path != requested_path:
+            self.read_redirects[requested_path] = path
         if reply_headers is not None:
             reply_headers.update({str(key).lower(): value for key, value in (response_headers or {}).items()})
         if status in (401, 403):
@@ -172,14 +177,25 @@ class RedfishClient:
     def patch(self, path, body):
         """PATCH, adding If-Match only when the BMC asks for it (HTTP 428): Supermicro X11 and later
         refuse a PATCH of Bios settings, and some account and boot resources, without one. The
-        ETag comes from a fresh GET; with none, If-Match: * (any version), which those BMCs accept."""
-        try:
-            return self._send(path, body, method="PATCH")
-        except IpmiError as error:
-            if error.kind != "precondition":
-                raise
-        self.cache.pop(path, None)
-        return self._send(path, body, method="PATCH", extra_headers={"If-Match": self.etag(path) or "*"})
+        ETag comes from a fresh GET; with none, If-Match: * (any version), which those BMCs accept.
+        Try the collection's spelling first. Only when the BMC redirects that write may a prior
+        safe GET's same-origin canonical spelling be used as the fallback."""
+        canonical = self.read_redirects.get(path)
+        attempts = [path]
+        if canonical and canonical != path:
+            attempts.append(canonical)
+        for index, attempt in enumerate(attempts):
+            try:
+                return self._send(attempt, body, method="PATCH")
+            except IpmiError as error:
+                if error.kind == "write_redirect" and index + 1 < len(attempts):
+                    continue
+                if error.kind != "precondition":
+                    raise
+            self.cache.pop(attempt, None)
+            return self._send(attempt, body, method="PATCH",
+                              extra_headers={"If-Match": self.etag(attempt) or "*"})
+        raise AssertionError("unreachable")
 
     def members(self, path, max_age=0):
         """The member resources of a collection (at most MAX_MEMBERS). A missing collection is empty."""
@@ -448,7 +464,7 @@ def read_event_log(client, last=50):
                         events.append(_event(client.get(_id(link_))))
             count = collection.get("Members@odata.count")
             return {"entries": count if isinstance(count, int) and not isinstance(count, bool) else len(members),
-                    "percent_used": None,
+                    "percent_used": None, "source": "redfish",
                     "overflow": None,
                     "last_add_time": events[-1]["date"] if events else None, "events": events, "log": link}
     raise IpmiError("Redfish lists no log service with entries", "unsupported")
@@ -463,16 +479,55 @@ def _event(item):
 
 # --- virtual media -------------------------------------------------------------
 
+MEDIA_READ_ERROR = "_kvm_read_error"
+
+
+def _unreadable_media_member(path, error):
+    """A collection member whose own resource cannot be read: unknown, never an empty drive."""
+    name = path.rstrip("/").rsplit("/", 1)[-1] or path
+    kinds = ["CD"] if re.search(r"cd", name, re.IGNORECASE) else \
+        ["DVD"] if re.search(r"dvd", name, re.IGNORECASE) else []
+    return {"@odata.id": path, "Id": name, "MediaTypes": kinds, MEDIA_READ_ERROR: str(error)}
+
+
 def virtual_media_members(client):
     """The VirtualMedia resources: under the first manager that lists any (most BMCs), else under
-    the first system (Redfish 2021.1 and later may put them there)."""
-    owners = client.managers() + client.systems()
-    for owner in owners:
+    the first system (Redfish 2021.1 and later may put them there).
+
+    The collection link is the member's authoritative path. It is kept even when the member body
+    (after one of the trailing-slash redirects old firmware uses) names another spelling, so the
+    next read or write asks for the same device the collection linked. A linked member that cannot
+    be read stays in the result as an unavailable device rather than disappearing as an empty one."""
+    def owners():
+        yield from client.managers()
+        yield from client.systems()
+
+    for owner in owners():
         link = _id(owner.get("VirtualMedia"))
-        if link:
-            members = [member for member in client.members(link) if _id(member)]
-            if members:
-                return members
+        if not link:
+            continue
+        try:
+            collection = client.get(link)
+        except IpmiError as error:
+            if error.kind == "unsupported":
+                continue
+            raise
+        members = []
+        for item in _items(collection.get("Members"))[:MAX_MEMBERS]:
+            path = _id(item)
+            if not path:
+                continue
+            try:
+                member = client.get(path)
+            except IpmiError as error:
+                if error.kind not in ("unsupported", "invalid", "failed"):
+                    raise
+                member = _unreadable_media_member(path, error)
+            member = dict(member)
+            member["@odata.id"] = path
+            members.append(member)
+        if members:
+            return members
     raise IpmiError("this BMC's Redfish service has no VirtualMedia (some BMCs need a licence for it)",
                     "unsupported")
 
@@ -482,28 +537,43 @@ def _media_types(member):
         if isinstance(member.get("MediaTypes"), list) else []
 
 
+def _media_identifier(member):
+    return _text(member.get("Id")) or (_id(member) or "").rstrip("/").rsplit("/", 1)[-1] or None
+
+
 def _cd_member(members):
-    """The virtual CD/DVD drive: by MediaTypes, else by its Id, else the first device."""
+    """The virtual CD/DVD drive: by MediaTypes, else by its Id or resource name, else the first device."""
     for member in members:
         if any(kind in ("CD", "DVD") for kind in _media_types(member)):
             return member
     for member in members:
-        if re.search(r"cd|dvd", _text(member.get("Id")) or "", re.IGNORECASE):
+        if re.search(r"cd|dvd", _media_identifier(member) or "", re.IGNORECASE):
             return member
     return members[0]
 
 
 def _media_entry(member):
     image = _text(member.get("Image")) or None
-    inserted = member.get("Inserted")
-    return {"id": _text(member.get("Id")), "name": _text(member.get("Name")),
-            "media_types": _media_types(member),
-            "image": image, "image_name": _text(member.get("ImageName")),
-            # Some BMCs leave Inserted null: then an image means inserted.
-            "inserted": inserted if isinstance(inserted, bool) else bool(image),
-            "connected_via": _text(member.get("ConnectedVia")),
-            "write_protected": member.get("WriteProtected") if isinstance(member.get("WriteProtected"), bool)
-            else None}
+    inserted, state, reason = vmedia.insertion_state(member.get("Inserted"), image,
+                                                     inserted_present="Inserted" in member)
+    entry = {"id": _media_identifier(member), "name": _text(member.get("Name")),
+             "media_types": _media_types(member),
+             "image": image, "image_name": _text(member.get("ImageName")),
+             "inserted": inserted,
+             "connected_via": _text(member.get("ConnectedVia")),
+             "write_protected": member.get("WriteProtected") if isinstance(member.get("WriteProtected"), bool)
+             else None}
+    resource = _id(member)
+    if resource:
+        entry["resource"] = resource
+    read_error = _text(member.get(MEDIA_READ_ERROR))
+    if read_error:
+        entry["inserted"] = None
+        state, reason = "unavailable", "the collection links this device, but reading it failed: " + read_error
+    if state:
+        entry["state"] = state
+        entry["state_reason"] = reason
+    return entry
 
 
 def virtual_media_status(client):
@@ -526,11 +596,19 @@ def _media_wait(client, path, inserted, wait, poll):
         time.sleep(poll)
 
 
+def _uncertain_insertion(device, action):
+    reason = device.get("state_reason") or "the BMC did not report a boolean Inserted state"
+    return IpmiError(f"virtual drive {device.get('id')} insertion state is {device.get('state') or 'uncertain'} "
+                     f"({reason}); refusing to {action}", "unavailable")
+
+
 def insert_media(client, image, wait=30, poll=1.0):
     """Insert `image` (vmedia.parse_image) into the virtual CD drive: the standard InsertMedia
     action, or a PATCH of Image on services that predate it. Refused while another image is in."""
     member = _cd_member(virtual_media_members(client))
     path, before = _id(member), _media_entry(member)
+    if before["inserted"] is None:
+        raise _uncertain_insertion(before, "insert media")
     if before["inserted"]:
         if before["image"] == image["url"]:
             return {"method": "redfish", "device": before["id"], "image": image["url"], "inserted": True,
@@ -552,6 +630,8 @@ def insert_media(client, image, wait=30, poll=1.0):
         client.patch(path, {"Image": image["url"], "Inserted": True})
         reply = "Image accepted"
     after = _media_wait(client, path, True, wait, poll)
+    if after["inserted"] is None:
+        raise _uncertain_insertion(after, "confirm the accepted InsertMedia")
     if not after["inserted"]:
         raise IpmiError("the BMC accepted InsertMedia but still reports no mounted CD", "failed")
     return {"method": "redfish", "device": before["id"], "image": image["url"], "inserted": after["inserted"],
@@ -561,6 +641,8 @@ def insert_media(client, image, wait=30, poll=1.0):
 def eject_media(client, wait=30, poll=1.0):
     member = _cd_member(virtual_media_members(client))
     path, before = _id(member), _media_entry(member)
+    if before["inserted"] is None:
+        raise _uncertain_insertion(before, "eject media")
     if not before["inserted"]:
         return {"method": "redfish", "device": before["id"], "inserted": False, "note": "nothing was inserted"}
     target = _action_target(member, "#VirtualMedia.EjectMedia")
@@ -571,6 +653,8 @@ def eject_media(client, wait=30, poll=1.0):
         client.patch(path, {"Image": None, "Inserted": False})
         reply = "Image cleared"
     after = _media_wait(client, path, False, wait, poll)
+    if after["inserted"] is None:
+        raise _uncertain_insertion(after, "confirm the accepted EjectMedia")
     if after["inserted"]:
         raise IpmiError("the BMC accepted EjectMedia but still reports a mounted CD", "failed")
     return {"method": "redfish", "device": before["id"], "ejected": before["image"], "inserted": after["inserted"],
@@ -588,8 +672,9 @@ def eject_media(client, wait=30, poll=1.0):
 # The FAQs give no methods, JSON bodies or status fields. ASSUMED here, to be checked on the X10DRU
 # (plans/USER-TODO.md): the settings are PATCHed as Host, Path, Username and Password (the casing of
 # names the CfgCD resource itself shows wins); the actions are POSTed with an empty object; Path is
-# \SHARE\FILE.iso (vmedia.x10_share); a mounted CD shows as a VM1/CD<n> member, inserted unless that
-# member says otherwise through a boolean Inserted or an empty Image/ImageName.
+# \SHARE\FILE.iso (vmedia.x10_share); a mounted CD shows as a VM1/CD<n> member. Because such a member
+# exists only while mounted, its presence is inserted evidence unless a boolean Inserted says otherwise;
+# missing, malformed or self-contradictory fields are uncertainty, never proof of an empty drive.
 
 SMC_VM1 = "/redfish/v1/Managers/1/VM1"
 SMC_CFGCD = SMC_VM1 + "/CfgCD"
@@ -629,18 +714,30 @@ def _smc_url(config):
     return "smb://" + host + path.replace("\\", "/")
 
 
-def _smc_device(member):
+def _smc_device(member, resource=None):
     """One VM1 device -> the status entry. Values of keys with "password" in them never leave here."""
     image = _text(member.get("Image")) or _text(member.get("ImageName"))
-    if isinstance(member.get("Inserted"), bool):
-        inserted = member["Inserted"]
-    elif "Image" in member or "ImageName" in member:
-        inserted = bool(image)
-    else:
-        inserted = True  # ASSUMPTION: the CD<n> member exists only while something is mounted
-    return {"id": _text(member.get("Id")) or (_id(member) or "").rsplit("/", 1)[-1], "media_types": ["CD"],
-            "inserted": inserted, "image": image,
-            "bmc_fields": sorted(str(key) for key in member if not str(key).startswith("@"))}
+    inserted, state, reason = vmedia.insertion_state(
+        member.get("Inserted"), image, inserted_present="Inserted" in member,
+        presence_implies_inserted=True, image_field_present="Image" in member or "ImageName" in member)
+    path = resource or _id(member)
+    identifier = _text(member.get("Id")) or (path or "").rstrip("/").rsplit("/", 1)[-1] or None
+    entry = {"id": identifier, "media_types": ["CD"], "inserted": inserted, "image": image,
+             "bmc_fields": sorted(str(key) for key in member if not str(key).startswith("@"))}
+    if path:
+        entry["resource"] = path
+    if state:
+        entry["state"] = state
+        entry["state_reason"] = reason
+    return entry
+
+
+def _smc_unavailable_device(path, error, identifier=None, reason=None):
+    name = identifier or path.rstrip("/").rsplit("/", 1)[-1] or "CD"
+    return {"id": name, "media_types": ["CD"], "inserted": None, "image": None,
+            "resource": path, "state": "unavailable",
+            "state_reason": reason or f"the VM1 collection links {path}, but reading it failed: {error}",
+            "bmc_fields": []}
 
 
 def _smc_devices(client):
@@ -649,20 +746,22 @@ def _smc_devices(client):
     except IpmiError as error:
         if error.kind != "unsupported":
             raise
-        return []
+        return [_smc_unavailable_device(SMC_VM1, error, identifier="CD",
+                                        reason=f"the VM1 device collection could not be read: {error}")]
     devices = []
     for link in _items(collection.get("Members"))[:MAX_MEMBERS]:
         path = _id(link)
-        if not path or not re.search(r"/CD\d*$", path, re.IGNORECASE):
+        if not path or not re.search(r"/CD\d*/?$", path, re.IGNORECASE):
             continue
         client.cache.pop(path, None)
         try:
             member = client.get(path)
         except IpmiError as error:
-            if error.kind != "unsupported":
+            if error.kind not in ("unsupported", "invalid", "failed"):
                 raise
+            devices.append(_smc_unavailable_device(path, error))
             continue
-        devices.append(_smc_device({"@odata.id": path, **member}))
+        devices.append(_smc_device(member, resource=path))
     return devices
 
 
@@ -677,7 +776,16 @@ def _smc_state(client):
 
 
 def _smc_inserted(devices):
-    return any(device["inserted"] for device in devices)
+    """True when any CD is positively inserted, False when every CD is positively empty, else None."""
+    if any(device.get("inserted") is True for device in devices):
+        return True
+    if any(device.get("inserted") is not False for device in devices):
+        return None
+    return False
+
+
+def _smc_uncertain(devices):
+    return next((device for device in devices if device.get("inserted") is not False), devices[0])
 
 
 def _smc_action(config, name):
@@ -720,7 +828,10 @@ def smc_insert_media(client, image, wait=None, poll=SMC_VMEDIA_POLL_S):
         raise IpmiError(str(error), "invalid") from error
     wanted = "smb://" + host + path.replace("\\", "/")
     config, devices, share = _smc_state(client)
-    if _smc_inserted(devices):
+    inserted = _smc_inserted(devices)
+    if inserted is None:
+        raise _uncertain_insertion(_smc_uncertain(devices), "insert media")
+    if inserted:
         if share["image"] == wanted:
             return {"method": "redfish-smc-oem", "image": wanted, "inserted": True,
                     "note": "this image was already inserted"}
@@ -735,7 +846,10 @@ def smc_insert_media(client, image, wait=None, poll=SMC_VMEDIA_POLL_S):
     except IpmiError as error:
         raise _scrub(error, password) from None
     _, devices, share = _smc_wait(client, True, wait, poll)
-    if not _smc_inserted(devices):
+    inserted = _smc_inserted(devices)
+    if inserted is None:
+        raise _uncertain_insertion(_smc_uncertain(devices), "confirm the accepted IsoConfig.Mount")
+    if not inserted:
         raise IpmiError("the BMC accepted the image settings and IsoConfig.Mount, but reports no mounted CD. It "
                         "mounts the share itself: check that the share lets the BMC in (as a guest, or as the "
                         "target's vmedia_user), that the file exists, and the BMC's own Virtual Media page",
@@ -746,11 +860,17 @@ def smc_insert_media(client, image, wait=None, poll=SMC_VMEDIA_POLL_S):
 
 def smc_eject_media(client, wait=None, poll=SMC_VMEDIA_POLL_S):
     config, devices, share = _smc_state(client)
-    if not _smc_inserted(devices):
+    inserted = _smc_inserted(devices)
+    if inserted is None:
+        raise _uncertain_insertion(_smc_uncertain(devices), "eject media")
+    if not inserted:
         return {"method": "redfish-smc-oem", "inserted": False, "note": "nothing was inserted"}
     client.post(_smc_action(config, "UnMount"), {})
     _, devices, _ = _smc_wait(client, False, wait, poll)
-    if _smc_inserted(devices):
+    inserted = _smc_inserted(devices)
+    if inserted is None:
+        raise _uncertain_insertion(_smc_uncertain(devices), "confirm the accepted IsoConfig.UnMount")
+    if inserted:
         raise IpmiError("the BMC still reports a mounted CD after IsoConfig.UnMount", "failed")
     return {"method": "redfish-smc-oem", "ejected": share["image"], "inserted": False,
             "bmc_reply": "IsoConfig.UnMount accepted"}
@@ -836,7 +956,9 @@ class RedfishDriver:
         return {"power": True, "boot_device": True, "sensors": True, "event_log": True, "inventory": True,
                 "identify": True, "serial_console": False, "bmc_reset": False, "raw": False, "users": False,
                 "lan_config": False, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True,
-                "virtual_media": True}
+                "virtual_media": True, "service_inventory": True, "clock_inventory": True,
+                "threshold_inventory": True, "storage_inventory": True, "power_inventory": True,
+                "identity_policy": True, "post_codes": True}
 
     def sensors(self, kind=None, thresholds=True, max_age=0):
         sensors = read_sensors(self.redfish, max_age)
@@ -864,12 +986,41 @@ class RedfishDriver:
         system = self.redfish.system()
         managers = self.redfish.managers()
         manager = managers[0] if managers else {}
-        return {"bmc": {"firmware": manager.get("FirmwareVersion"), "manufacturer": manager.get("Manufacturer"),
+        return {"source": "redfish",
+                "bmc": {"firmware": manager.get("FirmwareVersion"), "manufacturer": manager.get("Manufacturer"),
                         "product": manager.get("Model")},
                 "fru": {key: value for key, value in (
                     ("Product Manufacturer", system.get("Manufacturer")), ("Product Name", system.get("Model")),
                     ("Product Serial", system.get("SerialNumber")), ("Product Part Number", system.get("PartNumber")),
                     ("Product Version", system.get("BiosVersion"))) if value}}
+
+    def service_inventory(self):
+        import service_inventory
+        return service_inventory.collect_redfish(self.redfish)
+
+    def clock_inventory(self, include_details=False):
+        import clock_inventory
+        return clock_inventory.collect_redfish(self.redfish, include_details=include_details)
+
+    def threshold_inventory(self):
+        import threshold_inventory
+        return threshold_inventory.collect_redfish(self.redfish)
+
+    def storage_inventory(self):
+        import storage_inventory
+        return storage_inventory.collect_redfish(self.redfish)
+
+    def power_inventory(self):
+        import power_inventory
+        return power_inventory.collect_redfish(self.redfish)
+
+    def identity_policy(self):
+        import identity_policy
+        return identity_policy.collect_redfish(self.redfish)
+
+    def post_codes(self):
+        import post_codes
+        return post_codes.collect_redfish(self.redfish)
 
     def board_name(self, inventory=None):
         return (inventory or self.inventory())["fru"].get("Product Name")
@@ -917,18 +1068,23 @@ class RedfishDriver:
         self.redfish.post(target, {"ResetType": choices[0]})
         return {"action": action, "power_before": before, "bmc_reply": f"ResetType {choices[0]} accepted"}
 
-    def set_boot_device(self, device, persistent=False, efi=False):
+    def set_boot_device(self, device, persistent=False, efi=None):
         if device not in BOOT_TARGETS:
             raise IpmiError(f"boot device must be one of {', '.join(BOOT_TARGETS)}", "invalid")
         boot = {"BootSourceOverrideTarget": BOOT_TARGETS[device],
                 "BootSourceOverrideEnabled": "Disabled" if device == "none" else
                 "Continuous" if persistent else "Once"}
         # A disabled override has no boot mode of its own; do not assert one in this PATCH.
-        if efi and device != "none":
-            boot["BootSourceOverrideMode"] = "UEFI"
+        # Both directions are explicit when the caller chose: without a Legacy PATCH a target
+        # already in UEFI would keep booting UEFI even though the operator asked for legacy.
+        # An absent preference (efi=None) asserts nothing, so an experimental PXE boot keeps
+        # whatever mode the target already has instead of being forced to legacy.
+        if device != "none" and efi is not None:
+            boot["BootSourceOverrideMode"] = "UEFI" if efi else "Legacy"
         self.redfish.patch(_id(self.redfish.system()) or "/redfish/v1/Systems/1", {"Boot": boot})
         active = device != "none"
-        return {"device": device, "persistent": persistent if active else False, "efi": efi if active else False,
+        return {"device": device, "persistent": persistent if active else False,
+                "efi": bool(efi) if active else False,
                 "bmc_reply": "Boot override accepted" if active else "Boot override disabled"}
 
     def identify(self, seconds=15, force=False):

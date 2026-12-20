@@ -34,7 +34,7 @@ and ATEN firmware with no Redfish is taken to be an X9 at medium confidence. The
 | --- | --- | --- |
 | `supermicro-x9` | X9 boards (Nuvoton WPCM450, ATEN firmware) | cipher suite 3; fan mode; fan duty via `0x30 0x91 0x5A 0x03`; console screenshot and virtual media (CD-ROM image from an SMB1 share) via the ATEN web CGI; dedicated/shared LAN mode |
 | `supermicro` | X10, X11, H11, H12 | fan mode; fan duty via `0x30 0x70 0x66`; LAN mode; virtual media over Redfish `VirtualMedia`, or the X10's OEM `VM1/CfgCD` (untested on hardware), else the ATEN web CGI `/cgi/op.cgi` (`aten_web.py`; method `aten-web-cgi`, used on the X10DRU-XLL, firmware 3.27); console screenshot via the ATEN web CGI |
-| `dell` | Dell iDRAC 7/8 (12th and 13th generation PowerEdge) | fan mode and duty via `0x30 0x30`; iDRAC 9 firmware 3.30+ refuses it and the tools say so |
+| `dell` | Dell iDRAC 7/8 (12th and 13th generation PowerEdge) | fan mode and duty via `0x30 0x30`; iDRAC 9 firmware 3.30+ refuses it and the tools say so. Redfish remains the fallback/media path where the BMC serves it; there is no Dell browser-console dialect |
 | `ipmi` | anything else that speaks IPMI | power, boot device, sensors, SEL, FRU, identify, SOL, BMC reset, users, LAN settings, raw |
 | `redfish` | a BMC with Redfish and no IPMI answer (IPMI over LAN off, or blocked) | power, boot device, sensors, event log, inventory, identify, PCIe, virtual media; no SOL, fans, users or raw |
 
@@ -46,11 +46,12 @@ board maker's quirks never leave a server without a path:
 1. The vendor driver (X9, Supermicro, Dell) for what only its OEM commands do: fan control,
    the Supermicro screenshot, LAN mode.
 2. Generic IPMI for everything else.
-3. Redfish when IPMI fails. Reads (power state, chassis status, sensors, event log) fall back
+3. Redfish when IPMI fails. Reads (power state, chassis status, sensors, event log, inventory) fall back
    when IPMI is unreachable, will not open a session, times out or does not support the command.
    Power control falls back only when IPMI never reached the BMC: after a timeout the command
    may already have run, so it is not sent a second time. A rejected password does not fall back.
-   A result that came over Redfish says `"via": "redfish"` (power) or `"source": "redfish"` (sensors).
+   A result that came over Redfish says `"via": "redfish"` (power) or `"source": "redfish"` (inventory,
+   event log and sensors).
    Once IPMI has been unreachable, reads go straight to Redfish for the next 60 seconds instead of
    waiting out ipmitool's retries on every call, then IPMI is tried again.
 4. A BMC with Redfish and no IPMI at all gets the `redfish` driver.
@@ -201,8 +202,10 @@ Things to confirm on the real board, in this order (each is a guess until seen w
 probes, a fake `ipmitool` that answers like an X9DRi-LN4+ and refuses cipher suite 17, and an
 HTTP server imitating the ATEN CGI. `test_bmc_fallbacks.py` adds a fake Redfish service (GPU,
 NIC, sensors, SEL) for the Redfish driver, the IPMI-to-Redfish fallbacks, PCIe metrics from both
-protocols, and the Dell fan commands. `test_bmc_vmedia.py` covers virtual media: image URLs and
-`vmedia_sources`, a fake X9 virtual media CGI, a fake Redfish VirtualMedia service, a fake X10 `VM1/CfgCD`, the tools' access,
+protocols, the Dell fan commands, and a sanitized Dell-like second-vendor fixture proving fallback
+inventory/SEL labeling, standard media selection and no ATEN console traffic. `test_bmc_vmedia.py` covers virtual media: image URLs and
+`vmedia_sources`, a fake X9 virtual media CGI in both device numberings, a fake Redfish VirtualMedia service,
+a fake X10 `VM1/CfgCD` with redirected, missing, contradictory and unavailable member states, the tools' access,
 approval hints and audit, and `scripts/bmc_vmedia_share.sh` with fake system commands.
 `test_x10_aten_web.py` covers the X10's web CGI fallback (a fake `/cgi/op.cgi`), its screenshot, and
 detecting an X10 with and without a FRU board name or a timely Redfish root. No hardware or

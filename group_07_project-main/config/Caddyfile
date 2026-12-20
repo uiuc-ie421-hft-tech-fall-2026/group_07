@@ -92,6 +92,13 @@ kvm.lab {
 				}
 			}
 
+			# Only the authenticated webcam dashboard can read the bounded audio measurements.
+			handle /webcam_audio.json {
+				root * /run/kvm
+				header Cache-Control "no-store"
+				file_server
+			}
+
 			# Supermicro iKVM WebSocket, its server list and availability probe, behind session auth.
 			@bmc_video path /bmc-vnc /bmc-video-ready /bmc-video-servers
 			handle @bmc_video {

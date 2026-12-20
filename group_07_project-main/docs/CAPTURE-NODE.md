@@ -61,3 +61,21 @@ imagery out of server screen observations, and signed HDMI player URLs cannot
 authorize the webcam reader. Restore the previous capture configuration before
 returning to a server HDMI capture device or rolling back to a release without
 webcam mode.
+
+### Webcam microphone and audio history
+
+Set `KVM_AUDIO_DEVICE` in the webcam-mode environment file to the USB camera's
+stable ALSA capture device, for example `plughw:CARD=webcam,DEV=0`. Set the native
+`KVM_AUDIO_SAMPLE_RATE` and `KVM_AUDIO_CHANNELS` if they differ from 16000 and 2.
+Leave the device option unset for video only. The webcam publishes Opus audio
+alongside video; unmute the browser player to hear it. If microphone startup
+fails, the camera falls back to video only until the stream is restarted or the
+camera is reattached. Server-console capture never opens this microphone.
+
+The Camera section of the Hub page displays volume (RMS and peak dBFS) and a
+0–8 kHz spectrogram over the previous five minutes. An audio-only local reader
+computes one measurement per second, then discards the PCM. Its bounded JSON
+history lives under `/run/kvm/` and is accessible to signed-in Hub sessions only.
+Missing samples leave gaps. The level is relative to digital full scale, so an
+acoustic dB SPL reading would require separate microphone calibration. Grafana
+installation and dashboard integration are deferred.

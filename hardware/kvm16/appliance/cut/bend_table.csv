@@ -1,0 +1,22 @@
+variant,part,bend,edge,length_mm,flange_outer_mm,fold,clamp_edge_from_flange_edge_mm,method
+1U,1U_C01_tray,1,R,590.0,42.91,"90 deg, flange away from the drawn face",42.97,perforated: angle clamp + fold block
+1U,1U_C01_tray,2,L,590.0,42.91,"90 deg, flange away from the drawn face",42.97,perforated: angle clamp + fold block
+1U,1U_C02_lid,1,R,569.0,12.0,"90 deg, flange away from the drawn face",12.06,perforated: angle clamp + fold block
+1U,1U_C02_lid,2,L,569.0,12.0,"90 deg, flange away from the drawn face",12.06,perforated: angle clamp + fold block
+1U,1U_C03_front_panel,1,R,41.6,15.0,"90 deg, flange away from the drawn face",15.06,perforated: angle clamp + fold block
+1U,1U_C03_front_panel,2,L,41.6,15.0,"90 deg, flange away from the drawn face",15.06,perforated: angle clamp + fold block
+1U,1U_C04_rear_panel,1,R,41.6,15.0,"90 deg, flange away from the drawn face",15.06,perforated: angle clamp + fold block
+1U,1U_C04_rear_panel,2,L,41.6,15.0,"90 deg, flange away from the drawn face",15.06,perforated: angle clamp + fold block
+2U,2U_C01_floor,1,R,550.5,12.0,"90 deg, flange away from the drawn face",12.06,perforated: angle clamp + fold block
+2U,2U_C01_floor,2,L,550.5,12.0,"90 deg, flange away from the drawn face",12.06,perforated: angle clamp + fold block
+2U,2U_C02_lid,1,R,569.0,12.0,"90 deg, flange away from the drawn face",12.06,perforated: angle clamp + fold block
+2U,2U_C02_lid,2,L,569.0,12.0,"90 deg, flange away from the drawn face",12.06,perforated: angle clamp + fold block
+2U,2U_C03_front_panel,1,R,86.0,15.0,"90 deg, flange away from the drawn face",15.06,perforated: angle clamp + fold block
+2U,2U_C03_front_panel,2,L,86.0,15.0,"90 deg, flange away from the drawn face",15.06,perforated: angle clamp + fold block
+2U,2U_C04_rear_panel,1,R,30.0,15.0,"90 deg, flange away from the drawn face",15.06,perforated: angle clamp + fold block
+2U,2U_C04_rear_panel,2,R,39.0,15.0,"90 deg, flange away from the drawn face",15.06,perforated: angle clamp + fold block
+2U,2U_C04_rear_panel,3,L,39.0,15.0,"90 deg, flange away from the drawn face",15.06,perforated: angle clamp + fold block
+2U,2U_C04_rear_panel,4,L,30.0,15.0,"90 deg, flange away from the drawn face",15.06,perforated: angle clamp + fold block
+2U,2U_C06_shelf,1,B,431.3,12.0,"90 deg, flange away from the drawn face",12.06,perforated: angle clamp + fold block
+2U,2U_C06_shelf,2,R,171.6,12.0,"90 deg, flange away from the drawn face",12.06,perforated: angle clamp + fold block
+2U,2U_C06_shelf,3,L,171.6,12.0,"90 deg, flange away from the drawn face",12.06,perforated: angle clamp + fold block

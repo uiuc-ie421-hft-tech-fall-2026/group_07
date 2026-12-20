@@ -105,6 +105,7 @@ FIELDS = {
     "chassis_model": {"label": "Chassis model", "type": "text", "max": 64, "ai": True},
     "system_model": {"label": "System model", "type": "text", "max": 64, "ai": False},
     "psu_expected": {"label": "Power supply bays", "type": "int", "min": 1, "max": 8, "ai": True},
+    "psu_desired": {"label": "Power supplies intended", "type": "int", "min": 1, "max": 8, "ai": False},
     "cpu_sockets": {"label": "CPU sockets", "type": "int", "min": 1, "max": 8, "ai": True},
     "dimm_slots": {"label": "DIMM slots", "type": "int", "min": 1, "max": 96, "ai": True},
     "max_memory_gb": {"label": "Maximum memory (GB)", "type": "int", "min": 1, "max": 65536, "ai": True},
@@ -126,9 +127,11 @@ QUESTIONS = [
      "prompt": "Which chassis is this server in?",
      "help": "The number of power supply bays belongs to the chassis, not the board. Supermicro part numbers "
              "with an R, such as CSE-815TQ-R700, are redundant."},
-    {"id": "psu_expected", "fields": ("psu_expected",),
-     "prompt": "How many power supply bays does this server have?",
-     "help": "Count all the bays at the back of the chassis, including empty bays."},
+    {"id": "psu_expected", "fields": ("psu_expected", "psu_desired"),
+     "prompt": "How many power supply bays does this server have, and how many supplies should be installed?",
+     "help": "Count all the bays at the back of the chassis, including empty bays. The intended count is "
+             "the reviewed deployment choice: enter 1 for an intentional single supply, or leave it empty when "
+             "the intended redundancy is unknown."},
     {"id": "board_model", "fields": ("board_model",),
      "prompt": "Which motherboard does this server have?",
      "help": "The BMC's FRU data does not name it. It is printed on the board, and on the BIOS screen."},
@@ -140,6 +143,43 @@ QUESTIONS = [
      "help": "Then the hub can read its screen from the capture (capture = 1 in bmc-targets.ini)."},
 ]
 QUESTIONS_BY_ID = {question["id"]: question for question in QUESTIONS}
+
+
+def _question_skip_entry(question):
+    fields = list(question["fields"])
+    if question["id"] == "psu_expected" and fields != ["psu_expected"]:
+        return {"id": question["id"], "fields": fields}
+    return question["id"]
+
+
+def _skip_entry_id(entry):
+    return entry.get("id") if isinstance(entry, dict) else entry
+
+
+def _question_is_skipped(record, question):
+    question_id = question["id"]
+    fields = list(question["fields"])
+    for entry in record.get("skipped", []):
+        if isinstance(entry, dict):
+            if entry.get("id") == question_id and entry.get("fields") == fields:
+                return True
+        elif entry == question_id:
+            # A pre-split state file stores only the string "psu_expected". That
+            # skip answered the old bay-count question; it must not silence the
+            # newly added intended-count half of the expanded question.
+            if question_id != "psu_expected" or fields == ["psu_expected"]:
+                return True
+    return False
+
+
+def _remove_question_skips(record, question_id):
+    skipped = record.get("skipped", [])
+    remaining = [entry for entry in skipped if _skip_entry_id(entry) != question_id]
+    changed = len(remaining) != len(skipped)
+    if changed:
+        record["skipped"] = remaining
+    return changed
+
 
 LOOKUP_SYSTEM = """\
 You fill in a server-management hub's hardware profile from a server's model numbers. Answer from your own
@@ -490,7 +530,13 @@ class HardwareProfiles:
         open_, skipped = [], []
         for question in QUESTIONS:
             first = fields[question["fields"][0]]
-            if first["state"] == "known":
+            answered = first["state"] == "known"
+            subject = first
+            if question["id"] == "psu_expected":
+                answered = answered and fields["psu_desired"]["state"] == "known"
+                if first["state"] == "known":
+                    subject = fields["psu_desired"]
+            if answered:
                 continue
             entry = {"id": question["id"], "prompt": question["prompt"], "help": question["help"],
                      "fields": [{"field": name, "label": FIELDS[name]["label"], "type": FIELDS[name]["type"],
@@ -499,17 +545,17 @@ class HardwareProfiles:
                                     if FIELDS[name]["type"] == "int" else {}),
                                  "value": fields[name]["value"], "source": fields[name]["source"],
                                  "state": fields[name]["state"]} for name in question["fields"]],
-                     "guess": first["value"], "guess_source": first["source"],
-                     "state": first["state"]}
+                     "guess": subject["value"], "guess_source": subject["source"],
+                     "state": subject["state"]}
             for key in ("confidence", "reason", "model"):
-                if first.get(key) is not None:
-                    entry[key] = first[key]
+                if subject.get(key) is not None:
+                    entry[key] = subject[key]
             if question["id"] == "psu_expected":
                 hint = chassis_hint(fields["chassis_model"]["value"])
                 if hint:
                     entry["hint"] = hint["text"]
                     entry["suggested"] = hint["suggested"]
-            (skipped if question["id"] in record.get("skipped", []) else open_).append(entry)
+            (skipped if _question_is_skipped(record, question) else open_).append(entry)
         return open_, skipped
 
     def _notes(self, server, fields):
@@ -596,7 +642,7 @@ class HardwareProfiles:
         return (record.get("smbios") or {}).get("supplies", []), record.get("smbios_at")
 
     def expected_psus(self, server):
-        """{value, source, confirmed} for power_supply_status, or None."""
+        """{value, source, confirmed} for the chassis bay count, or None."""
         try:
             field = self.view(server)["fields"]["psu_expected"]
         except HardwareError:
@@ -604,6 +650,30 @@ class HardwareProfiles:
         if field["value"] is None:
             return None
         return {"value": field["value"], "source": field["source"], "confirmed": field["state"] == "known"}
+
+    def desired_psus(self, server):
+        """{value, source, confirmed} for the reviewed intended supply count, or None."""
+        try:
+            field = self.view(server)["fields"]["psu_desired"]
+        except HardwareError:
+            return None
+        if field["value"] is None:
+            return None
+        return {"value": field["value"], "source": field["source"], "confirmed": field["state"] == "known"}
+
+    def _psu_counts_key(self, server, record):
+        fields = self._effective(server, record)
+        return tuple((fields[name]["value"], fields[name]["source"], fields[name]["state"])
+                     for name in ("psu_expected", "psu_desired"))
+
+    def _psu_counts_conflict(self, server, record):
+        """A reviewed intent may be lower than the chassis capacity, never higher."""
+        fields = self._effective(server, record)
+        bays = fields["psu_expected"]
+        desired = fields["psu_desired"]
+        return (bays["state"] == "known" and desired["state"] == "known" and
+                bays["value"] is not None and desired["value"] is not None and
+                desired["value"] > bays["value"])
 
     # Edits by admins
 
@@ -618,7 +688,11 @@ class HardwareProfiles:
             if version != record["version"]:
                 raise Conflict(f"the profile was changed (version {record['version']}, by "
                                f"{record.get('updated_by') or 'someone'}) since this edit began")
+            psu_counts_before = self._psu_counts_key(server, record)
             changed = apply(record)
+            if (self._psu_counts_key(server, record) != psu_counts_before and
+                    self._psu_counts_conflict(server, record)):
+                raise HardwareError("intended power supplies cannot exceed the server's power supply bays")
             if changed:
                 record["version"] += 1
                 record["updated"] = now_iso(self.clock())
@@ -708,10 +782,8 @@ class HardwareProfiles:
                 for field, value in values.items():
                     if self._set_manual(record, field, value, actor):
                         names.append(field)
-                if question_id in record["skipped"]:
-                    record["skipped"].remove(question_id)
-                    return True
-                return bool(names)
+                removed_skip = _remove_question_skips(record, question_id)
+                return removed_skip or bool(names)
 
             view, _ = self._change(server, version, actor, apply)
         elif action in ("skip", "reopen"):
@@ -719,12 +791,11 @@ class HardwareProfiles:
 
             def apply(record):
                 skipped = record["skipped"]
-                if action == "skip" and question_id not in skipped:
-                    skipped.append(question_id)
+                if action == "skip" and not _question_is_skipped(record, question):
+                    skipped.append(_question_skip_entry(question))
                     return True
-                if action == "reopen" and question_id in skipped:
-                    skipped.remove(question_id)
-                    return True
+                if action == "reopen":
+                    return _remove_question_skips(record, question_id)
                 return False
 
             view, _ = self._change(server, version, actor, apply)
@@ -826,15 +897,32 @@ class HardwareProfiles:
         read_now = {"at": scan_at, "observed_at": scan_at, "last_seen_at": scan_at}
         found = self.hub.detections.get(server) or {}
         identity = found.get("identity") or {}
-        fru = {**(identity.get("fru") or {}), **(result.get("fru") or {})}
+        identity_fru = identity.get("fru") or {}
+        result_fru = result.get("fru") or {}
         info = result.get("smbios") or {}
-        source = "redfish" if (self.hub.drivers.get(server) and
-                               getattr(self.hub.drivers[server], "family", "") == "redfish") else "fru"
-        add("board_model", clean_text(fru.get("Board Product")) or clean_text(fru.get("Board Part Number")),
-            source, **read_now)
-        add("chassis_model", clean_text(fru.get("Chassis Part Number")), source, **read_now)
-        add("system_model", clean_text(fru.get("Product Part Number")) or clean_text(fru.get("Product Name")),
-            source, **read_now)
+        source = result.get("source") or ("redfish" if (self.hub.drivers.get(server) and
+                                                        getattr(self.hub.drivers[server], "family", "") == "redfish")
+                                          else "fru")
+        identity_source = identity.get("inventory_source") or "fru"
+
+        def fru_reading(*keys):
+            # The current scan wins for a key it really returned. Keys it did not return keep
+            # their cached detection provenance instead of borrowing the current scan's source.
+            for key in keys:
+                value = clean_text(result_fru.get(key))
+                if value:
+                    return value, source
+                value = clean_text(identity_fru.get(key))
+                if value:
+                    return value, identity_source
+            return None, source
+
+        board, board_source = fru_reading("Board Product", "Board Part Number")
+        chassis, chassis_source = fru_reading("Chassis Part Number")
+        system, system_source = fru_reading("Product Name", "Product Part Number")
+        add("board_model", board, board_source, **read_now)
+        add("chassis_model", chassis, chassis_source, **read_now)
+        add("system_model", system, system_source, **read_now)
         if info.get("psu_expected"):
             add("psu_expected", info["psu_expected"], "smbios", **read_now)
         # FRU and the BMC's SMBIOS page are separate evidence.  Keep both even when they disagree;
@@ -1113,7 +1201,10 @@ class HardwareProfiles:
         """Scan inventory on the first reachable check and refresh it periodically."""
         try:
             supplies = (snapshot or {}).get("power_supplies") or {}
-            if supplies.get("expected_source") == "redfish" and supplies.get("expected"):
+            if supplies.get("bay_count_source") == "redfish" and supplies.get("bay_count"):
+                self.observe_value(server, "psu_expected", supplies["bay_count"], "redfish")
+            elif supplies.get("expected_source") == "redfish" and supplies.get("expected"):
+                # Compatibility with a snapshot written before bay capacity and intended count were split.
                 self.observe_value(server, "psu_expected", supplies["expected"], "redfish")
             record = self._record(self._load(), server)
             if self.clock() >= record.get("scan_due", 0) and (snapshot or {}).get("state") != "unreachable":

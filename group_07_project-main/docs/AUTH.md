@@ -22,7 +22,7 @@ MediaMTX's WHEP HTTP listener binds to `127.0.0.1:8889`. Its RTSP publisher bind
 
 ### Video tokens
 
-A player that cannot send the session cookie (an external WHEP client, a separate video window) can ask for a short-lived token with `GET /api/video/token` while signed in, as any role. The answer is `{url, token, expires_in}`, where `url` is `/whep/hdmi/whep?token=…` and `expires_in` is 60 seconds. Within that time the token may be used for HDMI WHEP requests (the offer, then the `PATCH`/`DELETE` on the session resource MediaMTX returns, with `?token=` appended). The independent `/whep/webcam/` reader requires a signed-in browser session:
+A player that cannot send the session cookie (an external WHEP client, a separate video window) can ask for a short-lived token with `GET /api/video/token` while signed in, as any role. The answer is `{url, token, expires_in}`, where `url` is `/whep/hdmi/whep?token=…` and `expires_in` is 60 seconds. Within that time the token may be used for HDMI WHEP requests (the offer, then the `PATCH`/`DELETE` on the session resource MediaMTX returns, with `?token=` appended). The independent `/whep/webcam/` reader and its `/webcam_audio.json` history require a signed-in browser session:
 
 - Caddy's existing `forward_auth` still asks `/api/auth/verify`, which still accepts the session cookie exactly as before. Only when there is no valid session does it look for a token, and then only in the original request that Caddy reports in `X-Forwarded-Uri`: the path must be `/whep/hdmi/whep` or its session resource, with only plain segments (letters, digits, `-`, `_`, `.`; no empty, `.` or `..` segment, no `%` escapes), so it cannot clean to another route.
 - kvm-web never accepts a video token as a session: every `/api/*` route, static file and socket still needs the cookie.
@@ -40,6 +40,10 @@ Local services append records to the audit log with `POST /api/audit/internal`. 
 ```
 
 `source` (a service name such as `kvm-hub`), `action` (lower-case, up to 64 characters of letters, digits, `_`, `.`, `-`) and `result` (lower-case word, up to 32) are required; `user` (up to 64 characters, defaults to `source`), `target` (up to 256) and `meta` (a JSON object, at most 4096 bytes once written) are optional, and no other field is accepted. Control characters are refused. kvm-web sets `ts`, `request_id` and `via` itself (`via` is always `internal`, and `meta.source` is always the `source` given), appends the record like its own, and answers `{"status":"ok","request_id":…}`. The body may be at most 8 KiB (`413` otherwise); an invalid one gets `400 invalid_record` and writes nothing. The log stays append-only: there is no route to change or remove a record.
+
+### The netboot write grant
+
+Local services arm and restore the netboot menu with `POST /api/boot/select` and `POST /api/boot/clear`. kvm-web writes a fresh random token to `/run/kvm/netboot.token` (mode 0600; `KVM_NETBOOT_TOKEN_PATH`, or `off` to disable the grant) every time it starts, beside the monitor token. A service request must carry it in `X-KVM-Netboot-Token`, come from a loopback address, and carry no `X-Forwarded-For`, `X-Forwarded-Host` or `Forwarded` header — the same discipline as the internal audit token, because a session-bypassing write credential must not work through anything Caddy forwards. The token authorizes exactly those two writes and nothing else: it is not a read credential and it opens no other write. A bad token on the two writes is rejected outright rather than falling through to session auth — an explicit bad credential must surface, not silently degrade. Sessions keep full access to both routes either way, and the audit log names service writes `netboot-service` rather than anonymous. kvm-hub's experiment orchestrator is the consumer: arming the bench image before a measured run and clearing back to the local disk afterwards.
 
 ## Password management
 
@@ -70,7 +74,7 @@ Open `http://127.0.0.1:8000/login.html` locally, or use an SSH tunnel. Browser v
 
 Five failed sign-ins from one client address within a minute lock that address out for `KVM_LOGIN_LOCKOUT_S` seconds (default 60); further attempts get `429` with `Retry-After` and are refused before the password is checked. The failure window and lockout use a monotonic clock, so wall-clock adjustments do not change their duration. Behind Caddy the client address is taken from `X-Forwarded-For`; requests that do not arrive over loopback are identified by their peer address. Every sign-in is written to the audit log as `login` with result `ok`, `denied` or `throttled` and the client address; the attempted username and password are never logged for failures.
 
-The native `usb_client` connects through the hub over `wss://` with a hub token and a trusted CA certificate (`--token-file` and `--ca-file`). Browser HID uses same-origin WebSockets and selects `wss://` under HTTPS.
+The native `usb_client` connects through the hub over `wss://` with a hub token and a trusted CA certificate (`--token-file` and `--ca-file`). Browser HID uses same-origin WebSockets and selects `wss://` under HTTPS. Download integrity and regeneration are documented in [USB client downloads](USB-CLIENTS.md).
 
 ## Endpoints
 
@@ -101,6 +105,7 @@ Cookie: `kvm_session`; HttpOnly, SameSite=Strict, and Secure for the installed s
 | `KVM_SESSION_RECHECK_S` | `30` | how often open keyboard/mouse and BMC console sockets recheck their session |
 | `KVM_MONITOR_TOKEN_PATH` | `/run/kvm/monitor.token` | read-only token for the hub monitor (`docs/MONITOR.md`); `off` disables it |
 | `KVM_AUDIT_TOKEN_PATH` | `audit.token` beside the monitor token | token for `POST /api/audit/internal`; `off` disables the route |
+| `KVM_NETBOOT_TOKEN_PATH` | `netboot.token` beside the monitor token | token for the two netboot menu writes; `off` disables the grant |
 | `KVM_AUTH_DISABLED` | unset; installed service sets `0` | `1` disables auth for lab bring-up |
 | `KVM_COOKIE_SECURE` | unset; installed service sets `1` | force Secure cookie |
 | `LISTEN_ADDR` | `127.0.0.1` | bind address; an IPv6 one works too (`::` or `[::]` takes IPv4 as well, as `::ffff:a.b.c.d`, which still counts as loopback for `127.0.0.1`) |
@@ -123,7 +128,47 @@ Trust the Caddy root certificate first. Hardware pulse checks are documented sep
 - A network drive mount can name only a drive the disk client listed. The client opens the path it is asked for read-write, as root or Administrator, so any other path could be a file on that PC. kvm-web answers `409` (`unlisted`, audited with the path) for a path that is not in the connected client's list, and the client serves only paths from the list it last sent.
 - A third role, `viewer`, and sessions that end when an account is removed or its role changes.
 - Short-lived WHEP video tokens and the internal audit route (above).
+
+The signed-WHEP browser path end to end (UI05, exercised in `tests/integration_auth/test_integration.py`
+against the real auth module and a loopback forward_auth fixture standing in for Caddy):
+
+- `GET /api/video/token` with a signed-in session: `200` with a 64-hex token, never written to the
+  audit log or the server's own output.
+- Cookieless offer `POST /whep/hdmi/whep?token=…` through the proxy: verify answers `204`, the offer
+  reaches the upstream (`200`). The same token on a non-WHEP path, a missing or malformed token, and a
+  path-traversal variant all verify `401` and nothing reaches the upstream.
+- Past expiry the same offer verifies `401` (the test fixture shortens the TTL through
+  `KVM_VIDEO_TOKEN_TTL_S` instead of waiting out the production 60 seconds).
+- Cookie precedence: a valid session cookie alone authorizes, and a garbage token parameter does not
+  demote it — the cookie is the stronger evidence. Signing out ends the token with the session.
+- Remaining stream test: an end-to-end browser WebRTC playback against real MediaMTX stays in the
+  operator acceptance rows; this proves the signed-auth boundary, not media flow.
 - The console's Activity history view reads `/api/audit`.
+
+## Network drive lifetime (USB03, #201)
+
+Caddy authenticates the native client through the hub. The web service also checks the
+forwarded bearer against the same token store at admission, before mounting and on
+client readiness. Both services must use the same local file (default
+`/etc/kvm/hub-tokens`, override `KVM_HUB_TOKENS`). The service keeps only the token
+digest for each connection and separately for the drive that is actually serving.
+
+- A control socket loss drops its drive list and unanswered request. An already attached
+  drive continues serving while its credential remains valid. A reconnect gets a new
+  client number and must provide its own inventory.
+- During an active session the web service rechecks authorization every second.
+  Removal, replacement under the same name, loss of disk permission or a missing or
+  unreadable store starts teardown. The timer specifies detection cadence, not a
+  completion deadline. A replacement client cannot inherit the old drive.
+- The hub first ejects the current network medium so outstanding writes can flush.
+  It then disconnects NBD. A failed eject leaves the backing connection open for a
+  safe retry. Check the actual drive state before assuming removal is complete.
+  Disconnecting the control socket alone does not prove the data connection ended.
+
+`make test-kvm-api test-usb-client` exercises isolated fixtures. The simulated device
+reads one sector from a disposable read-only image and records the order of eject and
+disconnect. Physical gadget behavior and Windows volume handling still require operator
+acceptance. A fake hub that only denies reconnects cannot test the web service timer.
 
 ## Deferred
 

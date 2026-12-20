@@ -1,0 +1,13 @@
+item,starting_quantity,specification,application,release_note
+F01,100,M4 countersunk machine screw 8 to 12 mm,skin to angle and metal backing,Choose length after actual stack; countersink must be supported by solid metal
+F02,100,M4 locknut plus broad washer,frame joints and gussets,No tapped threads in thin sheet
+F03,160,M3 pan-head machine screw 6 to 10 mm,paired brackets shelves fan wall and doublers,Allowance; final number from actual stitch schedule
+F04,160,M3 locknut plus broad washer,paired sheets and adapters,Use 50 mm maximum stitch spacing on small laminated parts
+F05,15,4 mm metal motherboard standoff,all fifteen actual motherboard holes,Verify thread type and PCB underside clearance before ordering
+F06,15,motherboard screw matching standoff,board fixation,Do not mix M3 and 6-32 threads
+F07,32,6-32 x 3/16 inch 82 degree flat-head screw,four side screws per HDD,Post-countersink print; verify selected drive penetration limit
+F08,8,M3 x 12 thumbscrew with small head,sled retention,Retention only; not a connector insertion jack
+F09,8,M3 square nut,sled retainer,Mechanically capture using paired nut plates sized to actual nut
+F10,12,M4 fan through-bolt approximately 35 mm plus washer/nut,three 120 mm fans,Check 27 mm fan/pad stack and fan hole suitability
+F11,1,metal shim washer and spacer assortment,PSU alignment backplanes and tray supports,Record final installed heights
+F12,1,bonding hardware assortment with toothed washers,chassis protective-earth continuity,Keep deliberate bare bonding lands

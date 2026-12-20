@@ -12,7 +12,7 @@ Cost is bounded before any model call:
 - A uniform frame (black, a single colour, noise within a few levels) is read
   locally as blank_or_asleep without a model. On the X9 that is usually the host's
   display asleep, not a fault.
-- A frame read before (the same bytes, the same model) is answered from a cache.
+- A frame read before (same target, source, bytes and provider settings) is answered from a cache.
 - At most SCREEN_MAX_PER_HOUR model calls an hour in all, and one per server every
   SCREEN_MIN_INTERVAL_S; past that the last reading is returned, marked stale.
 - A model that cannot take images (a local endpoint without SCREEN_MODEL) is never
@@ -413,9 +413,12 @@ def unknown(summary, **extra):
 def screen_settings(values):
     """The screen reader's own settings from agent.conf values (agent.py DEFAULTS)."""
     def number(key, default):
+        raw = values.get(key)
+        if raw in (None, "") or isinstance(raw, bool):
+            return default
         try:
-            return int(values.get(key) or default)
-        except ValueError:
+            return int(raw)
+        except (TypeError, ValueError):
             return default
     return {"max_per_hour": number("SCREEN_MAX_PER_HOUR", 30), "min_interval_s": number("SCREEN_MIN_INTERVAL_S", 20)}
 
@@ -442,13 +445,13 @@ class ScreenReader:
         self.snapshot_path = Path(snapshot_path or os.environ.get("KVM_FRAME_SNAPSHOT") or SNAPSHOT_PATH)
         self.state_dir = Path(state_dir)
         self.lock = threading.Lock()
-        self.cache = collections.OrderedDict()   # (sha256, provider, model) -> (time, reading)
+        self.cache = collections.OrderedDict()   # (context, sha256) -> (time, reading)
         self.calls = collections.deque()         # times of model calls in the last hour
         self.last_call = {}                      # server -> time of its last model call
         self.picked = {}                         # provider -> the model it picked when none is set
         self.readings = self._load()
         self.stats = {"model_calls": 0, "cache_hits": 0, "local": 0, "rate_limited": 0, "no_vision": 0}
-        self.frame_listeners = []                # f(server, image, mime, source) for each frame read() grabs
+        self.frame_listeners = []                # f(server, image, mime, source, taken) for each frame read() grabs
 
     # Persistence: the last reading per server, and its frame, for the Servers page.
 
@@ -472,12 +475,11 @@ class ScreenReader:
             with os.fdopen(fd, "w") as handle:
                 json.dump(readings, handle, separators=(",", ":"))
             os.replace(temporary, path)
+            frames = self.state_dir / FRAMES_DIR
+            for suffix in (".png", ".jpg"):
+                (frames / (server + suffix)).unlink(missing_ok=True)
             if image is not None:
-                frames = self.state_dir / FRAMES_DIR
                 frames.mkdir(mode=0o700, exist_ok=True)
-                for old in frames.glob(server + ".*"):
-                    if old.suffix in (".png", ".jpg"):
-                        old.unlink()
                 target = frames / (server + (".png" if mime == "image/png" else ".jpg"))
                 temporary = target.with_name(target.name + ".tmp")
                 fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -486,6 +488,12 @@ class ScreenReader:
                 os.replace(temporary, target)
         except OSError:
             pass
+
+    def _host_of(self, server):
+        """The chosen host behind a server name, or None when the name is unmapped — or when there
+        is no fleet at all (the offline replay harness builds its reader without one)."""
+        target = ((getattr(self.hub, "targets", None) or {}).get(server) or {}) if self.hub else {}
+        return target.get("host")
 
     def last(self, server):
         with self.lock:
@@ -541,11 +549,12 @@ class ScreenReader:
     def capture_frame(self):
         """kvm-web's latest capture frame, if it is fresh (the same rule as GET /api/agent/snapshot)."""
         try:
-            age = time.time() - self.snapshot_path.stat().st_mtime
-            if age > SNAPSHOT_MAX_AGE_S:
-                raise ScreenError(f"the capture frame is {age:.0f} s old; the hub's video capture is not "
-                                  "running (T6)", "unavailable")
-            image = self.snapshot_path.read_bytes()
+            with self.snapshot_path.open("rb") as stream:
+                age = time.time() - os.fstat(stream.fileno()).st_mtime
+                if age > SNAPSHOT_MAX_AGE_S:
+                    raise ScreenError(f"the capture frame is {age:.0f} s old; the hub's video capture is not "
+                                      "running (T6)", "unavailable")
+                image = stream.read(MAX_FRAME_BYTES + 1)
         except FileNotFoundError:
             raise ScreenError("the hub's video capture has no frame (the capture path, T6, is not running)",
                               "unavailable") from None
@@ -581,34 +590,49 @@ class ScreenReader:
 
     # Reading
 
+    def _target(self, server):
+        targets = (getattr(self.hub, "targets", None) or {}) if self.hub else {}
+        target = targets.get(server) or {}
+        return (server, target.get("host"), target.get("redfish"), bool(target.get("capture")))
+
     def read(self, server, source="auto", driver=None):
         """One reading of `server`'s screen. Raises ScreenError (or the driver's error) when no frame
         could be had; everything after that returns a reading."""
         if source not in SOURCES:
             raise ScreenError(f"source must be one of {', '.join(SOURCES)}", "invalid")
+        target = self._target(server)
         image, mime, info = self.grab(server, source, driver)
+        if self._target(server) != target:
+            raise ScreenError("screen target changed during capture", "unavailable")
         if image is not None:
+            taken = self.clock() - info.get("age_seconds", 0)
             for listener in self.frame_listeners:  # the dashboard's snapshots, whatever the model says
                 try:
-                    listener(server, image, mime, info.get("source") or "bmc preview")
+                    listener(server, image, mime, info.get("source") or "bmc preview", taken)
                 except Exception:
                     pass
         if image is None:
             reading = {"state": "blank_or_asleep", "text_lines": [], "fields": {}, "confidence": 0.5,
-                       "summary": ("The BMC produced no preview image. On the X9 this is how a host display that "
-                                   "has gone to sleep looks; it is not by itself a fault. A key press through the "
-                                   "console wakes it."), "method": "local", "cached": False}
+                       "summary": ("The BMC produced no preview image. Most often this is a host display that "
+                                   "has gone to sleep; that is not by itself a fault, and a key press through "
+                                   "the console wakes it. It can also mean the host is powered off or has no "
+                                   "video output, or another iKVM session holds the console."),
+                       "method": "local", "cached": False}
         else:
-            reading = self.interpret(image, mime, server)
-        reading = dict(reading, server=server, source=info.get("source"), read_at=now_iso(self.clock()))
-        if image is not None:
+            reading = self.interpret(image, mime, server, source=info.get("source"), target=target)
+        reading = dict(reading, server=server, host=self._host_of(server), source=info.get("source"),
+                       read_at=now_iso(self.clock()))
+        if image is not None and not reading.get("rate_limited"):
             reading["frame"] = dict({key: value for key, value in info.items() if key != "source"},
-                                    sha256=hashlib.sha256(image).hexdigest(), mime=mime, bytes=len(image))
+                                    taken_at=now_iso(taken), sha256=hashlib.sha256(image).hexdigest(),
+                                    mime=mime, bytes=len(image))
+        if target != self._target(server):
+            raise ScreenError("screen target changed during interpretation", "unavailable")
         if not reading.get("rate_limited"):
             self._save(server, reading, image, mime)  # a stale answer keeps the frame it was read from
         return reading
 
-    def interpret(self, image, mime, server=None):
+    def interpret(self, image, mime, server=None, *, source=None, target=None):
         """The reading of one frame: local check, cache, rate limit, then the model."""
         if mime not in ("image/png", "image/jpeg") or not 0 < len(image) <= MAX_FRAME_BYTES:
             raise ScreenError("expected a JPEG or PNG frame of at most 4 MiB", "invalid")
@@ -643,7 +667,17 @@ class ScreenReader:
                            "provider).", method="none", vision=False, provider=provider_name, cached=False,
                            local_check=local_check)
         model_name = role["MODEL"] or self.hosted.DEFAULT_MODELS.get(provider_name, "")
-        key = (digest, provider_name, model_name)
+        # Bind to the resolved source, not the requested "auto". This is stronger than a
+        # digest-only or host-only key: byte-identical frames on another machine or source never
+        # reuse a reading, and re-pointing the target retires them all. Never keep a credential
+        # in the cache or include the binding in a reading or audit. Offline replay calls
+        # interpret directly with no hub or named server.
+        binding = (target if target is not None else server, source, provider_name, model_name,
+                   role.get("KEY_ID"), role.get("BASE_URL"), values.get("REVISION"))
+        context = hashlib.sha256(json.dumps(binding).encode()).digest()
+        if target is not None and target != self._target(server):
+            raise ScreenError("screen target changed before interpretation", "unavailable")
+        key = (context, digest)
         limits = screen_settings(values)
         now = self.clock()
         with self.lock:
@@ -663,7 +697,10 @@ class ScreenReader:
                        "(SCREEN_MIN_INTERVAL_S)")
             if why:
                 self.stats["rate_limited"] += 1
-                previous = self.readings.get(server) if server else None
+                last = self.readings.get(server) or {}
+                old_digest = (last.get("frame") or {}).get("sha256")
+                prior = self.cache.get((context, old_digest))
+                previous = prior[1] if prior and now - prior[0] < CACHE_TTL_S and last.get("source") == source else None
             else:
                 self.calls.append(now)
                 if server is not None:
@@ -673,7 +710,7 @@ class ScreenReader:
             if previous and previous.get("state") != "unknown":
                 return dict({key: value for key, value in previous.items()
                              if key not in ("server", "source", "read_at", "frame")},
-                            cached=True, rate_limited=True, stale=True, stale_since=previous.get("read_at"),
+                            cached=True, rate_limited=True, stale=True, stale_since=last.get("read_at"),
                             note="Rate limited: " + why + "; this is the previous reading.")
             return unknown("Not read: " + why + ".", method="none", rate_limited=True, cached=False,
                            local_check=local_check)

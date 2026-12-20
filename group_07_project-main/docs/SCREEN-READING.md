@@ -29,7 +29,7 @@ plus the screen tests in `make test-recovery`, `make test-diagnostic-run`, and `
 | `confidence` | 0 to 1. A local blank check gives 0.95 (dark) or 0.8 (one other colour). |
 | `summary` | At most 300 characters. |
 | `method` | `local` (no model), `model`, or `none` (not read: no model, no vision, rate limited). |
-| `cached` | The same frame bytes were read before by the same model; no new call. |
+| `cached` | The same frame bytes were read before on the same host by the same model; no new call. |
 | `rate_limited`, `stale`, `stale_since` | Over the limit: the server's previous reading, marked stale. |
 | `truncated` | The model's text was cut to the bounds above. |
 | `source` | `bmc preview` (the X9's CGI), `hub browser console` (the frame the console page shared), or `capture`. |
@@ -45,11 +45,13 @@ plus the screen tests in `make test-recovery`, `make test-diagnostic-run`, and `
 2. **Local checks, before any model.** A PNG is decoded on the hub (standard library only). If every row except a
    few (a cursor) stays within 12 grey levels and all rows have the same colour, the frame is `blank_or_asleep`
    with no model call. A JPEG is checked the same way when Pillow is installed; otherwise it goes to the model.
-   On the X9, when the BMC produces no preview at all, the reading is `blank_or_asleep` with confidence 0.5. That
-   is how a host display that has gone to sleep looks: it is not a fault, and one key press through the console
-   wakes it (the console page's Wake button).
-3. **Cache.** Readings are kept by the frame's SHA-256 and the model, for an hour (64 entries). An unchanged screen
-   costs nothing.
+   On the X9, when the BMC produces no preview at all, the reading is `blank_or_asleep` with confidence 0.5. Most
+   often that is a host display that has gone to sleep: not a fault, and one key press through the console wakes
+   it (the console page's Wake button). It can also mean the host is powered off or has no video output, or
+   another iKVM session holds the console; the reading's summary says so.
+3. **Cache.** For an hour (64 entries), a hit requires identical bytes, server and endpoint, capture mapping,
+   actual source, model, provider key selection and configuration revision. Local checks and provider permission
+   precede lookup. A rate-limited fallback requires the same context as the previous reading.
 4. **Rate limit.** At most `SCREEN_MAX_PER_HOUR` model calls an hour across all servers, and one per server every
    `SCREEN_MIN_INTERVAL_S`. Past either, the server's last reading comes back with `stale: true`, or `unknown` when
    there is none. Failed calls count too.
@@ -164,6 +166,26 @@ one JSON list per model and prompt version. Each item has this shape
   "reply":"{\"state\":\"bios_post\",\"summary\":\"Memory initialization\"}"}]
 ```
 
+Source precedence and the consent boundary (VID06):
+
+- A read resolves the chosen host, the allowed source and the current consent before any cached
+  answer is consulted. Consent is the screen provider being configured at all: with the provider
+  `off` the answer is `unknown` even when a reading of the same frame sits in the cache — a revoked
+  setup never serves what it gathered while it stood.
+- Source precedence: an explicit `capture` source is refused (`unsupported`) for a server not wired
+  to the hub's capture (`capture = 1`); in `auto` the BMC preview wins when the driver takes
+  screenshots, and the capture frame is the fallback only when wired. A capture frame older than
+  `SNAPSHOT_MAX_AGE_S` is no frame at all. An unmapped server name has no screen.
+- The cache binds host, frame bytes and model settings together: a byte-identical frame on another
+  machine is a new model call, and re-pointing a target name at another BMC retires every cached
+  reading and every rate-limited stale fallback the old machine produced. Locally recognised blank
+  frames cost zero provider calls either way, and no image bytes ever enter readings or the audit —
+  only frame metadata (digest, size, mime).
+- Safe R10 sampling: read once per operator action or diagnostic step, respect
+  `SCREEN_MIN_INTERVAL_S`/`SCREEN_MAX_PER_HOUR` rather than polling, treat a stale fallback as
+  evidence about the moment it was taken (its `read_at`), and never sample one server to conclude
+  about another.
+
 Run `python3 evaluation/screen_replay.py --replies replies.json --output report.json`.
 Use a new output path. The runner passes saved reply text through normal
 reader validation. Matching uses only the frame bytes. Duplicate and foreign
@@ -184,3 +206,12 @@ digests fail the run. Local blank detection still takes precedence.
 - `frames` shows expected and predicted states and the prediction source.
   Scores from fabricated test replies only validate the replay code.
   Hardware acceptance still needs real, independently labeled frames.
+
+### R10 sampling after VID06
+
+Use a named, approved test target and a non-sensitive test pattern. Check the capture mapping and
+provider choice before reading. With the provider off, verify zero calls on a blank and a patterned
+screen. With separate permission for image transfer, repeat the pattern twice and verify one call
+and one cache hit. Switch targets, check the displayed source and verify a fresh decision. Record
+only the target alias, source, age, state, call count and cache flag. Exclude screenshots and OCR
+text from evidence. Stop on ambiguous wiring, changed identity or withdrawn permission.

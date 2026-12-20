@@ -86,7 +86,8 @@ class StartScriptTest(unittest.TestCase):
     def run_script(self, mode="remote", **settings):
         """Run start_stream.sh once; (completed process, stand-in output as a dict, invocation count)."""
         self.invocations.unlink(missing_ok=True)
-        env = {"PATH": self.path, "STAND_IN_INVOCATIONS": str(self.invocations), **settings}
+        env = {"PATH": self.path, "STAND_IN_INVOCATIONS": str(self.invocations),
+               "KVM_WEBCAM_AUDIO_HISTORY": str(self.tmp / "webcam_audio.json"), **settings}
         if mode is not None:
             env["KVM_CAPTURE_MODE"] = mode
         result = subprocess.run(["bash", str(self.tmp / "scripts" / "start_stream.sh")], env=env,

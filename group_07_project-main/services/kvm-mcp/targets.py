@@ -23,6 +23,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+from urllib.parse import urlsplit, urlunsplit
 
 import vmedia
 
@@ -106,6 +107,35 @@ def parse_os_check(value):
     return {"kind": kind, "host": host, "port": _port(port, "os_check port", OS_CHECK_KINDS[kind])}
 
 
+def parse_metrics_url(value):
+    """Validate an opt-in Prometheus node_exporter endpoint URL; empty returns ''."""
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in raw):
+        raise ConfigError("metrics_url contains whitespace or control characters")
+    parsed = urlsplit(raw)
+    if parsed.scheme not in ("http", "https"):
+        raise ConfigError("metrics_url must start with http:// or https://")
+    if parsed.username is not None or parsed.password is not None:
+        raise ConfigError("metrics_url must not contain credentials")
+    if parsed.query or parsed.fragment:
+        raise ConfigError("metrics_url must not include a query string or fragment")
+    host = parsed.hostname
+    if not host or not valid_host(host):
+        raise ConfigError("metrics_url host must be an IP address or host name")
+    try:
+        port = parsed.port
+    except ValueError as error:
+        raise ConfigError("metrics_url port must be 1 to 65535") from error
+    if port is not None and not 1 <= port <= 65535:
+        raise ConfigError("metrics_url port must be 1 to 65535")
+    host_fmt = f"[{host}]" if ":" in host else host
+    netloc = f"{host_fmt}:{port}" if port is not None else host_fmt
+    path = parsed.path or "/metrics"
+    return urlunsplit((parsed.scheme, netloc, path, "", ""))
+
+
 def make_target(name, values, base_dir=None, read_file=None):
     """Validate one target's settings. `values` is a plain dict of strings.
 
@@ -168,12 +198,28 @@ def make_target(name, values, base_dir=None, read_file=None):
         os_check = parse_os_check(values.get("os_check"))
     except ConfigError as error:
         raise ConfigError(f"[{name}] {error}") from error
+    try:
+        metrics_url = parse_metrics_url(values.get("metrics_url"))
+    except ConfigError as error:
+        raise ConfigError(f"[{name}] {error}") from error
     # Where mount_virtual_media may take images from: space-separated URL prefixes. Empty (the
     # default) leaves mounting off for this server; status and unmount still work.
     try:
-        vmedia_sources = [source["url"] for source in vmedia.parse_sources(values.get("vmedia_sources", ""))]
+        parsed_vmedia_sources = vmedia.parse_sources(values.get("vmedia_sources", ""))
     except vmedia.ImageError as error:
         raise ConfigError(f"[{name}] {error}") from error
+    vmedia_sources = [source["url"] for source in parsed_vmedia_sources]
+    # Optional explicitly configured memtest image URL. Empty by default; must lie under vmedia_sources
+    # so the hub never guesses or hardcodes an unverified image.
+    memtest_image = values.get("memtest_image", "").strip()
+    if memtest_image:
+        try:
+            parsed_memtest = vmedia.parse_image(memtest_image)
+        except vmedia.ImageError as error:
+            raise ConfigError(f"[{name}] memtest_image: {error}") from None
+        if not parsed_vmedia_sources or not vmedia.allowed(parsed_memtest, parsed_vmedia_sources):
+            raise ConfigError(f"[{name}] memtest_image must lie under vmedia_sources")
+        memtest_image = parsed_memtest["url"]
     # The share login for BMCs that store one with the image (the X10's OEM VM1/CfgCD). Empty (the
     # default) means a guest login. Never part of an image URL, a tool result or the audit log.
     vmedia_user = values.get("vmedia_user", "")
@@ -201,8 +247,10 @@ def make_target(name, values, base_dir=None, read_file=None):
         "verify_tls": _flag(values.get("verify_tls"), "verify_tls", False),
         "min_fan_duty": int(floor),
         "os_check": os_check,
+        "metrics_url": metrics_url,
         "recovery_timeout": int(recovery_timeout),
         "vmedia_sources": vmedia_sources,
+        "memtest_image": memtest_image,
         # This server's VGA is wired to the hub's own video capture (kvm-web), so read_screen may use
         # that frame when the BMC has no screenshot (docs/SCREEN-READING.md).
         "capture": _flag(values.get("capture"), "capture", False),

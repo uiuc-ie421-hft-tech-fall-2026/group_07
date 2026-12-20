@@ -104,7 +104,7 @@ INTEGRATION_TEST_HEADERS := $(UPLOAD_TEST_HEADERS) src/upload_access.hpp src/aut
 
 $(INTEGRATION_TEST_BIN): $(INTEGRATION_TEST_SOURCES) $(INTEGRATION_TEST_HEADERS) $(BUILD_DIR)/src/vendor/mongoose.o $(BUILD_DIR)/src/vendor/cJSON.o Makefile
 	@mkdir -p $(dir $@)
-	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INTEGRATION_TEST_SOURCES) $(BUILD_DIR)/src/vendor/mongoose.o $(BUILD_DIR)/src/vendor/cJSON.o -o $@ $(LDFLAGS) $(LDLIBS)
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wl,--wrap=time $(INTEGRATION_TEST_SOURCES) $(BUILD_DIR)/src/vendor/mongoose.o $(BUILD_DIR)/src/vendor/cJSON.o -o $@ $(LDFLAGS) $(LDLIBS)
 
 test-integration: $(INTEGRATION_TEST_BIN)
 	$(PYTHON) tests/integration_auth/test_integration.py --server $(INTEGRATION_TEST_BIN)
@@ -131,7 +131,7 @@ test-kvm-api: $(BUILD_DIR)/kvm-web-test
 
 # Hub monitor: shared alert rules, debouncing, notification formats, and a run against kvm-web.
 test-monitor: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_monitor
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_monitor test_grafana_dashboard
 
 test-storage-status:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_storage_status
@@ -156,7 +156,7 @@ test-bmc-fans:
 .PHONY: test-thermal-tuning
 test: test-thermal-tuning
 test-thermal-tuning:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_thermal_tuning
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_thermal_tuning test_thermal_experiment
 
 test-bmc-mcp:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp test_bmc_fallbacks test_bmc_vmedia test_x10_aten_web
@@ -165,7 +165,7 @@ test-bmc-video:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_video
 
 test-hub-gateway:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_serial_api test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_serial_api test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings test_fan_labels test_delegation_policy test_node_metrics
 
 # Role/route coverage: the static matrix diff and its negative controls are platform-independent;
 # the runtime probes reuse the hub gateway fixture and need the test binary for kvm-web.
@@ -208,7 +208,7 @@ test-video-snapshot: $(BUILD_DIR)/kvm-web-test
 .PHONY: test-capture-receiver
 test: test-capture-receiver
 test-capture-receiver:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_capture_receiver
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_capture_receiver test_webcam_audio
 
 test-agent-observation: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_agent_observation
@@ -223,7 +223,7 @@ test-inventory: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_inventory_api test_rescue_inventory_import test_rescue_edac_import test_rescue_clock_import test_component_map_api test_component_map_validator
 
 test-evaluation:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_evaluation test_fault_run
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_evaluation test_fault_run test_boot_cost
 
 test-triage:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_triage
@@ -261,6 +261,12 @@ FRONTEND_TESTS := $(wildcard tests/*.test.cjs tests/frontend/*.test.cjs)
 test-frontend:
 	"$(NODE)" --test $(FRONTEND_TESTS)
 
+# The download client's sidecar manifest verifies copied inputs and artifacts without compilers.
+.PHONY: test-usb-client-manifest
+test: test-usb-client-manifest
+test-usb-client-manifest:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_usb_client_manifest
+
 # The native disk client's NBD handling, against temporary image files only.
 .PHONY: test-usb-client
 test: test-usb-client
@@ -277,7 +283,7 @@ test-build-deps:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_makefile_deps
 
 test-playbook:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_playbook
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_playbook test_repair_plan
 
 test-diagnostic-run:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_diagnostic_run

@@ -1,0 +1,35 @@
+[
+  {
+    "file": "P01_sled_FIT_CHECK.stl",
+    "triangles": 6840,
+    "connected_components": 1,
+    "closed_manifold": true,
+    "positive_volume_mm3": 36191.81
+  },
+  {
+    "file": "P02_empty_bay_blank.stl",
+    "triangles": 152,
+    "connected_components": 1,
+    "closed_manifold": true,
+    "positive_volume_mm3": 11509.12
+  },
+  {
+    "file": "P03_cable_clip.stl",
+    "triangles": 260,
+    "connected_components": 1,
+    "closed_manifold": true,
+    "positive_volume_mm3": 2293.32
+  },
+  {
+    "file": "P04_guide_fit_coupon.stl",
+    "triangles": 36,
+    "connected_components": 1,
+    "closed_manifold": true,
+    "positive_volume_mm3": 1525.2
+  },
+  {
+    "check": "DXF entities and all holes within part outlines",
+    "panel_types": 16,
+    "status": "PASS"
+  }
+]

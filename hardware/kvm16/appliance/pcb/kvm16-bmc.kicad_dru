@@ -1,0 +1,2 @@
+(version 1)
+(rule "one_spoke_ok" (constraint min_resolved_spokes 1))

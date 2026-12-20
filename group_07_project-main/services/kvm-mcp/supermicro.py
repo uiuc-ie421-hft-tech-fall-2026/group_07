@@ -37,7 +37,7 @@ import zlib
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
-from ipmi import IpmiDriver, IpmiError
+from ipmi import IpmiDriver, IpmiError, parse_lan_config
 import vmedia
 import web
 
@@ -77,10 +77,11 @@ def shared_console_frame(host, max_age=CONSOLE_FRAME_MAX_AGE, directory=None):
     """(image bytes, mime type, age in seconds) of a recent browser console frame, or None."""
     try:
         path = console_frame_path(host, directory)
-        age = time.time() - path.stat().st_mtime
-        if age > max_age:
-            return None
-        data = path.read_bytes()
+        with path.open("rb") as stream:
+            age = time.time() - os.fstat(stream.fileno()).st_mtime
+            if age > max_age:
+                return None
+            data = stream.read()
     except (OSError, ValueError):
         return None
     kind = _image_type(data)
@@ -280,6 +281,65 @@ class SupermicroDriver(IpmiDriver):
         code = data[-1] if data else None
         return {"mode": LAN_MODES.get(code, f"unknown ({code})"), "code": code}
 
+    def alert_inventory(self, channel=1):
+        result = super().alert_inventory(channel)
+        if self.target.get("web") == "off":
+            return result
+        try:
+            import aten_web
+            web_inventory = aten_web.alert_inventory(self)
+        except (IpmiError, ValueError) as error:
+            kind = error.kind if isinstance(error, IpmiError) else "malformed_response"
+            errors = result.setdefault("source_errors", {})
+            errors["smtp"] = kind
+            errors["aten_alert_info"] = kind
+            return result
+        import alert_inventory
+        for key, kind in web_inventory.get("source_errors", {}).items():
+            result.setdefault("source_errors", {})[key] = kind
+        if web_inventory.get("smtp") is not None:
+            result["smtp"] = web_inventory["smtp"]
+        destinations = alert_inventory.merge_aten_alert_destinations(
+            result.get("destinations"), web_inventory.get("destinations"))
+        extra_sources = list(result.get("sources", []))
+        for source in web_inventory.get("sources", []):
+            if source not in extra_sources:
+                extra_sources.append(source)
+        # ATEN can reveal a destination absent from the LAN table, so resolve
+        # references only after the merge rather than carrying pre-merge misses.
+        return alert_inventory.build_alert_inventory(
+            info=result.get("capabilities"), status=result.get("status"), destinations=destinations,
+            policies=result.get("policies"), filters=result.get("filters"), smtp=web_inventory.get("smtp"),
+            source_errors=result.get("source_errors"), present_sources=extra_sources)
+
+    def lan_config(self, channel=1):
+        ipmi_error = None
+        try:
+            result = super().lan_config(channel)
+        except IpmiError as error:
+            # X10s with IPMI over LAN disabled still expose the ATEN network form. Start
+            # from the null-shaped IPMI skeleton so the web read can fill the inventory;
+            # if the web read also fails, preserve the original IPMI failure.
+            ipmi_error = error
+            result = parse_lan_config("", channel=channel)
+            result["sources"] = []
+            result["source_errors"] = {"ipmi_lan_print": error.kind}
+        if self.target.get("web") == "off":
+            if ipmi_error is not None:
+                raise ipmi_error
+            return result
+        try:
+            import aten_web
+            web_config = aten_web.network_config(self)
+        except (IpmiError, ValueError) as error:
+            if ipmi_error is not None:
+                raise ipmi_error
+            kind = error.kind if isinstance(error, IpmiError) else "malformed_response"
+            result["source_errors"] = {"aten_web_config": kind}
+            return result
+        import network_inventory
+        return network_inventory.merge_network_inventory(result, web=web_config)
+
     # --- virtual media: standard Redfish VirtualMedia, else the OEM VM1/CfgCD (X10) ----
     # With neither (X10 firmware 3.27), the ATEN web CGI /cgi/op.cgi: see aten_web.virtual_media.
 
@@ -422,9 +482,9 @@ class SupermicroX9Driver(SupermicroDriver):
         floppy_id, cd_id = vmedia.aten_device_ids(devices)
         cd = devices[cd_id]
         return {"method": "aten-smb",
-                "devices": [{"id": "cd", "device": cd_id, "media_types": ["CD"], "inserted": cd != vmedia.ATEN_NO_DISK,
-                             "status_code": cd},
-                            {"id": "floppy", "device": floppy_id, "media_types": ["Floppy", "USBStick"],
+                "devices": [{"id": str(cd_id), "device": cd_id, "media_types": ["CD"],
+                             "inserted": cd != vmedia.ATEN_NO_DISK, "status_code": cd},
+                            {"id": str(floppy_id), "device": floppy_id, "media_types": ["Floppy", "USBStick"],
                              "inserted": devices[floppy_id] != vmedia.ATEN_NO_DISK,
                              "status_code": devices[floppy_id]}],
                 "share": {"image": self._vm_url(config), "user_set": (config or {}).get("user_set")}

@@ -56,6 +56,32 @@ Aux Firmware Rev Info     :
 
 MC_GUID = "System GUID  : 00000000-0000-0000-0000-0025904c1a2b\nTimestamp    : 01/01/1970 00:00:00\n"
 
+LAN_ALERTS = """Alert Destination       : 0
+Alert Acknowledge       : Unacknowledged
+Destination Type        : PET Trap
+Retry Interval          : 0
+Number of Retries       : 0
+Alert Gateway           : Default
+Alert IP Address        : 0.0.0.0
+Alert MAC Address       : 00:00:00:00:00:00
+
+Alert Destination       : 1
+Alert Acknowledge       : Unacknowledged
+Destination Type        : PET Trap
+Retry Interval          : 0
+Number of Retries       : 3
+Alert Gateway           : Default
+Alert IP Address        : 192.0.2.20
+Alert MAC Address       : 00:25:90:ff:ff:01
+"""
+
+PEF_INFO = " 0x51 | 4 | 4 | 00000000-0000-0000-0000-0025904c1a2b | Alert,Power-off,Reset,Power-cycle,Diagnostic-interrupt\n"
+PEF_STATUS = " 01/01/1970 00:00:00 | 0x0005 | 0xffff | 0x0007 | PEF,PEF event messages | Alert,Power-off\n"
+PEF_POLICY = " 1 | 1 | enabled | Match-always | 1 | 802.3 LAN | PET | public | 10 | 3 | 192.0.2.20 | 00:25:90:ff:ff:01\n"
+PEF_FILTER_LIST = """ 1 | enabled, configurable | Temperature | 17 | Non-recoverable | Threshold | (0x01/0x0200),<UC | Alert | 1
+ 2 | disabled, configurable
+"""
+
 FRU = """FRU Device Description : Builtin FRU Device (ID 0)
  Chassis Type          : Other
  Chassis Part Number   : CSE-826BE16-R920LPB
@@ -140,6 +166,37 @@ Bad Password Threshold  : 3
 Invalid password disable: yes
 Attempt Count Reset Int.: 300
 User Lockout Time       : 300
+"""
+LAN6 = """Getting parameter(s)...
+IPv6/IPv4 Support:
+    IPv6 only: no
+    IPv4 and IPv6: yes
+    IPv6 Destination Addresses for LAN alerting: no
+IPv6/IPv4 Addressing Enables: both
+IPv6 Status:
+    Static address max:  4
+    Dynamic address max: 8
+    DHCPv6 support:      yes
+    SLAAC support:       yes
+IPv6 Static Address 0:
+    Enabled:        yes
+    Address:        2001:db8::10/64
+    Status:         active
+IPv6 Dynamic Address 0:
+    Source/Type:    SLAAC
+    Address:        fe80::5a20:ffff:feff:ffff/64
+    Status:         active
+IPv6 DHCPv6 DUID storage length: 4
+IPv6 Static Router 0:
+    Address:        fe80::1
+    Prefix:         2001:db8::/64
+IPv6 Dynamic Router 0:
+    Address:        fe80::2
+    MAC:            02:00:00:00:00:01
+    Prefix:         2001:db8:1::/48
+IPv6 Router Address Configuration Control:
+    Enable static router address:  yes
+    Enable dynamic router address: yes
 """
 
 USERS = """ID  Name	     Callin  Link Auth	IPMI Msg   Channel Priv Limit
@@ -263,8 +320,22 @@ def main():
         out = "Clearing SEL.  Please allow a few seconds to erase.\n"
     elif words == "lan print 1":
         out = LAN
+    elif words == "lan6 print 1":
+        out = LAN6
     elif words == "user list 1":
         out = USERS
+    elif words == "lan alert print 1":
+        out = LAN_ALERTS
+    elif words == "pef info":
+        out = PEF_INFO
+    elif words == "pef status":
+        out = PEF_STATUS
+    elif words == "pef policy list":
+        if state.get("fail_pef_policy_list"):
+            fail("Invalid command: pef policy list")
+        out = PEF_POLICY
+    elif words == "pef filter list":
+        out = PEF_FILTER_LIST
     elif words == "chassis power status":
         out = f"Chassis Power is {state['power']}\n"
     elif words == "chassis status":

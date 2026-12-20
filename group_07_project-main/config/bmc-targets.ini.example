@@ -11,6 +11,10 @@
 audit_log = /var/log/kvm/bmc-mcp.jsonl
 # How often kvm-hub checks every server for the Servers page (seconds; default 120).
 # poll_seconds = 120
+# How often kvm-hub polls optional node_exporter metrics_url endpoints (seconds; default 30).
+# metrics_seconds = 30
+# Timeout per node_exporter scrape (seconds; default 5).
+# metrics_timeout_s = 5
 
 [x9-lab]
 description = Supermicro X9 test box on the management switch
@@ -66,6 +70,10 @@ min_fan_duty = 25
 # an SMB1 share, by IPv4 address; scripts/bmc_vmedia_share.sh sets one up on the hub and prints
 # this line. No user names or passwords in these URLs. See docs/BMC-VIRTUAL-MEDIA.md.
 ; vmedia_sources = smb://192.168.67.1/vmedia/
+# Optional explicitly staged memtest image URL for the Servers page's "Run memtest" control.
+# Must lie under vmedia_sources above. Leave unset when no verified image is staged; the hub
+# never downloads or hardcodes an image URL and only boots this image when power is confirmed off.
+; memtest_image = smb://192.168.67.1/vmedia/memtest86plus.iso
 # A Supermicro X10 (Redfish 1.0 OEM VM1/CfgCD) stores a share login with the image. Leave these
 # out for a guest share; they never appear in tool results or the audit log.
 ; vmedia_user =
@@ -77,6 +85,10 @@ min_fan_duty = 25
 ; os_check = ssh:192.168.1.20
 # How long the hub waits for that check to pass again after an approved reset (60-3600 s).
 ; recovery_timeout = 600
+# Optional Prometheus node_exporter endpoint for OS CPU, memory, root storage, OS name,
+# and uptime in /hub/api/fleet and the vitals strips (docs/NODE-EXPORTER.md).
+# http/https only, no credentials, no query string or fragment.
+; metrics_url = http://192.168.1.20:9100/metrics
 #
 # 1 when this server's VGA is wired to the hub's own video capture (kvm-web): read_screen then
 # reads that frame when the BMC takes no screenshot (docs/SCREEN-READING.md).

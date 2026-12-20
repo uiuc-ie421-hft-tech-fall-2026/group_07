@@ -99,6 +99,63 @@ def share_url(config):
     return "smb://" + config["host"] + config["path"].replace("\\", "/")
 
 
+def alert_inventory(driver):
+    """Read ATEN SMTP and alert-table state without changing or testing alerts."""
+    import alert_inventory as inventory
+    errors = {}
+    with session(driver) as web_session:
+        try:
+            config_text = post(web_session, "/cgi/ipmi.cgi", "CONFIG_INFO.XML=(0,0)&time_stamp=" + stamp(), FORM)
+        except IpmiError as error:
+            config_text = None
+            errors["smtp"] = error.kind
+        try:
+            alert_text = post(web_session, "/cgi/ipmi.cgi", "ALERT_INFO.XML=(0,0)&time_stamp=" + stamp(), FORM)
+        except IpmiError as error:
+            alert_text = None
+            errors["aten_alert_info"] = error.kind
+    smtp = None
+    destinations = []
+    alert_valid = alert_text is not None
+    if alert_text is not None:
+        try:
+            destinations = inventory.parse_aten_alert_info(alert_text)
+        except ValueError:
+            alert_valid = False
+            errors["aten_alert_info"] = "malformed_response"
+    if config_text is not None:
+        try:
+            smtp = inventory.parse_aten_smtp_config(config_text, alert_text if alert_valid else None)
+        except ValueError:
+            errors["smtp"] = "malformed_response"
+    sources = []
+    if smtp is not None:
+        sources.append("aten-web-smtp")
+    if alert_valid:
+        sources.append("aten-web-alert-info")
+    return {"smtp": smtp, "destinations": destinations, "source_errors": errors, "sources": sources}
+
+def network_config(driver):
+    """Read the ATEN network form and optional IPv6 form without changing settings."""
+    import network_inventory
+    with session(driver) as web_session:
+        config_text = post(web_session, "/cgi/ipmi.cgi", "CONFIG_INFO.XML=(0,0)&time_stamp=" + stamp(), FORM)
+        try:
+            ipv6_text = post(web_session, "/cgi/ipmi.cgi", "CONFIG_IPV6.XML=(0,0)&time_stamp=" + stamp(), FORM)
+        except IpmiError:
+            # X9 firmware and some X10 builds do not expose the IPv6 form. The primary
+            # CONFIG_INFO reply still carries hostname, IPv4, VLAN, RMCP port and link data.
+            ipv6_text = None
+        try:
+            return network_inventory.parse_aten_network_config(config_text, ipv6_text)
+        except ValueError:
+            if ipv6_text is None:
+                raise
+            # The IPv6 form is optional on these firmware generations. A malformed optional
+            # reply must not erase the primary IPv4/hostname/link inventory.
+            return network_inventory.parse_aten_network_config(config_text, None)
+
+
 # --- console preview ----------------------------------------------------------------------
 
 def screenshot(driver, wait=6.0):
@@ -198,11 +255,11 @@ def _op_wait(web_session, inserted, wait):
 def _op_report(devices, config):
     image = share_url(config)
     cd = devices[OP_CD]
-    entry = {"id": "cd", "device": OP_CD, "media_types": ["CD"], "inserted": cd != vmedia.ATEN_NO_DISK,
+    entry = {"id": str(OP_CD), "device": OP_CD, "media_types": ["CD"], "inserted": cd != vmedia.ATEN_NO_DISK,
              "status_code": cd}
     if entry["inserted"] and image:
         entry["image"] = image
-    others = [{"id": f"device{number}", "device": number, "media_types": [],
+    others = [{"id": str(number), "device": number, "media_types": [],
                "inserted": status != vmedia.ATEN_NO_DISK, "status_code": status}
               for number, status in sorted(devices.items()) if number != OP_CD]
     return {"method": METHOD, "devices": [entry, *others],

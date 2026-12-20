@@ -66,6 +66,33 @@ Your checkout is mounted read-only, so:
   the fake servers' problems.
 - **The hub agent** is off until you set it up on the Hub page with your own model key or endpoint.
 
+## Disposable disk-client WSS check
+
+Use an x86-64 Linux machine with Caddy, iproute2, and Python with the
+`websockets.asyncio` API. From `group_07_project-main/`, start the check in its
+own network namespace.
+
+```sh
+unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tests/usb_client_wss_lab.py'
+```
+
+The check uses the committed Linux download, the project's Caddy
+`/ws/client` handler, a fresh local CA, and stand-in hub and WebSocket endpoints.
+It sends NBD reads for two temporary files, including a callback over IPv6
+loopback, and compares their hashes before and after serving them. It verifies
+that an unoffered or stale path is refused, that a revoked token cannot
+reconnect, and that unmount and client exit close the NBD connection. It also
+reports whether the existing NBD connection survives the stand-in hub's explicit
+control socket disconnect.
+
+On Windows, with the same Python dependency and `caddy.exe` on PATH, run
+`python tests/usb_client_wss_lab.py --windows-admission` to verify WSS admission,
+the mock listing and revoked reconnects using the committed Windows download.
+This mode sends no serve command and opens no NBD listener. A plain image file
+cannot satisfy the Windows client's volume lock, so the Windows data-path run
+still requires a designated disposable volume in an isolated environment.
+See [R07](../../plans/REMOTE-ACCEPTANCE-2026-12-19.md#r07) for physical acceptance.
+
 ## Settings
 
 Set these in the environment before `docker compose up`:
@@ -101,3 +128,4 @@ To add or change a fake server, edit the list in `hub-start.sh` and the matching
 | `hub-start.sh` | Builds `kvm-web`, writes the lab's config and starts the three hub processes |
 | `fake_bmc.py` | The fake Redfish BMC (standard library only) |
 | `check.py` | Signs in and confirms each fake server shows the expected state |
+| [Recovery walkthrough](RECOVERY-WALKTHROUGH.md) | Browser steps, repeatable fixture and UI06 results |

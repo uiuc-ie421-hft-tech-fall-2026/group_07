@@ -1,5 +1,6 @@
 """One read-only first-test run, with durable operator takeover state."""
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -9,10 +10,54 @@ import time
 import urllib.error
 import urllib.request
 
+import racks as rack_layout
+
 TRIAGE_PATH = Path(__file__).resolve().parents[2] / "agent" / "triage.py"
 spec = importlib.util.spec_from_file_location("kvm_triage", TRIAGE_PATH)
 triage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(triage)
+
+# Non-secret connection fields and access policy that identify a configured BMC endpoint.
+# Credentials (password, password_file, vmedia_user, vmedia_password) are never included.
+ENDPOINT_IDENTITY = (
+    "host", "ipmi_port", "user", "driver", "access", "interface",
+    "cipher_suite", "web", "web_cert_sha256", "redfish", "verify_tls",
+    "inventory_id", "capture",
+)
+READ_ACCESS_LEVELS = ("read", "control", "full")
+EVIDENCE_SCOPE = ["selected-bmc", "hub-console-unlinked"]
+
+
+class PlaybookError(ValueError):
+    def __init__(self, code, detail, status=409):
+        super().__init__(detail)
+        self.code = code
+        self.detail = detail
+        self.status = status
+
+
+def target_allows_read(target):
+    if not isinstance(target, dict):
+        return False
+    return target.get("access", "read") in READ_ACCESS_LEVELS
+
+
+def endpoint_revision(target):
+    identity = {key: target.get(key) for key in ENDPOINT_IDENTITY}
+    if identity["access"] is None:
+        identity["access"] = "read"
+    if not identity["inventory_id"]:
+        identity["inventory_id"] = None
+    raw = json.dumps(identity, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+
+
+def target_reference(server, target):
+    return {
+        "server": server,
+        "inventory_id": target.get("inventory_id") or None,
+        "endpoint_revision": endpoint_revision(target),
+    }
 
 
 class Playbook:
@@ -47,146 +92,397 @@ class Playbook:
         os.replace(temporary, self.path)
         self.session = session
 
-    def _verify(self, test, result, cookie, actor, servers):
+    def _resolve_target(self, server=None, expected_revision=None):
+        targets = getattr(self.hub, "targets", {}) or {}
+        if server is not None:
+            if not isinstance(server, str) or not server.strip():
+                raise PlaybookError("target_missing", "select a valid configured BMC target", 404)
+            if server not in targets:
+                raise PlaybookError("target_missing", f"unknown BMC target {server!r}", 404)
+            cfg = targets[server]
+            if not target_allows_read(cfg):
+                raise PlaybookError("target_denied", f"target {server!r} does not allow read access", 403)
+            ref = target_reference(server, cfg)
+        else:
+            eligible = [name for name, cfg in targets.items() if target_allows_read(cfg)]
+            if len(eligible) != 1:
+                detail = ("no eligible BMC target is configured; select a configured server"
+                          if not eligible else
+                          "multiple BMC targets are configured; select one server explicitly")
+                raise PlaybookError("select_target", detail, 409)
+            selected = eligible[0]
+            ref = target_reference(selected, targets[selected])
+        if expected_revision is not None:
+            if (not isinstance(expected_revision, str) or not expected_revision
+                    or expected_revision != ref["endpoint_revision"]):
+                raise PlaybookError(
+                    "preview_stale",
+                    f"target {ref['server']!r} endpoint changed since preview; review it before starting",
+                    409,
+                )
+        return ref
+
+    def _target_matches(self, target):
+        if not isinstance(target, dict):
+            return False
+        server = target.get("server")
+        revision = target.get("endpoint_revision")
+        if not isinstance(server, str) or not server or not isinstance(revision, str) or not revision:
+            return False
+        targets = getattr(self.hub, "targets", {}) or {}
+        cfg = targets.get(server)
+        if cfg is None or not target_allows_read(cfg):
+            return False
+        return (endpoint_revision(cfg) == revision
+                and (cfg.get("inventory_id") or None) == (target.get("inventory_id") or None))
+
+    def _assert_target_current(self, target):
+        if not isinstance(target, dict) or not target.get("server") or not target.get("endpoint_revision"):
+            raise PlaybookError(
+                "target_changed",
+                "the diagnostic session has no bound target identity; start a new session",
+                409,
+            )
+        targets = getattr(self.hub, "targets", {}) or {}
+        server = target["server"]
+        cfg = targets.get(server)
+        if cfg is None:
+            raise PlaybookError(
+                "target_changed",
+                "the diagnostic target is no longer configured; review the session",
+                409,
+            )
+        if not target_allows_read(cfg):
+            raise PlaybookError(
+                "target_changed",
+                "the diagnostic target no longer allows read access; review the session",
+                409,
+            )
+        if not self._target_matches(target):
+            raise PlaybookError(
+                "target_changed",
+                "the diagnostic target endpoint changed; review the session",
+                409,
+            )
+
+    @staticmethod
+    def _session_target(session, server=None, expected_revision=None):
+        target = session.get("target") if isinstance(session, dict) else None
+        if not isinstance(target, dict) or not target.get("server") or not target.get("endpoint_revision"):
+            raise PlaybookError(
+                "target_changed",
+                "the diagnostic session has no bound target identity; start a new session",
+                409,
+            )
+        if server is not None and server != target["server"]:
+            raise PlaybookError(
+                "target_changed",
+                f"diagnostic session is bound to {target['server']!r}, not {server!r}",
+                409,
+            )
+        if expected_revision is not None and expected_revision != target["endpoint_revision"]:
+            raise PlaybookError(
+                "target_changed",
+                f"diagnostic session endpoint revision does not match {target['server']!r}",
+                409,
+            )
+        return target
+
+    def _is_active_session(self, session_id, target):
+        with self.lock:
+            return (isinstance(self.session, dict)
+                    and self.session.get("id") == session_id
+                    and self.session.get("target") == target)
+
+    def _selected_power(self, target, actor):
+        overview, _ = self.hub.call("server_overview", {"server": target["server"], "events": 0},
+                                    caller={"name": "playbook:" + actor, "access": "read"})
+        chassis = overview.get("chassis") if isinstance(overview, dict) else None
+        state = chassis.get("power") if isinstance(chassis, dict) else None
+        if not isinstance(state, str) or not state.strip() or state.strip().lower() == "unknown":
+            raise ValueError("selected BMC did not report chassis power")
+        return {"state": state.strip().lower(), "source": "selected-bmc"}
+
+    def _verify(self, test, result, cookie, actor, target):
         """Repeat a read after the first test; never infer that a fault was repaired."""
         if result["status"] != "observed":
             return {"status": "not_run", "detail": "The first test produced no observation."}
+        if not self._target_matches(target):
+            return {
+                "status": "inconclusive",
+                "reason": "target_changed",
+                "detail": "The original BMC target changed; no verification read was sent to the replacement.",
+            }
         try:
             if test["id"] == "check_power_state":
-                request = urllib.request.Request(self.auth_url + test["path"], headers={"Cookie": cookie})
-                with urllib.request.urlopen(request, timeout=8) as response:
-                    repeated = json.loads(response.read(1 << 20))
+                repeated = self._selected_power(target, actor)
                 first = result["data"]
-                if not isinstance(repeated, dict) or not isinstance(first, dict):
+                if not isinstance(first, dict):
                     raise ValueError("power endpoint returned an invalid object")
                 stable = repeated.get("state") == first.get("state") and repeated.get("source") == first.get("source")
                 return {"status": "confirmed" if stable else "changed", "data": repeated,
+                        "server": target["server"], "endpoint_revision": target["endpoint_revision"],
+                        "scope": "selected-bmc", "local_led_attributed_to_target": False,
                         "detail": "Power reading repeated." if stable else "Power reading changed between checks."}
-            if len(servers) != 1:
-                return {"status": "not_run", "detail": "No single BMC target was selected."}
             tool = "get_event_log" if test["id"] == "read_bmc_events" else "get_sensors"
-            repeated, _ = self.hub.call(tool, {"server": servers[0]},
+            repeated, _ = self.hub.call(tool, {"server": target["server"]},
                                         caller={"name": "playbook:" + actor, "access": "read"})
             stable = (self.sensor_warning_states(repeated) ==
                       self.sensor_warning_states(result["data"])) if tool == "get_sensors" else repeated == result["data"]
             subject = "Sensor warning states" if tool == "get_sensors" else "BMC event log"
             return {"status": "confirmed" if stable else "changed", "data": repeated,
+                    "server": target["server"], "endpoint_revision": target["endpoint_revision"],
+                    "scope": "selected-bmc",
                     "detail": f"{subject} repeated." if stable else f"{subject} changed between checks."}
         except Exception as error:
             return {"status": "inconclusive", "detail": str(error)[:300]}
 
-    def _observe(self, cookie, actor):
+    def _observe(self, cookie, actor, target):
         # The signed-in session is forwarded only to the local kvm-web read API.
         request = urllib.request.Request(self.auth_url + "/api/agent/observation",
                                          headers={"Cookie": cookie})
         with urllib.request.urlopen(request, timeout=8) as response:
-            observation = json.loads(response.read(1 << 20))
-        if not isinstance(observation, dict):
+            local_observation = json.loads(response.read(1 << 20))
+        if not isinstance(local_observation, dict):
             raise ValueError("observation endpoint returned an invalid object")
-        servers = list(self.hub.targets)
-        if len(servers) == 1:
-            try:
-                overview, _ = self.hub.call("server_overview", {"server": servers[0], "events": 0},
-                                            caller={"name": "playbook:" + actor, "access": "read"})
-                observation["bmc_health"] = {"reachable": True, "stale": False}
-                observation["bmc_sensors"] = (overview.get("sensors") or {}).get("problems", [])
-            except Exception:
-                observation["bmc_health"] = {"reachable": False, "stale": True}
-        return observation, servers
+        # Hub-local power/LED observations remain unlinked unless a verified physical mapping exists.
+        # Do not attribute an unlinked hub GPIO LED to the selected BMC target.
+        observation = dict(local_observation)
+        observation.pop("power", None)
+        memory = observation.get("memory_finding")
+        if (not target.get("inventory_id") or not isinstance(memory, dict)
+                or memory.get("machine_id") != target["inventory_id"]):
+            observation.pop("memory_finding", None)
+        self._assert_target_current(target)
+        try:
+            overview, _ = self.hub.call("server_overview", {"server": target["server"], "events": 0},
+                                        caller={"name": "playbook:" + actor, "access": "read"})
+            observation["bmc_health"] = {"reachable": True, "stale": False}
+            observation["bmc_sensors"] = (overview.get("sensors") or {}).get("problems", [])
+            chassis = overview.get("chassis") if isinstance(overview, dict) else None
+            state = chassis.get("power") if isinstance(chassis, dict) else None
+            if isinstance(state, str) and state:
+                observation["power"] = {"state": state, "source": "selected-bmc"}
+        except Exception:
+            observation["bmc_health"] = {"reachable": False, "stale": True}
+        return observation
 
-    def preview(self, cookie, actor):
-        observation, _ = self._observe(cookie, actor)
-        return triage.recommend(observation)
+    def _console_mapping(self):
+        """Which machine the hub's own pins physically reach, from the rack layout: the server
+        marked as the console's machine, the bare console entry, or None when the layout says
+        nothing. Returns (machine, layout_version)."""
+        known = [name for name, cfg in (getattr(self.hub, "targets", {}) or {}).items()
+                 if target_allows_read(cfg)]
+        store = rack_layout.RackStore(self.path.parent)
+        view = store.view(known, False)
+        return (view.get("console") or {}).get("machine"), view.get("version")
 
-    def _run_test(self, test, cookie, actor, servers):
+    def cmos_proposal(self, cookie, actor, server=None, endpoint_revision=None):
+        """An inert, target-bound CMOS-clear proposal: evidence and context, never a token or
+        an actuation path. Everything time-sensitive is re-read on every call, so reloading
+        after a target, mapping or evidence change simply produces a different answer — there
+        is nothing saved that could go stale or be replayed."""
+        target = self._resolve_target(server=server, expected_revision=endpoint_revision)
+        machine, layout_version = self._console_mapping()
+        base = {"server": target["server"], "endpoint_revision": target["endpoint_revision"]}
+        if machine is None or machine == rack_layout.CONSOLE_ID or machine != target["server"]:
+            detail = ("the rack layout does not say which machine the console is assigned to"
+                      if machine is None else
+                      "the console entry is placed but not assigned to a machine"
+                      if machine == rack_layout.CONSOLE_ID else
+                      f"the console is assigned to {machine!r}, not {target['server']!r}")
+            return {"status": "denied", "reason": "unmapped",
+                    "detail": "CMOS clear refused as a proposal: " + detail + ".", **base}
+        sampled_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        try:
+            power = self._selected_power(target, actor)
+        except Exception:
+            return {"status": "denied", "reason": "power_unknown",
+                    "detail": "CMOS clear refused as a proposal: the selected BMC did not report "
+                              "chassis power, so the off state cannot be evidenced.",
+                    **base}
+        if power.get("state") != "off":
+            return {"status": "denied", "reason": "power_not_off",
+                    "detail": f"CMOS clear refused as a proposal: {target['server']!r} reports power "
+                              f"{power.get('state')!r}, not off; clearing CMOS is neither safe nor useful "
+                              "while the machine runs.",
+                    "power_state": power.get("state"), "sampled_at": sampled_at, **base}
+        return {
+            "status": "proposal",
+            "proposal": {
+                "server": target["server"],
+                "controller_machine": machine,
+                "mapping_revision": target["endpoint_revision"],
+                "layout_version": layout_version,
+                "power_state": "off",
+                "sampled_at": sampled_at,
+                "wiring_evidence": "The rack layout assigns the console (its capture and input cabling) "
+                                   "to this machine; whether the CMOS pin harness is wired there is a "
+                                   "physical fact the operator verifies in the attended review.",
+                "reason": "The target is being diagnosed through the supervised playbook and reports "
+                          "power off; a CMOS clear may recover corrupt firmware settings.",
+                "manual_recovery": "After a clear, expect the machine to lose firmware settings: boot "
+                                   "order, clock and network configuration need manual restoration, and "
+                                   "the first power-on may take longer.",
+                "review": "The decision itself stays in the existing admin flow on the console page "
+                          "for this machine; this proposal holds no consent material and actuates nothing.",
+            },
+            **base,
+        }
+
+    def preview(self, cookie, actor, server=None):
+        target = self._resolve_target(server=server)
+        observation = self._observe(cookie, actor, target)
+        decision = triage.recommend(observation)
+        return {
+            **decision,
+            "target": dict(target),
+            "expected_test": decision["next_test"]["id"],
+            "evidence_scope": list(EVIDENCE_SCOPE),
+            "local_evidence_scope": "hub-console-unlinked",
+            "local_led_attributed_to_target": False,
+        }
+
+    def _run_test(self, test, cookie, actor, target):
+        if not self._target_matches(target):
+            return {
+                "status": "refused",
+                "reason": "target_changed",
+                "detail": "The original BMC target changed or is no longer configured; no other target was called.",
+            }
         try:
             if test["method"] == "manual":
                 return {"status": "needs_operator", "detail": "Run rescue-edac on the target rescue console."}
             if test["id"] == "check_power_state":
-                request = urllib.request.Request(self.auth_url + test["path"], headers={"Cookie": cookie})
-                with urllib.request.urlopen(request, timeout=8) as response:
-                    return {"status": "observed", "data": json.loads(response.read(1 << 20))}
-            if len(servers) != 1:
-                return {"status": "needs_operator", "detail": "Select a server before reading its BMC."}
+                return {
+                    "status": "observed",
+                    "server": target["server"],
+                    "endpoint_revision": target["endpoint_revision"],
+                    "scope": "selected-bmc",
+                    "local_led_attributed_to_target": False,
+                    "data": self._selected_power(target, actor),
+                }
             tool = "get_event_log" if test["id"] == "read_bmc_events" else "get_sensors"
-            data, _ = self.hub.call(tool, {"server": servers[0]},
+            data, _ = self.hub.call(tool, {"server": target["server"]},
                                     caller={"name": "playbook:" + actor, "access": "read"})
-            return {"status": "observed", "server": servers[0], "data": data}
+            return {
+                "status": "observed",
+                "server": target["server"],
+                "endpoint_revision": target["endpoint_revision"],
+                "scope": "selected-bmc",
+                "data": data,
+            }
         except Exception as error:
             return {"status": "failed", "detail": str(error)[:300]}
 
     @staticmethod
-    def _followup(test, result, servers):
-        if result["status"] != "observed" or len(servers) != 1:
+    def _followup(test, result, target, verification=None):
+        if result["status"] != "observed" or not isinstance(target, dict) or not target.get("server"):
+            return None
+        if isinstance(verification, dict) and verification.get("reason") == "target_changed":
             return None
         next_id = {"read_bmc_sensors": "read_bmc_events",
                    "read_bmc_events": "read_bmc_sensors"}.get(test["id"])
         return {"id": next_id, **triage.TESTS[next_id]} if next_id else None
 
-    def _session_servers(self, session):
-        first = (session.get("steps") or [{"result": session.get("result")}])[0]
-        result = first.get("result") or {}
-        target = result.get("server")
-        if target:
-            return [target] if target in self.hub.targets else []
-        return list(self.hub.targets)
-
-    def start(self, cookie, actor, expected_test=None):
-        observation, servers = self._observe(cookie, actor)
+    def start(self, cookie, actor, expected_test=None, server=None, endpoint_revision=None):
+        target = self._resolve_target(server=server, expected_revision=endpoint_revision)
+        observation = self._observe(cookie, actor, target)
         decision = triage.recommend(observation)
         test = decision["next_test"]
         if expected_test is not None and expected_test != test["id"]:
-            raise ValueError(f"recommendation changed to {test['id']}; review it before running a test")
-        session = {"id": f"p{time.time_ns():x}", "started": time.time(), "actor": actor,
-                   "state": "running", "hypothesis": decision["hypotheses"][0],
-                   "test": test, "result": None}
+            raise PlaybookError(
+                "preview_stale",
+                f"recommendation changed to {test['id']}; review it before running a test",
+                409,
+            )
+        if not self._target_matches(target):
+            raise PlaybookError(
+                "preview_stale",
+                f"target {target['server']!r} endpoint changed before start; review it again",
+                409,
+            )
+        session = {
+            "id": f"p{time.time_ns():x}",
+            "started": time.time(),
+            "actor": actor,
+            "state": "running",
+            "target": dict(target),
+            "evidence_scope": list(EVIDENCE_SCOPE),
+            "local_evidence_scope": "hub-console-unlinked",
+            "local_led_attributed_to_target": False,
+            "hypothesis": decision["hypotheses"][0],
+            "test": test,
+            "result": None,
+        }
         with self.lock:
             if self.session and self.session["state"] == "running":
                 raise ValueError("a diagnostic test is already running")
             self._save(session)
-        result = self._run_test(test, cookie, actor, servers)
-        verification = self._verify(test, result, cookie, actor, servers)
-        followup = self._followup(test, result, servers)
+        result = self._run_test(test, cookie, actor, target)
+        if not self._is_active_session(session["id"], target):
+            return dict(session, result=result, state="superseded", stop_reason="session_superseded")
+        verification = self._verify(test, result, cookie, actor, target)
+        followup = self._followup(test, result, target, verification)
         with self.lock:
-            # An operator may take over while the read is in progress.
-            if self.session["id"] == session["id"]:
+            # An operator may take over or start a session for another server while the read is in progress.
+            if self.session and self.session["id"] == session["id"] and self.session.get("target") == target:
                 finished = dict(self.session, result=result, verification=verification,
                                 steps=[{"test": test, "result": result, "verification": verification}],
                                 next_test=followup)
+                if result.get("reason") == "target_changed" or verification.get("reason") == "target_changed":
+                    finished["stop_reason"] = "target_changed"
                 if finished["state"] != "taken_over":
-                    finished["state"] = "needs_operator" if result["status"] != "observed" else (
-                        "awaiting_next_test" if followup else "observed")
+                    finished["state"] = (
+                        "needs_operator"
+                        if result["status"] != "observed" or finished.get("stop_reason") == "target_changed"
+                        else ("awaiting_next_test" if followup else "observed")
+                    )
                 self._save(finished)
-            return self.session
+                return self.session
+            return dict(session, result=result, verification=verification,
+                        state="superseded", stop_reason="session_superseded")
 
-    def continue_test(self, session_id, expected_test, cookie, actor):
+    def continue_test(self, session_id, expected_test, cookie, actor, server=None, endpoint_revision=None):
         with self.lock:
             if not self.session or self.session["id"] != session_id or self.session["state"] != "awaiting_next_test":
                 raise ValueError("diagnostic session is not awaiting a follow-up test")
             test = self.session.get("next_test")
             if not test or test["id"] != expected_test:
                 raise ValueError("follow-up test changed; review the session before running it")
+            target = self._session_target(self.session, server=server, expected_revision=endpoint_revision)
+            self._assert_target_current(target)
             self._save(dict(self.session, state="running"))
-        servers = self._session_servers(self.session)
-        if not servers:
+        if not self._target_matches(target):
             with self.lock:
-                if self.session["id"] == session_id:
+                if self.session and self.session["id"] == session_id and self.session.get("state") == "running":
                     self._save(dict(self.session, state="awaiting_next_test"))
-            raise ValueError("the diagnostic target is no longer configured; review the session")
-        result = self._run_test(test, cookie, actor, servers)
-        verification = self._verify(test, result, cookie, actor, servers)
+            self._assert_target_current(target)
+        result = self._run_test(test, cookie, actor, target)
+        if not self._is_active_session(session_id, target):
+            return {"id": session_id, "target": dict(target), "test": test, "result": result,
+                    "state": "superseded", "stop_reason": "session_superseded"}
+        verification = self._verify(test, result, cookie, actor, target)
         with self.lock:
-            if self.session["id"] == session_id:
+            if self.session and self.session["id"] == session_id and self.session.get("target") == target:
                 finished = dict(self.session, test=test, result=result, verification=verification,
                                 steps=[*self.session.get("steps", []),
                                        {"test": test, "result": result, "verification": verification}],
                                 next_test=None)
+                if result.get("reason") == "target_changed" or verification.get("reason") == "target_changed":
+                    finished["stop_reason"] = "target_changed"
                 if finished["state"] != "taken_over":
-                    finished["state"] = "observed" if result["status"] == "observed" else "needs_operator"
+                    finished["state"] = (
+                        "observed"
+                        if result["status"] == "observed" and finished.get("stop_reason") != "target_changed"
+                        else "needs_operator"
+                    )
                 self._save(finished)
-            return self.session
+                return self.session
+            return {"id": session_id, "target": dict(target), "test": test, "result": result,
+                    "verification": verification, "state": "superseded", "stop_reason": "session_superseded"}
 
-    def verify_outcome(self, session_id, cookie, actor):
+    def verify_outcome(self, session_id, cookie, actor, server=None, endpoint_revision=None):
         """Re-read the first observation after operator work; never claim a repair."""
         with self.lock:
             session = self.session
@@ -196,51 +492,69 @@ class Playbook:
             first = (session.get("steps") or [{"test": session["test"], "result": session["result"]}])[0]
             if first["result"]["status"] != "observed":
                 raise ValueError("the first test has no observation to compare")
+            target = self._session_target(session, server=server, expected_revision=endpoint_revision)
             self._save(dict(session, state="verifying"))
-        servers = self._session_servers(session)
-        result = self._run_test(first["test"], cookie, actor, servers)
-        if result["status"] != "observed":
-            detail = ("The original BMC target is no longer configured; no other target was compared."
-                      if first["result"].get("server") and not servers else "The follow-up read failed.")
-            outcome = {"status": "inconclusive", "detail": detail, "result": result}
+        if not self._target_matches(target):
+            result = {
+                "status": "refused",
+                "reason": "target_changed",
+                "detail": "The original BMC target changed or is no longer configured; no other target was compared.",
+            }
+            outcome = {
+                "status": "inconclusive",
+                "reason": "target_changed",
+                "detail": "The original BMC target changed or is no longer configured; no other target was compared.",
+                "result": result,
+            }
         else:
-            before, after = first["result"]["data"], result["data"]
-            same = None
-            subject = "first observation"
-            if isinstance(before, dict) and isinstance(after, dict) and first["test"]["id"] == "check_power_state":
-                same = (before.get("state"), before.get("source")) == (
-                    after.get("state"), after.get("source"))
-                subject = "power state"
-            elif isinstance(before, dict) and isinstance(after, dict) and first["test"]["id"] == "read_bmc_sensors":
-                try:
-                    same = self.sensor_warning_states(before) == self.sensor_warning_states(after)
-                except ValueError:
-                    same = None
-                subject = "sensor warning states"
-            elif isinstance(before, dict) and isinstance(after, dict):
-                same = before == after
-            if same is None:
-                outcome = {"status": "inconclusive", "detail": "A reading was not an object.",
-                           "result": result}
+            result = self._run_test(first["test"], cookie, actor, target)
+            if result["status"] != "observed":
+                reason = result.get("reason")
+                detail = (result.get("detail") if reason == "target_changed" else "The follow-up read failed.")
+                outcome = {"status": "inconclusive", "detail": detail, "result": result}
+                if reason:
+                    outcome["reason"] = reason
             else:
-                outcome = {"status": "unchanged" if same else "changed",
-                           "detail": f"The {subject} {'are' if subject.endswith('states') else 'is'} unchanged." if same else
-                           f"The {subject} changed; review both readings before concluding why.",
-                           "result": result}
+                before, after = first["result"]["data"], result["data"]
+                same = None
+                subject = "first observation"
+                if isinstance(before, dict) and isinstance(after, dict) and first["test"]["id"] == "check_power_state":
+                    same = (before.get("state"), before.get("source")) == (
+                        after.get("state"), after.get("source"))
+                    subject = "power state"
+                elif isinstance(before, dict) and isinstance(after, dict) and first["test"]["id"] == "read_bmc_sensors":
+                    try:
+                        same = self.sensor_warning_states(before) == self.sensor_warning_states(after)
+                    except ValueError:
+                        same = None
+                    subject = "sensor warning states"
+                elif isinstance(before, dict) and isinstance(after, dict):
+                    same = before == after
+                if same is None:
+                    outcome = {"status": "inconclusive", "detail": "A reading was not an object.",
+                               "result": result}
+                else:
+                    outcome = {"status": "unchanged" if same else "changed",
+                               "detail": f"The {subject} {'are' if subject.endswith('states') else 'is'} unchanged." if same else
+                               f"The {subject} changed; review both readings before concluding why.",
+                               "result": result}
         outcome.update(checked_at=time.time(), checked_by=actor)
         with self.lock:
-            if self.session["id"] == session_id:
+            if self.session and self.session["id"] == session_id and self.session.get("target") == target:
                 state = "taken_over" if self.session.get("taken_over_by") else session["state"]
                 self._save(dict(self.session, state=state, outcome=outcome))
-            return self.session
+                return self.session
+            return dict(session, outcome=outcome, state="superseded", stop_reason="session_superseded")
 
-    def inspect_image(self, session_id, cookie, actor):
+    def inspect_image(self, session_id, cookie, actor, server=None, endpoint_revision=None):
         """Interpret only a fresh authenticated capture frame at the operator's request."""
         with self.lock:
             session = self.session
             if not session or session["id"] != session_id or session["state"] in (
                     "running", "verifying", "inspecting_image"):
                 raise ValueError("diagnostic session is not ready for image inspection")
+            target = self._session_target(session, server=server, expected_revision=endpoint_revision)
+            self._assert_target_current(target)
             self._save(dict(session, state="inspecting_image"))
         try:
             request = urllib.request.Request(self.auth_url + "/api/agent/snapshot",
@@ -250,13 +564,20 @@ class Playbook:
                 image = response.read(2 * 1024 * 1024 + 1)
             if mime not in ("image/jpeg", "image/png") or not 0 < len(image) <= 2 * 1024 * 1024:
                 raise ValueError("capture returned an invalid or oversized image")
-            if self.agents is None:
-                raise ValueError("the hub agent is unavailable")
-            interpreted = self.agents.interpret_image(
-                image, mime, "Describe only visible facts in this current console frame. "
-                "Identify readable text and uncertainty. Do not infer the cause of a fault or suggest "
-                "a power action from one image.")
-            record = {"status": "observed", **interpreted}
+            if not self._is_active_session(session_id, target) or not self._target_matches(target):
+                record = {
+                    "status": "inconclusive",
+                    "reason": "target_changed",
+                    "detail": "The original BMC target changed during image inspection; frame discarded.",
+                }
+            else:
+                if self.agents is None:
+                    raise ValueError("the hub agent is unavailable")
+                interpreted = self.agents.interpret_image(
+                    image, mime, "Describe only visible facts in this current console frame. "
+                    "Identify readable text and uncertainty. Do not infer the cause of a fault or suggest "
+                    "a power action from one image.")
+                record = {"status": "observed", "scope": "hub-console-unlinked", **interpreted}
         except urllib.error.HTTPError as error:
             record = {"status": "unavailable" if error.code == 503 else "inconclusive",
                       "detail": "No fresh capture frame is available." if error.code == 503 else
@@ -267,10 +588,11 @@ class Playbook:
             record = {"status": "inconclusive", "detail": "Image interpretation failed."}
         record.update(checked_at=time.time(), checked_by=actor)
         with self.lock:
-            if self.session["id"] == session_id:
+            if self.session and self.session["id"] == session_id and self.session.get("target") == target:
                 state = "taken_over" if self.session.get("taken_over_by") else session["state"]
                 self._save(dict(self.session, state=state, image_inspection=record))
-            return self.session
+                return self.session
+            return dict(session, image_inspection=record, state="superseded", stop_reason="session_superseded")
 
     def takeover(self, session_id, actor):
         with self.lock:

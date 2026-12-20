@@ -90,6 +90,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const bootRefreshBtn = document.getElementById("refresh-boot-images");
   const netbootToggleBtn = document.getElementById("netboot-toggle");
   const bootCurrentImage = document.getElementById("boot-current-image");
+  const bootClearSelectionBtn = document.getElementById("boot-clear-selection");
   const netbootServiceStatus = document.getElementById("netboot-service-status");
   const netbootServiceDetails = document.getElementById("netboot-service-details");
   const usbProfileStatus = document.getElementById("usb-profile-status");
@@ -291,6 +292,16 @@ document.addEventListener("DOMContentLoaded", async () => {
   let bmcWatchdog = null;
   let rackMachine = window.rackConsoleMachine;  // {machine, loaded} from rack.js, until then undefined
   let captureDevice = null;    // the hub's capture_device from console:status (null: not known)
+  let captureVideo = null;     // video_health from the same event: mode and freshness, not the local probe
+  let captureHardware = null;  // hardware block from the same event
+  // VID02: one eligibility answer drives every capture decision below. The local device probe
+  // alone never decides — in remote mode there is no local device by design.
+  function captureInfo() {
+    if (typeof captureEligibility !== "function") {
+      return { state: "unknown", available: captureDevice !== false, mode: null, detail: "" };
+    }
+    return captureEligibility(captureVideo, captureHardware);
+  }
   let shownTarget;             // the target the console last set itself up for
   let selection = 0;           // bumps on every change of target, so a late answer for an earlier one is dropped
 
@@ -580,7 +591,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const choices = servers.map(server => [server.name, server.viewOnly ? server.name + " (view only)" : server.name]);
     // The empty route is a source, never another BMC. Keep bare links usable without
     // silently changing the machine receiving keyboard or mouse input.
-    const noCapture = captureDevice === false && servers.length > 0;
+    const noCapture = !captureInfo().available && servers.length > 0;
     if (!noCapture || !target) {
       const label = noCapture ? (bmcList.default ? "Default BMC · " + bmcList.default : "Choose a server")
         : bmcList?.default ? "Hub capture / default BMC" : "Hub capture";
@@ -604,7 +615,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const plan = consolePlan();
     // Capture gets a few seconds to connect before the stage calls itself empty, so a normal
     // page load does not flash the panel.
-    const connecting = plan.capture && !whepConnected && whepFailures === 0 && captureDevice !== false &&
+    const connecting = plan.capture && !whepConnected && whepFailures === 0 && captureInfo().available &&
       Date.now() - whepStartedAt < STAGE_GRACE_MS;
     if (connecting && !stageTimer) stageTimer = setTimeout(() => { stageTimer = null; renderStage(); }, STAGE_GRACE_MS);
     const showing = window.__bmcVideoSource || (plan.capture && whepConnected) || connecting;
@@ -613,7 +624,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const set = (id, text) => { const node = document.getElementById(id); if (node) node.textContent = text; };
     const machine = rackMachine?.machine;
     const mapped = machine && machine !== "@console" ? machine : null;
-    set("stage-target", plan.target || (captureDevice === false ? plan.bmc || "No server selected" : mapped || "Hub capture"));
+    set("stage-target", plan.target || (!captureInfo().available ? plan.bmc || "No server selected" : mapped || "Hub capture"));
     const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
     const lead = (text) => text.replace(/^the /, "The ");  // server names keep their case
     const whose = plan.bmc ? `${plan.bmc}'s` : "the default server's";
@@ -636,7 +647,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       : bmcProgress === "connected" ? "Connected. Waiting up to 20 seconds for the first video frame…"
       : `Connecting to ${whose} BMC video…`);
     set("stage-capture", !plan.capture ? plan.captureWhy
-      : captureDevice === false ? "No video capture device is detected on the hub"
+      : !captureInfo().available ? captureInfo().detail
       : whepConnected ? "Connected"
       : `Not connected (${connectionStatus?.innerText || "waiting"})`);
   }
@@ -686,10 +697,16 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   document.addEventListener("console:status", (event) => {
-    const device = event.detail?.observation?.hardware?.capture_device;
-    const previous = captureDevice;
+    const observation = event.detail?.observation;
+    const device = observation?.hardware?.capture_device;
+    // The probe is only one input to eligibility now: capture can flip available or gone with
+    // the device node unchanged (a remote pipeline configuring, frames starting or stopping),
+    // so the picker follows the eligibility answer itself.
+    const previouslyAvailable = captureInfo().available;
     captureDevice = typeof device === "boolean" ? device : null;
-    if (previous !== captureDevice) renderServerPicker();
+    captureVideo = observation?.video_health || null;
+    captureHardware = observation?.hardware || null;
+    if (previouslyAvailable !== captureInfo().available) renderServerPicker();
     renderStage();
   });
 
@@ -1210,7 +1227,28 @@ document.addEventListener("DOMContentLoaded", async () => {
       const label = image.name || image.filename || "Image selected";
       bootCurrentImage.textContent = image.source ? `${label} · ${sourceLabel(image.source)}` : label;
     }
+    if (bootClearSelectionBtn) bootClearSelectionBtn.hidden = !selectedBootImageId;
     renderBootImages();
+  }
+
+  async function clearBootImageSelection(button) {
+    if (button) button.disabled = true;
+    setBootSourceStatus("Restoring local-disk boot…");
+    try {
+      await requestBootJson("/api/boot/clear", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      renderCurrentBootImage(null);
+      setBootSourceStatus("Next PXE boot uses the local disk.", "success");
+      await Promise.allSettled([loadBootCatalog(), loadNetbootStatus()]);
+    } catch (error) {
+      setBootSourceStatus(`Could not restore local-disk boot: ${error.message}`, "error");
+      console.error("Could not clear the network boot selection:", error);
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
   async function loadCurrentBootImage() {
@@ -1569,6 +1607,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   if (bootRefreshBtn) bootRefreshBtn.addEventListener("click", refreshBootData);
   if (netbootToggleBtn) netbootToggleBtn.addEventListener("click", toggleNetboot);
+  if (bootClearSelectionBtn) bootClearSelectionBtn.addEventListener("click", () => clearBootImageSelection(bootClearSelectionBtn));
 
   // ==========================================
   // 5. HID / WEBSOCKET Logic (RESTORED OLD LOGIC)

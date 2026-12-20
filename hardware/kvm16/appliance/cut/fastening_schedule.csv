@@ -1,0 +1,12 @@
+variant,joint,what,qty,hardware
+1U,J01,lid returns -> walls,10,M3x6 button into an M3 U-clip (speed) nut on the wall's top edge
+1U,J02,rear panel flanges -> walls,4,"M3x6 button + 7 mm washer + M3 nut, head outside"
+1U,J03,rack ears + front panel flanges -> walls,4,"M4x8 flat head countersunk in the ear leg, through wall and panel flange, M4 nyloc inside"
+1U,T01,panel bottom tabs -> floor slots,0,"tab-and-slot, 8 tabs, no fasteners"
+2U,J01,lid returns -> walls,10,M3x6 button into an M3 U-clip (speed) nut on the wall's top edge
+2U,J02,rear panel flanges -> walls,4,"M3x6 button + 7 mm washer + M3 nut, head outside"
+2U,J03,rack ears + front panel flanges -> walls,6,"M4x8 flat head countersunk in the ear leg, through wall and panel flange, M4 nyloc inside"
+2U,T01,panel bottom tabs -> floor slots,0,"tab-and-slot, 8 tabs, no fasteners"
+2U,J04,floor pan flanges -> skins,14,"M3x6 button + 7 mm washer + M3 nut, head outside"
+2U,J05,shelf side flanges -> walls,6,"M3x6 button + washer + M3 nut, head outside"
+2U,T02,shelf rear tabs -> rear panel slots,0,"tab-and-slot, 5 tabs, no fasteners"

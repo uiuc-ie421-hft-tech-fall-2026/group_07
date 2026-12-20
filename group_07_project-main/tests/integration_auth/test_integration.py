@@ -7,6 +7,12 @@ temporary directory. No GPIO, HID, USB gadget, or NBD operations are performed.
 
 import argparse
 import http.client
+import http.server
+import shutil
+import signal
+import socket
+import threading
+from urllib.parse import parse_qs, urlsplit
 import json
 import os
 from pathlib import Path
@@ -34,7 +40,8 @@ class AuthServer(UploadServer):
         env.update(KVM_AUTH_CONF=str(root / "auth.conf"),
                    KVM_SESSION_DIR=str(root / "sessions"),
                    KVM_AUDIT_PATH=str(root / "audit.jsonl"),
-                   KVM_MONITOR_TOKEN_PATH=str(root / "monitor.token"))
+                   KVM_MONITOR_TOKEN_PATH=str(root / "monitor.token"),
+                   KVM_VIDEO_TOKEN_TTL_S="2")
         self.log = tempfile.TemporaryFile(mode="w+b")
         self.process = subprocess.Popen(
             [str(SERVER_BINARY), str(root / "uploads")],
@@ -99,6 +106,104 @@ class AuthUploadIntegrationTests(unittest.TestCase):
         self.assertIn("HttpOnly", headers["Set-Cookie"])
         self.assertIn("SameSite=Strict", headers["Set-Cookie"])
         return headers["Set-Cookie"].split(";", 1)[0]
+
+    @unittest.skipUnless(shutil.which("caddy"), "install Caddy to run the WHEP proxy fixture")
+    def test_whep_through_the_browser_proxy(self):
+        offers = []
+        ticket = {"token": None}
+
+        class Media(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass  # never log the request line or query
+
+            def do_POST(self):
+                uri = urlsplit(self.path)
+                body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                forwarded = parse_qs(uri.query).get("token") == [ticket["token"]]
+                offers.append((uri.path, forwarded, body == b"v=0\r\n"))
+                self.send_response(201)
+                self.send_header("Location", "/hdmi/whep/session")
+                self.end_headers()
+
+        media = http.server.HTTPServer(("127.0.0.1", 0), Media)
+        self.addCleanup(media.server_close)
+        threading.Thread(target=media.serve_forever, daemon=True).start()
+        self.addCleanup(media.shutdown)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        template = Path(__file__).resolve().parents[2] / "config/Caddyfile"
+        config = template.read_text().replace("kvm.lab {", f"http://127.0.0.1:{port} {{", 1)
+        config = config.replace("tls internal", "bind 127.0.0.1", 1)
+        config = config.replace("127.0.0.1:8000", f"127.0.0.1:{self.server.port}")
+        config = config.replace("127.0.0.1:8889", f"127.0.0.1:{media.server_port}")
+        proxy_config = self.root / "Caddyfile"
+        proxy_config.write_text("{\n admin off\n}\n" + config)
+        log = self.root / "proxy.log"
+        with log.open("wb") as output:
+            proxy = subprocess.Popen(["caddy", "run", "--config", str(proxy_config)],
+                                     env=dict(os.environ, XDG_CONFIG_HOME=str(self.root),
+                                              XDG_DATA_HOME=str(self.root)),
+                                     stdout=output, stderr=subprocess.STDOUT)
+        self.addCleanup(proxy.wait, 5)
+        self.addCleanup(proxy.terminate)
+
+        def request(method, path, cookie=None):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+            try:
+                headers = {"Cookie": cookie} if cookie else {}
+                if method == "POST":
+                    headers["Content-Type"] = "application/sdp"
+                connection.request(method, path, b"v=0\r\n" if method == "POST" else None, headers)
+                result = connection.getresponse()
+                return result.status, result.getheader("Location"), result.read()
+            finally:
+                connection.close()
+
+        for _ in range(100):
+            try:
+                if request("GET", "/api/video/token")[0] == 401:
+                    break
+            except OSError:
+                pass
+            if proxy.poll() is not None:
+                self.fail("Caddy failed before issuance: " + log.read_text()[-500:])
+            time.sleep(0.05)
+        else:
+            self.fail("Caddy did not reach the session gate")
+
+        cookie = self.login("viewer")
+        status, _, body = request("GET", "/api/video/token", cookie)
+        self.assertEqual(status, 200)
+        ticket = json.loads(body)
+        self.assertEqual(ticket["expires_in"], 60)
+        offer = ticket["url"]
+        status, location, _ = request("POST", offer)
+        self.assertEqual(status, 201)
+        self.assertTrue(location == "/whep/hdmi/whep/session", "unexpected session Location")
+        self.assertEqual(offers, [("/hdmi/whep", True, True)])
+        self.assertEqual(request("POST", "/whep/hdmi/whep")[0], 401)
+        self.assertEqual(request("POST", offer.replace("/hdmi/", "/webcam/"))[0], 401)
+        self.assertEqual(len(offers), 1)
+        # Either credential can authenticate. A bad cookie does not mask a
+        # valid video token, and an expired token does not veto a live session.
+        invalid_cookie = cookie.split("=", 1)[0] + "=" + "0" * 64
+        self.assertEqual(request("POST", offer, invalid_cookie)[0], 201)
+        process = self.server.process
+        process.send_signal(signal.SIGUSR1)
+        self.assertTrue(select.select([process.stdout], [], [], 4)[0])
+        self.assertEqual(process.stdout.readline().strip(), b"CLOCK_ADVANCED")
+        self.assertEqual(request("POST", offer)[0], 401)
+        self.assertEqual(len(offers), 2)
+        self.assertEqual(request("POST", offer, cookie)[0], 201)
+        self.assertEqual(len(offers), 3)
+        proxy.terminate()
+        proxy.wait(timeout=5)
+        token = ticket["token"].encode()
+        for path in (log, self.root / "audit.jsonl"):
+            self.assertFalse(token in path.read_bytes(), "video token in fixture logs")
+        self.assertFalse(token in os.pread(self.server.log.fileno(), os.fstat(self.server.log.fileno()).st_size, 0),
+                         "video token in server log")
 
     def events(self):
         path = self.root / "audit.jsonl"
@@ -241,6 +346,167 @@ class AuthUploadIntegrationTests(unittest.TestCase):
                     self.assertEqual(len(payload["confirm_token"]), 48)
                     self.assertEqual(payload["expires_in"], 60)
         self.assertEqual(self.events(), [])
+
+
+class ForwardAuthFixture:
+    """Loopback stand-in for the Caddy contract: forward_auth asks kvm-web's /api/auth/verify
+    about the original path+query in X-Forwarded-Uri, and only a 204 proxies the offer upstream."""
+
+    def __init__(self, verify_port):
+        self.verify_port = verify_port
+        self.offers = []
+        import threading
+        import http.server
+        fixture = self
+
+        class Upstream(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                fixture.offers.append((self.path, self.rfile.read(length)))
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *_args):
+                pass
+
+        class Proxy(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                headers = {"X-Forwarded-Uri": self.path}
+                if self.headers.get("Cookie"):
+                    headers["Cookie"] = self.headers["Cookie"]
+                verify = http.client.HTTPConnection("127.0.0.1", fixture.verify_port, timeout=5)
+                try:
+                    verify.request("GET", "/api/auth/verify", None, headers)
+                    verdict = verify.getresponse()
+                    verdict.read()
+                    status = verdict.status
+                finally:
+                    verify.close()
+                if status != 204:
+                    self.send_response(401)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                upstream = http.client.HTTPConnection("127.0.0.1", fixture.upstream_port, timeout=5)
+                try:
+                    upstream.request("POST", self.path, body, {"Content-Type": "application/sdp"})
+                    answer = upstream.getresponse()
+                    answer.read()
+                    self.send_response(answer.status)
+                finally:
+                    upstream.close()
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *_args):
+                pass
+
+        self.upstream_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+        self.upstream_port = self.upstream_server.server_address[1]
+        self.proxy_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+        self.proxy_port = self.proxy_server.server_address[1]
+        threading.Thread(target=self.upstream_server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.proxy_server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.upstream_server.shutdown()
+        self.proxy_server.shutdown()
+        self.upstream_server.server_close()
+        self.proxy_server.server_close()
+
+    def post_offer(self, path, cookie=None):
+        headers = {"Content-Type": "application/sdp"}
+        if cookie:
+            headers["Cookie"] = cookie
+        connection = http.client.HTTPConnection("127.0.0.1", self.proxy_port, timeout=5)
+        try:
+            connection.request("POST", path, b"v=0 offer", headers)
+            response = connection.getresponse()
+            response.read()
+            return response.status
+        finally:
+            connection.close()
+
+
+class VideoTokenIntegrationTests(unittest.TestCase):
+    """UI05: signed WHEP tokens from the browser path, through a loopback forward_auth fixture."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.password_hash = subprocess.check_output(
+            [str(SERVER_BINARY), "--fixture-hash"], text=True).strip()
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="kvm-video-token-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.directory = self.root / "uploads"
+        self.directory.mkdir()
+        (self.root / "auth.conf").write_text(
+            f"operator:{self.password_hash}:admin\nviewer:{self.password_hash}:viewer\n")
+        self.server = AuthServer(self.root)
+        self.addCleanup(self.server.close)
+        self.proxy = ForwardAuthFixture(self.server.port)
+        self.addCleanup(self.proxy.close)
+
+    def login(self, user="operator"):
+        status, headers, body = self.server.api("/api/auth/login", "POST", {"username": user, "password": PASSWORD})
+        self.assertEqual(status, 200, body)
+        return headers["Set-Cookie"].split(";", 1)[0]
+
+    def issue(self, cookie):
+        status, _, body = self.server.api("/api/video/token", cookie=cookie)
+        self.assertEqual(status, 200, body)
+        return json.loads(body)
+
+    def test_signed_whep_reaches_the_upstream_only_while_the_token_is_valid(self):
+        cookie = self.login()
+        payload = self.issue(cookie)
+        token = payload["token"]
+        self.assertEqual(len(token), 64)
+        self.assertEqual(payload["expires_in"], 2)
+
+        offers = []
+        # A cookieless offer carrying the valid token on the HDMI WHEP path reaches the upstream.
+        self.assertEqual(self.proxy.post_offer(f"/whep/hdmi/whep?token={token}"), 200)
+        offers = list(self.proxy.offers)
+        self.assertEqual(len(offers), 1)
+        # Compare without naming the token in the assertion: a failure must not print it.
+        self.assertEqual(offers[0][0].split("?token=")[0], "/whep/hdmi/whep")
+        self.assertTrue(offers[0][0].endswith(token), "upstream path does not carry the issued token")
+
+        # The same token anywhere else, malformed or missing never reaches it.
+        self.assertEqual(self.proxy.post_offer(f"/api/inventory?token={token}"), 401)
+        self.assertEqual(self.proxy.post_offer("/whep/hdmi/whep"), 401)
+        self.assertEqual(self.proxy.post_offer("/whep/hdmi/whep?token=" + "0" * 64), 401)
+        self.assertEqual(self.proxy.post_offer(f"/whep/hdmi/whep/../hdmi/whep?token={token}"), 401)
+        self.assertEqual(len(self.proxy.offers), 1)
+
+        # Expiry: the fixture TTL is two seconds, so the same offer is refused afterwards.
+        time.sleep(2.2)
+        self.assertEqual(self.proxy.post_offer(f"/whep/hdmi/whep?token={token}"), 401)
+        self.assertEqual(len(self.proxy.offers), 1)
+
+    def test_cookie_precedence_and_token_secrecy(self):
+        cookie = self.login()
+        payload = self.issue(cookie)
+        token = payload["token"]
+        # A valid session cookie alone authorizes, and junk in the token parameter does not
+        # demote it: the cookie is the stronger evidence and wins.
+        self.assertEqual(self.proxy.post_offer("/whep/hdmi/whep", cookie=cookie), 200)
+        self.assertEqual(self.proxy.post_offer("/whep/hdmi/whep?token=" + "0" * 64, cookie=cookie), 200)
+        self.assertEqual(len(self.proxy.offers), 2)
+        # A signed-out session ends the token with it: logout, then even the token fails.
+        self.server.api("/api/auth/logout", "POST", cookie=cookie)
+        self.assertEqual(self.proxy.post_offer(f"/whep/hdmi/whep?token={token}"), 401)
+        # The token text is never written to the audit log or the server's own output.
+        raw = (self.root / "audit.jsonl").read_text()
+        self.assertNotIn(token, raw)
+        self.server.log.seek(0)
+        self.assertNotIn(token.encode(), self.server.log.read())
 
 
 if __name__ == "__main__":

@@ -193,6 +193,19 @@
       "expected": []
     },
     {
+      "name": "CMOS battery warning from the BMC",
+      "state": {
+        "capabilities": {"bmc": true},
+        "bmc": {"reachable": true, "stale": false},
+        "bmcSensors": {"sensors": [
+          {"id": "vbat", "name": "VBAT", "value": 2.9, "unit": "Volts", "status": "warning"}
+        ]}
+      },
+      "expected": [
+        ["sensor:vbat", "warn", "VBAT warning", "BMC reports 2.9 Volts."]
+      ]
+    },
+    {
       "name": "flagged sensors, faults first, integer readings and missing values",
       "state": {
         "capabilities": {"bmc": true},

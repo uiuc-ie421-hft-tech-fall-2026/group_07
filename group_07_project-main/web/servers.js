@@ -159,10 +159,46 @@
     return "";
   }
 
+  function memtestAvailability(server) {
+    const power = observedPower(server && server.power);
+    const image = typeof (server && server.memtest_image) === "string" ? server.memtest_image.trim() : "";
+    if (power === "on") {
+      return { available: false, state: "on", image,
+        reason: "Power down this server before running memtest." };
+    }
+    if (power !== "off") {
+      return { available: false, state: "unknown", image,
+        reason: "Power state is unknown. Confirm this server is powered off before running memtest." };
+    }
+    if (!image) {
+      return { available: false, state: "unconfigured", image: "",
+        reason: "No memtest image is configured for this server. Set memtest_image under vmedia_sources in bmc-targets.ini." };
+    }
+    return { available: true, state: "ready", image, reason: "" };
+  }
+
+  function memtestUnavailableReason(server) {
+    return memtestAvailability(server).reason;
+  }
+
+  function memtestConfirmation(server) {
+    const route = server.endpoint || {};
+    const destination = server.host + ", IPMI port " + route.ipmi_port +
+      (route.redfish && route.redfish !== "off" ? ", Redfish " + route.redfish : "");
+    const image = String(server.memtest_image || "").trim();
+    return "Run memtest on " + server.name + " (BMC " + destination + ")?\n\n" +
+      "Server: " + server.name + "\n" +
+      "Image: " + image + "\n" +
+      "Boot intent: one-time CD boot override (next boot only)\n\n" +
+      "The hub will re-check that the BMC reports power off before mounting and will refuse with " +
+      "no reset or power-off if the server is powered on or unknown.";
+  }
+
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { toneFor, stateLabel, ago, countsLine, factsFor, compactLine, askQuestion, hubLink,
       focusFrom, mentions, focusedSummary, summaryQuestion, selectsCard, observedPower, powerIndicator,
-      criticalAttention, bmcPowerAvailability, powerUnavailableReason };
+      criticalAttention, bmcPowerAvailability, powerUnavailableReason,
+      memtestAvailability, memtestUnavailableReason, memtestConfirmation };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -335,7 +371,7 @@
 
   // ---- Servers page ---------------------------------------------------------------------------
 
-  const page = { data: null, timer: null, role: null, focus: null };
+  const page = { data: null, recovery: null, timer: null, role: null, focus: null };
 
   function showError(error) {
     const box = $("fleet-error");
@@ -485,11 +521,14 @@
       else if (!available[action]) button.title = powerUnavailableReason(action, server.power);
       button.addEventListener("click", async () => {
         if (powerState.get(server.name)?.busy || !bmcPowerAvailability(server.power)[action]) return;
-        if (!root.confirm(label + " " + server.name + " (BMC " + destination + ")?\n\n" + warning)) return;
+        if (typeof root.prompt !== "function") return;
+        const typed = root.prompt(label + " " + server.name + " (BMC " + destination + ")?\n\n" + warning +
+          "\n\nType " + server.name + " to confirm.");
+        if (typed !== server.name) return;
         powerState.set(server.name, { busy: true, message: label + " requested…" });
         renderPage(page.data);
         try {
-          const confirm = { server: server.name, host: server.host, endpoint: route, action };
+          const confirm = { server: typed, host: server.host, endpoint: route, action };
           await api("bmc/" + encodeURIComponent(server.name) + "/power",
             { method: "POST", body: JSON.stringify({ action, confirm }) });
           powerState.set(server.name, { message: label + " sent. Check the power state after the server responds." });
@@ -504,6 +543,136 @@
     group.appendChild(el("span", { class: "summary-meta fleet-power-note" }, powerStateNote(server.power)));
     if (state) group.appendChild(el("span", { class: state.error ? "fleet-error fleet-power-result" : "summary-meta fleet-power-result",
       role: state.error ? "alert" : "status" }, state.message));
+    // Bounded chassis identify (PAR13): one fixed finite duration, target-bound confirmation,
+    // disabled while a request is pending. Physical confirmation that the LED is really
+    // blinking is a separate observation the page cannot make — it stays an unfilled field.
+    const identify = identifyState.get(server.name);
+    const identifyButton = el("button", { class: "btn", type: "button" }, "Blink identify LED (15 s)");
+    identifyButton.title = "Ask the BMC to blink the chassis identify LED for 15 seconds. " +
+      "On a BMC without timed blink the LED stays on until a seconds=0 request turns it off.";
+    identifyButton.disabled = !!identify?.busy;
+    if (identify?.busy) identifyButton.title = "An identify request is already in progress.";
+    identifyButton.addEventListener("click", async () => {
+      if (identifyState.get(server.name)?.busy) return;
+      if (!root.confirm("Blink the identify LED of " + server.name + " (BMC " + destination + ") for 15 seconds?")) return;
+      identifyState.set(server.name, { busy: true, message: "Identify requested…" });
+      renderPage(page.data);
+      try {
+        const confirm = { server: server.name, host: server.host, endpoint: route, seconds: 15 };
+        const reply = await api("bmc/" + encodeURIComponent(server.name) + "/identify",
+          { method: "POST", body: JSON.stringify({ seconds: 15, confirm }) });
+        // Redfish has no timed blink: the driver then says the LED stays on until turned off.
+        // Show that note rather than promising an automatic shutoff the target cannot do.
+        identifyState.set(server.name, { message: reply.note ? "Identify accepted. " + reply.note
+          : "Identify request accepted by the BMC. The LED blinks for 15 seconds." });
+      } catch (error) {
+        identifyState.set(server.name, { error: true, message: "Identify unconfirmed: " + error.message });
+      }
+      renderPage(page.data);
+    });
+    group.appendChild(identifyButton);
+    group.appendChild(el("span", { class: "summary-meta fleet-identify-seen" },
+      "LED seen blinking: " + (identify?.seen || "not observed")));
+    if (identify) group.appendChild(el("span", { class: identify.error ? "fleet-error fleet-power-result" : "summary-meta fleet-power-result",
+      role: identify.error ? "alert" : "status" }, identify.message));
+    return group;
+  }
+
+  // Keep identify pending state with its target across polls and navigation.
+  const identifyState = new Map();
+
+  // Keep memtest pending state, stale-check guard and replies with their target across polls.
+  const memtestState = new Map();
+
+  function currentMemtestState(server) {
+    const state = memtestState.get(server.name);
+    if (!state) return null;
+    const check = memtestAvailability(server);
+    if (state.blocked && (check.available || state.message !== check.reason)) {
+      memtestState.delete(server.name);
+      return null;
+    }
+    if (state.stale && !state.busy && server.checked_epoch && server.checked_epoch > (state.submittedEpoch || 0)) {
+      const updated = Object.assign({}, state, { stale: false });
+      memtestState.set(server.name, updated);
+      return updated;
+    }
+    return state;
+  }
+
+  function memtestControls(server) {
+    const group = el("div", { class: "fleet-memtest", role: "group", "aria-label": "Memtest for " + server.name });
+    const messageId = "fleet-memtest-message";
+    const check = memtestAvailability(server);
+    const state = currentMemtestState(server);
+    const blockedReason = state?.busy ? "A memtest start request is already in progress." :
+      !check.available ? check.reason :
+      state?.stale ? "Refresh this server (Check now) before another memtest attempt." : "";
+    const unavailable = !!blockedReason;
+    // Keep the button clickable (aria-disabled instead of native disabled) so both hover and click
+    // explain why memtest cannot start when the server is powered on, unknown or unconfigured.
+    const button = el("button", {
+      class: unavailable ? "btn is-unavailable" : "btn",
+      type: "button",
+      "aria-describedby": messageId,
+    }, "Run memtest");
+    if (unavailable) {
+      button.setAttribute("aria-disabled", "true");
+      button.title = blockedReason;
+    } else {
+      button.title = "Start a one-time boot into " + check.image + " while this server is powered off.";
+    }
+    button.addEventListener("click", async () => {
+      const current = currentMemtestState(server);
+      if (current?.busy) return;
+      const fresh = memtestAvailability(server);
+      if (!fresh.available) {
+        memtestState.set(server.name, { error: true, blocked: true, message: fresh.reason });
+        renderPage(page.data);
+        return;
+      }
+      if (current?.stale) {
+        memtestState.set(server.name, { error: true, stale: true, submittedEpoch: current.submittedEpoch,
+          message: "Refresh this server (Check now) before another memtest attempt." });
+        renderPage(page.data);
+        return;
+      }
+      if (!root.confirm(memtestConfirmation(server))) return;
+      const ticket = { server: server.name, image: fresh.image, submittedEpoch: server.checked_epoch || 0 };
+      memtestState.set(ticket.server, { busy: true, stale: true, submittedEpoch: ticket.submittedEpoch,
+        message: "Starting memtest on " + ticket.server + "…" });
+      renderPage(page.data);
+      try {
+        const result = await api("vmedia/" + encodeURIComponent(ticket.server), {
+          method: "POST",
+          body: JSON.stringify({ action: "memtest", confirm: { server: ticket.server, image: ticket.image } }),
+        });
+        const evidence = root.KvmVmediaBootEvidence && typeof root.KvmVmediaBootEvidence.bootAcceptedEvidence === "function" ?
+          root.KvmVmediaBootEvidence.bootAcceptedEvidence(result, ticket) : null;
+        const headline = evidence && evidence.headline ? evidence.headline : "Command accepted; boot result unknown";
+        memtestState.set(ticket.server, { stale: true, submittedEpoch: ticket.submittedEpoch,
+          message: headline + " Check the server console or screen to confirm memtest started." });
+        refresh(ticket.server);
+      } catch (error) {
+        memtestState.set(ticket.server, { error: true, stale: error.status !== 409,
+          submittedEpoch: ticket.submittedEpoch, message: "Memtest refused or failed: " + error.message });
+        refresh(ticket.server);
+      }
+      renderPage(page.data);
+    });
+    group.appendChild(button);
+    if (state?.message) {
+      group.appendChild(el("span", {
+        id: messageId,
+        class: state.error ? "fleet-error fleet-memtest-result" : "summary-meta fleet-memtest-result",
+        role: state.error ? "alert" : "status",
+      }, state.message));
+    } else if (!check.available) {
+      group.appendChild(el("span", { id: messageId, class: "summary-meta fleet-memtest-note" }, check.reason));
+    } else {
+      group.appendChild(el("span", { id: messageId, class: "summary-meta fleet-memtest-note" },
+        "Configured image: " + check.image + " (one-time boot; re-checks power off before mounting)."));
+    }
     return group;
   }
 
@@ -544,6 +713,7 @@
 
     if (!selectable && data.can_control && server.host && server.endpoint && ["control", "full"].includes(server.access)) {
       node.appendChild(powerControls(server));
+      node.appendChild(memtestControls(server));
     }
     const note = noteFor(data, server.name);
     if (note) {
@@ -601,6 +771,9 @@
     $("fleet-hardware").hidden = !hardware;
     $("fleet-poll").textContent = data.total ? "Checked every " + Math.round(data.poll_seconds / 60 * 10) / 10 +
       " min" + (data.agent && data.agent.auto && data.agent.provider !== "off" ? "; the agent rewrites the summary when something changes" : "") : "";
+    root.kvmCanControl = !!data.can_control;
+    root.kvmFleetServers = Object.fromEntries(data.servers.map(server =>
+      [server.name, { host: server.host, endpoint: server.endpoint, access: server.access }]));
     const selectedName = focusFrom(location.hash, data.servers.map(server => server.name));
     const selected = data.servers.find(server => server.name === selectedName);
     arrange(!!selected);
@@ -611,6 +784,19 @@
     grid.replaceChildren();
     focus.replaceChildren();
     $("selected-server").hidden = !selected;
+    const vitals = $("selected-vitals");
+    if (vitals) {
+      if (selected && root.kvmServerVitals) {
+        root.kvmServerVitals.renderVitalsStrip(vitals, root.kvmServerVitals.serverVitalsModel(selected, {
+          pollSeconds: data.poll_seconds,
+          recovery: page.recovery,
+          nowS: nowSeconds(),
+        }));
+      } else {
+        vitals.replaceChildren();
+        vitals.hidden = true;
+      }
+    }
     $("show-all-servers").setAttribute("href", "/servers.html" + (location.search || ""));
     publishFocus(selectedName);
     root.serialPanel?.select(selected);
@@ -627,13 +813,22 @@
     if (selected) appendCard(focus, selected);
     shown.forEach(server => appendCard(grid, server));
     $("fleet-empty").hidden = !!selected || shown.length > 0;
-    if (!shown.length && data.total) $("fleet-empty").textContent = "No servers need attention.";
+    // A filter with no matches must not replace the setup link between polls.
+    $("fleet-filter-empty").hidden = !data.servers.length;
+    $("fleet-unconfigured").hidden = !!data.servers.length;
   }
 
   async function load() {
     clearTimeout(page.timer);
     try {
-      renderPage(await api("fleet"));
+      const [fleet, recovery] = await Promise.all([
+        api("fleet"),
+        api("agent/recovery").catch(() => null),
+      ]);
+      if (recovery && typeof recovery === "object" && recovery.monitor && typeof recovery.monitor === "object") {
+        page.recovery = recovery;
+      }
+      renderPage(fleet);
       showError(null);
     } catch (error) {
       if (error.status === 401) {
@@ -678,6 +873,7 @@
       // Before the first answer: a #server- link most likely names a server, so lay the page out for it.
       arrange(/^#server-./.test(location.hash || ""));
       document.addEventListener("hardware:changed", () => load());
+      document.addEventListener("kvm-temp-unit", () => { if (page.data) renderPage(page.data); });
       document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
       if (typeof root.addEventListener === "function") {
         root.addEventListener("hashchange", () => { if (page.data) renderPage(page.data); });

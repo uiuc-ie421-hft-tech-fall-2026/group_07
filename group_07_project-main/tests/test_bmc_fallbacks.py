@@ -10,16 +10,20 @@ import http.server
 import io
 import json
 from pathlib import Path
+import ssl
 import sys
 import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVICE = ROOT / "services/kvm-mcp"
 sys.path.insert(0, str(SERVICE))
 
+import certificate_metadata  # noqa: E402
+import clock_inventory  # noqa: E402
 import detect  # noqa: E402
 import dell  # noqa: E402
 import ipmi  # noqa: E402
@@ -28,6 +32,10 @@ import pcie  # noqa: E402
 import supermicro  # noqa: E402
 import redfish  # noqa: E402
 import server  # noqa: E402
+import power_inventory  # noqa: E402
+import storage_inventory  # noqa: E402
+import threshold_inventory  # noqa: E402
+import service_inventory  # noqa: E402
 import targets  # noqa: E402
 import web  # noqa: E402
 
@@ -47,6 +55,14 @@ def resources():
             "Actions": {"#ComputerSystem.Reset": {
                 "target": "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset",
                 "ResetType@Redfish.AllowableValues": ["On", "ForceOff", "GracefulShutdown", "ForceRestart"]}},
+            "BootProgress": {"LastState": "OSBootStarted"},
+            "PostCodes": {"Entries": [
+                {"Sequence": 3, "Code": "0xB4", "Description": "USB device detection",
+                 "Timestamp": "2026-12-19T08:00:03Z"},
+                {"Sequence": 1, "Code": "0x32", "Description": "Memory initialization",
+                 "Timestamp": "2026-12-19T08:00:01Z"},
+                {"Sequence": 2, "Code": "0xB4", "Description": "USB device detection, first pass",
+                 "Timestamp": "2026-12-19T08:00:02Z"}]},
             "PCIeDevices": [{"@odata.id": "/redfish/v1/Systems/1/PCIeDevices/gpu0"},
                             {"@odata.id": "/redfish/v1/Systems/1/PCIeDevices/nic0"}]},
         "/redfish/v1/Systems/1/PCIeDevices/gpu0": {
@@ -80,12 +96,49 @@ def resources():
                  "RelatedItem": [{"@odata.id": "/redfish/v1/Chassis/1/PCIeSlots"}]}],
             "Fans": [{"Name": "FAN1", "Reading": 5400, "ReadingUnits": "RPM", "Status": {"Health": "OK"}}]},
         "/redfish/v1/Chassis/1/Power": {
+            "@odata.id": "/redfish/v1/Chassis/1/Power",
             "Voltages": [{"Name": "12V", "ReadingVolts": 12.1, "Status": {"Health": "OK"}}],
-            "PowerControl": [{"Name": "System Power", "PowerConsumedWatts": 610}]},
+            "PowerControl": [{"Name": "System Power", "PowerConsumedWatts": 610, "PowerCapacityWatts": 1200,
+                              "PowerMetrics": {"IntervalInMin": 15, "MinConsumedWatts": 0,
+                                               "MaxConsumedWatts": 810, "AverageConsumedWatts": 540}}],
+            "PowerSupplies": [
+                {"MemberId": "ps0", "Name": "PSU 1", "PowerSupplyType": "AC", "LineInputVoltageType": "ACMidLine",
+                 "LineInputVoltage": 208, "PowerInputWatts": 640, "PowerOutputWatts": 600,
+                 "FirmwareVersion": "1.2", "Model": "PWS-1K", "Status": {"Health": "OK", "State": "Enabled"}},
+                {"MemberId": "ps1", "Name": "PSU 2", "PowerSupplyType": "AC",
+                 "PowerOutputWatts": 0,
+                 "Status": {"Health": "Critical", "State": "StandbyOffline"}}]},
         "/redfish/v1/Managers": {"Members": [{"@odata.id": "/redfish/v1/Managers/1"}]},
         "/redfish/v1/Managers/1": {
+            "@odata.id": "/redfish/v1/Managers/1",
             "FirmwareVersion": "5.10", "Manufacturer": "Contoso", "Model": "BMC9",
+            "DateTime": "2026-11-21T09:30:00", "DateTimeOffset": "+00:00",
+            "Syslog": {"Enabled": True, "Servers": [
+                {"Index": 1, "Enabled": True, "Address": "192.0.2.20", "Port": 514,
+                 "Protocol": "UDP", "Password": "fixture-secret"}]},
+            "NetworkProtocol": {"@odata.id": "/redfish/v1/Managers/1/NetworkProtocol"},
             "LogServices": {"@odata.id": "/redfish/v1/Managers/1/LogServices"}},
+           "/redfish/v1/Managers/1/NetworkProtocol": {
+               "@odata.id": "/redfish/v1/Managers/1/NetworkProtocol",
+               "HTTP": {"ProtocolEnabled": False, "Port": 80},
+               "HTTPS": {"ProtocolEnabled": True, "Port": 443},
+               "SSH": {"ProtocolEnabled": True, "Port": 22},
+               "KVMIP": {"ProtocolEnabled": True, "Port": 5900},
+               "VirtualMedia": {"ProtocolEnabled": False, "Port": 623},
+               "WSMAN": {"ProtocolEnabled": True, "Port": 5985},
+               "SNMP": {"ProtocolEnabled": False, "Port": 161},
+               "NTP": {"ProtocolEnabled": True, "NTPServers": ["192.0.2.5"]},
+               "DynamicDNS": {},
+               "SessionTimeout": 1800},
+        "/redfish/v1/AccountService": {
+            "@odata.id": "/redfish/v1/AccountService",
+            "LDAP": {"ServiceEnabled": True,
+                     "ServiceAddresses": ["ldaps://directory.example", "ldaps://backup.example"],
+                     "Authentication": {"Username": "cn=bind,dc=example", "Password": "fixture-secret"}},
+            "ExampleVendorSSO": {"ServiceEnabled": True, "SharedSecret": "fixture-secret"},
+            "IPAccessRules": [
+                {"Order": 2, "Action": "Deny", "AddressFamily": "IPv4"},
+                {"Order": 1, "Action": "Allow", "AddressFamily": "IPv4"}]},
         "/redfish/v1/Managers/1/LogServices": {"Members": [{"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL"}]},
         "/redfish/v1/Managers/1/LogServices/SEL": {
             "Entries": {"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL/Entries"}},
@@ -122,6 +175,28 @@ class FakeSession:
 
 def client(tree=None, **kwargs):
     return redfish.RedfishClient(TARGET, session=FakeSession(tree, **kwargs), base="https://10.0.0.9")
+
+
+def second_vendor_resources(media=True, malformed_member=False):
+    """A sanitized Dell-like Redfish fixture: one system, one manager, one SEL event and no ATEN endpoint."""
+    tree = resources()
+    system = tree["/redfish/v1/Systems/1"]
+    system.update({"Manufacturer": "Dell Inc.", "Model": "PowerEdge R730xd", "SerialNumber": "SANITIZED-TAG",
+                   "PartNumber": "0TEST", "BiosVersion": "2.15.0"})
+    manager = tree["/redfish/v1/Managers/1"]
+    manager.update({"FirmwareVersion": "2.86.86.86", "Manufacturer": "Dell Inc.", "Model": "iDRAC8"})
+    entries = tree["/redfish/v1/Managers/1/LogServices/SEL/Entries"]
+    entries["Members"] = entries["Members"][:1]
+    entries["Members@odata.count"] = 1
+    if media:
+        collection = "/redfish/v1/Managers/1/VirtualMedia"
+        member = collection + "/CD"
+        manager["VirtualMedia"] = {"@odata.id": collection}
+        tree[collection] = {"Members": [{"@odata.id": member}]}
+        tree[member] = "malformed-member" if malformed_member else {
+            "@odata.id": member, "Id": "CD", "Name": "Virtual CD", "MediaTypes": ["CD", "DVD"],
+            "Image": None, "Inserted": False, "ConnectedVia": "NotConnected", "WriteProtected": True}
+    return tree
 
 
 def done(stdout="", returncode=0, stderr=""):
@@ -204,6 +279,426 @@ class RedfishDriverTests(unittest.TestCase):
         self.client = client()
         self.driver = redfish.RedfishDriver(TARGET, client=self.client)
 
+    def test_threshold_inventory_preserves_zero_and_missing_separately(self):
+        result = self.driver.threshold_inventory()
+        records = {(r["sensor_name"], r["kind"]): r for r in result["records"]}
+        cpu_critical = records[("CPU1 Temp", "upper_critical")]
+        self.assertEqual((cpu_critical["present"], cpu_critical["value"], cpu_critical["unit"]),
+                         (True, 95, "degrees C"))
+        fan_lower = records[("FAN1", "lower_critical")]
+        self.assertEqual((fan_lower["present"], fan_lower["value"]), (False, None))
+        self.assertIsNot(fan_lower["value"], 0)
+        self.assertEqual(result["sources"], ["Chassis/Thermal+Power"])
+
+    def test_zero_threshold_stays_numeric_and_carries_unit_time_and_measured(self):
+        result = threshold_inventory.normalize(
+            thermal={"Temperatures": [{
+                "Name": "Inlet", "MemberId": "t0", "ReadingCelsius": 24,
+                "UpperThresholdCritical": 0, "ReadingTime": "2026-11-21T09:30:00+00:00"}]},
+        )
+        record = next(r for r in result["records"] if r["kind"] == "upper_critical")
+        self.assertEqual((record["present"], record["value"]), (True, 0))
+        self.assertEqual((record["unit"], record["firmware_time"], record["measured_value"]),
+                         ("degrees C", "2026-11-21T09:30:00+00:00", 24))
+        self.assertEqual(result["zero_count"], 1)
+        missing = threshold_inventory.normalize(thermal={"Temperatures": [{"Name": "Inlet"}]})
+        upper = next(r for r in missing["records"] if r["kind"] == "upper_critical")
+        self.assertEqual((upper["present"], upper["value"]), (False, None))
+        self.assertEqual(missing["zero_count"], 0)
+
+    def test_newer_sensor_collection_thresholds_use_sensor_ids(self):
+        tree = resources()
+        tree["/redfish/v1/Chassis/1"]["Sensors"] = {"@odata.id": "/redfish/v1/Chassis/1/Sensors"}
+        tree["/redfish/v1/Chassis/1/Sensors"] = {"Members": [{"@odata.id": "/redfish/v1/Chassis/1/Sensors/Inlet"}]}
+        tree["/redfish/v1/Chassis/1/Sensors/Inlet"] = {
+            "Id": "Inlet", "Name": "Inlet Temp", "ReadingType": "Temperature", "Reading": 24,
+            "ReadingUnits": "Cel", "Thresholds": {"UpperCritical": {"Reading": 45}}}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).threshold_inventory()
+        record = next(r for r in result["records"] if r["kind"] == "upper_critical")
+        self.assertEqual((record["sensor_id"], record["value"], record["unit"]), ("Inlet", 45, "Cel"))
+        self.assertEqual(result["sources"], ["Chassis/Sensors"])
+
+    def test_sensorless_board_reports_thresholds_unsupported(self):
+        tree = resources()
+        del tree["/redfish/v1/Chassis/1"]["Thermal"]
+        del tree["/redfish/v1/Chassis/1"]["Power"]
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).threshold_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
+
+    def test_thresholds_from_multiple_legacy_chassis_are_all_kept(self):
+        tree = resources()
+        tree["/redfish/v1/Chassis"]["Members"].append({"@odata.id": "/redfish/v1/Chassis/2"})
+        tree["/redfish/v1/Chassis/2"] = {
+            "@odata.id": "/redfish/v1/Chassis/2",
+            "Thermal": {"@odata.id": "/redfish/v1/Chassis/2/Thermal"}}
+        tree["/redfish/v1/Chassis/2/Thermal"] = {
+            "Temperatures": [{"Name": "CPU2 Temp", "ReadingCelsius": 51, "UpperThresholdCritical": 90}]}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).threshold_inventory()
+        names = {r["sensor_name"] for r in result["records"]}
+        self.assertIn("CPU1 Temp", names)
+        self.assertIn("CPU2 Temp", names)
+        cpu2 = next(r for r in result["records"] if r["sensor_name"] == "CPU2 Temp")
+        cpu1 = next(r for r in result["records"] if r["sensor_name"] == "CPU1 Temp")
+        self.assertTrue(cpu2["source"].startswith("/redfish/v1/Chassis/2/"))
+        self.assertTrue(cpu1["source"].startswith("/redfish/v1/Chassis/1/"))
+
+    def test_unreadable_sensor_collection_falls_back_to_legacy(self):
+        tree = resources()
+        tree["/redfish/v1/Chassis/1"]["Sensors"] = {"@odata.id": "/redfish/v1/Chassis/1/Sensors"}
+        tree["/redfish/v1/Chassis/1/Sensors"] = {"Members": [{"@odata.id": "/redfish/v1/Chassis/1/Sensors/Gone"}]}
+        # /redfish/v1/Chassis/1/Sensors/Gone is absent from the tree: the member read 404s.
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).threshold_inventory()
+        names = {r["sensor_name"] for r in result["records"]}
+        self.assertIn("CPU1 Temp", names)
+
+    def test_unreadable_surface_without_any_legacy_is_unsupported(self):
+        tree = resources()
+        del tree["/redfish/v1/Chassis/1"]["Thermal"]
+        del tree["/redfish/v1/Chassis/1"]["Power"]
+        tree["/redfish/v1/Chassis/1"]["Sensors"] = {"@odata.id": "/redfish/v1/Chassis/1/Sensors"}
+        tree["/redfish/v1/Chassis/1/Sensors"] = {"Members": [{"@odata.id": "/redfish/v1/Chassis/1/Sensors/Gone"}]}
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).threshold_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
+
+    def test_invalid_legacy_entries_do_not_invent_phantom_sensors(self):
+        result = threshold_inventory.normalize(
+            thermal={"Temperatures": [None, "junk", {"Name": "Real", "UpperThresholdCritical": 80}]})
+        names = {r["sensor_name"] for r in result["records"]}
+        self.assertEqual(names, {"Real"})
+        self.assertEqual(len(result["records"]), 6)
+
+    @staticmethod
+    def _storage_tree():
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
+        tree["/redfish/v1/Systems/1/Storage"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0"}]}
+        tree["/redfish/v1/Systems/1/Storage/RAID0"] = {
+            "@odata.id": "/redfish/v1/Systems/1/Storage/RAID0",
+            "Id": "RAID0", "Name": "RAID Controller",
+            "Status": {"Health": "OK", "State": "Enabled"},
+            "StorageControllers": [{
+                "Id": "sc0", "Name": "Embedded RAID", "SpeedGbps": 12,
+                "FirmwareVersion": "1.0", "Status": {"Health": "OK", "State": "Enabled"},
+                "Identifiers": [{"DurableName": "ctl-fixture"}]}],
+            "Volumes": [
+                {"Id": "v0", "Name": "System volume", "RAIDType": "RAID1", "CapacityBytes": 0,
+                 "Status": {"Health": "OK", "State": "Enabled"}},
+                {"Id": "v1", "Name": "Data volume", "RAIDType": "RAID10",
+                 "Status": {"Health": "Warning", "State": "Enabled"}}],
+            "Drives": [
+                {"Id": "d0", "Name": "Bay 0", "CapacityBytes": 960000000000, "Protocol": "SAS",
+                 "MediaType": "SSD", "Status": {"Health": "OK", "State": "Enabled"}},
+                {"Id": "d1", "Name": "Bay 1", "CapacityBytes": 960000000000, "Protocol": "SAS",
+                 "MediaType": "SSD", "Status": {"Health": "Critical", "State": "StandbyOffline"}}],
+        }
+        return tree
+
+    def test_storage_inventory_distinguishes_zero_missing_and_inactive(self):
+        result = redfish.RedfishDriver(TARGET, client=client(self._storage_tree())).storage_inventory()
+        self.assertEqual((result["controller_count"], result["volume_count"], result["drive_count"]), (1, 2, 2))
+        zero_volume = next(v for v in result["volumes"] if v["volume_id"] == "v0")
+        self.assertEqual((zero_volume["capacity_bytes"], zero_volume["capacity_known"]), (0, True))
+        unknown_volume = next(v for v in result["volumes"] if v["volume_id"] == "v1")
+        self.assertEqual((unknown_volume["capacity_bytes"], unknown_volume["capacity_known"]), (None, False))
+        inactive = next(d for d in result["drives"] if d["drive_id"] == "d1")
+        self.assertEqual((inactive["active"], inactive["state"], inactive["present"]), (False, "StandbyOffline", True))
+        active = next(d for d in result["drives"] if d["drive_id"] == "d0")
+        self.assertEqual((active["active"], active["capacity_bytes"]), (True, 960000000000))
+        self.assertEqual(result["inactive_drive_count"], 1)
+        controller = result["controllers"][0]
+        self.assertEqual((controller["controller_id"], controller["speed_gbps"]), ("sc0", 12))
+
+    def test_empty_storage_collection_is_empty_inventory_not_missing(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
+        tree["/redfish/v1/Systems/1/Storage"] = {"Members": []}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
+        self.assertEqual((result["controller_count"], result["drive_count"]), (0, 0))
+
+    def test_missing_storage_surface_is_unsupported(self):
+        with self.assertRaises(IpmiError) as caught:
+            self.driver.storage_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
+
+    def test_linked_controllers_volumes_and_drives_are_resolved(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
+        tree["/redfish/v1/Systems/1/Storage"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0"}]}
+        tree["/redfish/v1/Systems/1/Storage/RAID0"] = {
+            "@odata.id": "/redfish/v1/Systems/1/Storage/RAID0",
+            "Id": "RAID0", "Name": "RAID Controller",
+            "Controllers": {"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Controllers"},
+            "Volumes": {"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Volumes"},
+            "Drives": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Drives/d0"},
+                       {"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Drives/d1"}],
+        }
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Controllers"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Controllers/c0"}]}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Controllers/c0"] = {
+            "Id": "c0", "Name": "Linked RAID", "SpeedGbps": 12,
+            "Status": {"Health": "OK", "State": "Enabled"}}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Volumes"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Volumes/v0"}]}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Volumes/v0"] = {
+            "Id": "v0", "Name": "Linked volume", "RAIDType": "RAID1", "CapacityBytes": 100,
+            "Status": {"Health": "OK", "State": "Enabled"}}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Drives/d0"] = {
+            "Id": "d0", "Name": "Bay 0", "CapacityBytes": 100, "Status": {"Health": "OK", "State": "Enabled"}}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Drives/d1"] = {
+            "Id": "d1", "Name": "Bay 1", "CapacityBytes": 100,
+            "Status": {"Health": "Critical", "State": "StandbyOffline"}}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
+        self.assertEqual((result["controller_count"], result["volume_count"], result["drive_count"]), (1, 1, 2))
+        controller = result["controllers"][0]
+        self.assertEqual((controller["controller_id"], controller["name"]), ("c0", "Linked RAID"))
+        self.assertEqual(result["volumes"][0]["volume_id"], "v0")
+        inactive = next(d for d in result["drives"] if d["drive_id"] == "d1")
+        self.assertEqual(inactive["active"], False)
+        self.assertEqual(result["inactive_drive_count"], 1)
+
+    def test_advertised_but_unreadable_storage_members_are_unavailable_not_empty(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
+        tree["/redfish/v1/Systems/1/Storage"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/Gone"}]}
+        with self.assertRaises(IpmiError):
+            redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
+
+    def test_paginated_controller_collection_is_fully_read(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
+        tree["/redfish/v1/Systems/1/Storage"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0"}]}
+        tree["/redfish/v1/Systems/1/Storage/RAID0"] = {
+            "@odata.id": "/redfish/v1/Systems/1/Storage/RAID0",
+            "Id": "RAID0", "Name": "RAID Controller",
+            "Controllers": {"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Controllers"}}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Controllers"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Controllers/c0"}],
+            "Members@odata.nextLink": "/redfish/v1/Systems/1/Storage/RAID0/Controllers?page=2"}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Controllers?page=2"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Controllers/c1"}]}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Controllers/c0"] = {
+            "Id": "c0", "Name": "First", "Status": {"Health": "OK", "State": "Enabled"}}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Controllers/c1"] = {
+            "Id": "c1", "Name": "Second", "Status": {"Health": "OK", "State": "Enabled"}}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
+        self.assertEqual(result["controller_count"], 2)
+        self.assertEqual({c["controller_id"] for c in result["controllers"]}, {"c0", "c1"})
+
+    def test_unreadable_drive_links_are_counted_not_dropped(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
+        tree["/redfish/v1/Systems/1/Storage"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0"}]}
+        tree["/redfish/v1/Systems/1/Storage/RAID0"] = {
+            "@odata.id": "/redfish/v1/Systems/1/Storage/RAID0",
+            "Id": "RAID0", "Name": "RAID Controller",
+            "Drives": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Drives/d0"},
+                       {"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Drives/gone"}]}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Drives/d0"] = {
+            "Id": "d0", "Name": "Bay 0", "Status": {"Health": "OK", "State": "Enabled"}}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
+        self.assertEqual(result["drive_count"], 1)
+        self.assertEqual(result["unresolved_drive_count"], 1)
+
+    def test_non_local_storage_links_are_never_fetched(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "evil.example/bmc"}
+        session_client = client(tree)
+        result = None
+        with self.assertRaises(IpmiError):
+            redfish.RedfishDriver(TARGET, client=session_client).storage_inventory()
+        self.assertFalse(any("evil.example" in path for path in session_client.session.gets))
+
+    def test_collection_with_only_rejected_references_is_not_an_empty_inventory(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
+        tree["/redfish/v1/Systems/1/Storage"] = {
+            "Members": [{"@odata.id": "evil.example/bmc"}]}
+        with self.assertRaises(IpmiError):
+            redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
+
+    def test_power_inventory_distinguishes_zero_missing_and_inactive(self):
+        result = self.driver.power_inventory()
+        self.assertEqual((result["supply_count"], result["inactive_supply_count"]), (2, 1))
+        ps0 = next(s for s in result["supplies"] if s["supply_id"] == "ps0")
+        self.assertEqual((ps0["input_watts"], ps0["line_input_volts"], ps0["active"]), (640, 208, True))
+        ps1 = next(s for s in result["supplies"] if s["supply_id"] == "ps1")
+        self.assertEqual((ps1["active"], ps1["state"]), (False, "StandbyOffline"))
+        # A published zero output stays numeric zero.
+        self.assertEqual((ps1["output_watts"], ps1["output_known"]), (0, True))
+        # Input watts and line voltage were never published for ps1: unknown, not zero.
+        self.assertEqual((ps1["input_watts"], ps1["input_known"]), (None, False))
+        self.assertEqual((ps1["line_input_volts"], ps1["line_input_known"]), (None, False))
+        control = result["consumption"][0]
+        self.assertEqual((control["consumed_watts"], control["min_watts"], control["interval_minutes"]),
+                         (610, 0, 15))
+        self.assertTrue(control["history_known"])
+
+    def test_absent_psu_bays_are_not_supplies_and_capacity_is_not_output(self):
+        tree = resources()
+        power = tree["/redfish/v1/Chassis/1/Power"]
+        # A bay reporting only a rated capacity publishes no measured output.
+        power["PowerSupplies"][0] = {"MemberId": "ps0", "Name": "PSU 1", "PowerCapacityWatts": 920,
+                                     "LastPowerOutputWatts": 32768,
+                                     "Status": {"Health": "OK", "State": "Enabled"}}
+        power["PowerSupplies"].append({"MemberId": "ps2", "Name": "Empty bay",
+                                       "Status": {"State": "Absent"}})
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).power_inventory()
+        self.assertEqual(result["supply_count"], 2)
+        self.assertNotIn("ps2", {s["supply_id"] for s in result["supplies"]})
+        ps0 = next(s for s in result["supplies"] if s["supply_id"] == "ps0")
+        self.assertEqual((ps0["output_watts"], ps0["output_known"]), (None, False))
+
+    def test_powerless_board_reports_inventory_unsupported(self):
+        tree = resources()
+        del tree["/redfish/v1/Chassis/1"]["Power"]
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).power_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
+
+    def test_identity_policy_preserves_rule_order_and_never_disables_unknown_providers(self):
+        result = self.driver.identity_policy()
+        self.assertEqual((result["provider_count"], result["rule_count"]), (2, 2))
+        ldap = next(p for p in result["providers"] if p["provider"] == "LDAP")
+        self.assertEqual((ldap["enabled"], ldap["server_count"], ldap["understood"]), (True, 2, True))
+        unknown = next(p for p in result["providers"] if p["provider"] == "ExampleVendorSSO")
+        # An unrecognized provider is never interpreted as disabled or enabled.
+        self.assertEqual((unknown["understood"], unknown["enabled"]), (False, None))
+        # Rule order survives normalization even when the BMC lists them unordered.
+        self.assertEqual([r["order"] for r in sorted(result["rules"], key=lambda r: r["order"])], [1, 2])
+        self.assertEqual({r["action"] for r in result["rules"]}, {"allow", "deny"})
+        self.assertEqual((result["snmp_enabled"], result["snmp_known"]), (False, True))
+        # Secrets anywhere in the source document never reach the normalized model.
+        import json as _json
+        self.assertNotIn("fixture-secret", _json.dumps(result))
+        self.assertNotIn("cn=bind", _json.dumps(result))
+
+    def test_snmp_protocol_enabled_counts_as_a_readable_setting(self):
+        tree = resources()
+        tree["/redfish/v1/Managers/1/NetworkProtocol"]["SNMP"] = {"ProtocolEnabled": True}
+        # Strip the account providers so SNMP is the only readable signal.
+        tree["/redfish/v1/AccountService"] = {"@odata.id": "/redfish/v1/AccountService"}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).identity_policy()
+        self.assertEqual((result["snmp_enabled"], result["snmp_known"]), (True, True))
+
+    def test_additional_external_account_providers_are_counted(self):
+        tree = resources()
+        tree["/redfish/v1/AccountService"]["AdditionalExternalAccountProviders"] = {
+            "@odata.id": "/redfish/v1/AccountService/ExternalAccountProviders"}
+        tree["/redfish/v1/AccountService/ExternalAccountProviders"] = {
+            "Members": [{"@odata.id": "/redfish/v1/AccountService/ExternalAccountProviders/0"}]}
+        tree["/redfish/v1/AccountService/ExternalAccountProviders/0"] = {
+            "@odata.id": "/redfish/v1/AccountService/ExternalAccountProviders/0",
+            "Id": "0", "AccountProviderType": "RADIUS", "ServiceEnabled": True,
+            "ServiceAddresses": ["radius.example"]}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).identity_policy()
+        self.assertEqual(result["provider_count"], 3)
+        radius = next(p for p in result["providers"] if p["provider"] == "RADIUS")
+        self.assertEqual((radius["enabled"], radius["understood"], radius["server_count"]), (True, True, 1))
+
+    def test_board_without_account_service_reports_identity_unsupported(self):
+        tree = resources()
+        del tree["/redfish/v1/AccountService"]
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).identity_policy()
+        self.assertEqual(caught.exception.kind, "unsupported")
+
+    def test_post_codes_keep_published_order_and_repeats_distinct(self):
+        result = self.driver.post_codes()
+        self.assertEqual(result["entry_count"], 3)
+        # Published order is preserved verbatim — never sorted by sequence number.
+        self.assertEqual([e["sequence"] for e in result["entries"]], [3, 1, 2])
+        self.assertEqual([e["position"] for e in result["entries"]], [1, 2, 3])
+        # The repeated 0xB4 at two sequence positions stays two distinct events.
+        repeated = [e for e in result["entries"] if e["code"] == "0xB4"]
+        self.assertEqual(len(repeated), 2)
+        self.assertNotEqual(repeated[0]["sequence"], repeated[1]["sequence"])
+        # Original timestamps pass through untouched.
+        self.assertEqual(result["entries"][0]["timestamp"], "2026-12-19T08:00:03Z")
+        progress = result["boot_progress"][0]
+        self.assertEqual(progress["last_state"], "OSBootStarted")
+
+    def test_sequence_zero_stays_zero_not_null(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["PostCodes"]["Entries"][0]["Sequence"] = 0
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).post_codes()
+        self.assertEqual(result["entries"][0]["sequence"], 0)
+
+    def test_boot_progress_last_state_time_is_preserved(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["BootProgress"]["LastStateTime"] = "2026-12-19T08:01:00Z"
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).post_codes()
+        self.assertEqual(result["boot_progress"][0]["last_boot_time"], "2026-12-19T08:01:00Z")
+
+    def test_post_codes_published_as_a_log_service_are_read(self):
+        tree = resources()
+        del tree["/redfish/v1/Systems/1"]["PostCodes"]
+        tree["/redfish/v1/Systems/1"]["LogServices"] = {"@odata.id": "/redfish/v1/Systems/1/LogServices"}
+        tree["/redfish/v1/Systems/1/LogServices"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/LogServices/POST"}]}
+        tree["/redfish/v1/Systems/1/LogServices/POST"] = {
+            "@odata.id": "/redfish/v1/Systems/1/LogServices/POST",
+            "Id": "POST", "Name": "POST Code Log",
+            "Entries": {"@odata.id": "/redfish/v1/Systems/1/LogServices/POST/Entries"}}
+        tree["/redfish/v1/Systems/1/LogServices/POST/Entries"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/LogServices/POST/Entries/1"}],
+            "Members@odata.nextLink": "/redfish/v1/Systems/1/LogServices/POST/Entries?page=2"}
+        tree["/redfish/v1/Systems/1/LogServices/POST/Entries?page=2"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/LogServices/POST/Entries/2"}]}
+        tree["/redfish/v1/Systems/1/LogServices/POST/Entries/1"] = {
+            "Message": "BIOS POST Code", "MessageArgs": ["0x32"], "Created": "2026-12-19T08:00:01Z"}
+        tree["/redfish/v1/Systems/1/LogServices/POST/Entries/2"] = {
+            "Message": "USB device detection", "EntryCode": "0xB4", "Created": "2026-12-19T08:00:03Z"}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).post_codes()
+        self.assertEqual(result["entry_count"], 2)
+        self.assertEqual([e["code"] for e in result["entries"]], ["0x32", "0xB4"])
+        self.assertEqual(result["entries"][0]["timestamp"], "2026-12-19T08:00:01Z")
+
+    def test_system_without_post_surface_reports_unsupported(self):
+        tree = resources()
+        del tree["/redfish/v1/Systems/1"]["PostCodes"]
+        del tree["/redfish/v1/Systems/1"]["BootProgress"]
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).post_codes()
+        self.assertEqual(caught.exception.kind, "unsupported")
+
+    def test_service_inventory_keeps_each_service_independent(self):
+        result = self.driver.service_inventory()
+        services = result["services"]
+        self.assertEqual((services["http"]["enabled"], services["http"]["port"]), (False, 80))
+        self.assertEqual((services["https"]["enabled"], services["https"]["port"]), (True, 443))
+        self.assertEqual((services["snmp"]["enabled"], services["snmp"]["port"]), (False, 161))
+        self.assertEqual(services["ikvm"]["port"], 5900)
+        self.assertEqual((result["session"]["web_timeout_seconds"], result["session"]["source"]),
+                         (1800, "NetworkProtocol.SessionTimeout"))
+        self.assertNotIn("community", json.dumps(result).lower())
+
+    def test_absent_network_protocol_is_unsupported_not_empty_inventory(self):
+        tree = resources()
+        del tree["/redfish/v1/Managers/1/NetworkProtocol"]
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).service_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
+
+    def test_unknown_console_enums_grant_no_permissions(self):
+        result = service_inventory.normalize(
+            None, console={"MouseMode": "hyperbolic", "AttachMode": "surprise"})
+        console = result["console"]
+        self.assertEqual((console["mouse_mode"], console["mouse_mode_qualification"]), (None, "unknown_enum"))
+        self.assertEqual((console["attach_mode"], console["attach_mode_qualification"]), (None, "unknown_enum"))
+        self.assertFalse(console["permits_input"])
+        self.assertFalse(console["permits_media_attach"])
+        known = service_inventory.normalize(None, console={"MouseMode": "Absolute", "AttachMode": "attach"})["console"]
+        self.assertEqual((known["mouse_mode"], known["attach_mode"]), ("absolute", "attach"))
+        absent = service_inventory.normalize(None)["console"]
+        self.assertEqual((absent["present"], absent["mouse_mode_qualification"]), (False, "absent"))
+
     def test_sensors_from_thermal_and_power(self):
         sensors = {sensor["name"]: sensor for sensor in self.driver.sensors()}
         self.assertEqual(sensors["CPU1 Temp"]["value"], 48)
@@ -254,6 +749,15 @@ class RedfishDriverTests(unittest.TestCase):
         self.driver.set_boot_device("pxe", efi=True)
         self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"Boot": {
             "BootSourceOverrideTarget": "Pxe", "BootSourceOverrideEnabled": "Once", "BootSourceOverrideMode": "UEFI"}}))
+        # legacy is explicit too: without the Legacy PATCH a UEFI target would stay UEFI
+        self.driver.set_boot_device("disk", efi=False)
+        self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"Boot": {
+            "BootSourceOverrideTarget": "Hdd", "BootSourceOverrideEnabled": "Once", "BootSourceOverrideMode": "Legacy"}}))
+        # an absent preference asserts no mode at all: an experimental PXE boot must keep
+        # whatever firmware mode the target already has instead of being forced to legacy
+        self.driver.set_boot_device("pxe")
+        self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"Boot": {
+            "BootSourceOverrideTarget": "Pxe", "BootSourceOverrideEnabled": "Once"}}))
         cleared = self.driver.set_boot_device("none", persistent=True, efi=True)
         self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"Boot": {
             "BootSourceOverrideTarget": "None", "BootSourceOverrideEnabled": "Disabled"}}))
@@ -277,10 +781,204 @@ class RedfishDriverTests(unittest.TestCase):
         status = self.driver.chassis_status()
         self.assertEqual((status["power"], status["chassis_intrusion"]), ("on", False))
 
+
+    def test_clock_inventory_normalizes_time_and_restricts_destination_details(self):
+        result = self.driver.clock_inventory()
+        self.assertEqual(result["clock"]["local_time"], "2026-11-21T09:30:00")
+        self.assertEqual(result["clock"]["utc_instant"], "2026-11-21T09:30:00Z")
+        self.assertEqual(result["clock"]["qualification"], "normalized")
+        self.assertEqual((result["ntp"]["present"], result["ntp"]["enabled"], result["ntp"]["server_count"]),
+                         (True, True, 1))
+        self.assertEqual(result["syslog"]["destination_count"], 1)
+        self.assertEqual(result["syslog"]["destinations"], [{"index": 1, "enabled": True}])
+        self.assertNotIn("192.0.2.20", json.dumps(result))
+        self.assertNotIn("fixture-secret", json.dumps(result))
+
+        restricted = self.driver.clock_inventory(include_details=True)
+        destination = restricted["restricted"]["syslog"]["destinations"][0]
+        self.assertEqual((destination["address"], destination["port"], destination["protocol"]),
+                         ("192.0.2.20", 514, "udp"))
+        self.assertEqual(restricted["restricted"]["ntp"]["servers"], ["192.0.2.5"])
+        self.assertNotIn("fixture-secret", json.dumps(restricted))
+
+    def test_clock_offsets_and_unknown_zone_are_not_confused(self):
+        def inventory(offset):
+            return clock_inventory.normalize(
+                {"DateTime": "2026-11-21T12:00:00", "DateTimeOffset": offset}, observed_at=0)["clock"]
+        plus_two = inventory("+02:00")
+        utc = inventory("+00:00")
+        self.assertEqual(plus_two["utc_instant"], "2026-11-21T10:00:00Z")
+        self.assertEqual(utc["utc_instant"], "2026-11-21T12:00:00Z")
+        unknown = inventory(None)
+        self.assertEqual((unknown["utc_instant"], unknown["qualification"]), (None, "unqualified"))
+        conflict = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00+00:00", "DateTimeOffset": "+02:00"})["clock"]
+        self.assertEqual(conflict["qualification"], "conflicting_offset")
+
+    def test_disabled_ntp_does_not_erase_clock_or_empty_destinations(self):
+        result = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00", "DateTimeOffset": "+00:00"},
+            {"NTP": {"ProtocolEnabled": False, "NTPServers": []}},
+            {"Enabled": False, "Servers": []},
+            observed_at=1795255200.0,
+        )
+        self.assertEqual(result["clock"]["utc_instant"], "2026-11-21T12:00:00Z")
+        self.assertEqual(result["clock"]["clock_skew_seconds"], 7200.0)
+        self.assertEqual((result["ntp"]["enabled"], result["ntp"]["server_count"]), (False, 0))
+        self.assertEqual((result["syslog"]["enabled"], result["syslog"]["destination_count"]), (False, 0))
+
+    def test_fractional_clock_seconds_are_preserved_in_instant_and_skew(self):
+        result = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00.500", "DateTimeOffset": "+00:00"},
+            observed_at=1795262400.25,
+        )["clock"]
+        self.assertEqual(result["utc_instant"], "2026-11-21T12:00:00.500000Z")
+        self.assertEqual(result["clock_skew_seconds"], 0.25)
+        whole = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00", "DateTimeOffset": "+00:00"})["clock"]
+        self.assertEqual(whole["utc_instant"], "2026-11-21T12:00:00Z")
+
+    def test_inconsistent_syslog_flags_and_multiple_destinations_stay_visible(self):
+        result = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00"},
+            syslog={"Enabled": False, "Servers": [
+                {"Index": 2, "Enabled": True, "Address": "192.0.2.30", "Port": "1514"},
+                {"Enabled": False, "Address": "logs.example", "Port": 514}]},
+            include_details=True,
+        )
+        self.assertTrue(result["syslog"]["inconsistent_flags"])
+        self.assertEqual(result["syslog"]["destinations"], [{"index": 2, "enabled": True},
+                                                             {"index": 2, "enabled": False}])
+        restricted = result["restricted"]["syslog"]["destinations"]
+        self.assertEqual(restricted[0]["port"], 1514)
+        self.assertEqual(restricted[1]["index"], 2)
+
     def test_bad_credentials_are_an_auth_error(self):
         with self.assertRaises(IpmiError) as caught:
             redfish.RedfishDriver(TARGET, client=client(status=401)).power_state()
         self.assertEqual(caught.exception.kind, "auth")
+
+
+class SecondVendorTest(unittest.TestCase):
+    """The Dell path keeps Redfish reads useful without implying an ATEN browser console."""
+
+    def detection(self):
+        probes = {"rmcp_ping": lambda host, port: {"ipmi_supported": True},
+                  "channel_auth": lambda host, port: None,
+                  "web": lambda *args: self.fail("web UI probed for a target with web=off"),
+                  "redfish": lambda host, verify, base=None: {"version": "1.8.0", "vendor": "Dell", "oem": []},
+                  "identify": lambda target, runner=None: {
+                      "bmc": {"manufacturer_id": 674, "manufacturer": "Dell Inc.", "firmware": "2.86.86.86"},
+                      "fru": {}}}
+        return detect.detect({**TARGET, "web": "off"}, probes=probes)
+
+    def driver_for(self, tree):
+        session = FakeSession(tree)
+        rf = redfish.RedfishClient(TARGET, session=session, base="https://10.0.0.9")
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        return dell.DellDriver(TARGET, runner=tool, redfish=rf), tool, session
+
+    def test_discovery_selects_dell_without_a_console_endpoint(self):
+        found = self.detection()
+        self.assertEqual((found["vendor"], found["driver"]), ("dell", "dell"))
+        self.assertNotIn("web", found)
+        self.assertTrue(any("Redfish" in item for item in found["evidence"]))
+
+        tree = second_vendor_resources()
+        session = FakeSession(tree)
+        rf = redfish.RedfishClient(TARGET, session=session, base="https://10.0.0.9")
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        with mock.patch.object(detect, "RedfishClient", return_value=rf):
+            driver = detect.make_driver({**TARGET, "driver": "auto", "web": "off"}, found, runner=tool)
+        self.assertIsInstance(driver, dell.DellDriver)
+        self.assertIs(driver.redfish, rf)
+        self.assertTrue(driver.capabilities()["virtual_media"])
+        self.assertFalse(driver.capabilities()["screenshot"])
+        self.assertEqual(session.gets, [], "driver construction performs no console or Redfish traffic")
+        self.assertEqual(session.writes, [])
+
+    def test_identify_preserves_fallback_inventory_source(self):
+        for reported, expected in (("redfish", "redfish"), (None, "fru")):
+            with self.subTest(reported=reported):
+                inventory = {"bmc": {"manufacturer": "Dell Inc."},
+                             "fru": {"Product Name": "PowerEdge R730xd"}}
+                if reported:
+                    inventory["source"] = reported
+                with mock.patch.object(detect, "Ipmitool") as tool_class,                         mock.patch.object(detect, "IpmiDriver") as driver_class:
+                    tool = tool_class.return_value
+                    driver = driver_class.return_value
+                    driver.inventory.return_value = inventory
+                    driver.board_name.return_value = "PowerEdge R730xd"
+                    identity = detect.identify(dict(TARGET))
+                self.assertEqual(identity["inventory_source"], expected)
+                self.assertEqual(tool.interface, "lanplus")
+
+    def test_unreachable_ipmi_falls_back_to_labeled_redfish_reads_and_standard_media(self):
+        driver, tool, session = self.driver_for(second_vendor_resources())
+        self.assertEqual(driver.power_state(), "on")
+        inventory = driver.inventory()
+        self.assertEqual(inventory["source"], "redfish")
+        self.assertEqual((inventory["bmc"]["manufacturer"], inventory["bmc"]["firmware"]),
+                         ("Dell Inc.", "2.86.86.86"))
+        self.assertEqual(driver.board_name(inventory), "PowerEdge R730xd")
+        log = driver.event_log(10)
+        self.assertEqual((log["source"], log["entries"], len(log["events"])), ("redfish", 1, 1))
+        self.assertEqual(log["events"][0]["event"], "PSU 1 restored")
+        sensors = driver.sensors()
+        self.assertTrue(sensors)
+        self.assertTrue(all(sensor["source"] == "redfish" for sensor in sensors))
+        status = driver.virtual_media_status()
+        self.assertEqual((status["method"], status["devices"][0]["id"], status["devices"][0]["inserted"]),
+                         ("redfish", "CD", False))
+
+        self.assertEqual(tool.calls, [["chassis", "power", "status"], ["chassis", "power", "status"]],
+                         "lanplus and lan are tried once; later reads skip IPMI instead of repeating it")
+        self.assertEqual(session.writes, [])
+        self.assertTrue(session.gets)
+        self.assertTrue(all(path.startswith("/redfish/v1/") for path in session.gets))
+        self.assertFalse(any(path == "/" or "/cgi/" in path or "VirtualMedia" in path and "/Systems/" in path
+                             for path in session.gets))
+        self.assertEqual(session.gets, [
+            "/redfish/v1/Systems", "/redfish/v1/Systems/1",
+            "/redfish/v1/Systems", "/redfish/v1/Systems/1",
+            "/redfish/v1/Managers", "/redfish/v1/Managers/1",
+            "/redfish/v1/Managers", "/redfish/v1/Managers/1",
+            "/redfish/v1/Managers/1/LogServices",
+            "/redfish/v1/Managers/1/LogServices/SEL",
+            "/redfish/v1/Managers/1/LogServices/SEL/Entries",
+            "/redfish/v1/Chassis", "/redfish/v1/Chassis/1",
+            "/redfish/v1/Chassis/1/Thermal", "/redfish/v1/Chassis/1/Power",
+            "/redfish/v1/Managers", "/redfish/v1/Managers/1",
+            "/redfish/v1/Managers/1/VirtualMedia", "/redfish/v1/Managers/1/VirtualMedia/CD"])
+
+    def test_missing_or_malformed_media_degrades_only_media(self):
+        cases = []
+        missing = second_vendor_resources(media=False)
+        cases.append(("missing", missing, None))
+        malformed = second_vendor_resources(malformed_member=True)
+        cases.append(("malformed member", malformed, "unavailable"))
+        for name, tree, member_state in cases:
+            with self.subTest(name=name):
+                driver, _, session = self.driver_for(tree)
+                if member_state is None:
+                    with self.assertRaises(IpmiError) as caught:
+                        driver.virtual_media_status()
+                    self.assertEqual(caught.exception.kind, "unsupported")
+                    self.assertIn("no VirtualMedia", str(caught.exception))
+                else:
+                    status = driver.virtual_media_status()
+                    self.assertEqual((status["devices"][0]["id"], status["devices"][0]["state"]),
+                                     ("CD", member_state))
+                    self.assertIsNone(status["devices"][0]["inserted"])
+                    self.assertTrue(status["devices"][0]["state_reason"])
+                self.assertEqual(driver.power_state(), "on")
+                inventory = driver.inventory()
+                self.assertEqual((inventory["source"], inventory["fru"]["Product Name"]),
+                                 ("redfish", "PowerEdge R730xd"))
+                self.assertEqual(driver.event_log(1)["entries"], 1)
+                self.assertEqual(session.writes, [])
+                self.assertTrue(all(path.startswith("/redfish/v1/") and "/cgi/" not in path
+                                    for path in session.gets))
 
 
 class PcieTests(unittest.TestCase):
@@ -387,12 +1085,90 @@ class MalformedRedfishTest(unittest.TestCase):
 
 
 class FallbackTests(unittest.TestCase):
+    def test_ipmi_driver_uses_redfish_for_threshold_inventory_when_present(self):
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
+        result = driver.threshold_inventory()
+        self.assertTrue(any(r["sensor_name"] == "CPU1 Temp" for r in result["records"]))
+        self.assertTrue(driver.capabilities()["threshold_inventory"])
+        bare = ipmi.IpmiDriver(TARGET, runner=tool)
+        self.assertFalse(bare.capabilities()["threshold_inventory"])
+        with self.assertRaises(IpmiError):
+            bare.threshold_inventory()
+
+    def test_ipmi_driver_uses_redfish_for_storage_inventory_when_present(self):
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        tree_driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client(RedfishDriverTests._storage_tree()))
+        self.assertTrue(tree_driver.capabilities()["storage_inventory"])
+        bare = ipmi.IpmiDriver(TARGET, runner=tool)
+        self.assertFalse(bare.capabilities()["storage_inventory"])
+        with self.assertRaises(IpmiError):
+            bare.storage_inventory()
+
+    def test_ipmi_driver_uses_redfish_for_service_inventory_when_present(self):
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
+        result = driver.service_inventory()
+        self.assertEqual(result["services"]["https"]["port"], 443)
+        self.assertTrue(driver.capabilities()["service_inventory"])
+        bare = ipmi.IpmiDriver(TARGET, runner=tool)
+        self.assertFalse(bare.capabilities()["service_inventory"])
+        with self.assertRaises(IpmiError):
+            bare.service_inventory()
+
     def test_unreachable_ipmi_reads_over_redfish(self):
         tool = FakeIpmitool(stderr=UNREACHABLE)
         driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
         self.assertEqual(driver.power_state(), "on")
         self.assertTrue(any(sensor["name"] == "CPU1 Temp" for sensor in driver.sensors()))
         self.assertEqual(driver.event_log(5)["entries"], 2)
+
+    def test_reachable_ipmi_inventory_stays_ipmi_and_unlabeled(self):
+        rf = client()
+        tool = FakeIpmitool({
+            "mc info": "Firmware Revision     : 2.86.86.86\n"
+                       "Manufacturer ID      : 674\n"
+                       "Manufacturer Name    : Dell Inc.\n"
+                       "Product ID           : 1\n",
+            "fru print 0": "Product Manufacturer  : Dell Inc.\n"
+                           "Product Name          : PowerEdge R730xd\n"})
+        inventory = dell.DellDriver(TARGET, runner=tool, redfish=rf).inventory()
+        self.assertNotIn("source", inventory)
+        self.assertEqual((inventory["bmc"]["manufacturer"], inventory["bmc"]["firmware"]),
+                         ("Dell Inc.", "2.86.86.86"))
+        self.assertEqual(inventory["fru"]["Product Name"], "PowerEdge R730xd")
+        self.assertEqual(rf.session.gets, [])
+
+    def test_unsupported_ipmi_fru_falls_back_to_redfish_identity(self):
+        rf = client()
+        tool = FakeIpmitool({
+            "mc info": "Firmware Revision     : 2.86.86.86\n"
+                       "Manufacturer Name    : Dell Inc.\n"})
+        inventory = ipmi.IpmiDriver(TARGET, runner=tool, redfish=rf).inventory()
+        self.assertEqual(inventory["source"], "redfish")
+        self.assertEqual(inventory["fru"]["Product Name"], "R9000")
+        self.assertIn("/redfish/v1/Systems/1", rf.session.gets)
+
+        bare = ipmi.IpmiDriver(TARGET, runner=tool).inventory()
+        self.assertNotIn("source", bare)
+        self.assertEqual(bare["bmc"]["manufacturer"], "Dell Inc.")
+        self.assertEqual(bare["fru"], {})
+
+
+    def test_unsupported_ipmi_fru_preserves_partial_inventory(self):
+        tool = FakeIpmitool({
+            "mc info": "Firmware Revision     : 2.86.86.86\n"
+                       "Manufacturer Name    : Dell Inc.\n"})
+        bare = ipmi.IpmiDriver(TARGET, runner=tool).inventory()
+        self.assertNotIn("source", bare)
+        self.assertEqual(bare["bmc"]["manufacturer"], "Dell Inc.")
+        self.assertEqual(bare["fru"], {})
+
+        degraded = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client(status=503)).inventory()
+        self.assertNotIn("source", degraded)
+        self.assertEqual(degraded["bmc"]["manufacturer"], "Dell Inc.")
+        self.assertEqual(degraded["bmc"]["firmware"], "2.86.86.86")
+        self.assertEqual(degraded["fru"], {})
 
     def test_a_down_ipmi_is_skipped_for_reads_until_the_retry_time(self):
         tool = FakeIpmitool(stderr=UNREACHABLE)
@@ -412,6 +1188,20 @@ class FallbackTests(unittest.TestCase):
         driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client(status=503))
         driver.ipmi_down_until = float("inf")
         self.assertEqual(driver.power_state(), "on")
+
+
+    def test_ipmi_driver_uses_redfish_for_clock_inventory_when_present(self):
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
+        result = driver.clock_inventory()
+        self.assertEqual(result["clock"]["utc_instant"], "2026-11-21T09:30:00Z")
+        self.assertEqual(tool.calls, [])
+        self.assertTrue(driver.capabilities()["clock_inventory"])
+        without = ipmi.IpmiDriver(TARGET, runner=tool)
+        self.assertFalse(without.capabilities()["clock_inventory"])
+        with self.assertRaises(IpmiError) as caught:
+            without.clock_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
 
     def test_unreachable_ipmi_power_goes_over_redfish(self):
         rf = client()
@@ -644,6 +1434,114 @@ class WebSessionTruncatedReplyTest(unittest.TestCase):
         finally:
             httpd.shutdown()
             httpd.server_close()
+
+
+class CertificateMetadataTest(unittest.TestCase):
+    FIXTURE = Path(__file__).resolve().parent / "fixtures" / "read_adapter" / "x509-public.pem"
+    INSIDE = 1577836800  # 2020-01-01T00:00:00Z, the fixture's inclusive not_before boundary
+    BEFORE = 1546300800  # 2019-01-01T00:00:00Z
+    AFTER = 1924992000   # 2031-01-01T00:00:00Z
+
+    def adapt(self, data, observed_at=INSIDE, **overrides):
+        calls = []
+
+        def read():
+            calls.append(1)
+            if isinstance(data, Exception):
+                raise data
+            return data
+
+        result = certificate_metadata.adapt_certificate_metadata(
+            read,
+            server="x10-lab",
+            driver="supermicro",
+            source="fixture",
+            observed_at=observed_at,
+            **overrides,
+        )
+        return result, calls
+
+    def fixture_pem(self):
+        return self.FIXTURE.read_bytes()
+
+    def test_public_fixture_identity_validity_and_fingerprint_are_supported(self):
+        result, calls = self.adapt(self.fixture_pem())
+        output = result.as_dict()
+        self.assertEqual(calls, [1])
+        self.assertEqual(output["status"], "supported")
+        self.assertEqual(output["operation"], "certificate_metadata")
+        self.assertEqual(set(output), {"status", "operation", "provenance", "observed_at", "fields", "reason", "missing"})
+        identity = output["fields"]["identity"]
+        self.assertEqual(identity["subject"], {"common_name": "bmc.example.test", "organization": "Example Operations"})
+        self.assertEqual(identity["issuer"], identity["subject"])
+        self.assertIn({"type": "dns", "value": "bmc.example.test"}, identity["subject_alt_names"])
+        self.assertIn({"type": "ip", "value": "192.0.2.10"}, identity["subject_alt_names"])
+        self.assertRegex(output["fields"]["fingerprint_sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(output["fields"]["validity"], {
+            "not_before": "2020-01-01T00:00:00Z",
+            "not_after": "2030-01-01T00:00:00Z",
+            "status": "current",
+        })
+
+    def test_der_certificate_is_accepted(self):
+        der = ssl.PEM_cert_to_DER_cert(self.fixture_pem().decode("ascii"))
+        result, _calls = self.adapt(der)
+        self.assertEqual(result.status, "supported")
+        self.assertEqual(result.fields["identity"]["subject"]["common_name"], "bmc.example.test")
+
+    def test_fixed_clock_positions_and_unknown_time_are_explicit(self):
+        current, _ = self.adapt(self.fixture_pem(), self.INSIDE)
+        early, _ = self.adapt(self.fixture_pem(), self.BEFORE)
+        expired, _ = self.adapt(self.fixture_pem(), self.AFTER)
+        unknown, _ = self.adapt(self.fixture_pem(), None)
+        self.assertEqual(current.fields["validity"]["status"], "current")
+        self.assertEqual(early.fields["validity"]["status"], "not_yet_valid")
+        self.assertEqual(expired.fields["validity"]["status"], "expired")
+        self.assertEqual(unknown.fields["validity"]["status"], "unknown_time")
+        self.assertIsNone(unknown.as_dict()["observed_at"])
+        self.assertEqual(unknown.status, "supported")
+
+    def test_malformed_certificate_is_bounded_and_does_not_echo_input(self):
+        sentinel = "PAR07_SECRET_SENTINEL"
+        result, _calls = self.adapt(("not a certificate " + sentinel).encode())
+        rendered = json.dumps(result.as_dict())
+        self.assertEqual((result.status, result.reason), ("unavailable", "malformed_response"))
+        self.assertNotIn(sentinel, rendered)
+
+    def test_private_key_or_non_certificate_pem_is_an_unsupported_format(self):
+        sentinel = "PAR07_PRIVATE_KEY_SENTINEL"
+        for sample in (
+                ("-----BEGIN RSA PRIVATE KEY-----\n" + sentinel + "\n-----END RSA PRIVATE KEY-----\n").encode(),
+                self.fixture_pem() + ("\n-----BEGIN PRIVATE KEY-----\n" + sentinel + "\n-----END PRIVATE KEY-----\n").encode()):
+            result, _calls = self.adapt(sample)
+            self.assertEqual((result.status, result.reason), ("unsupported", "unsupported_format"))
+            self.assertNotIn(sentinel, json.dumps(result.as_dict()))
+
+    def test_missing_certificate_parser_is_an_explicit_unsupported_state(self):
+        with mock.patch.object(certificate_metadata, "x509", None):
+            result, calls = self.adapt(self.fixture_pem())
+        self.assertEqual((result.status, result.reason), ("unsupported", "capability_absent"))
+        self.assertEqual(calls, [])
+
+    def test_transport_failure_is_unavailable_and_error_text_is_redacted(self):
+        sentinel = "PAR07_TRANSPORT_SENTINEL"
+        result, _calls = self.adapt(IpmiError("no answer from " + sentinel, "timeout"))
+        self.assertEqual((result.status, result.reason), ("unavailable", "transport_timeout"))
+        self.assertNotIn(sentinel, json.dumps(result.as_dict()))
+
+    def test_policy_or_capability_refusal_happens_before_read_invocation(self):
+        denied, denied_calls = self.adapt(self.fixture_pem(), permitted=False)
+        unsupported, unsupported_calls = self.adapt(self.fixture_pem(), supported=False)
+        self.assertEqual((denied.status, denied.reason), ("denied", "policy_denied"))
+        self.assertEqual((unsupported.status, unsupported.reason), ("unsupported", "capability_absent"))
+        self.assertEqual((denied_calls, unsupported_calls), ([], []))
+
+    def test_encoded_certificate_is_not_retained_in_the_result(self):
+        pem = self.fixture_pem().decode("ascii")
+        result, _calls = self.adapt(pem)
+        self.assertEqual(result.status, "supported")
+        self.assertNotIn(pem.splitlines()[1], json.dumps(result.as_dict()))
+        self.assertNotIn("BEGIN CERTIFICATE", json.dumps(result.as_dict()))
 
 
 if __name__ == "__main__":

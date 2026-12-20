@@ -14,6 +14,11 @@ bool netboot_enabled();
 // Mongoose buffers their request bodies.
 bool netboot_handle_http_headers(struct mg_connection *c, struct mg_http_message *hm);
 
+// The netboot service credential's exact scope: POST /api/boot/select and POST
+// /api/boot/clear. 0 no usable header (the normal session flow decides), 1 a valid
+// service write, -1 a bad token on a scoped write (must be rejected, never fall through).
+int netboot_service_auth(struct mg_connection *c, const struct mg_http_message *hm);
+
 // Handle netboot catalog APIs and the generated menu/image HTTP paths.
 // Returns true when the request was handled.
 bool netboot_try_handle_http(struct mg_connection *c, struct mg_http_message *hm);

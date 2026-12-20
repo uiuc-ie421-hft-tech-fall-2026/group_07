@@ -7,6 +7,7 @@ mount is a fixture line in the shape the kernel shows for `mount.nfs4 ... -o rw,
 """
 
 import contextlib
+import datetime as dt
 import hashlib
 import importlib.util
 import io
@@ -14,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -29,13 +31,13 @@ def load(name, path):
     return module
 
 
+sys.path.insert(0, str(PROJECT / "scripts"))
+import rescue_handoff as handoff
+sys.path.pop(0)
+
 builder = load("alpine_rescue_builder", PROJECT / "images" / "alpine-rescue" / "rescue.py")
 importers = {kind: load(f"import_rescue_{kind}", PROJECT / "scripts" / f"import_rescue_{kind}.py")
              for kind in ("inventory", "edac", "clock")}
-archive_importer = load("import_rescue_report_archive", PROJECT / "scripts" / "import_rescue_report_archive.py")
-EXPORTER = PROJECT / "scripts" / "export_rescue_report.sh"
-SNAPSHOT_KINDS = ("inventory", "edac", "clock")
-SYMLINK = object()
 CONFIG = {"boot_server": "100.69.0.120", "boot_port": "8001", "target_ip": "100.69.0.117",
           "boot_cidr": "100.69.0.0/23", "target_id": "x9-lab", "nfs_export": "/srv/kvm-rescue-test"}
 # What /proc/mounts shows after rescue-work's mount.nfs4 on a 6.x kernel.
@@ -50,10 +52,6 @@ class T9Pipeline(unittest.TestCase):
         self.root = Path(temp.name)
         self.export = self.root / "srv-kvm-rescue-test"
         self.export.mkdir(mode=0o750)
-        self.handoff = self.root / "handoff"
-        self.handoff.mkdir()
-        self.staging = self.root / "staging"
-        self.staging.mkdir()
         # The overlay's own config file, so the builder and rescue-work agree on its format.
         overlay = self.root / "overlay.tar.gz"
         builder.overlay(overlay, builder.configuration(CONFIG))
@@ -122,89 +120,227 @@ class T9Pipeline(unittest.TestCase):
     def records(self, kind):
         return [json.loads(line) for line in (self.root / f"{kind}.jsonl").read_text().splitlines()]
 
-    def collect_snapshots(self):
+    def collect_iscsi(self):
+        sysfs = self.root / "sys"
+        session = sysfs / "class/iscsi_session/session3"
+        block = session / "device/target0:0:0/0:0:0:1/block/sda"
+        block.mkdir(parents=True)
+        (block / "dev").write_text("8:0")
+        iqn = "iqn.2026-12.lan.example:fixture"
+        (session / "targetname").write_text(iqn)
+        connection = sysfs / "class/iscsi_connection/connection3:0"
+        connection.mkdir(parents=True)
+        (connection / "address").write_text(CONFIG["boot_server"])
+        (connection / "port").write_text("3260")
+        self.config.write_text(self.config.read_text() + f"ISCSI_IQN={iqn}\n")
+        self.mounts.write_text(f"12 1 8:0 / {self.export} rw,nodev,nosuid,noexec - ext4 /dev/sda rw\n")
+        self.env.update(RESCUE_WORK_TEST_MOUNTINFO=str(self.mounts), RESCUE_WORK_TEST_SYS=str(sysfs),
+                        RESCUE_WORK_TEST_LOGIN="/bin/false")
+        for kind in importers:
+            self.rescue_work(kind)
+        self.staging = self.root / "private"
+        self.staging.mkdir(mode=0o700)
+        self.archive = self.root / "reports.jsonl"
+        self.archive.write_text(self.rescue_work("export").stdout)
+        return self.export / CONFIG["target_id"]
+
+    def stage(self):
+        return handoff.stage(self.archive, CONFIG["target_id"], self.staging)
+
+    def archive_with_report(self, manifest, lines, index, change):
+        altered = lines.copy()
+        report = {**json.loads(lines[index]), **change}
+        altered[index] = (json.dumps(report) + "\n").encode()
+        info = json.loads(manifest)
+        info["files"][index].update(size=len(altered[index]), observed_at=report["observed_at"],
+                                    sha256=hashlib.sha256(altered[index]).hexdigest())
+        self.archive.write_bytes((json.dumps(info) + "\n").encode() + b"".join(altered))
+
+    def test_handoff_is_private_complete_and_repeatable(self):
+        source = self.collect_iscsi()
+        (source / ".clock.partial").write_text("unpublished")
+        self.assertEqual(self.rescue_work("export").stdout, self.archive.read_text())
+        runs = [self.stage(), self.stage()]
+        self.assertNotEqual(*runs)
+        for run in runs:
+            self.assertEqual(run.parent, self.staging)
+            self.assertEqual(run.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(sorted(p.name for p in run.iterdir()), ["manifest.json", CONFIG["target_id"]])
+            reports = run / CONFIG["target_id"]
+            self.assertEqual(sorted(p.name for p in reports.iterdir()), ["clock.json", "edac.json", "inventory.json"])
+            for kind in importers:
+                self.assertEqual((reports / f"{kind}.json").read_bytes(), (source / f"{kind}.json").read_bytes())
+        self.assertEqual(list(self.root.glob("*.jsonl")), [self.archive])
+
+    def test_export_refuses_unsafe_or_unverified_input(self):
+        source = self.collect_iscsi()
+        saved_reports = {kind: (source / f"{kind}.json").read_bytes() for kind in importers}
+        clock = source / "clock.json"
+        saved = saved_reports["clock"]
+        clock.unlink()
+        def refused():
+            result = subprocess.run(["sh", RUNTIME / "rescue-work", "export"], env=self.env,
+                                    capture_output=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b"")
+        refused()
+        clock.symlink_to(source / "edac.json")
+        refused()
+        clock.unlink()
+        for payload in (saved[:-1], b"x" * 8193, saved.replace(b"x9-lab", b"other")):
+            clock.write_bytes(payload)
+            refused()
+        base_text = json.loads(saved)["observed_at"]
+        base = dt.datetime.strptime(base_text, "%Y-%m-%dT%H:%M:%SZ")
+        distant = (base - dt.timedelta(minutes=16)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        clock.write_bytes(saved.replace(base_text.encode(), distant.encode(), 1))
+        refused()
+        # An impossible calendar day is not a UTC observation, even when all three
+        # reports carry the same value and therefore pass the coherence-spread check.
+        def write_observations(stamp):
+            for kind, original in saved_reports.items():
+                path = source / f"{kind}.json"
+                observed = json.loads(original)["observed_at"].encode()
+                path.write_bytes(original.replace(observed, stamp, 1))
+        for impossible in (b"2026-02-29T00:00:00Z", b"2026-02-31T00:00:00Z", b"2026-04-31T00:00:00Z"):
+            write_observations(impossible)
+            refused()
+        write_observations(b"2024-02-29T23:59:59Z")
+        self.assertEqual(self.rescue_work("export").returncode, 0)
+        for kind, original in saved_reports.items():
+            (source / f"{kind}.json").write_bytes(original)
+        self.assertEqual(self.rescue_work("export").returncode, 0)
+        self.mounts.write_text("")
+        refused()
+
+    def test_handoff_rejects_invalid_set_before_publication(self):
+        self.collect_iscsi()
+        data = self.archive.read_bytes()
+        manifest, *lines = data.splitlines(keepends=True)
+        def rejected():
+            with self.assertRaises((ValueError, OSError)):
+                self.stage()
+            self.assertEqual(list(self.staging.iterdir()), [])
+        for invalid in (data[:-1], data + lines[0], data + b"x" * handoff.MAX_ARCHIVE,
+                        data.replace(b"clock.json", b"../outside"), data.replace(b"clock.json", b"edac.json"),
+                        data.replace(b'"format":', b'"format":"invalid","format":'),
+                        data.replace(b'"sha256":"', b'"sha256":"0'), data.replace(b"x9-lab", b"other")):
+            self.archive.write_bytes(invalid)
+            rejected()
+        for idx, change in ((2, {"machine_id": "other"}), (2, {"clocks": "partial"}),
+                            (1, {"controllers": [None]}), (0, {"board": None}),
+                            (1, {"observed_at": "2999-01-01T00:00:00Z"}), (0, {"padding": "a" * 8192})):
+            self.archive_with_report(manifest, lines, idx, change)
+            rejected()
+        other = self.archive.rename(self.root / "elsewhere")
+        self.archive.symlink_to(other)
+        rejected()
+
+    def test_handoff_requires_one_close_observation_set(self):
+        self.collect_iscsi()
+        manifest, *lines = self.archive.read_bytes().splitlines(keepends=True)
+        base_text = json.loads(lines[0])["observed_at"]
+        base = dt.datetime.strptime(base_text, "%Y-%m-%dT%H:%M:%SZ")
+        distant = (base - dt.timedelta(minutes=16)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.archive_with_report(manifest, lines, 2, {"observed_at": distant})
+        with self.assertRaisesRegex(ValueError, "not one close rescue set"):
+            self.stage()
+        self.assertEqual(list(self.staging.iterdir()), [])
+
+        close = (base - dt.timedelta(minutes=14)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.archive_with_report(manifest, lines, 2, {"observed_at": close})
+        run = self.stage()
+        self.assertEqual(run.parent, self.staging)
+
+    def import_run(self, run):
+        stores = {kind: self.root / f"{kind}.jsonl" for kind in importers}
+        with contextlib.redirect_stderr(io.StringIO()):
+            return handoff.import_run(run, CONFIG["target_id"], stores)
+
+    def test_two_transports_retries_and_late_delivery(self):
+        source = self.collect_iscsi()
+        run = self.stage()
+        ones = dict.fromkeys(importers, 1)
+        zeros = dict.fromkeys(importers, 0)
+        # Stand in for a separate NFS export holding the same three observations.
+        self.assertEqual(self.import_all(), ones)
+        for kind in importers:
+            store = self.root / f"{kind}.jsonl"
+            legacy = self.records(kind)[0]
+            self.assertEqual(legacy.pop("transport"), "rescue_nfs")
+            store.write_text(json.dumps(legacy) + "\n")
+        self.assertEqual(self.import_run(run), ones)
+        self.assertEqual(self.import_run(self.stage()), zeros)
+        self.assertEqual(self.import_all(), zeros)
+        for kind in importers:
+            old, new = self.records(kind)
+            self.assertNotIn("transport", old)
+            self.assertEqual(old["recorded_by"], "rescue_nfs")
+            self.assertEqual(new["transport"], "rescue_iscsi")
+            self.assertEqual(new["recorded_by"], new["transport"])
+            self.assertEqual(old["source"], new["source"])
+            self.assertEqual(old["observed_at"], new["observed_at"])
+            path = source / f"{kind}.json"
+            raw = json.loads(path.read_bytes())
+            raw["observed_at"] = "2000-01-01T00:00:00Z"
+            path.write_text(json.dumps(raw))
+        # EDAC and clock observations arriving out of order are still history (INV05);
+        # inventory deliberately keeps only newer-than-stored snapshots.
+        self.assertEqual(self.import_all(), {"inventory": 0, "edac": 1, "clock": 1})
+        self.assertEqual([len(self.records(k)) for k in importers], [2, 3, 3])
+
+    def test_retry_finishes_only_missing_histories_and_rejects_unknown_labels(self):
+        source = self.collect_iscsi()
+        run = self.stage()
+        self.assertEqual(self.import_run(run), dict.fromkeys(importers, 1))
+        (self.root / "clock.jsonl").unlink()
+        self.assertEqual(self.import_run(run), {"inventory": 0, "edac": 0, "clock": 1})
+        self.assertEqual(self.import_all(), dict.fromkeys(importers, 1))
+        for kind, module in importers.items():
+            self.assertEqual([r["transport"] for r in self.records(kind)], ["rescue_iscsi", "rescue_nfs"])
+            path = source / f"{kind}.json"
+            raw = json.loads(path.read_bytes())
+            store = self.root / f"{kind}.jsonl"
+            with self.assertRaises(ValueError):
+                handoff.rescue_history.append(store, [raw], "unexpected")
+            path.write_text(json.dumps(dict(raw, transport="unexpected")))
+            with self.assertRaises(ValueError):
+                module.import_snapshots(run, store)
+        self.assertEqual(self.import_all(), dict.fromkeys(importers, 0))
+
+    def test_different_payload_at_same_time_does_not_replace_reviewed_data(self):
+        source = self.collect_iscsi()
+        run = self.stage()
+        self.import_run(run)
+        for kind, change in (("inventory", {"bios": {"version": "other"}}),
+                             ("edac", {"controllers": []}),
+                             ("clock", {"status": "discovered", "clocks": [{"id": "ptp1"}]})):
+            path = source / f"{kind}.json"
+            path.write_text(json.dumps({**json.loads(path.read_bytes()), **change}))
+        self.assertEqual(self.import_all(), dict.fromkeys(importers, 0))
+        self.assertEqual([len(self.records(k)) for k in importers], [1, 1, 1])
+
+    def test_revalidate_before_writing_any_store(self):
+        self.collect_iscsi()
+        run = self.stage()
+        clock = run / CONFIG["target_id"] / "clock.json"
+        original = clock.read_bytes()
+        clock.write_bytes(original.replace(b"unavailable", b"other"))
+        with self.assertRaises(ValueError):
+            self.import_run(run)
+        clock.unlink()
+        clock.symlink_to(self.export / CONFIG["target_id"] / "clock.json")
+        with self.assertRaises(OSError):
+            self.import_run(run)
+        self.assertEqual(list(self.root.glob("*.jsonl")), [self.archive])
+
+    def test_collected_snapshots_reach_the_hub_stores(self):
         self.assertIn("Already mounted: 100.69.0.120:/srv/kvm-rescue-test", self.rescue_work("mount").stdout)
         self.rescue_work("status")
         self.rescue_work("probe-write", "t9-first-boot")
-        for kind in SNAPSHOT_KINDS:
+        for kind in ("inventory", "edac", "clock"):
             self.rescue_work(kind)
-        return self.export / "x9-lab"
-
-    def payload_set(self):
         target = self.export / "x9-lab"
-        payloads = {kind: (target / f"{kind}.json").read_bytes() for kind in SNAPSHOT_KINDS}
-        observed_at = max(json.loads(payloads[kind])["observed_at"] for kind in SNAPSHOT_KINDS)
-        return payloads, observed_at
-
-    def export_archive(self, name="report.tar"):
-        archive = self.handoff / name
-        result = subprocess.run(["sh", str(EXPORTER), str(self.export), "x9-lab", str(archive)],
-                                capture_output=True, text=True, timeout=10)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue(archive.is_file())
-        return archive
-
-    def manifest_bytes(self, payloads, observed_at, paths=None, kinds=SNAPSHOT_KINDS,
-                       digests=None, sizes=None):
-        paths = paths or {}
-        digests = digests or {}
-        sizes = sizes or {}
-        files = []
-        for kind in kinds:
-            payload = payloads[kind]
-            files.append({"kind": kind, "path": paths.get(kind, f"{kind}.json"),
-                          "size": sizes.get(kind, len(payload)),
-                          "sha256": digests.get(kind, hashlib.sha256(payload).hexdigest())})
-        manifest = {"format": "kvm-rescue-report/v1", "target_alias": "x9-lab",
-                    "observed_at": observed_at, "files": files}
-        return (json.dumps(manifest, separators=(",", ":")) + "\n").encode()
-
-    def archive_entries(self, payloads, observed_at, paths=None, manifest=None):
-        paths = paths or {}
-        if manifest is None:
-            manifest = self.manifest_bytes(payloads, observed_at, paths=paths)
-        return [("manifest.json", manifest)] + [
-            (paths.get(kind, f"{kind}.json"), payloads[kind]) for kind in SNAPSHOT_KINDS
-        ]
-
-    def write_tar(self, path, entries):
-        with tarfile.open(path, "w") as archive:
-            for name, payload in entries:
-                info = tarfile.TarInfo(name)
-                info.mtime = 0
-                info.mode = 0o600
-                if payload is SYMLINK:
-                    info.type = tarfile.SYMTYPE
-                    info.linkname = "inventory.json"
-                    info.size = 0
-                    archive.addfile(info)
-                else:
-                    info.size = len(payload)
-                    archive.addfile(info, io.BytesIO(payload))
-
-    def archive_stores(self):
-        return {kind: str(self.root / f"archive-{kind}.jsonl") for kind in SNAPSHOT_KINDS}
-
-    def store_texts(self, stores):
-        return {kind: (Path(path).read_text() if Path(path).exists() else "")
-                for kind, path in stores.items()}
-
-    def assert_no_publication(self, stores):
-        self.assertEqual(list(self.staging.iterdir()), [])
-        for kind, path in stores.items():
-            self.assertFalse(Path(path).exists(), f"{kind} store was written before validation completed")
-
-    def reject_archive(self, name, entries, message):
-        archive = self.handoff / f"{name}.tar"
-        self.write_tar(archive, entries)
-        stores = self.archive_stores()
-        with self.assertRaises(archive_importer.ArchiveError) as caught:
-            archive_importer.import_archive(str(archive), str(self.staging), stores)
-        self.assertIn(message, str(caught.exception))
-        self.assert_no_publication(stores)
-
-    def test_collected_snapshots_reach_the_hub_stores(self):
-        target = self.collect_snapshots()
         self.assertEqual(sorted(p.name for p in target.iterdir()),
                          [".rescue-probe-t9-first-boot", "clock.json", "edac.json", "inventory.json"])
         self.assertEqual(self.import_all(), {"inventory": 1, "edac": 1, "clock": 1})
@@ -222,126 +358,6 @@ class T9Pipeline(unittest.TestCase):
         self.assertEqual(self.import_all(), {"inventory": 0, "edac": 0, "clock": 0})
         # "Reboot": a fresh process with the same mount finds the marker.
         self.assertIn("Probe verified: t9-first-boot", self.rescue_work("probe-check", "t9-first-boot").stdout)
-
-    def test_manual_report_archive_stages_complete_files_then_imports_idempotently(self):
-        self.collect_snapshots()
-        before = {str(path.relative_to(self.export)): path.read_bytes()
-                  for path in sorted(self.export.rglob("*")) if path.is_file()}
-        archive = self.export_archive()
-        after = {str(path.relative_to(self.export)): path.read_bytes()
-                 for path in sorted(self.export.rglob("*")) if path.is_file()}
-        self.assertEqual(after, before, "packaging changed the work-storage tree")
-
-        stores = self.archive_stores()
-        first = archive_importer.import_archive(str(archive), str(self.staging), stores)
-        self.assertEqual(first["counts"], {"inventory": 1, "edac": 1, "clock": 1})
-        self.assertEqual(first["run_dir"].parent, self.staging)
-        target_dir = first["export_root"] / "x9-lab"
-        self.assertEqual(sorted(path.name for path in target_dir.iterdir()),
-                         ["clock.json", "edac.json", "inventory.json"])
-        payloads, observed_at = self.payload_set()
-        with tarfile.open(archive, "r:") as packed:
-            packed_manifest = json.load(packed.extractfile("manifest.json"))
-        self.assertEqual(packed_manifest["observed_at"], observed_at)
-        for kind in SNAPSHOT_KINDS:
-            self.assertEqual((target_dir / f"{kind}.json").read_bytes(), payloads[kind])
-        intake = json.loads((first["run_dir"] / "intake.json").read_text())
-        self.assertEqual(intake["target_alias"], "x9-lab")
-        self.assertEqual({item["path"] for item in intake["files"]},
-                         {f"export/x9-lab/{kind}.json" for kind in SNAPSHOT_KINDS})
-        histories = self.store_texts(stores)
-        self.assertTrue(all(histories.values()))
-
-        second = archive_importer.import_archive(str(archive), str(self.staging), stores)
-        self.assertEqual(second["counts"], {"inventory": 0, "edac": 0, "clock": 0})
-        self.assertNotEqual(second["run_id"], first["run_id"])
-        self.assertEqual(self.store_texts(stores), histories)
-
-        # Archive member names are only lookup keys. Even a valid nested source layout
-        # is published under the intake-controlled target directory and canonical names.
-        nested_paths = {kind: f"copied/{kind}.json" for kind in SNAPSHOT_KINDS}
-        nested_archive = self.handoff / "nested-report.tar"
-        self.write_tar(nested_archive, self.archive_entries(payloads, observed_at, paths=nested_paths))
-        third = archive_importer.import_archive(str(nested_archive), str(self.staging), stores)
-        self.assertEqual(third["counts"], {"inventory": 0, "edac": 0, "clock": 0})
-        nested_target = third["export_root"] / "x9-lab"
-        self.assertEqual(sorted(path.name for path in nested_target.iterdir()),
-                         ["clock.json", "edac.json", "inventory.json"])
-        self.assertFalse((third["run_dir"] / "copied").exists())
-        self.assertEqual(self.store_texts(stores), histories)
-
-    def test_report_archive_rejects_incomplete_or_hostile_members_before_publication(self):
-        self.collect_snapshots()
-        payloads, observed_at = self.payload_set()
-        base = self.archive_entries(payloads, observed_at)
-
-        missing_clock = [pair for pair in base if pair[0] != "clock.json"]
-        self.reject_archive("missing-clock", missing_clock, "do not exactly match")
-
-        partial_manifest = self.manifest_bytes(payloads, observed_at, kinds=("inventory", "edac"))
-        partial_entries = [("manifest.json", partial_manifest),
-                           ("inventory.json", payloads["inventory"]),
-                           ("edac.json", payloads["edac"])]
-        self.reject_archive("partial-manifest", partial_entries, "exactly one inventory")
-
-        self.reject_archive("duplicate-member", base + [("inventory.json", payloads["inventory"])],
-                            "duplicate member")
-        self.reject_archive("out-of-directory", base + [("../evil", b"evil")],
-                            "unsafe path component")
-
-        wrong_digest = self.manifest_bytes(payloads, observed_at,
-                                           digests={"inventory": "0" * 64})
-        self.reject_archive("wrong-digest", self.archive_entries(payloads, observed_at, manifest=wrong_digest),
-                            "digest does not match")
-
-        wrong_time = self.manifest_bytes(payloads, "2000-01-01T00:00:00Z")
-        self.reject_archive("wrong-time", self.archive_entries(payloads, observed_at, manifest=wrong_time),
-                            "newest payload observation")
-
-        mixed = dict(payloads)
-        edac = json.loads(mixed["edac"])
-        edac["machine_id"] = "other-target"
-        mixed["edac"] = (json.dumps(edac, separators=(",", ":")) + "\n").encode()
-        self.reject_archive("mixed-target", self.archive_entries(mixed, observed_at), "identity")
-
-        symlink_entries = [(name, SYMLINK if name == "inventory.json" else payload)
-                           for name, payload in base]
-        self.reject_archive("symlink-member", symlink_entries, "not a regular file")
-
-        oversized = dict(payloads)
-        oversized["inventory"] = b"x" * 8193
-        self.reject_archive("oversized-member", self.archive_entries(oversized, observed_at),
-                            "exceeds 8192")
-
-    def test_report_exporter_refuses_partial_reports_and_output_inside_work_storage(self):
-        target = self.collect_snapshots()
-        inside = self.export / "inside-work.tar"
-        result = subprocess.run(["sh", str(EXPORTER), str(self.export), "x9-lab", str(inside)],
-                                capture_output=True, text=True, timeout=10)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("outside the work storage tree", result.stderr)
-        self.assertFalse(inside.exists())
-
-        clock_path = target / "clock.json"
-        original_clock = clock_path.read_bytes()
-        clock_payload = json.loads(original_clock)
-        clock_payload["observed_at"] = "not-a-utc-time"
-        clock_path.write_text(json.dumps(clock_payload, separators=(",", ":")) + "\n")
-        bad_time = self.handoff / "bad-time-export.tar"
-        result = subprocess.run(["sh", str(EXPORTER), str(self.export), "x9-lab", str(bad_time)],
-                                capture_output=True, text=True, timeout=10)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("lacks a bounded UTC observed_at", result.stderr)
-        self.assertFalse(bad_time.exists())
-        clock_path.write_bytes(original_clock)
-
-        clock_path.unlink()
-        outside = self.handoff / "partial-export.tar"
-        result = subprocess.run(["sh", str(EXPORTER), str(self.export), "x9-lab", str(outside)],
-                                capture_output=True, text=True, timeout=10)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Missing or unsafe completed clock.json", result.stderr)
-        self.assertFalse(outside.exists())
 
 
 if __name__ == "__main__":

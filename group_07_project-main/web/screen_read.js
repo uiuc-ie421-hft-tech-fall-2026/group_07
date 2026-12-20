@@ -96,7 +96,7 @@
     }
     return "Screen model: " + modelName(settings, reading) + " (" + settings.provider + "), at most " +
       settings.max_per_hour + " reads an hour (" + (settings.model_calls_last_hour || 0) + " used) and one per server every " +
-      settings.min_interval_s + " s. Blank screens and frames read before cost nothing.";
+      settings.min_interval_s + " s. Blank screens and frames read before cost nothing. Edit limits in Settings or on the Hub page.";
   }
 
   function readHint(canRead) {
@@ -178,7 +178,7 @@
       frame.src = frameUrl(server.server, reading);
       frame.alt = "The screen of " + server.server + " when it was last read";
     }
-    $("screen-settings").textContent = settingsLine(state.settings, reading);
+    renderSettings(state.settings, reading);
     const raw = rawJson(server, state.settings, state.canRead);
     if ($("screen-raw").textContent !== raw) $("screen-raw-copied").textContent = "";
     $("screen-raw").textContent = raw;
@@ -196,6 +196,41 @@
     }
   }
 
+  function renderSettings(settings, reading) {
+    const node = $("screen-settings");
+    const line = settingsLine(settings, reading);
+    const marker = "Hub page.";
+    const at = settings && settings.provider !== "off" && settings.vision ? line.lastIndexOf(marker) : -1;
+    if (at < 0) {
+      node.replaceChildren();
+      node.textContent = line;
+      return;
+    }
+    const lead = document.createElement("span");
+    lead.textContent = line.slice(0, at);
+    const link = document.createElement("a");
+    link.setAttribute("href", "/hub.html");
+    link.textContent = "Hub page";
+    const tail = document.createElement("span");
+    tail.textContent = ".";
+    node.textContent = "";
+    node.replaceChildren(lead, link, tail);
+  }
+
+  async function refreshSettings(event) {
+    const detail = event && event.detail;
+    if (state.settings && detail) {
+      if (Number.isInteger(detail.max_per_hour)) state.settings.max_per_hour = detail.max_per_hour;
+      if (Number.isInteger(detail.min_interval_s)) state.settings.min_interval_s = detail.min_interval_s;
+      render();
+    }
+    const fresh = await api("screen").catch(() => null);
+    if (fresh && fresh.settings) {
+      state.settings = fresh.settings;
+      render();
+    }
+  }
+
   async function copyRaw() {
     const text = $("screen-raw").textContent;
     try {
@@ -208,20 +243,23 @@
 
   async function readNow() {
     const server = selected();
-    if (!server || state.busy) return;
+    if (!server || state.busy || !state.canRead) return;
     state.busy = true;
     render();
     $("screen-meta").textContent = "Reading " + server.server + "'s screen (the BMC can take a few seconds)…";
     try {
       const result = await api("screen/" + encodeURIComponent(server.server), { method: "POST", body: "{}" });
+      if (result.server !== server.server || (result.reading?.server && result.reading.server !== server.server)) {
+        throw new Error("Screen result belongs to another server.");
+      }
       server.reading = result.reading;
-      server.has_frame = server.has_frame || !!(result.reading && result.reading.frame);
+      if (!result.reading?.rate_limited) server.has_frame = !!result.reading?.frame;
       showError(null);
       // The read may have called the model: show the calls used now, not those from the page load.
       const fresh = await api("screen").catch(() => null);
       if (fresh && fresh.settings) state.settings = fresh.settings;
     } catch (error) {
-      showError(error);
+      if (selected() === server) showError(error);
     }
     state.busy = false;
     render();
@@ -260,17 +298,19 @@
   function follow(event) {
     const name = event && event.detail && event.detail.server;
     if (!name || !state.servers.some((server) => server.server === name)) return;
+    showError(null);
     $("screen-server").value = name;
     render();
   }
 
   document.addEventListener("DOMContentLoaded", () => {
     if (!$("screen-card")) return;
-    $("screen-server").addEventListener("change", render);
+    $("screen-server").addEventListener("change", () => { showError(null); render(); });
     $("screen-read").addEventListener("click", readNow);
     $("screen-raw-box").addEventListener("toggle", () => { $("screen-raw-copied").textContent = ""; });
     $("screen-raw-copy").addEventListener("click", copyRaw);
     document.addEventListener("servers:focus", follow);
+    document.addEventListener("kvm-screen-settings", refreshSettings);
     load();
   });
 })(typeof window !== "undefined" ? window : globalThis);

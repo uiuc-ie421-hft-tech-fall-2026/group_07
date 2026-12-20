@@ -1,0 +1,14 @@
+{
+  "cam_centerline_reconstruction_max_error_mm": 2.220446049250313e-15,
+  "nominal_ejection_stroke_mm": 4.0,
+  "rail_side_clearance_mm": 0.30000000000000426,
+  "disk_total_width_clearance_mm": 0.5,
+  "optical_housing_to_disk_top_mm": 2.8900000000000006,
+  "cam_to_upper_pivot_ear_mm": 0.5,
+  "cam_to_keeper_underside_mm": 1,
+  "ventilation_holes": 24,
+  "backplane_coordinates_verified": false,
+  "CAD_engine_rendered": false,
+  "full_collision_test": false,
+  "fabrication_release": false
+}

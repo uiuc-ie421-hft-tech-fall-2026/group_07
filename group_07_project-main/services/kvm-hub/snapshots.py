@@ -18,6 +18,7 @@ docs/RACK.md describes the routes (GET /hub/api/snapshots...).
 
 import calendar
 import hashlib
+import os
 import threading
 import time
 
@@ -52,8 +53,9 @@ def console_frame(target):
     try:
         import supermicro  # kvm-mcp; on sys.path in kvm-hub
         path = supermicro.console_frame_path(target.get("host"))
-        taken = path.stat().st_mtime
-        data = path.read_bytes()
+        with path.open("rb") as stream:
+            taken = os.fstat(stream.fileno()).st_mtime
+            data = stream.read()
     except (ImportError, OSError, ValueError):
         return None
     mime = image_mime(data)
@@ -78,17 +80,17 @@ class Snapshots:
         if listeners is not None:  # every frame a screen reading grabs
             listeners.append(self._read_frame)
 
-    def _read_frame(self, server, image, mime, source):
-        self.note(server, image, mime, source, "screen reading")
+    def _read_frame(self, server, image, mime, source, taken):
+        self.note(server, image, mime, source, "screen reading", taken)
 
-    def note(self, server, image, mime, source, kept_by):
+    def note(self, server, image, mime, source, kept_by, taken=None):
         """A frame of server's screen made elsewhere (a screen reading, the browser console), now.
         mime None: from the image's own bytes."""
         if image_mime(image) is None:
             return
         mime = mime or image_mime(image)
         with self.lock:
-            self.noted.setdefault(server, {})[kept_by] = (self.clock(), image, mime, source)
+            self.noted.setdefault(server, {})[kept_by] = (self.clock() if taken is None else taken, image, mime, source)
 
     def _server_lock(self, server):
         with self.lock:
@@ -109,11 +111,15 @@ class Snapshots:
             try:
                 image, mime, info = self._grab(server)
                 if image is None:
-                    error = ("the BMC made no preview image (on the X9 this is how a sleeping display looks; "
-                             "a key press through the console wakes it)")
+                    # No preview at all: the host has no video signal or another iKVM session holds
+                    # the console (aten_web.py cannot tell which). The dashboard composes the short
+                    # power-aware caption for this kind; the screen reading keeps the long version.
+                    error = "the BMC made no preview image"
+                    kind = "no_preview"
                 else:
+                    taken = self.clock() - (info or {}).get("age_seconds", 0)
                     with self.lock:
-                        self.held[server] = {"image": image, "mime": mime, "taken": self.clock(),
+                        self.held[server] = {"image": image, "mime": mime, "taken": taken,
                                              "source": (info or {}).get("source") or "bmc preview",
                                              "sha256": hashlib.sha256(image).hexdigest()}
             except Exception as error_:  # a BMC, driver or capture failure; the dashboard shows it
@@ -152,7 +158,10 @@ class Snapshots:
         except Exception:
             frame, reading = None, {}
         if frame:
-            taken = parse_iso(reading.get("read_at"))
+            details = reading.get("frame") or {}
+            taken = parse_iso(details.get("taken_at") or reading.get("read_at"))
+            if taken is not None and not details.get("taken_at"):
+                taken -= details.get("age_seconds", 0)
             if taken is not None:
                 found.append((taken, frame[0], frame[1], reading.get("source") or "bmc preview", "screen reading"))
         target = self.hub.targets.get(server) or {}

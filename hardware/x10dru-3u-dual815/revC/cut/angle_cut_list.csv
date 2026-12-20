@@ -1,0 +1,28 @@
+part,qty,length_mm,holes,note
+A01_top_rail_L,1,159.2,"tap M3: skin screws at z~116 (y 30..150 @40), 2 lid holes, band end hole; tap M4 x2 for the ear","Front top rail over the bay only (ears, band, lid front)."
+A01_top_rail_R,1,159.2,"tap M3: skin screws at z~116 (y 30..150 @40), 2 lid holes, band end hole; tap M4 x2 for the ear","Front top rail over the bay only (ears, band, lid front)."
+A02_lid_stiffener_1,1,432.6,"3 x M3 tapped from the lid; vertical leg 433 long, horizontal leg trimmed to 403",Screwed UNDER the lid (part of the lid assembly) outside the cooler footprints; lifts out with the lid.
+A02_lid_stiffener_2,1,432.6,"3 x M3 tapped from the lid; vertical leg 433 long, horizontal leg trimmed to 403",Screwed UNDER the lid (part of the lid assembly) outside the cooler footprints; lifts out with the lid.
+A02_lid_stiffener_3,1,432.6,"3 x M3 tapped from the lid; vertical leg 433 long, horizontal leg trimmed to 403",Screwed UNDER the lid (part of the lid assembly) outside the cooler footprints; lifts out with the lid.
+A03_rear_top_rail,1,435.1,end clips A11 x2; lid M3 holes x3; rear panel M3 x3 tapped in the vertical leg (J20),"Rear top cross rail, fitted AFTER the motherboard; clip angles to the skins."
+A04_BP_bridge,1,435.1,end clips A11 x2; lid M3 holes x3,Backplane bridge; the BP posts bolt to its web.
+A05_BP_post_1,1,126.6,M3 slots for S15 clips at each inter-board gap; 2 x M4 to A04; y-z leg trimmed 15.9 at top,Backs the backplanes through insulating pads; clip-angle foot to the deck.
+A05_BP_post_2,1,126.6,M3 slots for S15 clips at each inter-board gap; 2 x M4 to A04; y-z leg trimmed 15.9 at top,Backs the backplanes through insulating pads; clip-angle foot to the deck.
+A05_BP_post_3,1,126.6,M3 slots for S15 clips at each inter-board gap; 2 x M4 to A04; y-z leg trimmed 15.9 at top,Backs the backplanes through insulating pads; clip-angle foot to the deck.
+A05_BP_post_4,1,126.6,M3 slots for S15 clips at each inter-board gap; 2 x M4 to A04; y-z leg trimmed 15.9 at top,Backs the backplanes through insulating pads; clip-angle foot to the deck.
+A06_BP_end_post_L,1,99.0,"M3 at each board's corner hole (transfer, M07); skin rivets",End post on the skin; left one takes the 815TQ corner mounting hole.
+A06_BP_end_post_R,1,99.0,"M3 at each board's corner hole (transfer, M07); skin rivets",End post on the skin; left one takes the 815TQ corner mounting hole.
+A07_fan_post_L,1,99.0,3 x M4 to S12 at z+25/65/100; skin rivets,Fan wall bolts to the inward leg; outer leg riveted to the skin.
+A07_fan_post_R,1,99.0,3 x M4 to S12 at z+25/65/100; skin rivets,Fan wall bolts to the inward leg; outer leg riveted to the skin.
+A09_rack_ear_L,1,131.3,"3 x 10x6.6 rack slots; 2 x M4 csk into the tapped rail, 3 x M4 csk through the skin (90 deg)",Ear flange in front of the rack post; side leg (behind) keeps 449.35 mm < 450 (heads countersunk flush).
+A09_rack_ear_R,1,131.3,"3 x 10x6.6 rack slots; 2 x M4 csk into the tapped rail, 3 x M4 csk through the skin (90 deg)",Ear flange in front of the rack post; side leg (behind) keeps 449.35 mm < 450 (heads countersunk flush).
+A10_control_bracket,1,122.0,match S07 control holes (drill through both together),3.2 mm aluminium panel behind the band: gives switch/USB nuts real thread engagement.
+A11_clip_A04_L,1,15.7,"2 x M4 clearance, one per leg (transfer from the skin / crown hole)",Clip angle (or bought 3/4 in corner brace): 2 x M4.
+A11_clip_A03_L,1,15.7,"2 x M4 clearance, one per leg (transfer from the skin / crown hole)",Clip angle (or bought 3/4 in corner brace): 2 x M4.
+A11_clip_A04_R,1,15.7,"2 x M4 clearance, one per leg (transfer from the skin / crown hole)",Clip angle (or bought 3/4 in corner brace): 2 x M4.
+A11_clip_A03_R,1,15.7,"2 x M4 clearance, one per leg (transfer from the skin / crown hole)",Clip angle (or bought 3/4 in corner brace): 2 x M4.
+A11_clip_post_foot_1,1,15.7,"2 x M4 clearance, one per leg (transfer from the skin / crown hole)",Clip angle (or bought 3/4 in corner brace): 2 x M4.
+A11_clip_post_foot_2,1,15.7,"2 x M4 clearance, one per leg (transfer from the skin / crown hole)",Clip angle (or bought 3/4 in corner brace): 2 x M4.
+A11_clip_post_foot_3,1,15.7,"2 x M4 clearance, one per leg (transfer from the skin / crown hole)",Clip angle (or bought 3/4 in corner brace): 2 x M4.
+A11_clip_post_foot_4,1,15.7,"2 x M4 clearance, one per leg (transfer from the skin / crown hole)",Clip angle (or bought 3/4 in corner brace): 2 x M4.
+A12_riser_upright_HOLD,3,60.0,transfer from risers (M08-M10),Riser PCB supports; length/holes set at fit-up

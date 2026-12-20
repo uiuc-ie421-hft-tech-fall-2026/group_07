@@ -1,6 +1,7 @@
 """USB profile changes against a disposable ConfigFS-shaped directory."""
 
 import importlib.util
+from contextlib import ExitStack
 from pathlib import Path
 import tempfile
 import unittest
@@ -70,6 +71,197 @@ class UsbProfilesTest(unittest.TestCase):
         self.assertEqual(udc.read_text(), "test-udc")
         self.assertFalse((self.root / "functions/ncm.usb0").exists())
 
+
+
+    def fail_once(self, method, predicate):
+        original = getattr(Path, method)
+        fired = []
+        def wrapper(path, *args, **kwargs):
+            if not fired and predicate(path, *args):
+                fired.append(True)
+                raise OSError("injected transition failure")
+            return original(path, *args, **kwargs)
+        return patch.object(Path, method, wrapper), fired
+
+    def assert_profile(self, profile):
+        self.assertEqual(self.links(), sorted(profiles.FUNCTIONS[profile]))
+        self.assertEqual((self.root / "UDC").read_text(), "test-udc")
+
+    def test_every_profile_pair_including_no_ops(self):
+        restarts = []
+        restart = lambda: restarts.append(True)
+        for source in profiles.FUNCTIONS:
+            for destination in profiles.FUNCTIONS:
+                with self.subTest(source=source, destination=destination):
+                    profiles.apply(self.root, source, modprobe=lambda: None, restart=restart)
+                    before = len(restarts)
+                    result = profiles.apply(self.root, destination, modprobe=lambda: None, restart=restart)
+                    self.assertEqual(result["current_profile"], destination)
+                    self.assertEqual(self.links(), sorted(profiles.FUNCTIONS[destination]))
+                    self.assertEqual((self.root / "UDC").read_text(), "test-udc")
+                    if source == destination:
+                        self.assertFalse(result["changed"])
+                        self.assertEqual(result["hid_descriptor_reopen"], "not_needed")
+                        self.assertEqual(len(restarts), before)
+                    else:
+                        self.assertTrue(result["changed"])
+                        self.assertFalse(result["no_op"])
+                        self.assertEqual(result["previous_profile"], source)
+                        self.assertEqual(result["transition"], f"{source}->{destination}")
+                        self.assertEqual(result["hid_descriptor_reopen"], "web_restart")
+                        self.assertEqual(len(restarts), before + 1)
+
+    def test_noop_does_not_write_udc_or_restart(self):
+        original = Path.write_text
+        writes = []
+        udc = self.root / "UDC"
+        def write(path, data, *args, **kwargs):
+            if path == udc:
+                writes.append(data)
+            return original(path, data, *args, **kwargs)
+        restarted = []
+        with patch.object(Path, "write_text", write):
+            result = profiles.apply(self.root, "kvm", restart=lambda: restarted.append(True))
+        self.assertFalse(result["changed"])
+        self.assertEqual(writes, [])
+        self.assertEqual(restarted, [])
+
+    def test_removing_ncm_carries_the_operator_network_warning(self):
+        profiles.apply(self.root, "netboot", modprobe=lambda: None)
+        state = profiles.plan(self.root, "kvm")
+        self.assertEqual(state["network_dependency"], "possible_active_use_unknown")
+        self.assertIn("removes the target network device", state["network_dependency_warning"])
+        self.assertIn("rescue root", state["network_dependency_warning"])
+        result = profiles.apply(self.root, "kvm")
+        self.assertEqual(result["network_dependency"], "possible_active_use_unknown")
+        self.assertIn("removes the target network device", result["network_dependency_warning"])
+        self.assertIsNone(profiles.plan(self.root, "full")["network_dependency_warning"])
+
+    def test_missing_required_function_is_refused_before_any_disconnect(self):
+        profiles.apply(self.root, "netboot", modprobe=lambda: None)
+        # mass_storage is not linked in netboot, so removing its function must not affect the source profile.
+        (self.root / "functions/mass_storage.usb0/lun.0/file").unlink()
+        (self.root / "functions/mass_storage.usb0/lun.0").rmdir()
+        (self.root / "functions/mass_storage.usb0").rmdir()
+        original = Path.write_text
+        writes = []
+        udc = self.root / "UDC"
+        def write(path, data, *args, **kwargs):
+            if path == udc:
+                writes.append(data)
+            return original(path, data, *args, **kwargs)
+        with patch.object(Path, "write_text", write):
+            with self.assertRaisesRegex(ValueError, "mass_storage"):
+                profiles.apply(self.root, "full")
+        self.assertEqual(writes, [])
+        self.assert_profile("netboot")
+
+    def test_attached_image_blocks_apply_before_any_disconnect(self):
+        original = Path.write_text
+        writes = []
+        udc = self.root / "UDC"
+        def write(path, data, *args, **kwargs):
+            if path == udc:
+                writes.append(data)
+            return original(path, data, *args, **kwargs)
+        (self.root / "functions/mass_storage.usb0/lun.0/file").write_text("/images/rescue.iso")
+        noop = profiles.apply(self.root, "kvm")
+        self.assertFalse(noop["changed"])
+        self.assertTrue(noop["active_media"])
+        with patch.object(Path, "write_text", write):
+            for destination in ("netboot", "full"):
+                with self.subTest(destination=destination):
+                    with self.assertRaisesRegex(ValueError, "eject"):
+                        profiles.apply(self.root, destination, modprobe=lambda: None)
+        self.assertEqual(writes, [])
+        self.assert_profile("kvm")
+
+    def test_create_ncm_failure_needs_no_rollback_and_disconnects_nothing(self):
+        patcher, fired = self.fail_once("mkdir", lambda path, *args: path.name == "ncm.usb0")
+        original = Path.write_text
+        writes = []
+        udc = self.root / "UDC"
+        def write(path, data, *args, **kwargs):
+            if path == udc:
+                writes.append(data)
+            return original(path, data, *args, **kwargs)
+        with patcher, patch.object(Path, "write_text", write):
+            with self.assertRaises(profiles.ProfileApplyError) as raised:
+                profiles.apply(self.root, "netboot", modprobe=lambda: None)
+        self.assertTrue(fired)
+        self.assertEqual(raised.exception.stage, "create_ncm")
+        self.assertFalse(raised.exception.recovery_needed)
+        self.assertEqual(writes, [])
+        self.assert_profile("kvm")
+
+    def test_unbind_unlink_link_and_bind_failures_restore_the_source_profile(self):
+        udc = self.root / "UDC"
+        config = self.root / "configs/c.1"
+        cases = [
+            ("unbind", "write_text", lambda path, data="", *args: path == udc and data == "", "kvm", "netboot"),
+            ("unlink_old_functions", "unlink", lambda path, *args: path == config / "hid.usb0", "kvm", "netboot"),
+            ("link_new_functions", "symlink_to", lambda path, *args: path == config / "mass_storage.usb0", "netboot", "full"),
+            ("bind", "write_text", lambda path, data="", *args: path == udc and data == "test-udc", "kvm", "netboot"),
+        ]
+        for stage, method, predicate, source, destination in cases:
+            with self.subTest(stage=stage):
+                profiles.apply(self.root, source, modprobe=lambda: None)
+                patcher, fired = self.fail_once(method, predicate)
+                with patcher:
+                    with self.assertRaises(profiles.ProfileApplyError) as raised:
+                        profiles.apply(self.root, destination, modprobe=lambda: None)
+                self.assertTrue(fired)
+                self.assertEqual(raised.exception.stage, stage)
+                self.assertFalse(raised.exception.recovery_needed)
+                self.assert_profile(source)
+
+    def test_rollback_unwind_order_is_deterministic(self):
+        profiles.apply(self.root, "netboot", modprobe=lambda: None)
+        udc = self.root / "UDC"
+        config = self.root / "configs/c.1"
+        events = []
+        original_write = Path.write_text
+        original_unlink = Path.unlink
+        original_symlink = Path.symlink_to
+        original_mkdir = Path.mkdir
+        failed = []
+        def write(path, data="", *args, **kwargs):
+            if path == udc:
+                events.append(("udc", data))
+            return original_write(path, data, *args, **kwargs)
+        def unlink(path, *args, **kwargs):
+            if path.parent == config:
+                events.append(("unlink", path.name))
+            return original_unlink(path, *args, **kwargs)
+        def symlink(path, target, *args, **kwargs):
+            if path.parent == config:
+                events.append(("link", path.name))
+            if path == config / "mass_storage.usb0" and not failed:
+                failed.append(True)
+                raise OSError("injected link failure")
+            return original_symlink(path, target, *args, **kwargs)
+        def mkdir(path, *args, **kwargs):
+            if path.name == "ncm.usb0":
+                events.append(("create", path.name))
+            return original_mkdir(path, *args, **kwargs)
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(Path, "write_text", write))
+            stack.enter_context(patch.object(Path, "unlink", unlink))
+            stack.enter_context(patch.object(Path, "symlink_to", symlink))
+            stack.enter_context(patch.object(Path, "mkdir", mkdir))
+            with self.assertRaises(profiles.ProfileApplyError):
+                profiles.apply(self.root, "full")
+        self.assertEqual(events, [
+            ("udc", ""),
+            ("unlink", "hid.usb0"), ("unlink", "hid.usb1"), ("unlink", "ncm.usb0"),
+            ("link", "hid.usb0"), ("link", "hid.usb1"), ("link", "mass_storage.usb0"),
+            ("udc", ""),
+            ("unlink", "hid.usb0"), ("unlink", "hid.usb1"),
+            ("link", "hid.usb0"), ("link", "hid.usb1"), ("link", "ncm.usb0"),
+            ("udc", "test-udc"),
+        ])
+        self.assert_profile("netboot")
+
     def test_failed_web_restart_restores_old_profile(self):
         attempts = []
         def restart():
@@ -78,9 +270,26 @@ class UsbProfilesTest(unittest.TestCase):
                 raise OSError("web did not restart")
         with self.assertRaisesRegex(OSError, "web did not restart"):
             profiles.apply(self.root, "netboot", modprobe=lambda: None, restart=restart)
-        self.assertEqual(self.links(), ["hid.usb0", "hid.usb1", "mass_storage.usb0"])
-        self.assertEqual((self.root / "UDC").read_text(), "test-udc")
+        self.assert_profile("kvm")
         self.assertEqual(len(attempts), 2)
+
+    def test_rollback_restart_failure_is_explicit_recovery_needed(self):
+        attempts = []
+        def restart():
+            attempts.append(True)
+            raise OSError("restart unavailable")
+        with self.assertRaises(profiles.ProfileApplyError) as raised:
+            profiles.apply(self.root, "netboot", modprobe=lambda: None, restart=restart)
+        self.assertEqual(raised.exception.stage, "reopen_hid")
+        self.assertTrue(raised.exception.recovery_needed)
+        self.assertIn("manual USB gadget recovery", str(raised.exception))
+        self.assertEqual(len(attempts), 2)
+        self.assert_profile("kvm")
+
+    def test_caller_owned_descriptor_reopen_is_explicit(self):
+        result = profiles.apply(self.root, "netboot", modprobe=lambda: None)
+        self.assertEqual(result["hid_descriptor_reopen"], "caller_required")
+
 
 
 if __name__ == "__main__":

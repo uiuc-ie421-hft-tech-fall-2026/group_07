@@ -1,0 +1,11 @@
+{
+  "description": "Synthetic scrubbed X9 power-state read; no real host, credential, serial or network secret.",
+  "operation": "power_state",
+  "server": "x9-lab",
+  "driver": "supermicro-x9",
+  "source": "driver.power_state",
+  "raw": "off",
+  "expected_fields": {
+    "power_state": "off"
+  }
+}

@@ -69,57 +69,6 @@ On the hub, mount the matching rescue export at its reviewed server path (normal
 
 The importer reads only regular `inventory.json` files in slug-named target directories, refuses symlinks and oversized files, validates the target ID and bounded DMI fields, and appends only observations newer than the latest stored observation for that machine. Imported records have `recorded_by: rescue_nfs`. Manual imports remain available; a newer manual review is not replaced by an older rescue snapshot. NFS `sec=sys` and the isolated boot network do not independently authenticate a target, so treat the imported fields as observations.
 
-## Manual archive intake for a block-backed rescue
-
-When `/work` is a dedicated iSCSI ext4 LUN, the hub must not mount that active writable LUN just to read reports. The first block-backed transport is therefore an explicit, manually transferred tar archive. The archive is the complete transfer boundary: no network listener, SSH service, hub-side mount, target power action or write to the active LUN is part of this path.
-
-`scripts/export_rescue_report.sh` is the packaging helper. Run it as
-
-```sh
-sh /tmp/export_rescue_report.sh /work <target-alias> /tmp/<target-alias>-report.tar
-```
-
-after copying the helper into the rescue through a reviewed manual channel, or run the same script from a checkout against a reviewed offline copy whose layout is `<work>/<target-alias>/`. It reads only the three canonical completed files `inventory.json`, `edac.json` and `clock.json`; those names are the completion boundary because `rescue-work` publishes each one by renaming a temporary file. Run `rescue-work status` first and do not rerun a collector while packaging: the tiny copy is consistent only because the operator keeps that manual quiescent boundary. The helper copies the files into `/tmp`, writes a manifest there, creates one uncompressed tar archive of at most 65536 bytes, and refuses a missing file, symlink, empty or oversized snapshot, unsafe target or output path, and any output inside the work tree. It never creates a mount and never writes the work tree. The helper is not yet integrated into the Alpine runtime or any network transfer mechanism; copying the helper or the loose files into position and copying the resulting archive to the hub are deliberate manual steps outside the product path.
-
-The archive contains exactly `manifest.json` plus the three listed payload members. Manifest version `kvm-rescue-report/v1` has exactly these top-level keys:
-
-```json
-{
-  "format": "kvm-rescue-report/v1",
-  "target_alias": "x9-lab",
-  "observed_at": "2026-12-19T12:00:03Z",
-  "files": [
-    {"kind": "inventory", "path": "inventory.json", "size": 700, "sha256": "64 lowercase hex digits"},
-    {"kind": "edac", "path": "edac.json", "size": 700, "sha256": "64 lowercase hex digits"},
-    {"kind": "clock", "path": "clock.json", "size": 700, "sha256": "64 lowercase hex digits"}
-  ]
-}
-```
-
-`observed_at` must equal the newest of the three payload observation times. The `observed_at` inside each payload remains the exact component observation time used for history. A payload path is a relative archive member name of at most four ASCII-safe components; it is only a lookup key, never a destination. Each payload is 1–8192 bytes. The intake rejects extra or missing members, duplicate names, directory/link/device members, sparse or traversal paths, malformed JSON with duplicate object keys, wrong sizes or digests, mismatched manifest observation times, oversized entries, unsupported manifest versions, mixed target IDs, and timestamps more than a day ahead of the hub. It validates the complete manifest and all three payloads with the same validators used by the NFS importers before publishing anything.
-
-On the hub, copy only the archive into a reviewed handoff location and run, for example,
-
-```sh
-sudo python3 /opt/pikvm/scripts/import_rescue_report_archive.py /root/x9-lab-report.tar \
-  --staging-root /var/lib/kvm/rescue-report-staging
-```
-
-The importer never opens the source work directory or block device. After validation it creates a locally generated run directory shaped as
-
-```text
-<staging-root>/<run-id>/
-  intake.json
-  manifest.json
-  export/<target-alias>/inventory.json
-  export/<target-alias>/edac.json
-  export/<target-alias>/clock.json
-```
-
-The staging tree appears only after all payload files have been written under intake-controlled names. `intake.json` records the run ID, archive and manifest digests, source member names and canonical destinations. The three existing importers then read only this new `export` directory. Reimporting the same archive creates another retained run for audit but appends no duplicate history because the importers accept only newer observation times.
-
-There is no automated retention or systemd timer for this manual path yet. Keep a run directory until its intake receipt, imported histories and operator review have been checked; then prune whole run directories by age or space policy. Do not delete individual payload files from a retained run. Provenance is intentionally still incomplete: the current store writers mark these records `rescue_nfs` until the follow-on provenance work distinguishes the archive transport, so this path is suitable only for offline validation and supervised manual use until that distinction lands.
-
 ## Read-only BMC comparison
 
 An authenticated `GET /hub/api/inventory/bmc/<server>` reads the configured
@@ -152,3 +101,112 @@ In the Inventory tab, a reviewed DMI record with an explicit BMC link offers
 **Compare with BMC**. It displays the preferred value, its source, and any
 different BMC value. The button performs a fresh read; it does not change the
 saved snapshot or resolve a conflict automatically.
+
+## Manual iSCSI report transfer
+
+For [DISK05](../../plans/AGENT-TASKS-2026-12-19.md#disk05), the booted rescue
+remains the only writer. Never mount its backing image on the hub, point an
+NFS timer at a transfer or expose a new upload endpoint. Use a rebuilt
+[rescue bundle](../images/alpine-rescue/README.md#optional-iscsi-work-disk)
+and an already verified work mount. After each command succeeds, continue
+to the next. These reports can contain serial numbers and fault details.
+
+```sh
+rescue-work status
+rescue-work inventory
+rescue-work edac
+rescue-work clock
+umask 077
+out=$(mktemp /tmp/rescue-reports.XXXXXXXX)
+rescue-work export > "$out" && sha256sum "$out"
+```
+
+Only transfer a successful export. If the three collector times are more
+than 15 minutes apart, the export refuses to emit a bundle; collect all
+three again in one rescue session and retry. Record the checksum and alias
+separately. Copy that one file byte-for-byte using an approved private
+channel before leaving the RAM session. On the hub compare the checksum
+with the independent record, check the target against the operator's
+assignment and use an existing private staging directory outside any export,
+watched directory or web root.
+From the application directory run
+
+```sh
+python3 scripts/rescue_handoff.py --target "$EXPECTED_ALIAS" --staging "$PRIVATE_STAGING" "$ARCHIVE"
+```
+
+The [receiver](../scripts/rescue_handoff.py) prints a newly published
+`run-<random ID>` path. The mode-0700 run contains `manifest.json` and a
+directory named for the operator-supplied alias. Staging alone updates no
+history. Keep this evidence private until the three independent history
+results have been reviewed. Remove failed transfers and abandoned
+`.incoming-*` directories individually after confirming no job is active.
+Retain or remove the reviewed archive and run under the site's evidence
+policy. This procedure never deletes a collector output or a store.
+
+### Transfer format
+
+A v1 archive has exactly four UTF-8 JSON lines terminated by LF, at most
+25,600 bytes total. The first line (up to 1,024 bytes) has `format` equal to
+`rescue-iscsi-v1`, `machine_id` and an ordered `files` array. Each entry has
+`name`, UTC `observed_at`, integer `size` and lowercase `sha256`. Both size
+and digest include the line's LF. The next three lines are the complete
+`inventory.json`, `edac.json` and `clock.json` collector results, in that
+order, each at most 8,192 bytes. A completed unavailable reading is valid.
+The three observation times must be no more than 15 minutes apart. This
+bounded coherence check rejects obviously mixed partial sets; it is not proof
+that a rapid reboot did not occur inside that window.
+
+The receiver reconstructs the manifest, rejects duplicate keys and checks
+every target, timestamp, digest and collector schema before renaming a private
+temporary tree. A malformed or incoherent set publishes nothing. Checksums
+detect changes but cannot authenticate the sender. These reports do not
+demonstrate persistence across a reboot. That requires the [R06 trial](../../plans/REMOTE-ACCEPTANCE-2026-12-19.md#r06).
+
+### Import a reviewed run
+
+After the [manual transfer](#manual-iscsi-report-transfer), verify the manifest
+against the expected alias and independent checksum record. Keep the run in a
+private operator-owned directory. Use the same release and the same three store
+paths as the hub. Their parent directories must already exist.
+
+```sh
+python3 scripts/rescue_handoff.py --target "$EXPECTED_ALIAS" --import-run "$REVIEWED_RUN"
+```
+
+The receiver checks every file again before the first append. It uses the
+validated bytes in memory. A file changed after staging, extra entry, link,
+unknown transport or mismatched machine rejects the transfer. The source
+cannot choose the output stores. The importer uses the normal
+`KVM_INVENTORY_PATH`, `KVM_EDAC_PATH` and `KVM_CLOCK_PATH` settings or their
+existing defaults.
+
+Each count in `{"inventory":1,"edac":1,"clock":1}` is independent. Zero means
+no insertion. Appends are locked per store. An I/O failure can leave some
+stores updated. Correct the storage fault, then retry the **same run** to
+complete missing histories. A retry cannot duplicate a receipt. Older data,
+different payloads at the same timestamp and equal-time manual records block
+replacement. A matching observation at the same timestamp arriving over a
+second transport retains both receipts in arrival order. The last accepted
+row remains the displayed one. The one-day future limit still applies.
+
+### Trace the transport
+
+The Linux collector remains in `source`. The receiver sets `transport` and
+`recorded_by` itself. The original NFS timers never interpret a staged run
+as an export. Legacy NFS rows with only `recorded_by: rescue_nfs` still
+work and are never rewritten. An explicit transport must be `rescue_nfs`
+or `rescue_iscsi` and agree with the writer. The label describes the route
+used to import the report. It does not authenticate the hardware.
+
+| Offline example | Store and authenticated reader | UI evidence |
+|---|---|---|
+| NFS inventory for `fixture`, then the same DMI snapshot via the handoff | Inventory JSONL keeps both receipts. `GET /api/inventory/fixture` returns the latest `linux_dmi` observation. | Inventory shows NFS first, then iSCSI transfer for the same alias and observation time. |
+| Equal EDAC snapshots on both paths | EDAC JSONL → `/api/diagnostics/edac/history` and `/latest` keep `linux_edac`. | Diagnose lists both transports. Loading a row preserves its origin for review without creating a finding. |
+| Equal PTP discovery snapshots on both paths | Clock JSONL → `/api/diagnostics/clock/history` and `/latest` keep `linux_ptp_sysfs`. | The clock panel shows the latest transport and available devices. Synchronization remains unmeasured. |
+
+The [pipeline](../tests/test_rescue_t9_pipeline.py),
+[API](../tests/test_inventory_api.py) and
+[browser](../tests/rescue_transport.test.cjs) fixtures exercise these paths.
+For [DISK06](../../plans/AGENT-TASKS-2026-12-19.md#disk06), retain a redacted
+receipt count and operator observations separately from the reboot marker.

@@ -3,7 +3,7 @@
 // rack.js sends the layout ("rack:layout" on .rack-scene, also kept as scene.rackLayout)
 // with each server's name and state; cabinets are as tall as their U height and every
 // server sits at its U range and can be clicked ("rack:select" {server}). With no layout
-// yet, rack.js sends a stand-in aisle holding only the console's machine.
+// yet, rack.js sends a stand-in aisle of empty racks.
 //
 // Cost: this module is not on the page until the 3D view is first shown: rack.js imports
 // it then (through app.js's window.kvmLoadRack3d where that exists) and calls init(),
@@ -12,6 +12,31 @@
 // W/A/S/D is held); no animation loop runs otherwise, and nothing runs while the page is
 // hidden, the console is open or the 2D view is on. Geometry and materials are shared,
 // labels are cached textures, and the pixel ratio is capped.
+
+// The aisle's physical placement rules are pure so the fixture tests can compare them with
+// the 2D elevation exactly: same rack order, same U ranges, same item identities.
+const SPACING = 4.6, FIRST_Z = 1.5, ROW_X = 3.55, LAMPS = 6;
+const RACK_BASE = 0.2;
+function rack3dRackPosition(index) {
+  return { x: index % 2 === 0 ? -ROW_X : ROW_X, z: FIRST_Z - Math.floor(index / 2) * SPACING };
+}
+function rack3dUnitScale(tallestU) {
+  return Math.min(0.1, 4.6 / Math.max(1, tallestU || 0));
+}
+function rack3dItemBox(item, unit) {
+  return { height: item.height * unit - 0.012,
+    y: RACK_BASE + (item.bottom - 1 + item.height / 2) * unit };
+}
+// Only server entries can be picked. Equipment is visible but has no console/server destination;
+// "@console" remains pickable because it is the legacy way to open the hub console.
+function rack3dPickable(item) {
+  return !!item?.server;
+}
+function rack3dClickDetail(face) {
+  const server = face?.userData?.item?.server;
+  return server ? { server } : null;
+}
+
 let host = null, aisle = null, starting = null, failed = false, layout = null, selected = null;
 
 function noWebgl(error) {
@@ -92,7 +117,6 @@ function createAisle(THREE) {
   const cable = new THREE.MeshStandardMaterial({ color: 0x435666, metalness: 0.45, roughness: 0.7 });
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
   const unitPlane = new THREE.PlaneGeometry(1, 1);
-  const SPACING = 4.6, FIRST_Z = 1.5, ROW_X = 3.55, LAMPS = 6;
 
   function box(parent, material, w, h, d, x, y, z) {
     const mesh = new THREE.Mesh(unitBox, material);
@@ -212,9 +236,6 @@ function createAisle(THREE) {
   let pickables = [];
   let picked = null;
   let current = null;
-  function rackPosition(index) {
-    return { x: index % 2 === 0 ? -ROW_X : ROW_X, z: FIRST_Z - Math.floor(index / 2) * SPACING };
-  }
   function build(next) {
     current = next;
     const list = next?.racks || [];
@@ -223,11 +244,11 @@ function createAisle(THREE) {
     pickables = [];
     usedTextures = new Set();
     const tallest = Math.max(12, ...list.map((rack) => rack.height || 0));
-    const unit = Math.min(0.1, 4.6 / tallest);
+    const unit = rack3dUnitScale(tallest);
     list.forEach((rack, index) => {
-      const { x, z } = rackPosition(index);
+      const { x, z } = rack3dRackPosition(index);
       const group = new THREE.Group(); group.position.set(x, 0, z); racks.add(group);
-      const inner = rack.height * unit, base = 0.2, total = inner + 0.4;
+      const inner = rack.height * unit, base = RACK_BASE, total = inner + 0.4;
       box(group, metal, 2.35, total, 1.6, 0, total / 2, 0);
       box(group, dark, 2.13, inner + 0.05, 0.06, 0, base + inner / 2, 0.805);
       for (const railX of [-1.1, 1.1]) box(group, edge, 0.11, total - 0.1, 1.68, railX, total / 2, 0);
@@ -236,8 +257,8 @@ function createAisle(THREE) {
       const label = new THREE.Mesh(unitPlane, faceTexture({ kind: "label", name: `${rack.name} · ${rack.height}U` }, 1.7 / 0.14, false));
       label.scale.set(1.7, 0.14, 1); label.position.set(0, total - 0.14, 0.84); group.add(label);
       for (const item of rack.items || []) {
-        const height = item.height * unit - 0.012;
-        const y = base + (item.bottom - 1 + item.height / 2) * unit;
+        const placed = rack3dItemBox(item, unit);
+        const height = placed.height, y = placed.y;
         box(group, dark, 2.0, height, 1.32, 0, y, 0.06);
         const isSelected = !!item.server && item.server === picked;
         const face = new THREE.Mesh(unitPlane, faceTexture(item, 1.95 / height, isSelected));
@@ -245,7 +266,7 @@ function createAisle(THREE) {
         face.position.set(0, y, 0.855);
         face.userData = { item, rackIndex: index };
         group.add(face);
-        if (item.server) pickables.push(face);
+        if (rack3dPickable(item)) pickables.push(face);
       }
     });
     dropUnusedTextures();
@@ -366,8 +387,8 @@ function createAisle(THREE) {
     const wasMoved = drag.moved;
     drag = null; host.classList.remove("dragging");
     if (wasMoved) return;
-    const face = hit(event);
-    if (face) host.dispatchEvent(new CustomEvent("rack:select", { detail: { server: face.userData.item.server } }));
+    const detail = rack3dClickDetail(hit(event));
+    if (detail) host.dispatchEvent(new CustomEvent("rack:select", { detail }));
   });
   canvas.addEventListener("pointercancel", () => { drag = null; host.classList.remove("dragging"); });
   canvas.addEventListener("wheel", (event) => {

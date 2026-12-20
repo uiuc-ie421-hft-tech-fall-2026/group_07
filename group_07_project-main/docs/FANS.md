@@ -41,6 +41,37 @@ The Overview line estimates fan power from the recommended duties with the cube 
 
 What this cannot cover: if the hub loses power or its link to the BMC while it holds the fans, the BMC keeps the last duty in full mode until something changes it. The floor (`FAN_MIN_DUTY`) is the only protection in that window, so keep it at a level the server survives under full load, and do not use **quiet** on a machine that runs near its limits.
 
+## Control evidence and operator messages
+
+The BMC tab shows the evidence behind the control headline before the zone rows. It is deliberately more cautious than a single “working/failed” indicator:
+
+| Row | Meaning |
+|---|---|
+| Selected sidecar | The configured BMC address plus the telemetry protocol and fan backend in use, with the **last good sample** and its age. A stale or absent sample is not fresh control input. |
+| Controller owner | `Hub — closed loop active` only when hub ownership is supported by matching full-mode readback **and** the last control step used fresh telemetry. `Hub — control input stale` means ownership evidence exists but no new closed-loop duty is being written. `BMC — hand-back confirmed` means the requested hand-back mode read back correctly. `Unknown` means control is suppressed until matching evidence arrives. |
+| Ownership record | The host/backend/driver and, where the BMC reports them, board/manufacturer/serial/GUID evidence attached to hub ownership or recovery. A record that contradicts the selected target blocks writes; a missing record means the hub is not holding a takeover or unresolved recovery. |
+| Restore | `pending` is a requested or attempted hand-back, not a completed one. `confirmed` appears only after fresh mode readback matches the restore target. If readback fails or reads another mode, pending/unknown stays visible. |
+| Mode readback | The latest successful mode observation and when it was read, separately from the last mode confirmed after a requested write. Confirmation evidence is bound to the sidecar target; after a target swap the former target's success is shown as non-current evidence, not as success here. |
+
+Zone rows use three different verbs on purpose. `Loop target` means the closed loop is active for that control step. `Would set` is a hub recommendation (including auto mode while control is suppressed or its input is stale). `Suggests` is advice while the BMC owns control. `zones[].written` / “Last duty command sent” is only the last raw fan-duty command acknowledged by the command channel; it is not a measured fan duty, not proof the BMC accepted it as closed-loop ownership, and never by itself proof of a hand-back. Fan RPM remains the measurement.
+
+Refusals are explicit: `409 fan_restore_unconfirmed` means a previous hand-back has no matching readback, and `409 fan_ownership_uncertain` means the ownership record does not match this sidecar target. In either case the hub suppresses automatic control rather than writing first and asking later. This is independent of `409 fan_duty_unsupported`, which means the board does not accept the hub's duty command at all.
+
+### Sidecar evidence limitations
+
+- The sidecar manages exactly the one BMC named in its `bmc.conf`. The fan controller is not following the server selected elsewhere in the console or by the agent.
+- Telemetry polling and fan-mode/duty writes can use different protocols against that same configured BMC. A fresh Redfish or IPMI sensor sample proves only that the controller's input was fresh; it says nothing by itself about whether a fan write succeeded.
+- Hardware identity evidence is best-effort. GUID/serial/board evidence is stronger than a management address; when those fields are unavailable a host/backend binding is weaker, and a backend driver name alone is not portable identity evidence after a restart. Captured target evidence is timestamped and is not a continuous hardware inventory watch.
+- Fan mode is read around takeover and hand-back, not re-read on every telemetry poll. Temperature/RPM freshness and mode-ownership freshness are therefore different evidence with different timestamps.
+- The readback timestamps are the boundary of knowledge. Another tool or operator can always change the BMC after the last observation; the UI therefore says what was confirmed **when**, not that the state can never change.
+- Damaged or contradictory state is unresolved evidence, not permission to guess a standard mode or touch a replacement BMC.
+
+### Independent cooling fallback
+
+While the sidecar is alive, its independent protections do not depend on the tuning loop: critical sensors, sensor loss and failed fans command 100 %, stale telemetry hands back after three consecutive stale control inputs, and sidecar shutdown/restart attempts the recorded hand-back. Once hand-back is confirmed, the BMC's own fan mode is again the independent cooling controller.
+
+There is no independent hub fallback after the hub or its BMC link disappears in the middle of hub ownership. The last raw duty can persist in the BMC's full mode until the BMC, another operator, or a recovered sidecar changes it. Treat `FAN_MIN_DUTY` as the only configured cooling floor in that window, keep the BMC's own fan thresholds appropriate for the installed fans, and check the BMC directly whenever the UI reports an unconfirmed hand-back or uncertain ownership. Never interpret an acknowledged raw duty write as a fallback or as proof that closed-loop control continued.
+
 ## Unstable fan speeds
 
 Quiet, slow fans (Noctua and similar) can run below a Supermicro BMC's default lower fan thresholds. The BMC then treats them as failed, spins everything to full, they recover, and the cycle repeats every few seconds. The controller watches each fan for ten minutes; four or more jumps between low and full speed (or between critical and OK) produce a warning on the BMC tab with the `ipmitool sensor thresh <fan> lower …` command to lower that fan's thresholds below its slowest normal speed. The hub does not change thresholds itself.
@@ -90,6 +121,16 @@ How a suggestion becomes a change (`services/kvm-hub/thermal_tuning.py`):
 6. **Check.** After 30 minutes the hub asks the sidecar whether every sensor stayed under its limit, with nothing forced to full speed and no hand-back since the change. In bounds: **verified**. Too few samples (telemetry missing): **unverified**; press Verify again later. Out of bounds: if the plan loosened cooling, the hub puts the previous policy back at once (**reverted**, with an alert), because that only tightens cooling again; a plan that tightened cooling stays, with an alert (**out_of_bounds**).
 7. **Roll back.** A rollback of an applied plan is a new plan back to the earlier values, approved the same way.
 
+The timeline from proposal to recheck, with the failure edges (FAN05):
+
+- A plan nobody decides within four hours expires; applying it afterwards is refused. A hub restart keeps a settling plan — the recheck survives the restart across the interval — but drops one still waiting for approval.
+- The revert after a breach never overwrites an intervening owner edit: before posting, the hub reads the live policy and compares it with what the plan applied (in both directions — an added target counts as much as a changed one). Any difference means someone else owns the policy now, so the failed revert stays visible: the plan reads **out_of_bounds** with the reason, the audit records `thermal_revert` with `ok: false`, and an alert is raised.
+- After a revert posts, the hub reads the policy back; a mismatch (including an unreadable sidecar) is the same visible failure, not a silent assumption.
+- Missing telemetry never counts as a tune: too few samples in the recheck window reads **unverified** until the data returns, never verified or reverted.
+- No tuning touches an unverified identity: a plan whose server the sidecar no longer watches is neither applied nor rechecked.
+
+Manual acceptance of the tuning path stays in R12; nothing here is operator-approved on hardware.
+
 The fan controller runs for the one server in the sidecar's `/etc/kvm/bmc.conf`, whatever server the console or the agent has selected. So each plan records the server it was made for, as `machine`: the BMC address, the hub's name for that address (from its targets) and what the BMC reports about its hardware (board, manufacturer, serial number, system GUID; read fresh from the sidecar's `GET /identity`). Two identities are the same server when they share a GUID or serial number and none of GUID, serial and board disagree; a new BMC address alone does not matter. If `bmc.conf` now names another server, the plan is not applied (**apply_failed**), its check is not run and nothing is reverted (**unverified**, with an alert), and it cannot be rolled back. While the server cannot be told (the sidecar is down, or the BMC briefly reports neither a GUID nor a serial number), the check waits and the hub tries again at its next poll. A BMC that reports neither a GUID nor a serial number cannot be told apart, so its suggestions still read but nothing is proposed. A tool call or `POST /hub/api/thermal/plans` that names a `server` is refused unless the sidecar watches that server.
 
 Every step is in the hub's audit log (`thermal_tuning_mode`, `thermal_proposal`, `agent_approval`, `apply_thermal_plan`, `thermal_verify`, `thermal_revert`, `thermal_withdraw`), and kvm-mcp copies each record to the console's audit log. The hub talks to the sidecar on loopback (`KVM_BMC_SIDECAR_URL`, default `http://127.0.0.1:8002`), not through kvm-web, so `KVM_BMC_VERIFIED` does not gate it; a tuning plan never changes the mode, and auto mode still needs `FAN_CONTROL=1`. In advise mode a change shows in the advice only.
@@ -98,8 +139,8 @@ Every step is in the hub's audit log (`thermal_tuning_mode`, `thermal_proposal`,
 
 | Call | Behaviour |
 |---|---|
-| `GET /api/bmc/fans` | Controller state: `mode`, `profile`, `control_enabled`, `engaged`, `bmc_mode`, `fault`, `override`, `min_duty`, `zones[{zone,label,duty,written,pressure,hottest,reason}]`, `fan_power_pct`, `warnings[]`, `decisions[]`. |
-| `POST /api/bmc/fans` `{mode?, profile?}` | Change mode and/or profile. `mode:"auto"` needs an admin (403 otherwise) and `FAN_CONTROL=1` (the sidecar answers 403 `fan_control_disabled`). Audited as `fan_control` via `bmc`. |
+| `GET /api/bmc/fans` | Controller state: `mode`, `profile`, `control_enabled`, `engaged`, `bmc_mode`, `fault`, `override`, `min_duty`, `zones[{zone,label,duty,written,pressure,hottest,reason}]`, `fan_power_pct`, `warnings[]`, `decisions[]`, plus control evidence: `sidecar{host,protocol,backend,driver,last_good_sample_at,sample_age_s,stale,error}`, `controller_owner`, `closed_loop_active`, `control_suppressed`, `control_suppressed_reason`, `owner`, `owner_matches_target`, `ownership_blocked`, `target_identity`, `restore_pending`, `restore_target`, `restore_requested_at`, `restore_confirmed_at`, `observed_mode`, `observed_mode_at`, `last_confirmed_mode`, `last_confirmed_at`, `last_confirmed_owner` and `last_confirmed_current`. `zones[].written` is only the last duty command sent; use the ownership/readback fields, never that raw write alone, to decide whether closed-loop control or hand-back is evidenced. |
+| `POST /api/bmc/fans` `{mode?, profile?}` | Change mode and/or profile, answering the same state. `mode:"auto"` needs an admin (403 otherwise) and `FAN_CONTROL=1` (the sidecar answers 403 `fan_control_disabled`). It is also refused with 409 `fan_restore_unconfirmed` while a hand-back lacks matching readback, 409 `fan_ownership_uncertain` when ownership evidence contradicts the selected target, or 409 `fan_duty_unsupported` where the BMC cannot take the duty writes. Audited as `fan_control` via `bmc`. |
 
 `POST` needs the BMC to be verified (`KVM_BMC_VERIFIED=1`); otherwise the console answers 503 `bmc_unavailable`. `GET` goes to the sidecar either way, but the BMC tab shows fan control only on a verified BMC.
 

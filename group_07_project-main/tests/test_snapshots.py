@@ -158,6 +158,20 @@ class SnapshotTest(SnapshotCase):
         self.assertEqual(self.driver.shots, 1)  # the reading's grab, not another for the dashboard
         self.assertEqual(reader.stats["model_calls"], 0)
 
+    def test_refresh_and_rereading_do_not_renew_a_browser_frame(self):
+        self.driver.screenshot_source = {"source": "hub browser console", "age_seconds": 26}
+        self.driver.screenshot = lambda: (bios_frame(), "image/png")
+        self.assertEqual(self.snaps.snapshot("x9")["age_s"], 26)
+        self.agents.config.update({"PROVIDER": "off"})
+        reader = screen_read.ScreenReader(self.hub, self.agents, self.dir / "history", clock=lambda: self.now)
+        snaps = snapshots.Snapshots(self.hub, reader, clock=lambda: self.now, console_frame=lambda target: None)
+        reader.read("x9", "auto", self.driver)
+        self.now += 14
+        self.assertEqual(self.snaps.meta("x9")["age_s"], 40)
+        self.assertEqual(snaps.meta("x9")["age_s"], 40)
+        snaps.noted.clear()  # retained reading alone after a restart
+        self.assertEqual(snaps.meta("x9")["age_s"], 40)
+
     def test_a_busy_bmc_falls_back_to_the_consoles_frame_and_says_why(self):
         # An iKVM viewer (the browser console) holds the X9's only session, so it makes no preview.
         self.shared["10.0.0.9"] = (panic_frame(), "image/png", NOW - 40)
@@ -180,7 +194,10 @@ class SnapshotTest(SnapshotCase):
         self.driver.error = IpmiError("the BMC did not produce a console preview", "unsupported")
         meta = self.snaps.snapshot("x9")
         self.assertFalse(meta["has_frame"])
-        self.assertIn("no preview image", meta["error"])
+        # Short and factual: the dashboard composes the power-aware explanation for this kind.
+        self.assertEqual(meta["error"], "the BMC made no preview image")
+        self.assertEqual(meta["error_kind"], "no_preview")
+        self.assertNotIn("sleeping display", meta["error"])
 
     def test_the_overview_asks_no_bmc(self):
         listing = self.snaps.overview()

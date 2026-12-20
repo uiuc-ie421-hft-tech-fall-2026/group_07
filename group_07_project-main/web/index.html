@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <title>Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <script src="ui_prefs.js?v=wake1"></script>
-    <link rel="stylesheet" href="styles.css?v=wake1" />
+    <script src="ui_prefs.js?v=temp1"></script>
+    <link rel="stylesheet" href="styles.css?v=vitals1-inv08p1" />
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <link rel="stylesheet" href="dashboard.css?v=dash4" />
     <script src="poll.js?v=snap2" defer></script>
@@ -14,8 +14,10 @@
     <script src="edac_finding.js" defer></script>
     <script src="clock_observations_ui.js" defer></script>
     <script src="component_map_ui.js" defer></script>
-    <script src="console_status.js?v=usb01a" defer></script>
-    <script src="overview.js?v=usb01a" defer></script>
+    <script src="capture_eligibility.js?v=vid02" defer></script>
+    <script src="console_status.js?v=vitals1" defer></script>
+    <script src="server_vitals.js?v=vitals2" defer></script>
+    <script src="overview.js?v=vitals1" defer></script>
     <script src="playbook.js" defer></script>
     <script src="diagnostic_run_ui.js" defer></script>
     <script src="power_controls.js" defer></script>
@@ -25,13 +27,14 @@
     <script src="panel_tabs.js" defer></script>
     <script src="memory_findings_ui.js?v=memtest1" defer></script>
     <script src="memory_sel_ui.js" defer></script>
-    <script src="bmc_monitoring.js" defer></script>
-    <script src="bmc_vmedia.js?v=boot1" defer></script>
-    <script src="fan_control.js?v=thermalid1" defer></script>
+    <script src="bmc_monitoring.js?v=inv08p1" defer></script>
+    <script src="vmedia_boot_evidence.js?v=boot2" defer></script>
+    <script src="bmc_vmedia.js?v=boot2" defer></script>
+    <script src="fan_control.js?v=fanlabel1" defer></script>
     <script src="thermal_camera.js" defer></script>
     <script src="iscsi_luns.js" defer></script>
     <script src="inventory_ui.js" defer></script>
-    <script src="servers.js?v=power-dots1" defer></script>
+    <script src="servers.js?v=vitals1" defer></script>
     <script src="rack.js?v=dash1" defer></script>
     <script src="dashboard.js?v=dash4" defer></script>
     <script src="ai_banner.js?v=psu1" defer></script>
@@ -257,6 +260,10 @@
           <div class="panel-content">
 
             <!-- ================= Overview ================= -->
+            <section id="overview-vitals-section" class="panel-section vitals-section" data-panel-tab="overview" hidden>
+              <dl id="overview-vitals" class="vitals-strip" aria-label="Server vitals" aria-live="polite"></dl>
+            </section>
+
             <section class="panel-section" data-panel-tab="overview">
               <ul id="console-server" class="record-list fleet-compact panel-section" aria-label="Selected server alerts" aria-live="polite" hidden></ul>
               <div class="section-title">
@@ -313,6 +320,14 @@
                 <textarea id="playbook-action-note" maxlength="512" required rows="2" placeholder="Describe what you did outside the hub"></textarea>
                 <button class="btn btn-quiet" type="submit">Record operator-reported work</button>
               </form>
+              <div class="hub-row">
+                <button class="btn btn-quiet" id="playbook-cmos-proposal" type="button">Prepare CMOS-clear proposal…</button>
+              </div>
+              <p class="note" id="playbook-cmos" hidden></p>
+              <p class="note" id="playbook-cmos-review-line" hidden>
+                <a id="playbook-cmos-review" href="#console">Open the console review</a>
+                — the decision itself stays in the admin flow there; the proposal actuates nothing.
+              </p>
             </section>
 
             <!-- ================= Control ================= -->
@@ -398,6 +413,7 @@
                 <p id="netboot-service-details" class="boot-service-details">Checking network boot status…</p>
                 <div class="button-row">
                   <button id="netboot-toggle" class="btn" type="button" disabled>Loading netboot control…</button>
+                  <button id="boot-clear-selection" class="btn-text" type="button" hidden>Boot from local disk</button>
                   <button id="refresh-boot-images" class="btn-text" type="button">Refresh</button>
                 </div>
               </div>
@@ -505,7 +521,7 @@
                 <span id="rescue-status" class="status-badge" data-tone="unknown">Checking…</span>
               </div>
               <dl id="rescue-checks" class="status-table"></dl>
-              <p class="note">These checks cover the bundle and hub configuration. For iSCSI, verify the dedicated LUN separately. A target mount and persistence across a reboot still have to be confirmed on real hardware.</p>
+              <p class="note">A connected client can still have an unmounted disk. Confirm the work mount on the target and verify a unique marker after a reboot. The hub cannot prove either step from a session alone.</p>
             </section>
 
             <section class="panel-section" data-panel-tab="boot" hidden>
@@ -661,8 +677,10 @@
                 <label for="bmc-vmedia-server">BMC target</label>
                 <select id="bmc-vmedia-server" class="text-input"></select>
                 <p id="bmc-vmedia-status" class="status-message" role="status" aria-live="polite">Checking virtual CD…</p>
+                <ul id="bmc-vmedia-evidence" class="note" aria-label="Virtual-media boot evidence" hidden></ul>
                 <label for="bmc-vmedia-image">ISO URL</label>
                 <input id="bmc-vmedia-image" class="text-input" type="url" autocomplete="off" spellcheck="false" />
+                <p id="bmc-vmedia-intent" class="note" aria-live="polite" hidden></p>
                 <p id="bmc-vmedia-hint" class="note"></p>
                 <div class="fan-settings">
                   <button id="bmc-vmedia-insert" class="btn" type="button">Insert ISO</button>
@@ -695,6 +713,7 @@
                   </label>
                 </div>
                 <p id="fan-mode-note" class="note"></p>
+                <ul id="fan-evidence" class="sensor-list fan-evidence" aria-label="Fan control evidence"></ul>
                 <ul id="fan-zones" class="sensor-list fan-zones" aria-label="Fan zones"></ul>
                 <ul id="fan-warnings" class="record-list" aria-label="Fan warnings"></ul>
                 <details class="fan-log">

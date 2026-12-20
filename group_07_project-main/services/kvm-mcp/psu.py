@@ -1,11 +1,12 @@
-"""Power supplies: what the BMC says about each supply, against how many the server should have.
+"""Power supplies: what the BMC says about each supply, against the reviewed intended count.
 
 The number of supply bays belongs to the chassis and its power distribution board, not the
 motherboard: the same X9 board ships in single-supply and redundant chassis (Supermicro part
-numbers with "R", such as CSE-815TQ-R700, are redundant). So the expected count comes from
-the hub's hardware profile (services/kvm-hub/hardware_profile.py: an admin's answer, or an AI
-guess marked unconfirmed), or from Redfish or Supermicro SMBIOS bay records. Without one the
-summary says how many were detected and that the expected count is unknown; it never invents one.
+numbers with "R", such as CSE-815TQ-R700, are redundant). That physical capacity comes from the
+hub's hardware profile or a Redfish slot list. The intended installed count is different: it is
+the reviewed `psu_desired` profile answer. SMBIOS inventory can enrich per-bay presence and model
+evidence, but neither it nor an AI chassis guess ever establishes the intended count. Without one
+the summary says how many are present and that the intent is unknown; it never invents one.
 
 Sources, in order:
 - IPMI: `ipmitool sdr type "Power Supply"` (sensor type 0x08), quick and including the compact
@@ -266,11 +267,12 @@ def with_inventory(supplies, inventory, scanned_at):
 
 
 def summarize(supplies, expected=None, expected_source=None, events=None, source=None, slots_reported=False,
-              expected_confirmed=None):
+              expected_confirmed=None, bay_count=None, bay_count_source=None, bay_count_confirmed=None):
     """The per-server power supply summary the Servers page and the agent show.
 
-    {expected, expected_source, detected, ok, fault, warning, not_detected, unknown, text,
-     supplies: [{name, state, status, detail}], events}"""
+    `expected` is the reviewed intended installed count. `bay_count` is the chassis capacity;
+    they are deliberately independent. `detected`/`installed` is observed presence, while each
+    row in `supplies` keeps that bay or sensor's own presence and health."""
     rows = []
     for supply in supplies:
         if "status" in supply:
@@ -283,8 +285,8 @@ def summarize(supplies, expected=None, expected_source=None, events=None, source
             if supply.get(key) is not None:
                 row[key] = supply[key]
         rows.append(row)
-    if slots_reported and expected is None:
-        expected, expected_source = len(rows), "redfish"
+    if slots_reported and bay_count is None:
+        bay_count, bay_count_source, bay_count_confirmed = len(rows), "redfish", True
     events = power_events(events)
     for row in rows:
         mine = [event for event in events if event.get("sensor_number") is not None
@@ -298,46 +300,93 @@ def summarize(supplies, expected=None, expected_source=None, events=None, source
                 (f" ({last.get('date')} {last.get('time')})" if last.get("date") else "")
     counts = {status: sum(1 for row in rows if row["status"] == status) for status in STATUSES}
     detected = sum(1 for row in rows if row.get("present") or row["status"] in ("ok", "fault", "warning"))
-    missing = 0
-    if isinstance(expected, int) and expected > len(rows):
-        missing = expected - len(rows)
+    numbered = sorted(number for number in (bay_number(row["name"]) for row in rows) if number)
+    numbering_disagreement = bool(numbered and numbered != list(range(1, max(numbered) + 1)))
+    if isinstance(bay_count, int) and bay_count > len(rows):
+        missing = bay_count - len(rows)
         used = {bay_number(row["name"]) for row in rows}
-        unused = [index for index in range(1, expected + 1) if index not in used]
+        unused = [index for index in range(1, bay_count + 1) if index not in used]
         for index in unused[:missing]:
+            detail = "bay exists but the BMC reports no sensor for it"
+            if numbering_disagreement:
+                detail += "; supply numbering is not contiguous, so the empty bay position is uncertain"
             rows.append({"name": f"bay {index} (no sensor)", "state": None, "status": "not_detected",
-                         "detail": "expected but the BMC reports no sensor for it", "source": None})
+                         "detail": detail, "source": None})
         counts["not_detected"] += missing
     result = {"expected": expected if isinstance(expected, int) else None,
               "expected_source": expected_source if isinstance(expected, int) else None,
-              "detected": detected, "ok": counts["ok"], "fault": counts["fault"], "warning": counts["warning"],
+              "desired": expected if isinstance(expected, int) else None,
+              "desired_source": expected_source if isinstance(expected, int) else None,
+              "bay_count": bay_count if isinstance(bay_count, int) else None,
+              "bay_count_source": bay_count_source if isinstance(bay_count, int) else None,
+              "detected": detected, "installed": detected,
+              "ok": counts["ok"], "fault": counts["fault"], "warning": counts["warning"],
               "not_detected": counts["not_detected"], "unknown": counts["unknown"], "source": source,
-              "supplies": rows, "events": events}
+              "numbering_disagreement": numbering_disagreement, "supplies": rows, "events": events}
     if expected_confirmed is not None and result["expected"] is not None:
         result["expected_confirmed"] = bool(expected_confirmed)
+        result["desired_confirmed"] = bool(expected_confirmed)
+    if bay_count_confirmed is not None and result["bay_count"] is not None:
+        result["bay_count_confirmed"] = bool(bay_count_confirmed)
+    result["assessment"] = assess(result)
     result["text"] = describe(result)
     result["attention"] = attention(result)
     return result
 
 
+def unaccounted_unknown(summary):
+    """Unreadable supplies not already counted as detected through inventory presence."""
+    return sum(1 for row in summary["supplies"] if row["status"] == "unknown" and not row.get("present"))
+
+
+def assess(summary):
+    """The operator-visible distinction: live supply health first, then reviewed redundancy intent."""
+    if summary["fault"]:
+        return "failed_supply"
+    if summary["warning"]:
+        return "degraded_supply"
+    if summary["expected"] is None:
+        return "unknown_intent"
+    if summary["detected"] < summary["expected"]:
+        # Unreadable sensors may account for the missing installations. Only a
+        # shortfall larger than that uncertainty is evidence of lost redundancy.
+        if summary["detected"] + unaccounted_unknown(summary) >= summary["expected"]:
+            return "unverified_redundancy"
+        return "lost_redundancy"
+    if summary["expected"] == 1 and summary["detected"] == 1:
+        return "intentional_single"
+    return "redundant"
+
+
 def describe(summary):
-    """"1 of 2 detected · 1 OK, 1 not detected", or "1 detected (expected count unknown) · 1 OK"."""
+    """A short count sentence which never turns chassis capacity into reviewed intent."""
     parts = [f"{summary[key]} {label}" for key, label in (("fault", "fault"), ("warning", "warning"),
                                                           ("ok", "OK"), ("not_detected", "not detected"),
                                                           ("unknown", "unknown"))
              if summary[key]]
     if summary["expected"] is None:
-        head = f"{summary['detected']} detected (expected count unknown)"
+        head = f"{summary['detected']} present"
+        if summary.get("bay_count") is not None:
+            head += f" in {summary['bay_count']} bays"
+        head += " (intended count unknown)"
     else:
-        head = f"{summary['detected']} of {summary['expected']} detected"
+        noun = "intended supply" if summary["expected"] == 1 else "intended supplies"
+        head = f"{summary['detected']} of {summary['expected']} {noun} present"
     return head + (" · " + ", ".join(parts) if parts else "")
 
 
 def attention(summary):
-    """What needs a person: a supply in fault or warning, or fewer detected than expected."""
+    """What needs a person: a live supply fault or warning, or shortfall against reviewed intent."""
     items = []
     for row in summary["supplies"]:
         if row["status"] in ("fault", "warning"):
             items.append(f"power supply {row['name']} {row['status']}: {row['detail']}")
     if summary["expected"] is not None and summary["detected"] < summary["expected"]:
-        items.append(f"power supplies: {summary['detected']} of {summary['expected']} detected")
+        noun = "supply" if summary["expected"] == 1 else "supplies"
+        if summary["detected"] + unaccounted_unknown(summary) < summary["expected"]:
+            items.append(f"power supplies: {summary['detected']} of {summary['expected']} intended {noun} present")
+        else:
+            unreadable = [row["name"] for row in summary["supplies"] if row["status"] == "unknown"]
+            items.append("power supply redundancy unverified: no readable state for " +
+                         ", ".join(unreadable))
     return items

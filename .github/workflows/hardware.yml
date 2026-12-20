@@ -1,0 +1,43 @@
+name: Hardware checks
+on:
+  push:
+    paths: ["hardware/**", ".github/workflows/hardware.yml"]
+  pull_request:
+    paths: ["hardware/**", ".github/workflows/hardware.yml"]
+
+jobs:
+  kvm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install numpy
+      - name: Verify sixteen-port VGA assembly against the saved module reports
+        run: python hardware/kvm16/vga-16in/tools/verify_system.py
+      - name: Check switch circuits and USB transitions
+        run: |
+          python hardware/vga-switcher/3in-revA/tools/check_design.py
+          python hardware/vga-switcher/4in-eshop/tools/check_circuit.py
+          python hardware/vga-switcher/4in-no-esd/tools/check_circuit.py
+          python hardware/kvm16/usb-16in/tools/check_circuit.py
+          python hardware/kvm16/usb-16in/tools/test_control_sequence.py
+      - name: Check the carrier pinout and enclosure allocations
+        run: python hardware/kvm16/appliance/tools/test_build.py
+
+  chassis:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hardware/x10dru-3u-dual815/revC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
+      - name: Rebuild chassis fabrication checks and compare the cut schedule
+        run: |
+          python build_all.py --checks-only
+          git diff --exit-code -- cut/waterjet_runs.csv

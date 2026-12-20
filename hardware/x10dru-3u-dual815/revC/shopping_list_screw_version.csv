@@ -1,0 +1,43 @@
+item,qty,category,spec,note
+"steel sheet 1/32 in, 24x36 in",3,stock,$36.98 each,cheapest stocked combination that nests all parts incl. the fit test (7.0 kg of chassis parts); see drawings/revC_sheet_nesting.png
+"steel sheet 1/64 in, 24x36 in",1,stock,$36.98 each,cheapest stocked combination that nests all parts incl. the fit test (0.28 kg of chassis parts); see drawings/revC_sheet_nesting.png
+"angle 3/4 x 3/4 x 1/8 in, 8 ft",2,stock,"aluminium 6061/6063 (recommended: far easier to saw, drill and tap than steel; steel also works)",4.08 m cut; see cut/angle_stock_layout.csv
+"Supermicro 3.5in hot-swap drive tray, red push-button release (MCP-220-00075-0B family)",12,hardware/purchase (both versions),,user's own OEM trays; drive screws come with them
+"M3 x 8 hex standoff F-F, steel",15,hardware/purchase (both versions),,motherboard (J17)
+M3 x 4 wafer / ultra-low-head screw (head <= 1.0 mm),34,hardware/purchase (both versions),,"J17 standoffs from below, J16 backplane clips, J13 post feet (+10%)"
+M3 x 6 pan screw,15,hardware/purchase (both versions),,motherboard to standoffs (#6 board holes)
+M3 x 5 button-head screw (into tapped angle),23,hardware/purchase (both versions),,"J03, J04, J20 (Rev C.3: one button length for every sheet joint, x6 retired)"
+M3 x 4 button-head screw (into tapped rail),2,hardware/purchase (both versions),,J07 top: a 6 mm tip would reach the lid
+M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm),22,hardware/purchase (both versions),,"J11, J12 lid (keeps the 3U height)"
+M3 speed nut (U-clip) for 0.8 mm sheet,3,hardware/purchase (both versions),,"fan-wall top flange, lid screws"
+M4 x 10 screw + nyloc,12,hardware/purchase (both versions),,"J13 A04-end clips and post feet, J14 fan wall"
+M3 x 8 button screw + M3 nyloc,16,hardware/purchase (both versions),,"J13 bridge-end clips to the skins, J19 control bracket and card clamps"
+M4 x 6 button screw,2,hardware/purchase (both versions),,J13 A03-end clips into the tapped rear rail
+M3 plain hex nut (J13 post feet),4,hardware/purchase (both versions),,same nut as the screw-version through-joints
+"M4 x 8 flat-head screw, 90 deg (ISO 10642)",10,hardware/purchase (both versions),,"J15 rack ears into the tapped rail and J15b through the skin, flush in the ear (not longer: J15b tip)"
+M4 low hex nut DIN 439 + M4 washer,6,hardware/purchase (both versions),,"J15b, inside the skin"
+M3 tap + 2.5 mm drill; M4 tap + 3.3 mm drill,1,hardware/purchase (both versions),,"tapping the angle (a spiral-point machine tap in a cordless drill, cutting oil; aluminium angle taps easily)"
+"90 deg countersink bit, 10 mm",1,hardware/purchase (both versions),,rack-ear screw holes (flush heads)
+hand seamer (sheet-metal folding pliers) + smooth-jaw pliers,1,hardware/purchase (both versions),,"perforated folds, 4 mm lips, folding tabs"
+"insulating pad 2 mm (PCB to post), notched at the clips",12,hardware/purchase (both versions),,"rigid G10/FR4, not foam (a soft pad lets the board move back and the drive under-mate, D4); on a copper-free land (M06)"
+"12 mm momentary pushbutton, metal, NO",1,hardware/purchase (both versions),,PWR (JF1 PWR_ON)
+"7 mm momentary pushbutton, NO",2,hardware/purchase (both versions),,"RST (recessed, JF1), UID (to the JUIDB2 header: JF1 has no UID switch pin)"
+"3 mm LED + panel clip (green x4, amber/red x1, blue x1)",6,hardware/purchase (both versions),,"one JF1 signal per LED (PWR, HDD, NIC1, NIC2, OH/fan/PWR-fail); check each pin's voltage first. Series resistor 330 ohm for green/amber on 5 V, 47-68 ohm for the blue UID LED (power review E5)"
+dual USB-A panel cable for the front USB3/4 header,1,hardware/purchase (both versions),,CHECK the header first: photo shows a 20-pin USB 3.0 header under the lower full-height card -> low-profile right-angle 20-pin cable; a 2x5 USB 2.0 header -> 2x5 cable (board review B8)
+JF1 harness length,1,hardware/purchase (both versions),,"JF1 is at the board's front-left corner: 0.9-1.0 m to the right-hand panel, routed under the A04 bridge (13.9 mm) and over the roof; mock it with string first (B9, E9)"
+2x10 2.54 mm IDC/Dupont housing + wire,1,hardware/purchase (both versions),,JF1 front-panel harness
+BPN-SAS-815TQ backplane,1,hardware/purchase (both versions),,THIRD board for the new 4x3 bay (two already owned)
+Supermicro CBL-PWEX-0650 (8-pin JPW board header -> backplane power),1,hardware/purchase (both versions),,"third backplane; the board's JPW19/21/22/23 are 8-pin with an unpublished pinout: genuine cable only, meter every JPW before plugging (a wrong 8-pin can put 12 V on 5 V). Budget 8-10 A per backplane at spin-up (E3)"
+"forward breakout, 4-lane SATA (mini-SAS SFF-8087) to 4 x SATA with SGPIO sideband",3,hardware/purchase (both versions),,"I-SATA0~3 and S-SATA0~3 are 4-lane connectors, not single ports; the sideband lead goes to the 815TQ so its fault LEDs work (I-SGPIO2 -> JP51), third for the HBA (E6)"
+"rubber edge grommet strip, 1 m",1,hardware/purchase (both versions),,on every cable pass and perforated edge a cable crosses (E7)
+M3 internal-tooth lock washer,4,hardware/purchase (both versions),,"chassis bond: one J09 screw, PSU-cage J10 screw (E8); check < 0.1 ohm"
+"Kapton tape, 25 mm",1,hardware/purchase (both versions),,"under the bottom 815TQ, on every S15 clip face that touches a board (E4)"
+G10/FR4 sheet 0.25 and 0.5 mm,1,hardware/purchase (both versions),,shim the bottom 815TQ to its design height (D8); rigid post pads (D4)
+Noctua NF-F12 industrialPPC-3000 PWM (optional upgrade),3,hardware/purchase (both versions),,thermal review T1: the NF-A12x25 run near stall against this chassis (~32 CFM total); same 120 x 25 frame
+light machine oil / rust preventive,1,hardware/purchase (both versions),,waterjet-cut mild steel: dry and oil the same day
+M3 x 5 button-head screw (ISO 7380),35,hardware: SCREW version,,"J01 floor flanges, J21 roof flanges, J09, J10 (+10%; not longer, the J01/J21 tips would reach the outer dividers)"
+M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm),5,hardware: SCREW version,,J07 bottom
+M3 plain hex nut,40,hardware: SCREW version,,through-joints
+"M3 flat washer, 7 mm OD",40,hardware: SCREW version,,over every flange slot (nut side)
+medium-strength threadlocker (blue),1,hardware: SCREW version,,on every plain nut
+2 mm hex key + 5.5 mm nut driver,1,hardware: SCREW version,,

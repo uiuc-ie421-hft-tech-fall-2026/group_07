@@ -5,6 +5,9 @@ const vm = require("node:vm");
 const test = require("node:test");
 
 const appSource = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+// The pages load capture_eligibility.js before app.js, and app.js reads its captureEligibility;
+// the harness mirrors that order.
+const captureEligibilitySource = fs.readFileSync(path.join(__dirname, "../../web/capture_eligibility.js"), "utf8");
 
 class FakeElement {
   constructor(tagName = "div", id = "") {
@@ -133,7 +136,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
     "video", "bmc-video", "bmc-video-note", "video-source", "capture-area", "capture-status", "scroll-sensitivity-slider", "scroll-sensitivity-value",
     "invert-scroll", "toggle-panel", "close-panel", "control-panel", "panel-overlay", "fileInput",
     "upload-btn", "uploadStatus", "fileList", "eject-btn", "boot-image-list", "boot-source-status",
-    "refresh-boot-images", "boot-current-image", "netboot-service-status", "netboot-service-details", "netboot-toggle",
+    "refresh-boot-images", "boot-current-image", "boot-clear-selection", "netboot-service-status", "netboot-service-details", "netboot-toggle",
     "boot-upload-form", "boot-url-form", "boot-iscsi-form", "boot-ipxe-form", "boot-local-form", "boot-local-filename",
     "ip-display", "connection-status", "refresh-drives", "mount-drive", "unmount-drive",
     "drive-select", "drive-status", "drive-availability", "client-cmd-win", "client-cmd-linux", "copy-cmd-win", "copy-cmd-linux",
@@ -248,6 +251,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
     if (normalizedUrl === "/api/boot/current") return response({ image: null });
     if (normalizedUrl === "/api/netboot") return response({ enabled: true, host: "192.0.2.10", imageCount: 1, imageRoot: "/srv/boot" });
     if (normalizedUrl === "/api/boot/select") return response({ current: { id: "rescue", name: "Rescue", source: "upload" } });
+    if (normalizedUrl === "/api/boot/clear") return response({ status: "ok", currentId: "" });
     if (normalizedUrl === "/api/boot-images/upload/start") return response({ uploadId: "upload/one", chunkSize: 4 });
     if (normalizedUrl.startsWith("/api/boot-images/upload/chunk?")) {
       const chunk = options.body;
@@ -293,6 +297,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
     },
     clearTimeout: (id) => timers.delete(id),
   };
+  vm.runInNewContext(captureEligibilitySource, context, { filename: "web/capture_eligibility.js" });
   vm.runInNewContext(appSource, context, { filename: "web/app.js" });
   const ready = documentListeners.get("DOMContentLoaded")[0];
   ready();
@@ -930,6 +935,48 @@ test("with no capture device, the empty stage says so instead of staying black",
   assert.match(h.byId("stage-check").textContent, /^Couldn't connect at .*: the BMC did not answer the hub's check \(HTTP 503\)$/);
 });
 
+test("remote-only capture with no local device keeps the picker and never claims a missing camera", async () => {
+  const h = createHarness((url) => {
+    if (url === "/whep/hdmi/whep") return response(null, { ok: false, status: 503 });
+    return bridge({ "": response(null, { ok: false, status: 503 }) })(url);
+  }, { immediateTimerDelays: [], extraIds: STAGE_IDS });
+  await h.settle();
+  // Two evidence pieces that arrive together on a remote-only hub: the probe is empty by design,
+  // and video health says the pipeline is a configured remote one with no frames yet.
+  const observation = {
+    hardware: { capture_device: false },
+    video_health: { ok: false, capture_mode: "remote", capture_mode_state: "configured", frame_freshness: "missing" },
+  };
+  await h.document.fire("console:status", { detail: { observation } });
+  // The hub capture option survives: the pipeline is recovering, not absent.
+  assert.match(h.byId("bmc-server").options[0].textContent, /^Hub capture/);
+  assert.equal(h.byId("bmc-server").options[0].disabled, false);
+  // The stage blames the pipeline, never a missing camera.
+  const captureLine = h.byId("stage-capture").textContent;
+  assert.doesNotMatch(captureLine, /No video capture device/);
+  assert.equal(h.byId("stage-target").textContent === "No server selected" ||
+               h.byId("stage-target").textContent.length > 0, true);
+  // Once frames arrive the same evidence reads fresh; in webcam mode it reads unavailable.
+  await h.document.fire("console:status", { detail: { observation: {
+    hardware: { capture_device: false },
+    video_health: { ok: true, capture_mode: "remote", capture_mode_state: "configured", frame_freshness: "fresh" },
+  } } });
+  assert.doesNotMatch(h.byId("stage-capture").textContent, /No video capture device/);
+  await h.document.fire("console:status", { detail: { observation: {
+    hardware: { capture_device: false },
+    video_health: { ok: true, capture_mode: "webcam", capture_mode_state: "configured", frame_freshness: "fresh" },
+  } } });
+  assert.equal(h.byId("bmc-server").options.some((option) => /^Hub capture/.test(option.textContent)), false,
+    "a webcam pipeline is never server capture");
+  // The probe never moves through any of this (false throughout): eligibility flips alone must
+  // re-render the picker. Back to a configured remote pipeline, hub capture returns.
+  await h.document.fire("console:status", { detail: { observation: {
+    hardware: { capture_device: false },
+    video_health: { ok: true, capture_mode: "remote", capture_mode_state: "configured", frame_freshness: "fresh" },
+  } } });
+  assert.match(h.byId("bmc-server").options[0].textContent, /^Hub capture/);
+});
+
 test("a BMC still being checked is asked again a few times, then left alone", async () => {
   const h = createHarness(bridge({ "x9-lab": response(null, { ok: false, status: 503, text: "Still checking the BMC iKVM" }) }),
     { immediateTimerDelays: [], extraIds: STAGE_IDS });
@@ -1288,6 +1335,15 @@ test("boot catalog marks unavailable images, selects an available image, and sho
   assert.deepEqual(JSON.parse(requestCalls(h, "/api/boot/select")[0].options.body), { id: "rescue" });
   assert.match(h.byId("boot-current-image").textContent, /Rescue · Uploaded/);
   assert.equal(h.byId("boot-image-list").children[0].classList.contains("boot-image-selected"), true);
+
+  // The local-disk restore affordance appears only while a selection exists, and using it
+  // posts the clear and hides it again.
+  const clearButton = h.byId("boot-clear-selection");
+  assert.equal(clearButton.hidden, false);
+  await clearButton.fire("click");
+  assert.equal(requestCalls(h, "/api/boot/clear").length, 1);
+  assert.equal(clearButton.hidden, true);
+  assert.match(h.byId("boot-current-image").textContent, /No image selected/);
 });
 
 test("a boot catalog kvm-web could not load is named rather than shown as empty", async () => {

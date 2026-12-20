@@ -16,6 +16,58 @@ Everything on the hub is done by one script, `scripts/rescue_nfs_test.py` (`appl
 
 The two console lines `df: /tmp/rescue.apkovl.tar.gz: can't find mount point` and `stat: can't stat 'Filesystem'` come from Alpine's initramfs `init`, not from our overlay, and are harmless ([details](../../group_07_project-main/images/alpine-rescue/README.md#two-harmless-console-messages)). They will still appear.
 
+## Kernel support and alternate-kernel decision (DISK08)
+
+**Decision:** Do **not** run T9 NFS exports on the hub's current vendor kernel, and do **not** modify the production kernel or original boot medium in place. Proceed with an **isolated alternate boot-medium trial** only after confirming **both** `CONFIG_NFSD` (present and loadable as `nfsd`) and `CONFIG_FHANDLE=y` on that candidate kernel. Until such a kernel is tested separately, use the approved user-space iSCSI path ([docs/ISCSI.md](../../group_07_project-main/docs/ISCSI.md)) as the target persistence alternative.
+
+### Why the current kernel and Ganesha both failed
+
+On 2026-12-15, `scripts/rescue_nfs_test.py apply` stopped before making any state change on the hub's `6.6.98-vendor-sun60iw2` kernel because `# CONFIG_NFSD is not set`. A follow-up user-space NFS trial using Ganesha 6.5 VFS also failed to export the ext4 directory with `Function not implemented` (`ENOSYS`) because the same kernel has `# CONFIG_FHANDLE is not set` (open-by-handle file-handle syscalls are compiled out). The Ganesha trial packages and files were removed. Switching to a user-space NFS server does not bypass missing `CONFIG_FHANDLE` support.
+
+### Read-only pre-check before any changes
+
+Before running `apply` or installing any packages, inspect the running or candidate kernel's saved config and module metadata without changing hub state:
+
+```sh
+uname -r
+grep -E '^(# )?CONFIG_(NFSD|FHANDLE)\b' "/boot/config-$(uname -r)" 2>/dev/null \
+  || zgrep -E '^(# )?CONFIG_(NFSD|FHANDLE)\b' /proc/config.gz 2>/dev/null \
+  || echo "kernel build config unreadable or absent"
+modinfo nfsd 2>/dev/null || echo "nfsd module unavailable"
+grep -w nfsd /proc/filesystems || echo "nfsd not currently registered"
+```
+
+What `rescue_nfs_test.py apply` checks automatically vs. manually: `apply` runs `modprobe nfsd` and checks `"nfsd"` in `/proc/filesystems` before writing its state file, installing `nfs-kernel-server`, creating the export directory, editing `/etc/exports.d/` or `/etc/nfs.conf.d/`, masking RPC units, enabling timers, or rebuilding the rescue bundle. It does **not** parse `/boot/config-$(uname -r)` or `/proc/config.gz`, and it does **not** test `CONFIG_FHANDLE` or user-space export backends such as Ganesha. Operators must confirm `CONFIG_FHANDLE=y` and saved build config manually using the table below.
+
+### Kernel and export decision table
+
+| Case | Saved kernel config | Observed module / export backend | Decision | Stop reason / next step |
+|---|---|---|---|---|
+| Absent `CONFIG_NFSD` symbol | `# CONFIG_NFSD is not set` (with or without `CONFIG_FHANDLE=y`) | `nfsd` absent from `/proc/filesystems` after `modprobe nfsd` | **Stop — preserve original boot medium** | Kernel has no NFSD compiled in. Do not install packages or modify the production kernel. If `CONFIG_FHANDLE=y` alone is set, kernel-backed `rescue_nfs_test.py apply` still refuses before any change. |
+| Unavailable module | `CONFIG_NFSD=m` | `modinfo nfsd` / `modprobe nfsd` fails, or `nfsd` stays absent from `/proc/filesystems` | **Stop — preserve original boot medium** | Module is missing, mismatched, or unavailable for the running kernel. Supply a matching kernel/module set on an isolated alternate boot medium instead of patching the production kernel. |
+| Missing file-handle support | `# CONFIG_FHANDLE is not set` (even if `CONFIG_NFSD` were checked separately) | User-space VFS export (e.g. Ganesha) fails with `Function not implemented` (`ENOSYS`) | **Stop — preserve original boot medium** | Without `CONFIG_FHANDLE`, user-space NFS VFS exports fail with the same missing kernel capability. Do not retry Ganesha on this kernel; see [docs/ISCSI.md](../../group_07_project-main/docs/ISCSI.md). |
+| Unreadable / unknown build config | Neither `/boot/config-$(uname -r)` nor `/proc/config.gz` is readable or present | `CONFIG_NFSD` or `CONFIG_FHANDLE` cannot be confirmed | **Stop — preserve original boot medium** | Capabilities are unknown; do not assume support from installed packages or start a trial. Obtain and verify the exact kernel build config first. |
+| Confirmed support for both | `CONFIG_NFSD=y` or `CONFIG_NFSD=m`, **and** `CONFIG_FHANDLE=y` | `nfsd` present in `/proc/filesystems` (after `modprobe nfsd` if modular) and export backend ready | **Eligible for isolated alternate boot-medium trial** | Boot the candidate kernel from a separate removable medium off the production boot path, keeping the original boot medium and production kernel untouched, then run the T9 steps below. |
+
+### Table walk-through
+
+- **Both symbols absent** (`# CONFIG_NFSD is not set`, `# CONFIG_FHANDLE is not set` — the observed `6.6.98-vendor-sun60iw2` hub kernel): **Stop.** `rescue_nfs_test.py apply` refuses before state or package changes, Ganesha VFS fails with `Function not implemented`, and the original boot medium stays untouched.
+- **Only file handles present** (`CONFIG_FHANDLE=y`, `# CONFIG_NFSD is not set` or module unavailable): **Stop.** Kernel-backed `rescue_nfs_test.py apply` still refuses before package or state changes because `nfsd` is absent from `/proc/filesystems`.
+- **Configuration unknown / unreadable**: **Stop.** Without a readable saved config confirming both symbols, no alternate-medium trial is authorized.
+- **Both supported**: **Eligible for an isolated trial only.** Passing the table does not approve modifying the production kernel or declaring T9/M4 live; steps B–D still have to pass on real hardware from the isolated medium.
+
+### Approved alternative: user-space iSCSI (`tgt`)
+
+For persistent rescue work storage without replacing the vendor kernel, use the approved iSCSI alternative documented in [docs/ISCSI.md](../../group_07_project-main/docs/ISCSI.md). `tgt` runs in user space and needs no kernel target modules, `CONFIG_NFSD`, or `CONFIG_FHANDLE`. Enabling persistent work still requires a dedicated data device (not the SD card for real workloads) and separate live checks for export, login, mount, reboot persistence, and diagnostic import; iSCSI is currently off and not yet live-verified on hardware.
+
+### Package installation is never successful status
+
+Installing `nfs-kernel-server` (or `nfs-ganesha`) alone is **never** successful T9 or M4 status:
+
+- `rescue_nfs_test.py apply` verifies `nfsd` in `/proc/filesystems` before calling `apt-get install -y nfs-kernel-server`. If `nfsd` is missing, `apply` exits nonzero without creating `/var/lib/kvm/rescue/nfs-test.json`, exports, or timers.
+- `rescue_nfs_test.py status` reports `apply has not run (no state file)` when no state file exists — even if `nfs-kernel-server` is already installed.
+- Only a dated live run of steps B–D (mount, marker write, marker verified after reboot, hub import) establishes T9/M4 persistence evidence.
+
 ## What you need
 
 - A shell on the hub with sudo (a person types the password).
@@ -128,7 +180,10 @@ The two console lines `df: /tmp/rescue.apkovl.tar.gz: can't find mount point` an
 
 ## F. Afterwards
 
-- Keep the setup for later runs, or undo it: `sudo python3 /opt/pikvm/scripts/rescue_nfs_test.py undo`. It turns the timers off, removes the export and NFS settings, stops nfs-server if it was not running before, unmasks the RPC units it masked (starting those that ran before), removes the nfs-server drop-in, and puts the original bundle back. It keeps `/srv/kvm-rescue-test` and its data; `undo --remove-data` deletes that directory too. It prints the command to remove `nfs-kernel-server` if `apply` installed it.
+- **Rollback conditions:** Stop and roll back immediately if the kernel/export decision table above stops, if an isolated alternate boot-medium trial fails to boot or mismatches its expected config/modules, if `exportfs` or the `nfsd` listener check warns/fails, if any `kvm-rescue-*.service` importer fails, or when the T9 test run finishes.
+  - On the hub, if `apply` stopped during `require_nfsd()`, no state file was created and no hub NFS rollback is needed (confirm no trial packages were installed manually).
+  - After `apply` has written `/var/lib/kvm/rescue/nfs-test.json`, run `sudo python3 /opt/pikvm/scripts/rescue_nfs_test.py undo`. It disables and stops the three `kvm-rescue-*.timer` units unless they were enabled before `apply`; removes or restores `/etc/kvm/rescue-inventory.conf`, `/etc/exports.d/kvm-rescue.exports`, `/etc/nfs.conf.d/kvm-rescue.conf`, and `/etc/systemd/system/nfs-server.service.d/kvm-rescue.conf` (with `systemctl daemon-reload` when managed); puts `<bundle>.before-nfs-test` back when `meta.json` still matches the hash `apply` recorded; unmasks the RPC units `apply` masked (`rpcbind.socket`, `rpcbind.service`, `rpc-statd.service`) and starts any that were active before `apply` (leaving previously masked units masked); disables/stops `nfs-server` if it was not enabled before `apply` (or restarts it if it was enabled and active before); and deletes `/var/lib/kvm/rescue/nfs-test.json`. It keeps `/srv/kvm-rescue-test` and its data unless `--remove-data` is passed for a directory `apply` created, and prints `sudo apt-get remove nfs-kernel-server` if `apply` installed it.
+  - For an isolated alternate boot-medium trial, power down, deselect or remove the alternate boot medium, and boot back into the untouched original boot medium (removing any trial-only packages or files from the alternate medium).
 - Turn netboot off again in the Boot tab when the X9 should boot its disk.
 - Record in HARDWARE-TEST-PLAN § 6: the X9's address, the token, each pass, the times from E, and any warnings `apply` printed.
 

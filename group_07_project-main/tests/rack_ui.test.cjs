@@ -25,6 +25,303 @@ test("rack shortcuts include only servers needing attention", () => {
 });
 
 const rack = require("../web/rack.js");
+const roundtripFixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/rack_layout_roundtrip.json"), "utf8"));
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+function rack3dTestModule() {
+  const source = fs.readFileSync(path.join(__dirname, "../web/rack_3d.js"), "utf8");
+  const context = vm.createContext({ console: { warn() {} } });
+  vm.runInContext(source.replace("export function init()", "function init()"), context, { filename: "web/rack_3d.js" });
+  return { context, source };
+}
+
+// A WebGL-less 3D aisle. It is not a rendering test: the fake three.js records the meshes and
+// controls which one a ray hits, so the test can exercise the aisle's real build/click wiring.
+function rack3dHarness() {
+  const events = [];
+  const frames = [];
+
+  class Vector3 {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+  }
+  class Vector2 {
+    constructor(x = 0, y = 0) { this.x = x; this.y = y; }
+    set(x, y) { this.x = x; this.y = y; return this; }
+  }
+  class Object3D {
+    constructor(type = "Object3D") {
+      this.type = type;
+      this.children = [];
+      this.position = new Vector3();
+      this.scale = new Vector3(1, 1, 1);
+      this.userData = {};
+    }
+    add(...children) { this.children.push(...children); }
+    clear() { this.children = []; }
+    traverse(callback) {
+      callback(this);
+      for (const child of [...this.children]) child.traverse(callback);
+    }
+    getWorldPosition(target) { return target.set(this.position.x, this.position.y, this.position.z); }
+  }
+  class Group extends Object3D { constructor() { super("Group"); } }
+  class Scene extends Group { constructor() { super("Scene"); } }
+  class Mesh extends Object3D {
+    static instances = [];
+    constructor(geometry, material) {
+      super("Mesh");
+      this.geometry = geometry;
+      this.material = material;
+      Mesh.instances.push(this);
+    }
+  }
+  class Geometry { dispose() { this.disposed = true; } }
+  class Material {
+    constructor(values = {}) { Object.assign(this, values); }
+    dispose() { this.disposed = true; }
+  }
+  class CanvasTexture {
+    constructor(canvas) { this.image = canvas; }
+    dispose() { this.disposed = true; }
+  }
+  class PointLight extends Object3D {
+    constructor(color, intensity) {
+      super("PointLight");
+      this.color = color;
+      this.intensity = intensity;
+    }
+  }
+  class HemisphereLight extends Object3D { constructor() { super("HemisphereLight"); } }
+  class PerspectiveCamera extends Object3D {
+    constructor() { super("PerspectiveCamera"); this.aspect = 1; }
+    lookAt() {}
+    updateProjectionMatrix() {}
+  }
+  class GridHelper extends Object3D {
+    constructor() {
+      super("GridHelper");
+      this.geometry = new Geometry();
+      this.material = new Material();
+    }
+  }
+  class Raycaster {
+    static hit = null;
+    setFromCamera(mouse, camera) { this.mouse = mouse; this.camera = camera; }
+    intersectObjects(objects) { return objects.includes(Raycaster.hit) ? [{ object: Raycaster.hit }] : []; }
+  }
+
+  function canvasElement() {
+    const listeners = new Map();
+    return {
+      listeners,
+      style: {},
+      width: 0,
+      height: 0,
+      clientWidth: 800,
+      clientHeight: 600,
+      addEventListener(type, callback) { listeners.set(type, [...(listeners.get(type) || []), callback]); },
+      fire(type, properties = {}) {
+        const event = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...properties };
+        for (const callback of listeners.get(type) || []) callback(event);
+        return event;
+      },
+      setPointerCapture(pointerId) { this.pointerId = pointerId; },
+      getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 600 }; },
+      setAttribute(name, value) { (this.attributes ||= {})[name] = String(value); },
+      getContext() {
+        return {
+          fillRect() {}, strokeRect() {}, beginPath() {}, arc() {}, fill() {}, fillText() {},
+          fillStyle: "", strokeStyle: "", lineWidth: 1, font: "", textBaseline: "", textAlign: "",
+        };
+      },
+    };
+  }
+
+  class WebGLRenderer {
+    static instances = [];
+    constructor() {
+      this.domElement = canvasElement();
+      this.capabilities = { getMaxAnisotropy: () => 4 };
+      this.pixelRatio = 1;
+      WebGLRenderer.instances.push(this);
+    }
+    setPixelRatio(value) { this.pixelRatio = value; }
+    getPixelRatio() { return this.pixelRatio; }
+    setSize(width, height) { this.width = width; this.height = height; }
+    render() { this.rendered = (this.rendered || 0) + 1; }
+  }
+
+  const THREE = {
+    Vector2, Vector3, Group, Scene, Mesh, Raycaster, PerspectiveCamera, GridHelper, PointLight, HemisphereLight,
+    WebGLRenderer, CanvasTexture,
+    BoxGeometry: Geometry, PlaneGeometry: Geometry,
+    MeshStandardMaterial: Material, MeshBasicMaterial: Material,
+    Color: class { constructor(value) { this.value = value; } },
+    Fog: class { constructor(...values) { this.values = values; } },
+    SRGBColorSpace: "srgb", ACESFilmicToneMapping: "aces", DoubleSide: 2,
+  };
+
+  const hostClasses = new Set(["two-d"]);
+  const host = {
+    dataset: {},
+    clientWidth: 800,
+    clientHeight: 600,
+    classList: {
+      add: (name) => hostClasses.add(name),
+      remove: (name) => hostClasses.delete(name),
+      contains: (name) => hostClasses.has(name),
+    },
+    prepend(canvas) { this.canvas = canvas; },
+    addEventListener() {},
+    dispatchEvent(event) { events.push(event); return true; },
+    closest() { return null },
+  };
+  const documentListeners = new Map();
+  const document = {
+    readyState: "loading",
+    hidden: false,
+    querySelector: (selector) => selector === ".rack-scene" ? host : null,
+    getElementById: () => null,
+    createElement: () => canvasElement(),
+    addEventListener(type, callback) { documentListeners.set(type, [...(documentListeners.get(type) || []), callback]); },
+  };
+  const window = { devicePixelRatio: 1, addEventListener() {} };
+  class ResizeObserver { constructor() {} observe() {} }
+  const source = fs.readFileSync(path.join(__dirname, "../web/rack_3d.js"), "utf8");
+  const context = vm.createContext({
+    document, window, console: { warn() {} }, ResizeObserver,
+    CustomEvent: class { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    requestAnimationFrame: (callback) => { frames.push(callback); return frames.length; },
+  });
+  vm.runInContext(source.replace("export function init()", "function init()"), context, { filename: "web/rack_3d.js" });
+  context.init();
+  host.classList.remove("two-d");
+  const aisle = context.createAisle(THREE);
+  const canvas = WebGLRenderer.instances[0].domElement;
+
+  function click(face, { dx = 0 } = {}) {
+    events.length = 0;
+    Raycaster.hit = face;
+    canvas.fire("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId: 7 });
+    if (dx) canvas.fire("pointermove", { clientX: 100 + dx, clientY: 100, pointerId: 7 });
+    canvas.fire("pointerup", { clientX: 100 + dx, clientY: 100, pointerId: 7 });
+    return events.filter((event) => event.type === "rack:select").map((event) => ({ ...event.detail }));
+  }
+
+  return { aisle, canvas, events, frames, host, Mesh, Raycaster, click };
+}
+
+// Enough of index.html for rack.js's real page wiring. The point is not layout rendering;
+// the recorded nodes let the test click the exact item the 2D elevation emitted.
+function rackPageElement(tag = "div") {
+  const classes = new Set();
+  return {
+    tag, id: "", textContent: "", className: "", children: [], dataset: {}, listeners: {},
+    hidden: false, disabled: false, value: "", checked: false, title: "", attributes: {},
+    style: {
+      values: {},
+      setProperty(name, value) { this.values[name] = String(value); },
+      getPropertyValue(name) { return this.values[name] || ""; },
+    },
+    classList: {
+      add: (...names) => names.forEach((name) => classes.add(name)),
+      remove: (...names) => names.forEach((name) => classes.delete(name)),
+      contains: (name) => classes.has(name),
+      toggle(name, force) {
+        const on = force === undefined ? !classes.has(name) : !!force;
+        if (on) classes.add(name); else classes.delete(name);
+        return on;
+      },
+    },
+    append(...items) { this.children.push(...items.filter((item) => item !== null && item !== undefined && item !== false)); },
+    replaceChildren(...items) { this.children = [...items]; },
+    addEventListener(type, callback) { (this.listeners[type] ||= []).push(callback); },
+    removeEventListener(type) { delete this.listeners[type]; },
+    click() { for (const callback of this.listeners.click || []) callback({ preventDefault() {} }); },
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    getAttribute(name) { return this.attributes[name]; },
+    removeAttribute(name) { delete this.attributes[name]; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    closest(selector) { return selector === "label" ? { hidden: false } : null; },
+    focus() { this.focused = true; },
+    dispatchEvent(event) {
+      for (const callback of this.listeners[event.type] || []) callback(event);
+      return true;
+    },
+  };
+}
+
+function findNode(node, predicate) {
+  if (predicate(node)) return node;
+  for (const child of node.children) {
+    const found = findNode(child, predicate);
+    if (found) return found;
+  }
+  return null;
+}
+
+async function openRackPage(view) {
+  const html = fs.readFileSync(path.join(__dirname, "../web/index.html"), "utf8");
+  const nodes = {};
+  for (const match of html.matchAll(/<([a-z0-9]+)([^>]*\sid="([^"]+)"[^>]*)>/gi)) {
+    const node = rackPageElement(match[1].toLowerCase());
+    node.id = match[3];
+    node.hidden = /\shidden(?:\s|=|>)/i.test(match[2]);
+    nodes[node.id] = node;
+  }
+  const scene = rackPageElement("div");
+  scene.classList.add("rack-scene");
+  const listeners = new Map();
+  const document = {
+    hidden: false,
+    body: rackPageElement("body"),
+    getElementById: (id) => nodes[id] || null,
+    querySelector: (selector) => selector === ".rack-scene" ? scene : null,
+    querySelectorAll: () => [],
+    createElement: (tag) => rackPageElement(tag),
+    addEventListener(type, callback) {
+      const list = listeners.get(type) || [];
+      list.push(callback);
+      listeners.set(type, list);
+    },
+    dispatchEvent(event) {
+      for (const callback of listeners.get(event.type) || []) callback(event);
+      return true;
+    },
+    async ready() { for (const callback of listeners.get("DOMContentLoaded") || []) await callback(); },
+  };
+  let hashValue = "";
+  const location = {
+    href: "",
+    get hash() { return hashValue; },
+    set hash(value) { hashValue = value ? (String(value).startsWith("#") ? String(value) : `#${value}`) : ""; },
+    assign(url) { this.href = url; },
+    replace(url) { this.replaced = url; },
+  };
+  const fetches = [];
+  const context = vm.createContext({
+    document, location, console,
+    CustomEvent: class { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    fetch: async (url, options = {}) => {
+      fetches.push([url, options.method || "GET"]);
+      return { ok: true, status: 200, json: async () => clone(view) };
+    },
+    confirm: () => true,
+    window: {
+      innerHeight: 800,
+      uiPrefs: { get: (name) => ({ rackView: "2d", perfMode: false, landing: "rack", showUnplaced: true })[name], set() {} },
+      addEventListener() {},
+    },
+  });
+  const source = fs.readFileSync(path.join(__dirname, "../web/rack.js"), "utf8");
+  vm.runInContext(source, context, { filename: "web/rack.js" });
+  await document.ready();
+  const settle = async () => { for (let n = 0; n < 10; n++) await new Promise((resolve) => setImmediate(resolve)); };
+  await settle();
+  return { nodes, scene, location, fetches, settle };
+}
 
 test("U ranges map to pixels top-down, and back", () => {
   assert.deepEqual(rack.rackItemBox(42, { bottom: 1, height: 1 }, 16), { top: 41 * 16, height: 16 });
@@ -83,6 +380,198 @@ test("unplaced, missing and counts come from the hub's server list", () => {
   assert.equal(rack.rackLegendText(view), "1 rack · 2 placed · 1 unplaced · 1 missing · 4/42 U used");
   assert.equal(rack.rackLegendText({ servers: ["a"], racks: [] }), "No rack layout yet · 1 server");
   assert.equal(rack.rackLegendText(null), "Rack layout unavailable");
+});
+
+test("the shared two-BMC physical fixture round-trips into counts, dimensions and destinations", () => {
+  const view = { servers: ["x10-db", "x9-lab"], ...clone(roundtripFixture) };
+  assert.deepEqual(rack.rackCounts(view), { racks: 1, placed: 2, unplaced: 0, missing: 0, units: 42, used: 8 });
+  assert.equal(rack.rackLegendText(view), "1 rack · 2 placed · 8/42 U used");
+  assert.deepEqual(rack.rackUnplaced(view.servers, view), []);
+  assert.deepEqual(rack.rackMissing(view.servers, view), []);
+  assert.equal(rack.rackConsoleMachine(view), "@console");
+
+  const physical = view.racks[0];
+  assert.equal(physical.name, "Apartment rack");
+  const item = (predicate) => physical.items.find(predicate);
+  const legacyConsole = item((entry) => entry.server === "@console");
+  const x9 = item((entry) => entry.server === "x9-lab");
+  const x10 = item((entry) => entry.server === "x10-db");
+  const pdu = item((entry) => entry.kind === "pdu");
+  const panel = item((entry) => entry.kind === "patch-panel");
+  const switchItem = item((entry) => entry.kind === "switch");
+  assert.deepEqual(physical.items.map((entry) => rack.rackItemName(entry)), [
+    "IP-KVM console", "PDU A", "x9-lab", "x10-db", "Patch panel A", "ToR switch",
+  ]);
+
+  // The flat elevation uses the real dimensions: touching U10–11 and U12–13 stay distinct,
+  // and the peripherals occupy their own U positions rather than being decoration.
+  assert.deepEqual(rack.rackItemBox(42, legacyConsole, 10), { top: 410, height: 10 });
+  assert.deepEqual(rack.rackItemBox(42, pdu, 10), { top: 400, height: 10 });
+  assert.deepEqual(rack.rackItemBox(42, x9, 10), { top: 310, height: 20 });
+  assert.deepEqual(rack.rackItemBox(42, x10, 10), { top: 290, height: 20 });
+  assert.deepEqual(rack.rackItemBox(42, panel, 10), { top: 10, height: 10 });
+  assert.deepEqual(rack.rackItemBox(42, switchItem, 10), { top: 0, height: 10 });
+  assert.ok(rack.rackItemBox(42, x10, 10).top < rack.rackItemBox(42, x9, 10).top,
+    "x10-db sits above x9-lab in the shared physical layout");
+
+  // In a legacy layout the two BMC machines open their server cards, while @console opens only
+  // the bare console route. It must not turn into the first available server by implication.
+  assert.equal(rack.rackOpenTarget(x9).href, "/servers.html#server-x9-lab");
+  assert.equal(rack.rackOpenTarget(x10).href, "/servers.html#server-x10-db");
+  const shortcut = rack.rackOpenTarget(legacyConsole);
+  assert.deepEqual({ ...shortcut }, { kind: "console", server: null, href: "#console", label: "Open console" });
+  assert.notEqual(shortcut.href, rack.rackConsoleHash("x9-lab"));
+  assert.deepEqual({ ...rack.rackHashView(shortcut.href) }, { view: "console", server: null });
+  assert.equal(rack.rackOpenTarget(pdu), null);
+  assert.equal(rack.rackOpenTarget(panel), null);
+  assert.equal(rack.rackOpenTarget(switchItem), null);
+
+  // The modern migration keeps the same two machines and peripheral positions, removes the legacy
+  // shortcut and names the explicit console machine in the navigation target.
+  const modern = clone(view);
+  modern.racks[0].items = modern.racks[0].items.filter((entry) => entry.server !== "@console");
+  const modernX9 = modern.racks[0].items.find((entry) => entry.server === "x9-lab");
+  const modernX10 = modern.racks[0].items.find((entry) => entry.server === "x10-db");
+  modernX9.console = true;
+  assert.equal(rack.rackConsoleMachine(modern), "x9-lab");
+  assert.deepEqual(rack.rackCounts(modern), { racks: 1, placed: 2, unplaced: 0, missing: 0, units: 42, used: 7 });
+  assert.deepEqual({ ...rack.rackOpenTarget(modernX9) },
+    { kind: "console", server: "x9-lab", href: "#console=x9-lab", label: "Open console" });
+  assert.equal(rack.rackOpenTarget(modernX10).href, "/servers.html#server-x10-db");
+  for (const server of ["x9-lab", "x10-db"]) {
+    assert.deepEqual({ ...rack.rackHashView(rack.rackConsoleHash(server)) }, { view: "console", server });
+  }
+
+  // The same fixture with one BMC still outside the rack exposes the visible unplaced count;
+  // the legacy shortcut still does not count as a placed or unplaced machine.
+  const partial = clone(view);
+  partial.racks[0].items = partial.racks[0].items.filter((entry) => entry.server !== "x10-db");
+  assert.deepEqual(rack.rackCounts(partial), { racks: 1, placed: 1, unplaced: 1, missing: 0, units: 42, used: 6 });
+  assert.equal(rack.rackLegendText(partial), "1 rack · 1 placed · 1 unplaced · 6/42 U used");
+  assert.deepEqual(rack.rackUnplaced(partial.servers, partial), ["x10-db"]);
+});
+
+test("the page's 2D and detail click-through preserve exact targets and viewer editing stays closed", async () => {
+  const view = { version: 2, can_edit: false, servers: ["x10-db", "x9-lab"], ...clone(roundtripFixture) };
+  const page = await openRackPage(view);
+  const { nodes, scene, location } = page;
+
+  assert.equal(nodes["rack-edit"].hidden, true, "a viewer is not offered layout editing");
+  nodes["rack-edit"].click();
+  await page.settle();
+  assert.equal(nodes["rack-editor"].hidden, true, "even a forged click cannot open the viewer editor");
+  assert.ok(page.fetches.length >= 1, "the page loaded the layout");
+  assert.deepEqual(page.fetches.map(([, method]) => method), page.fetches.map(() => "GET"),
+    "the viewer page only reads the layout; the forged click writes nothing");
+  assert.equal(nodes["rack-legend"].textContent, "1 rack · 2 placed · 8/42 U used");
+
+  const item = (title) => findNode(nodes["rack-elevations"],
+    (node) => (node.attributes.title || "").startsWith(title));
+  const x9 = item("x9-lab");
+  const x10 = item("x10-db");
+  const legacyConsole = item("IP-KVM console");
+  const pdu = item("PDU A");
+  const panel = item("Patch panel A");
+  const switchItem = item("ToR switch");
+  assert.ok(x9 && x10 && legacyConsole, "both BMC machines and the legacy shortcut are rendered");
+  assert.equal(x9.tag, "button");
+  assert.equal(x10.tag, "button");
+  assert.equal(legacyConsole.tag, "button");
+  for (const peripheral of [pdu, panel, switchItem]) {
+    assert.ok(peripheral, "each piece of rack equipment is rendered");
+    assert.equal(peripheral.tag, "div");
+    assert.equal(peripheral.listeners.click, undefined, "rack equipment has no click-through");
+  }
+
+  x10.click();
+  assert.equal(location.href, "/servers.html#server-x10-db");
+  x9.click();
+  assert.equal(location.href, "/servers.html#server-x9-lab");
+  legacyConsole.click();
+  assert.equal(location.hash, "#console");
+  assert.equal(nodes["console-view"].hidden, false);
+  assert.equal(nodes["rack-view"].hidden, true);
+  nodes["rack-back"].click();
+  assert.equal(location.hash, "#rack");
+  assert.equal(nodes["rack-view"].hidden, false);
+
+  // A 3D pick reaches the page as rack:select; the detail action then uses the same exact target.
+  location.href = "";
+  scene.dispatchEvent({ type: "rack:select", detail: { server: "x10-db" } });
+  assert.equal(nodes["rack-detail-name"].textContent, "x10-db");
+  assert.equal(nodes["rack-open"].disabled, false);
+  nodes["rack-open"].click();
+  assert.equal(location.href, "/servers.html#server-x10-db");
+  scene.dispatchEvent({ type: "rack:select", detail: { server: "@console" } });
+  nodes["rack-open"].click();
+  assert.equal(location.hash, "#console",
+    "the unmapped detail target stays @console; it does not become either BMC machine");
+
+  // With the modern explicit marker instead, clicking that same physical x9-lab face names x9-lab.
+  const modernView = clone(view);
+  modernView.racks[0].items = modernView.racks[0].items.filter((entry) => entry.server !== "@console");
+  modernView.racks[0].items.find((entry) => entry.server === "x9-lab").console = true;
+  const modernPage = await openRackPage(modernView);
+  const modernX9 = findNode(modernPage.nodes["rack-elevations"],
+    (node) => (node.attributes.title || "").startsWith("x9-lab"));
+  assert.ok(modernX9, "the modern layout still renders the physical x9-lab face");
+  modernX9.click();
+  assert.equal(modernPage.location.hash, "#console=x9-lab");
+  assert.equal(modernPage.nodes["console-view"].hidden, false);
+});
+
+test("the 3D aisle uses the same U placement and only server entries click through", () => {
+  const { context, source } = rack3dTestModule();
+  assert.match(source, /if \(rack3dPickable\(item\)\) pickables\.push\(face\)/);
+  assert.match(source, /const detail = rack3dClickDetail\(hit\(event\)\);\s*if \(detail\) host\.dispatchEvent/);
+
+  const physical = clone(roundtripFixture).racks[0];
+  const x9 = physical.items.find((entry) => entry.server === "x9-lab");
+  const x10 = physical.items.find((entry) => entry.server === "x10-db");
+  const legacyConsole = physical.items.find((entry) => entry.server === "@console");
+  const pdu = physical.items.find((entry) => entry.kind === "pdu");
+  const unit = context.rack3dUnitScale(physical.height);
+  assert.equal(unit, 0.1);
+  assert.deepEqual({ ...context.rack3dRackPosition(0) }, { x: -3.55, z: 1.5 });
+  const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
+  const x9Box = context.rack3dItemBox(x9, unit);
+  const x10Box = context.rack3dItemBox(x10, unit);
+  const consoleBox = context.rack3dItemBox(legacyConsole, unit);
+  near(x9Box.height, 0.188);
+  near(x9Box.y, 1.2);
+  near(x10Box.height, 0.188);
+  near(x10Box.y, 1.4);
+  near(consoleBox.height, 0.088);
+  near(consoleBox.y, 0.25);
+  assert.ok(x10Box.y > x9Box.y, "x10-db sits above x9-lab in the aisle, as it does in the elevation");
+
+  assert.equal(context.rack3dPickable(x9), true);
+  assert.equal(context.rack3dPickable(x10), true);
+  assert.equal(context.rack3dPickable(legacyConsole), true, "the legacy shortcut still opens the console");
+  assert.equal(context.rack3dPickable(pdu), false, "peripherals are drawn but have no server destination");
+  assert.deepEqual({ ...context.rack3dClickDetail({ userData: { item: x10 } }) }, { server: "x10-db" });
+  assert.deepEqual({ ...context.rack3dClickDetail({ userData: { item: legacyConsole } }) }, { server: "@console" });
+  assert.equal(context.rack3dClickDetail({ userData: { item: pdu } }), null);
+  assert.equal(context.rack3dClickDetail(null), null);
+});
+
+test("the 3D aisle's click wiring emits the picked server and never a peripheral", () => {
+  const harness = rack3dHarness();
+  harness.aisle.build(clone(roundtripFixture));
+  const meshes = harness.Mesh.instances;
+  const faceFor = (server) => meshes.find((mesh) => mesh.userData?.item?.server === server);
+  const x10 = faceFor("x10-db");
+  const legacyConsole = faceFor("@console");
+  const pdu = meshes.find((mesh) => mesh.userData?.item?.kind === "pdu");
+  assert.ok(x10, "x10-db has a clickable face");
+  assert.ok(legacyConsole, "the legacy @console entry has a clickable face");
+  assert.ok(pdu, "the PDU is drawn");
+
+  assert.deepEqual(harness.click(x10), [{ server: "x10-db" }]);
+  assert.deepEqual(harness.click(legacyConsole), [{ server: "@console" }],
+    "the unmapped shortcut stays @console; it does not become x9-lab or x10-db");
+  assert.deepEqual(harness.click(pdu), [], "equipment is visible but not a server destination");
+  assert.deepEqual(harness.click(x10, { dx: 12 }), [], "dragging the aisle is not a click-through");
 });
 
 test("the IP-KVM console is never counted as a server", () => {

@@ -490,6 +490,12 @@ class GpioChardevTest(unittest.TestCase):
         (self.server.work / "config" / "gpio_pinout.conf").write_text(config)
         self.server.restart()
 
+    def write_override(self, config):
+        override = Path(self.server.env["KVM_GPIO_PINOUT_OVERRIDE"])
+        override.parent.mkdir(parents=True, exist_ok=True)
+        override.write_text(config)
+        return override
+
     def events(self, clear=False):
         lines = self.gpio_log.read_text().splitlines() if self.gpio_log.exists() else []
         if clear and self.gpio_log.exists():
@@ -539,18 +545,110 @@ class GpioChardevTest(unittest.TestCase):
         commands = self.server.command_log.read_text() if self.server.command_log.exists() else ""
         self.assertNotIn("pinctrl", commands)
 
+    def test_absent_override_uses_the_packaged_mapping(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\n")
+        self.assertFalse(Path(self.server.env["KVM_GPIO_PINOUT_OVERRIDE"]).exists())
+        self.assertEqual(self.events(), ["request gpiochip0:1 out=1"])
+
+    def test_the_shipped_packaged_defaults_are_valid_and_disabled(self):
+        packaged = Path(__file__).resolve().parents[1] / "config" / "gpio_pinout.conf"
+        self.start(packaged.read_text())
+        status, body = self.post("/api/power")
+        self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+        self.assertEqual(self.events(), [])
+        commands = self.server.command_log.read_text() if self.server.command_log.exists() else ""
+        self.assertEqual(commands, "")
+        log = (self.server.root / "kvm-web.log").read_text(encoding="utf-8", errors="replace")
+        self.assertIn("GPIO config source: packaged default", log)
+        self.assertNotIn("GPIO config error", log)
+
+    def test_local_override_replaces_the_packaged_mapping_wholesale(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nRESET_PIN=gpiochip0:3\n")
+        self.events(clear=True)
+        self.write_override("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:2\n")
+        self.server.restart()
+        # Neither the packaged power line nor its reset line is armed: the override
+        # is the complete mapping, not a set of per-key substitutions.
+        self.assertEqual(self.events(clear=True), ["request gpiochip0:2 out=1"])
+        self.assertEqual(self.post("/api/power"), (200, {"status": "triggered"}))
+        self.assertEqual(self.events(), ["set gpiochip0:2 0", "set gpiochip0:2 1"])
+
+    def test_an_explicitly_disabled_override_wins_over_a_packaged_output(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\n")
+        self.events(clear=True)
+        self.write_override("GPIO_BACKEND=chardev\nPOWER_PIN=-1\n")
+        self.server.restart()
+        status, body = self.post("/api/power")
+        self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+        self.assertEqual(self.events(), [])
+        status, _, raw = self.server.request("/api/capabilities")
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(raw)["gpio"])
+
+    def test_rejected_configs_disable_every_output_before_any_request(self):
+        cases = {
+            "malformed pin": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:not-a-line\nRESET_PIN=gpiochip0:2\n",
+            "duplicate key": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nPOWER_PIN=gpiochip0:2\nRESET_PIN=gpiochip0:3\n",
+            "duplicate electrical line": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nRESET_PIN=gpiochip0:1\n",
+            "truncated chip reference": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:\nRESET_PIN=gpiochip0:2\n",
+            "truncated assignment": "GPIO_BACKEND=chardev\nPOWER_PIN\nRESET_PIN=gpiochip0:2\n",
+            "empty value": "GPIO_BACKEND=chardev\nPOWER_PIN=\nRESET_PIN=gpiochip0:2\n",
+            "bad pulse width": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nPOWER_PRESS_MS=200ms\nRESET_PIN=gpiochip0:2\n",
+            "bad led polarity": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nPOWER_LED_ACTIVE_HIGH=perhaps\nRESET_PIN=gpiochip0:2\n",
+            "unknown key": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nPOWER_BUTTON_PIN=gpiochip0:4\nRESET_PIN=gpiochip0:2\n",
+        }
+        for name, config in cases.items():
+            with self.subTest(name=name):
+                self.start(config)
+                self.assertEqual(self.events(), [])
+                status, body = self.post("/api/power")
+                self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+                status, body = self.post("/api/reset")
+                self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+
+    def test_an_invalid_override_never_falls_back_to_packaged_example_pins(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nRESET_PIN=gpiochip0:3\n")
+        self.events(clear=True)
+        self.write_override("GPIO_BACKEND=chardev\n"
+                            "POWER_PIN=gpiochip0:2\n"
+                            "POWER_PIN=gpiochip0:4\n"
+                            "RESET_PIN=gpiochip0:5\n")
+        self.server.restart()
+        self.assertEqual(self.events(), [])
+        status, body = self.post("/api/power")
+        self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+        status, body = self.post("/api/reset")
+        self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+
+    def test_a_rejected_pinctrl_config_runs_no_commands(self):
+        self.start("GPIO_BACKEND=pinctrl\nPOWER_PIN=3\nPOWER_PIN=4\nRESET_PIN=5\n")
+        status, body = self.post("/api/power")
+        self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+        commands = self.server.command_log.read_text() if self.server.command_log.exists() else ""
+        self.assertEqual(commands, "")
+        self.assertEqual(self.events(), [])
+
     def test_a_named_pin_is_found_on_whichever_chip_has_it(self):
         self.start("GPIO_BACKEND=chardev\nPOWER_PIN=PH9\n", chips={0: ["PA0", "PA1"], 1: ["PL0", "PL1", "PH9"]})
         self.assertEqual(self.events(clear=True), ["request gpiochip1:2 out=1"])
         self.assertEqual(self.post("/api/power"), (200, {"status": "triggered"}))
         self.assertEqual(self.events(), ["set gpiochip1:2 0", "set gpiochip1:2 1"])
 
-    def test_a_missing_or_repeated_name_drives_nothing_and_reports_an_error(self):
+    def test_a_missing_or_repeated_name_rejects_everything_before_any_output(self):
         self.start("GPIO_BACKEND=chardev\nPOWER_PIN=PH9\nRESET_PIN=PZ1\n",
                    chips={0: ["PH9", "PA1"], 1: ["PH9"]})
-        # Configured, so not "not wired" (503), but unusable.
-        self.assertEqual(self.post("/api/power")[0], 500)
-        self.assertEqual(self.post("/api/reset"), (500, {"error": "gpio_error", "message": "reset pulse failed"}))
+        # The hardware no longer matches the chosen mapping. Rather than arming
+        # the other line or guessing, every control is disabled before a request.
+        self.assertEqual(self.post("/api/power")[0], 503)
+        self.assertEqual(self.post("/api/reset"),
+                         (503, {"error": "not_configured", "message": "RESET_PIN not set"}))
+        self.assertEqual(self.events(), [])
+
+    def test_a_missing_numeric_line_rejects_everything_before_any_output(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nRESET_PIN=gpiochip0:99\n")
+        self.assertEqual(self.post("/api/power")[0], 503)
+        self.assertEqual(self.post("/api/reset"),
+                         (503, {"error": "not_configured", "message": "RESET_PIN not set"}))
         self.assertEqual(self.events(), [])
 
     def test_a_failed_release_requests_the_line_again_and_reports_an_error(self):
@@ -633,9 +731,9 @@ class GpioChardevTest(unittest.TestCase):
         self.assertEqual(self.set_events(), [])
         self.assertEqual([row["result"] for row in self.audit_records()], ["denied_power_on"])
 
-    def test_pinctrl_backend_refuses_chip_pins(self):
+    def test_pinctrl_backend_rejects_chip_pins_before_any_command(self):
         self.start("GPIO_BACKEND=pinctrl\nPOWER_PIN=gpiochip0:3\n")
-        self.assertEqual(self.post("/api/power")[0], 500)
+        self.assertEqual(self.post("/api/power")[0], 503)
         commands = self.server.command_log.read_text() if self.server.command_log.exists() else ""
         self.assertNotIn("pinctrl", commands)
         self.assertEqual(self.events(), [])
@@ -971,6 +1069,7 @@ class FakeNbdServer:
         self.listener.listen(4)
         self.listener.settimeout(0.1)
         self.connections = []
+        self.image = None
         # The local address each connection was dialled at, and where it came from.
         self.dialled = []
         self.callers = []
@@ -996,6 +1095,12 @@ class FakeNbdServer:
 
     def watch(self, connection):
         try:
+            if self.image is not None:
+                request = connection.recv(28, socket.MSG_WAITALL)
+                if request != struct.pack("!IIQQI", 0x25609513, 0, 1, 0, 512):
+                    connection.close()
+                    return
+                connection.sendall(struct.pack("!IIQ", 0x67446698, 0, 1) + self.image.read_bytes())
             while connection.recv(4096):
                 pass
         except OSError:
@@ -1033,9 +1138,12 @@ class NetworkDriveFixture(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         device = Path(directory.name) / "nbd0"
         device.write_bytes(bytes(512))
+        self.device = device
+        self.tokens = device.with_name("hub-tokens")
         self.nbd = FakeNbdServer()
         self.addCleanup(self.nbd.close)
         self.server = ServerFixture(extra_env={"KVM_TEST_NBD_DEVICE": str(device),
+                                               "KVM_HUB_TOKENS": str(self.tokens),
                                                "KVM_TEST_NBD_PORT": str(self.nbd.port), **self.extra_env}).start()
         self.addCleanup(self.server.stop)
         self.client = WebSocket(self.server.port, "/ws/client")
@@ -1073,6 +1181,115 @@ class NetworkDriveFixture(unittest.TestCase):
         if not self.server.command_log.exists():
             return []
         return [line for line in self.server.command_log.read_text().splitlines() if "lun.0/file" in line]
+
+
+class RevokedDriveTest(NetworkDriveFixture):
+    """Token lifetime with a simulated kernel and disposable read-only image."""
+
+    extra_env = {"KVM_TEST_NBD_READ_SECTOR": "1"}
+
+    def issue(self, access="nbd"):
+        token = "khub_" + os.urandom(32).hex()
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        temporary = self.tokens.with_suffix(".tmp")
+        temporary.write_text(f"test:{digest}:{access}:0\n")
+        temporary.replace(self.tokens)
+        return token
+
+    def connect(self, token):
+        ws = WebSocket(self.server.port, "/ws/client",
+                       ["X-KVM-NBD-Authorized: yes", "Authorization: Bearer " + token])
+        self.addCleanup(ws.close)
+        self.assertEqual(ws.receive(), {"cmd": "list"})
+        self.client = ws
+        self.list_drives([{"path": str(self.image)}])
+        return self.json_request("/api/drives")[1]["client"]
+
+    def setUp(self):
+        super().setUp()
+        self.image = self.tokens.with_name("read-only.img")
+        self.contents = os.urandom(512)
+        self.image.write_bytes(self.contents)
+        self.image.chmod(0o400)
+        self.nbd.image = self.image
+        self.token = self.issue()
+        self.number = self.connect(self.token)
+        self.disconnects = []
+        self.nbd.on_disconnect = lambda: self.disconnects.append(self.lun_writes())
+
+    def request_drive(self):
+        self.assertEqual(self.json_request("/api/mount", "POST", {"client": self.number,
+                                                                   "path": str(self.image)})[0], 200)
+        self.assertEqual(self.command()["cmd"], "serve")
+
+    def mount_drive(self):
+        self.request_drive()
+        self.client.send({"type": "ready"})
+        self.wait_for(self.mounted)
+        self.wait_for(lambda: self.device.read_bytes() == self.contents)
+
+    def expect_ejected(self):
+        self.wait_for(lambda: self.disconnects, timeout=5)
+        self.assertTrue(self.disconnects[0][-1].startswith("echo > "), self.disconnects)
+        self.assertFalse(self.mounted())
+        self.assertEqual(self.image.read_bytes(), self.contents)
+
+    def test_timer_retires_mounted_drive_and_inventory(self):
+        self.mount_drive()
+        self.tokens.write_text("")
+        self.expect_ejected()  # no polling the API to trigger the timer
+        listing = self.json_request("/api/drives")[1]
+        self.assertEqual((listing["client"], listing["connected"], listing["drives"]), (0, False, []))
+        audit = Path(self.server.env["KVM_AUDIT_PATH"]).read_text()
+        self.assertFalse(self.token in audit or hashlib.sha256(self.token.encode()).hexdigest() in audit,
+                         "disk credential material in audit")
+
+    def test_control_loss_preserves_data_but_rotation_retires_only_its_owner(self):
+        self.mount_drive()
+        self.client.close()
+        self.wait_for(lambda: not self.json_request("/api/drives")[1]["connected"])
+        time.sleep(1.2)  # past a recheck with the original token still allowed
+        self.assertTrue(self.mounted())
+        self.assertFalse(self.disconnects)
+        new_number = self.connect(self.issue("control"))
+        self.expect_ejected()
+        self.assertNotEqual(new_number, self.number)
+        self.assertEqual(self.json_request("/api/drives")[1]["client"], new_number)
+        stale = {"path": str(self.image), "client": self.number}
+        self.assertEqual(self.json_request("/api/mount", "POST", stale)[0], 409)
+        self.wait_for(lambda: self.json_request("/api/mount", "POST", dict(stale, client=new_number))[0] == 200)
+        self.assertEqual(self.command()["cmd"], "serve")  # no stop sent to the replacement
+        self.assertEqual(self.json_request("/api/unmount", "POST")[0], 200)
+
+    def test_losing_the_store_after_control_loss_still_ejects_the_detached_drive(self):
+        self.mount_drive()
+        self.client.close()
+        self.wait_for(lambda: not self.json_request("/api/drives")[1]["connected"])
+        self.tokens.unlink()
+        self.expect_ejected()
+
+    def test_revoking_a_replacement_does_not_eject_the_previous_clients_drive(self):
+        self.mount_drive()
+        original = self.tokens.read_text()
+        other = "khub_" + os.urandom(32).hex()
+        self.tokens.write_text(original + "other:" + hashlib.sha256(other.encode()).hexdigest() + ":full:0\n")
+        self.connect(other)
+        self.tokens.write_text(original)
+        self.wait_for(lambda: not self.json_request("/api/drives")[1]["connected"])
+        self.assertTrue(self.mounted())
+        self.assertEqual(self.disconnects, [])
+        self.tokens.write_text("")
+        self.expect_ejected()
+
+    def test_downgraded_pending_request_cannot_start_on_late_ready(self):
+        self.request_drive()
+        self.tokens.write_text(self.tokens.read_text().replace(":nbd:", ":read:"))
+        self.client.send({"type": "ready"})
+        self.wait_for(lambda: not self.json_request("/api/drives")[1]["connected"])
+        self.assertEqual(self.nbd.connections, [])
+        self.assertEqual(self.lun_writes(), [])
+        with self.assertRaisesRegex(AssertionError, "401"):
+            self.connect(self.token)
 
 
 class NetworkDriveSessionTest(NetworkDriveFixture):

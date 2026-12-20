@@ -54,6 +54,7 @@ class ServerFixture:
         self.source_port = None
         self.base = None
         self.env = None
+        self.preexec_fn = None  # run in the child before exec, e.g. to set resource limits
 
     def start(self):
         if self.temp is not None:
@@ -94,6 +95,9 @@ class ServerFixture:
                 "KVM_AUDIT_PATH": str(self.root / "audit.jsonl"),
                 "KVM_MONITOR_TOKEN_PATH": str(self.root / "run" / "monitor.token"),
                 "KVM_ALERTS_PATH": str(self.root / "run" / "alerts.json"),
+                # Keep the fixed production override path out of host-side tests:
+                # this path is absent unless a test deliberately writes it.
+                "KVM_GPIO_PINOUT_OVERRIDE": str(self.root / "etc-kvm" / "gpio_pinout.conf"),
             })
             env.update(self.extra_env)
             self.env = env
@@ -112,6 +116,7 @@ class ServerFixture:
                 env=self.env,
                 stdout=self._log_file,
                 stderr=subprocess.STDOUT,
+                preexec_fn=self.preexec_fn,
             )
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:

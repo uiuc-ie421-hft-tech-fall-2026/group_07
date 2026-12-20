@@ -383,7 +383,7 @@ class TunerTest(TunerCase):
         plan = self.tuner.propose("agent", note="CPU1 hit its limit under the nightly build.")
         self.assertEqual((plan["state"], plan["changes"], plan["loosens"]),
                          ("awaiting_approval", {"targets": {"cpu": 65}}, False))
-        self.assertEqual(plan["before"], {"profile": "balanced", "targets": {"cpu": None}})
+        self.assertEqual(plan["before"], {"profile": "balanced", "targets": {}})
         conversation = self.agents.get(plan["conversation"])
         self.assertEqual(conversation.kind, "thermal")
         self.assertEqual((conversation.awaiting["name"], conversation.awaiting["level"]), ("apply_thermal_plan", "full"))
@@ -445,6 +445,136 @@ class TunerTest(TunerCase):
         self.assertTrue(any("let a sensor reach its limit" in alert["text"] for alert in self.agents.alerts()))
         with self.assertRaises(thermal_tuning.TuningError):
             self.tuner.verify(plan["id"], "bob")       # reverted is final
+
+    def test_a_revert_preserves_a_preexisting_target_override(self):
+        # The sidecar merges posted targets: restoring exactly means writing the full before-state,
+        # including an owner override that predates the plan — never dropping it, never keeping
+        # an override the plan itself added.
+        self.tuner.set_mode(True, "alice")
+        self.feed.controller.set_policy(targets={"cpu": 60}, admin=True)
+        self.feed.run(25, cpu=48)
+        plan = self.tuner.propose("bob")
+        self.assertEqual(plan["changes"], {"profile": "quiet"})
+        self.assertEqual(plan["before"]["targets"], {"cpu": 60})
+        self.approve(plan)
+        self.feed.run(10, cpu=70)
+        self.feed.run(1, cpu=86)       # past the CPU limit: zone 0 at 100 %
+        self.feed.run(10, cpu=70)
+        self.assertEqual(self.tuner.poll_once(), [plan["id"]])
+        plan = self.tuner.get(plan["id"])
+        self.assertEqual(plan["state"], "reverted")
+        self.assertEqual(self.policy()["profile"], "balanced")
+        self.assertEqual(self.policy()["targets"], {"cpu": 60})
+        self.assertTrue(any(entry["tool"] == "thermal_revert" and entry["ok"] for entry in self.audit()))
+
+    def test_an_intervening_owner_edit_blocks_the_rollback(self):
+        # The rollback's inversion is only honest when the live policy still is the applied one:
+        # after an owner edit, absolute before-values could loosen a class the plan never touched.
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        plan = self.tuner.propose("bob")
+        self.approve(plan)
+        self.feed.controller.set_policy(targets={"dimm": 50}, admin=True)
+        with self.assertRaises(thermal_tuning.TuningError) as raised:
+            self.tuner.rollback(plan["id"], "carol")
+        self.assertIn("changed since this plan was applied", str(raised.exception))
+        self.assertEqual((self.policy()["targets"] or {}).get("dimm"), 50)
+
+    def test_a_revert_clears_a_target_override_the_plan_itself_added(self):
+        # A rollback plan re-applies earlier values: an override the original plan introduced
+        # is named in the revert body with a null value, clearing it back to default.
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        plan = self.tuner.propose("bob")
+        self.assertEqual(plan["changes"].get("targets"), {"cpu": 65})
+        self.approve(plan)
+        self.assertEqual(self.policy()["targets"], {"cpu": 65})
+        rollback = self.tuner.rollback(plan["id"], "carol") if hasattr(self.tuner, "rollback") else None
+        if rollback is None:
+            self.skipTest("no hub-level rollback helper")
+        self.approve(rollback)
+        rollback = self.tuner.get(rollback["id"])
+        if rollback["state"] == "settling":
+            self.feed.run(21, cpu=70)
+            self.tuner.poll_once()
+            rollback = self.tuner.get(rollback["id"])
+        self.assertEqual(self.policy()["targets"], {})
+
+    def test_an_intervening_owner_edit_blocks_the_revert_and_stays_visible(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=48)
+        plan = self.tuner.propose("bob")
+        self.assertEqual((plan["changes"], plan["loosens"]), ({"profile": "quiet"}, True))
+        self.approve(plan)
+        self.assertEqual(self.policy()["profile"], "quiet")
+        # The owner edits the policy directly after the plan applied: the controller no longer
+        # carries what the plan put there.
+        self.feed.controller.set_policy(targets={"cpu": 55}, admin=True)
+        self.feed.run(10, cpu=70)
+        self.feed.run(1, cpu=86)       # past the CPU limit: zone 0 at 100 %
+        self.feed.run(10, cpu=70)
+        self.assertEqual(self.tuner.poll_once(), [plan["id"]])
+        plan = self.tuner.get(plan["id"])
+        # The revert must not overwrite the owner's edit: no reverted state, policy untouched.
+        self.assertEqual(plan["state"], "out_of_bounds")
+        self.assertEqual((self.policy()["targets"] or {}).get("cpu"), 55)
+        self.assertIn("intervening edit", plan["detail"])
+        reverts = [entry for entry in self.audit() if entry["tool"] == "thermal_revert"]
+        self.assertEqual([(entry["ok"]) for entry in reverts], [False])
+        self.assertTrue(any("could not be" in alert["text"] for alert in self.agents.alerts()),
+                        "the failed revert stays visible as an alert")
+
+    def test_a_settling_plan_survives_a_restart_across_the_recheck_interval(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        plan = self.tuner.propose("bob")
+        self.approve(plan)
+        self.assertEqual(self.tuner.get(plan["id"])["state"], "settling")
+        # Half the settling window passes, then the hub restarts: only waiting/applying plans are
+        # dropped on load; a settling plan keeps its evidence window.
+        self.feed.run(10, cpu=66)
+        self.tuner = self.make()
+        plan = self.tuner.get(plan["id"])
+        self.assertEqual(plan["state"], "settling")
+        self.assertEqual(self.tuner.poll_once(), [])
+        self.feed.run(15, cpu=66)
+        self.assertEqual(self.tuner.poll_once(), [plan["id"]])
+        plan = self.tuner.get(plan["id"])
+        self.assertEqual((plan["state"], plan["verification"]["status"]), ("verified", "in_bounds"))
+
+    def test_an_undecided_plan_expires_after_the_approval_timeout(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        plan = self.tuner.propose("bob")
+        self.assertEqual(plan["state"], "awaiting_approval")
+        # Just before the timeout the plan is still decidable; just after, it is expired.
+        self.clock.now += self.tuner.approval_ttl - 60
+        self.tuner.poll_once()
+        self.assertEqual(self.tuner.get(plan["id"])["state"], "awaiting_approval")
+        self.clock.now += 120
+        self.tuner.poll_once()
+        expired = self.tuner.get(plan["id"])
+        self.assertEqual(expired["state"], "expired")
+        with self.assertRaises(IpmiError):
+            self.hub.call("apply_thermal_plan", {"plan": plan["id"]}, caller={"name": "x", "access": "full"})
+        self.assertEqual(self.policy()["targets"], {})
+
+    def test_missing_telemetry_never_counts_as_a_successful_tune(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        plan = self.tuner.propose("bob")
+        self.approve(plan)
+        # The window passes with no new samples at all (telemetry gone): the check cannot pass.
+        self.clock.now += plan["settle_s"] + 60
+        self.assertEqual(self.tuner.poll_once(), [plan["id"]])
+        plan = self.tuner.get(plan["id"])
+        self.assertEqual((plan["state"], plan["verification"]["status"]), ("unverified", "not_enough_data"))
+        self.assertNotEqual(plan["state"], "verified")
+        # When telemetry returns and stays in bounds, the later check can verify.
+        self.feed.run(15, cpu=66)
+        self.tuner.verify(plan["id"], "bob")
+        plan = self.tuner.get(plan["id"])
+        self.assertEqual((plan["state"], plan["verification"]["status"]), ("verified", "in_bounds"))
 
     def test_a_tightening_plan_out_of_bounds_alerts_but_keeps_the_change(self):
         self.tuner.set_mode(True, "alice")
@@ -605,7 +735,7 @@ class TunerTest(TunerCase):
     def test_tool_levels_and_the_hosted_agent(self):
         reader = mcp.McpServer(self.hub, output=None, caller={"name": "token:r", "access": "read"})
         names = {tool["name"] for tool in reader.dispatch("tools/list", {})["tools"]}
-        self.assertTrue({"suggest_thermal_tuning", "propose_thermal_tuning"} <= names)
+        self.assertTrue({"suggest_thermal_tuning", "propose_thermal_tuning", "validate_thermal_tuning"} <= names)
         self.assertNotIn("apply_thermal_plan", names)
         self.assertFalse(mcp.TOOLS_BY_NAME["propose_thermal_tuning"]["annotations"]["readOnlyHint"])
         self.assertTrue(mcp.is_destructive("apply_thermal_plan", {}))

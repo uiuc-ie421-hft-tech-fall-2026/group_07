@@ -7,7 +7,20 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <atomic>
 #include <string>
+
+// Only this test binary links --wrap=time. An acknowledgement on stdout
+// lets the loopback test advance past the token TTL without sleeping.
+static volatile std::sig_atomic_t advance_clock = 0;
+static std::atomic<std::time_t> offset{0};
+extern "C" std::time_t __real_time(std::time_t *);
+extern "C" std::time_t __wrap_time(std::time_t *out) {
+    auto now = __real_time(nullptr) + offset;
+    if (out) *out = now;
+    return now;
+}
 
 namespace {
 volatile std::sig_atomic_t running = 1;
@@ -66,6 +79,7 @@ int main(int argc, char **argv) {
     audit_init();
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
+    std::signal(SIGUSR1, [](int) { advance_clock = 1; });
     std::signal(SIGPIPE, SIG_IGN);
     mg_log_set(MG_LL_NONE);
     mg_mgr manager;
@@ -78,7 +92,15 @@ int main(int argc, char **argv) {
     }
     std::printf("PORT=%u\n", static_cast<unsigned>(mg_ntohs(listener->loc.port)));
     std::fflush(stdout);
-    while (running) mg_mgr_poll(&manager, 10);
+    while (running) {
+        mg_mgr_poll(&manager, 10);
+        if (advance_clock) {
+            advance_clock = 0;
+            offset += 61;
+            std::puts("CLOCK_ADVANCED");
+            std::fflush(stdout);
+        }
+    }
     mg_mgr_free(&manager);
     upload_shutdown();
     return 0;

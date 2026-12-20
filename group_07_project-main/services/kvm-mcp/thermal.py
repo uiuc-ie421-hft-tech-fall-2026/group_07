@@ -34,6 +34,24 @@ def tool_specs(tool):
                        "description": "Why, in a sentence or two, for the person approving"},
               "server": SERVER},
              required=(), per_target=False, idempotent=False),
+        tool("validate_thermal_tuning", "Validate a fan tuning suggestion by measurement",
+             "Validate the current suggestion by measurement instead of trusting the rules: the suggestion becomes the "
+             "change-set of a measurement experiment (boot-to-boot workload runs, baseline against batch) on the server "
+             "the controller runs for. The experiment is proposed on the Hub page at once; the plan's own application "
+             "approval surfaces only when the baseline is measured, and the change is applied only if an admin approves "
+             "it there. When the person records the experiment's decision, the validation ends: validated on keep, "
+             "refuted on revert (the rollback is proposed, again approval-gated), inconclusive on inconclusive. This "
+             "tool itself changes nothing: every boot, power action and policy change rides the existing approvals.",
+             {"workload": {"type": "string", "maxLength": 80,
+                           "description": "The benchmark workload (list in the experiment proposal form), e.g. cpu-burn/1"},
+              "image": {"type": "string", "maxLength": 80,
+                        "description": "The netboot image the bench boots, e.g. alpine-bench"},
+              "runs_per_arm": {"type": "integer", "minimum": 1, "maximum": 8,
+                               "description": "Runs per arm; more runs separate change from noise (default 2)"},
+              "note": {"type": "string", "maxLength": 500,
+                       "description": "Why, in a sentence or two, for the people approving"},
+              "server": SERVER},
+             required=("workload", "image"), per_target=False, idempotent=False),
         tool("apply_thermal_plan", "Apply an approved fan tuning plan",
              "Apply an approved fan tuning plan to the fan controller's thermal policy. Refuses any plan an admin "
              "has not approved on the Hub page, and any plan made for a server other than the one the controller "
@@ -43,6 +61,7 @@ def tool_specs(tool):
     ]
     # Proposing writes a plan on the hub (never to a server), so it is not read-only.
     specs[1]["annotations"]["readOnlyHint"] = False
+    specs[2]["annotations"]["readOnlyHint"] = False
     return specs
 
 
@@ -71,6 +90,10 @@ class ThermalTools:
 
     def tool_propose_thermal_tuning(self, note=None, server=None):
         return self._thermal_call(self._thermal_tuner().propose, "agent", note, server)
+
+    def tool_validate_thermal_tuning(self, workload, image, runs_per_arm=2, note=None, server=None):
+        return self._thermal_call(self._thermal_tuner().validate, "agent", workload, image,
+                                  runs_per_arm=runs_per_arm, note=note, server=server)
 
     def tool_apply_thermal_plan(self, plan):
         return self._thermal_call(self._thermal_tuner().apply, plan)

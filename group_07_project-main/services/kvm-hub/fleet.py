@@ -21,6 +21,7 @@ import re
 import threading
 import time
 
+import node_metrics
 import server as mcp  # services/kvm-mcp/server.py
 from ipmi import IpmiError
 
@@ -116,13 +117,16 @@ class Fleet:
         # and hooks run in the background after each check (name, snapshot).
         self.info_needed = None
         self.after_check = []
+        self.node_metrics = node_metrics.NodeMetrics(hub, clock=clock)
+        self._metrics_thread = None
 
     # Snapshots ------------------------------------------------------------------------
 
     def describe(self, name):
         target = self.hub.targets[name]
         entry = {"name": name, "host": target["host"], "description": target.get("description") or "",
-                 "access": target["access"], "endpoint": mcp.target_config.control_endpoint(target)}
+                 "access": target["access"], "endpoint": mcp.target_config.control_endpoint(target),
+                 "memtest_image": target.get("memtest_image") or None}
         found = self.hub.detections.get(name) or {}
         driver = self.hub.drivers.get(name)
         entry["bmc"] = (driver.family if driver else None) or found.get("family")
@@ -184,8 +188,10 @@ class Fleet:
             snapshot["power_supplies"] = {"error": f"{type(error).__name__}: {error}"}
             return
         snapshot["power_supplies"] = {key: summary.get(key) for key in (
-            "expected", "expected_source", "expected_confirmed", "detected", "ok", "fault", "warning",
-            "not_detected", "unknown", "text", "source")}
+            "expected", "expected_source", "expected_confirmed", "desired", "desired_source",
+            "desired_confirmed", "bay_count", "bay_count_source",
+            "bay_count_confirmed", "detected", "installed", "assessment", "numbering_disagreement",
+            "ok", "fault", "warning", "not_detected", "unknown", "text", "source")}
         fields = ("name", "status", "detail", "state", "model", "capacity_w", "source")
         snapshot["power_supplies"]["supplies"] = [
             {key: row[key] for key in fields if key in row} for row in summary.get("supplies") or []]
@@ -239,6 +245,9 @@ class Fleet:
             snapshot["checking"] = name in checking
             if self.info_needed is not None:
                 snapshot["info_needed"] = self.info_needed(name)
+            metrics = self.node_metrics.snapshot(name)
+            if metrics is not None:
+                snapshot.update(metrics)
             out.append(snapshot)
         out.sort(key=lambda s: (STATES.index(s["state"]) if s["state"] in STATES else len(STATES), s["name"]))
         return out
@@ -254,13 +263,16 @@ class Fleet:
             summary["stale"] = summary.get("fingerprint") != fingerprint(servers)
             summary.pop("fingerprint", None)
         supplies = [server.get("power_supplies") or {} for server in servers]
+        def intended(entry):
+            desired = entry.get("desired")
+            return entry.get("expected") if desired is None else desired
         power = {"servers_with_fault": sum(1 for entry in supplies if entry.get("fault")),
-                 "servers_short": sum(1 for entry in supplies if entry.get("expected") is not None
-                                      and (entry.get("detected") or 0) < entry["expected"]),
+                 "servers_short": sum(1 for entry in supplies if intended(entry) is not None
+                                      and (entry.get("detected") or 0) < intended(entry)),
                  "faults": sum(entry.get("fault") or 0 for entry in supplies),
                  "warnings": sum(entry.get("warning") or 0 for entry in supplies),
                  "expected_unknown": sum(1 for entry in supplies if entry and not entry.get("error")
-                                         and entry.get("expected") is None)}
+                                         and intended(entry) is None)}
         info = sum(1 for server in servers if (server.get("info_needed") or {}).get("open"))
         return {"servers": servers, "counts": counts, "total": len(servers), "poll_seconds": self.poll_seconds,
                 "power_supplies": power, "info_needed": info,
@@ -358,6 +370,9 @@ class Fleet:
     # Poller ------------------------------------------------------------------------
 
     def poll_forever(self):
+        if self._metrics_thread is None and self.node_metrics.configured_targets():
+            self._metrics_thread = threading.Thread(target=self.node_metrics.poll_forever, daemon=True)
+            self._metrics_thread.start()
         while not self._stop.is_set():
             if self.hub.targets:
                 self.refresh()
@@ -371,3 +386,4 @@ class Fleet:
     def stop(self):
         self._stop.set()
         self._wake.set()
+        self.node_metrics.stop()

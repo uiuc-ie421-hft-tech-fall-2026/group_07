@@ -78,6 +78,7 @@ MAX_RUNS_PER_ARM = 4
 REPORTS_PATH = "/var/lib/kvm/experiments/reports.jsonl"
 SIDECAR_URL = "http://127.0.0.1:8002"
 MONITOR_TOKEN = "/run/kvm/monitor.token"
+NETBOOT_TOKEN = "/run/kvm/netboot.token"
 ROLE_RANK = {"viewer": 0, "operator": 1, "admin": 2}
 EXPERIMENT_RE = re.compile(r"x[0-9a-f]{8,24}")
 TARGET_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
@@ -235,21 +236,25 @@ class SidecarTelemetry:
 
 class Netboot:
     """kvm-web's netboot API on loopback: the hub-wide menu selection. Reads carry the monitor
-    token; kvm-web decides whether the write is allowed (there is no service-write grant yet, so
-    in an authenticated deployment the write is refused and the refusal aborts the boot attempt
-    with its reason)."""
+    token; the two writes (select and clear) carry the netboot service token, kvm-web's grant for
+    exactly those paths. Without the grant file the writes are refused in an authenticated
+    deployment, and the refusal aborts the boot attempt with its reason, honestly recorded."""
 
-    def __init__(self, base_url=None, token_path=None, timeout=10):
+    def __init__(self, base_url=None, token_path=None, write_token_path=None, timeout=10):
         self.base_url = (base_url or os.environ.get("KVM_WEB_URL") or "http://127.0.0.1:8000").rstrip("/")
         self.token_path = Path(token_path or os.environ.get("KVM_MONITOR_TOKEN_PATH") or MONITOR_TOKEN)
+        self.write_token_path = Path(write_token_path or os.environ.get("KVM_NETBOOT_TOKEN_PATH") or NETBOOT_TOKEN)
         self.timeout = timeout
 
     def _request(self, method, path, body=None):
         headers = {"Accept": "application/json"}
+        writes = method not in ("GET", "HEAD")
+        token_file = self.write_token_path if writes else self.token_path
+        header = "X-KVM-Netboot-Token" if writes else "X-KVM-Monitor-Token"
         try:
-            token = self.token_path.read_text().strip()  # re-read: kvm-web makes a new one on restart
+            token = token_file.read_text().strip()  # re-read: kvm-web makes a new one on restart
             if token:
-                headers["X-KVM-Monitor-Token"] = token
+                headers[header] = token
         except OSError:
             pass
         data = json.dumps(body).encode() if body is not None else None
@@ -280,6 +285,10 @@ class Netboot:
 
     def select(self, image_id):
         self._request("POST", "/api/boot/select", {"id": image_id})
+
+    def clear(self):
+        """Empty the selection: the menu falls back to local-disk boot."""
+        self._request("POST", "/api/boot/clear", {})
 
 
 class ReportStore:
@@ -864,13 +873,11 @@ class ExperimentOrchestrator:
                 self.netboot.select(netboot["previous"])
                 record = {"ok": True, "selection": netboot["previous"]}
             else:
-                current = self.netboot.current()
-                if current == netboot["image"]:
-                    record = {"ok": False, "error": "there was no previous selection to restore; the menu "
-                              "still defaults to the bench image"}
-                else:
-                    # Whatever is selected now, it is not the bench image: the exposure is gone.
-                    record = {"ok": True, "selection": current}
+                # No previous selection: restoring means clearing back to the local-disk default,
+                # not reselecting anything. Before the clear operation existed this was the honest
+                # failure the record described; now it is one POST.
+                self.netboot.clear()
+                record = {"ok": True, "selection": None, "cleared": True}
         except Exception as error:
             record = {"ok": False, "error": str(error)[:300]}
         with self.lock:

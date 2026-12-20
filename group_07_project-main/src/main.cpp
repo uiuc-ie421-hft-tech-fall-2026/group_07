@@ -56,7 +56,12 @@
 
 static const char *s_root_dir  = "web";         
 static const char *s_upload_dir = "uploads";    
-static const char *s_config_file = "config/gpio_pinout.conf"; 
+static const char *s_config_file = "config/gpio_pinout.conf";
+// Deployment-specific wiring is local state, never release content. When this
+// file exists it is the only pinout read; when it does not, the packaged
+// disabled defaults above apply. KVM_GPIO_PINOUT_OVERRIDE exists so tests and
+// nonstandard offline layouts can point at an isolated local file.
+static const char *s_local_config_file = "/etc/kvm/gpio_pinout.conf";
 
 static const char *s_usb_lun_file = "/sys/kernel/config/usb_gadget/pikvm/functions/mass_storage.usb0/lun.0/file";
 // Present once kvm-usb has set the gadget up; it binds the gadget to the board's UDC.
@@ -128,6 +133,51 @@ static std::string s_usb_media;
 
 // Global GPIO Config
 GpioConfig g_gpio;
+
+static bool path_present(const char *path) {
+    struct stat st {};
+    return path && path[0] && lstat(path, &st) == 0;
+}
+
+static const char *gpio_override_path() {
+    const char *custom = std::getenv("KVM_GPIO_PINOUT_OVERRIDE");
+    return custom && custom[0] ? custom : s_local_config_file;
+}
+
+// Choose the complete pinout before any line is initialized. A present local
+// override wins wholesale: merging it with packaged lines could substitute a
+// line the operator did not choose. If the chosen file is malformed, every
+// pin remains disabled rather than falling back to another mapping.
+static void gpio_configure_at_startup() {
+    const char *override_path = gpio_override_path();
+    const bool use_override = path_present(override_path);
+    const char *path = use_override ? override_path : s_config_file;
+    const char *source = use_override ? "local override" : "packaged default";
+    bool valid = true;
+
+    if (!path_present(path)) {
+        if (use_override) {
+            // It was present when selected and then disappeared or became a
+            // broken link. Never treat that race as permission to use packaged pins.
+            valid = false;
+        } else {
+            std::cerr << "Warning: Could not open " << path
+                      << ". No GPIO pins are configured." << std::endl;
+            g_gpio = GpioConfig{};
+        }
+    } else {
+        valid = gpio_load_config(path, &g_gpio);
+    }
+
+    if (!valid) {
+        g_gpio = GpioConfig{};
+        std::cerr << "GPIO config error: " << source << " at " << path
+                  << " rejected; all GPIO controls are disabled" << std::endl;
+        return;
+    }
+    std::cout << "GPIO config source: " << source << " (" << path << ")" << std::endl;
+    gpio_init_pins(g_gpio);
+}
 
 static bool body_is_json_object(const struct mg_str &body) {
     size_t i = 0;
@@ -635,6 +685,96 @@ static std::string trim_copy(const std::string &value) {
     return value.substr(first, last - first + 1);
 }
 
+struct CaptureModeObservation {
+    std::string mode;
+    std::string state;
+};
+
+// The capture mode is operator configuration, never inferred from a local /dev/video probe.
+// kvm-web reads the same root-owned capture-hub.env file as kvm-stream on each request; a process
+// environment value wins for tests and for an explicitly supervised non-systemd process.
+static CaptureModeObservation capture_mode_observation() {
+    const char *environment = std::getenv("KVM_CAPTURE_MODE");
+    std::string value = environment ? trim_copy(environment) : "";
+    if (value.empty()) {
+        const char *override = std::getenv("KVM_CAPTURE_HUB_ENV");
+        value = capability_setting(override && *override ? override : "/etc/kvm/capture-hub.env",
+                                   "KVM_CAPTURE_MODE");
+        // systemd removes one pair of quotes when loading EnvironmentFile; match that syntax here.
+        if (value.size() >= 2 &&
+            ((value.front() == '"' && value.back() == '"') ||
+             (value.front() == '\'' && value.back() == '\''))) {
+            value = value.substr(1, value.size() - 2);
+        }
+    }
+    if (value.empty()) return {"unknown", "missing"};
+    if (value == "local" || value == "remote" || value == "webcam") return {value, "configured"};
+    return {"unknown", "invalid"};
+}
+
+struct FrameHealthObservation {
+    bool fresh = false;
+    bool have_age = false;
+    double age = 0.0;
+    std::string freshness = "missing";
+};
+
+static FrameHealthObservation frame_health_observation() {
+    const char *configured = std::getenv("KVM_FRAME_HEARTBEAT");
+    const char *path = configured && *configured ? configured : "/run/kvm/last_frame";
+    struct stat frame{};
+    struct timespec now{};
+    const bool exists = stat(path, &frame) == 0 && S_ISREG(frame.st_mode);
+    if (!exists) return {};
+    FrameHealthObservation health;
+    const bool have_time = clock_gettime(CLOCK_REALTIME, &now) == 0;
+    if (have_time) {
+        health.age = static_cast<double>(now.tv_sec - frame.st_mtim.tv_sec) +
+                     static_cast<double>(now.tv_nsec - frame.st_mtim.tv_nsec) / 1e9;
+        health.have_age = health.age >= 0;
+    }
+    if (!health.have_age) {
+        health.freshness = "unknown";
+        return health;
+    }
+    health.fresh = health.age <= 2.5;
+    health.freshness = health.fresh ? "fresh" : "stale";
+    return health;
+}
+
+static bool capture_device_present() {
+    const char *override = std::getenv("KVM_DEV_ROOT");
+    const char *root = override && *override ? override : "/dev";
+    bool capture = false;
+    if (DIR *devices = opendir(root)) {
+        while (dirent *entry = readdir(devices)) {
+            if (std::strncmp(entry->d_name, "video", 5) == 0 &&
+                entry->d_name[5] >= '0' && entry->d_name[5] <= '9') {
+                capture = true;
+                break;
+            }
+        }
+        closedir(devices);
+    }
+    return capture;
+}
+
+static std::string video_health_json() {
+    const CaptureModeObservation mode = capture_mode_observation();
+    const FrameHealthObservation health = frame_health_observation();
+    char age[32];
+    if (health.have_age) {
+        std::snprintf(age, sizeof(age), "%.3f", health.age);
+    } else {
+        std::snprintf(age, sizeof(age), "null");
+    }
+    return std::string("{\"ok\":") + (health.fresh ? "true" : "false") +
+        ",\"last_frame_age_s\":" + age +
+        ",\"capture_mode\":" + json_string(mode.mode) +
+        ",\"capture_mode_state\":" + json_string(mode.state) +
+        ",\"frame_freshness\":" + json_string(health.freshness) + "}";
+}
+
 static std::string canonical_udc_state(std::string value) {
     value = trim_copy(value);
     std::string result;
@@ -873,16 +1013,24 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             return;
         }
 
+        bool nbd_client = false;
         // Gate APIs, WebSockets, and static files (except the login allowlist).
+        // The netboot service credential is scoped to exactly the two menu writes; a bad
+        // one on those paths is rejected outright, a valid one passes both gates below.
+        const int netboot_service = netboot_service_auth(c, hm);
+        if (netboot_service < 0) {
+            reply_unauthorized(c);
+            return;
+        }
         if (!auth_is_public(hm)) {
             AuthUser user;
             const struct mg_str *nbd_header = mg_http_get_header(hm, "X-KVM-NBD-Authorized");
             char peer_ip[64];
             mg_snprintf(peer_ip, sizeof(peer_ip), "%M", mg_print_ip, &c->rem);
-            const bool nbd_client = mg_match(hm->uri, mg_str("/ws/client"), NULL) &&
+            nbd_client = mg_match(hm->uri, mg_str("/ws/client"), NULL) &&
                 std::strcmp(peer_ip, "127.0.0.1") == 0 && nbd_header &&
                 mg_strcmp(*nbd_header, mg_str("yes")) == 0;
-            if (!nbd_client && !auth_check(hm, &user)) {
+            if (!nbd_client && netboot_service != 1 && !auth_check(hm, &user)) {
                 if ((mg_strcasecmp(hm->method, mg_str("GET")) == 0 ||
                      mg_strcasecmp(hm->method, mg_str("HEAD")) == 0) &&
                     (mg_match(hm->uri, mg_str("/"), NULL) ||
@@ -900,7 +1048,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                                 mg_strcasecmp(hm->method, mg_str("OPTIONS")) == 0) &&
                                !mg_match(hm->uri, mg_str("/control"), NULL) &&
                                !mg_match(hm->uri, mg_str("/ws/client"), NULL);
-            if (!nbd_client && !reads && !auth_can_control(user)) {
+            if (!nbd_client && netboot_service != 1 && !reads && !auth_can_control(user)) {
                 reply_json_error(c, 403, "forbidden", "operator role required");
                 return;
             }
@@ -908,7 +1056,9 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
 
         AuthUser session;
         bool have_session = auth_check(hm, &session);
-        const std::string audit_user = have_session ? session.user : "anonymous";
+        // A service write is not anonymous: the audit names the credential that authorized it.
+        const std::string audit_user = have_session ? session.user
+            : netboot_service == 1 ? "netboot-service" : "anonymous";
 
         if (audit_handle_http(c, hm)) return;
         if (memory_findings_handle_http(c, hm, audit_user)) return;
@@ -1084,15 +1234,8 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             }
             PowerStateResult power = power_led_current();
             const std::string running_action = deferred_hardware_label();
-            const char *configured = std::getenv("KVM_FRAME_HEARTBEAT");
-            const char *path = configured && *configured ? configured : "/run/kvm/last_frame";
-            struct stat frame{};
             struct timespec now{};
-            bool have_time = clock_gettime(CLOCK_REALTIME, &now) == 0;
-            bool have_frame = have_time && stat(path, &frame) == 0 && S_ISREG(frame.st_mode);
-            double age = have_frame ? static_cast<double>(now.tv_sec - frame.st_mtim.tv_sec) +
-                                      static_cast<double>(now.tv_nsec - frame.st_mtim.tv_nsec) / 1e9 : 0.0;
-            if (age < 0) have_frame = false;
+            const bool have_time = clock_gettime(CLOCK_REALTIME, &now) == 0;
             // The latest recorded finding keeps its recorded_at/recorded_by provenance;
             // it is stored evidence, not a live measurement.
             char head[256];
@@ -1100,15 +1243,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                           "{\"observed_at_unix_ms\":%lld,\"power\":{\"state\":\"%s\",\"source\":\"%s\"},",
                           have_time ? static_cast<long long>(now.tv_sec) * 1000 + now.tv_nsec / 1000000 : 0LL,
                           power_led_state_str(power.state), power.source);
-            char video[96];
-            if (have_frame) {
-                std::snprintf(video, sizeof(video),
-                              "\"video_health\":{\"ok\":%s,\"last_frame_age_s\":%.3f},",
-                              age <= 2.5 ? "true" : "false", age);
-            } else {
-                std::snprintf(video, sizeof(video),
-                              "\"video_health\":{\"ok\":false,\"last_frame_age_s\":null},");
-            }
+            const std::string video = "\"video_health\":" + video_health_json() + ",";
             // Input readiness is transport evidence only. The nested evidence
             // keeps binding, host attachment and target-side effect separate.
             const std::string input = hid_uart_enabled()
@@ -1117,17 +1252,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             std::string body = std::string(head) + video +
                                "\"input\":" + input + "," +
                                "\"hardware\":" + []() {
-                                   bool capture = false;
-                                   if (DIR *devices = opendir("/dev")) {
-                                       while (dirent *entry = readdir(devices)) {
-                                           if (std::strncmp(entry->d_name, "video", 5) == 0 &&
-                                               entry->d_name[5] >= '0' && entry->d_name[5] <= '9') {
-                                               capture = true;
-                                               break;
-                                           }
-                                       }
-                                       closedir(devices);
-                                   }
+                                   const bool capture = capture_device_present();
                                    const std::string udc_state = usb_udc_state_summary();
                                    std::string iface;
                                    std::ifstream config("/etc/pikvm/netboot.conf");
@@ -1155,22 +1280,9 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 reply_json_error(c, 405, "method_not_allowed", "GET required");
                 return;
             }
-            const char *configured = std::getenv("KVM_FRAME_HEARTBEAT");
-            const char *path = configured && *configured ? configured : "/run/kvm/last_frame";
-            struct stat frame{};
-            struct timespec now{};
-            bool have_frame = stat(path, &frame) == 0 && S_ISREG(frame.st_mode) &&
-                              clock_gettime(CLOCK_REALTIME, &now) == 0;
-            double age = have_frame ? static_cast<double>(now.tv_sec - frame.st_mtim.tv_sec) +
-                                      static_cast<double>(now.tv_nsec - frame.st_mtim.tv_nsec) / 1e9 : 0.0;
-            if (age < 0) have_frame = false;
-            if (have_frame) {
-                mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
-                              "{\"ok\":%s,\"last_frame_age_s\":%.3f}\n", age <= 2.5 ? "true" : "false", age);
-            } else {
-                mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
-                              "{\"ok\":false,\"last_frame_age_s\":null}\n");
-            }
+            const std::string health = video_health_json();
+            mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
+                          "%s\n", health.c_str());
             return;
         }
 
@@ -1227,7 +1339,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             return;
         }
 
-        if (kvm_try_handle_http(c, hm, audit_user.c_str())) return;
+        if (kvm_try_handle_http(c, hm, audit_user.c_str(), nbd_client)) return;
         if (netboot_try_handle_http(c, hm)) {
             if (mg_strcasecmp(hm->method, mg_str("POST")) == 0 ||
                 mg_strcasecmp(hm->method, mg_str("DELETE")) == 0 ||
@@ -1617,8 +1729,7 @@ int main(int argc, char *argv[]) {
     if (upload_storage.recovered_files() != 0)
         std::cout << "Removed " << upload_storage.recovered_files()
                   << " abandoned upload(s)." << std::endl;
-    gpio_load_config(s_config_file, &g_gpio);
-    gpio_init_pins(g_gpio);
+    gpio_configure_at_startup();
     auth_init();
     audit_init();
     
@@ -1663,7 +1774,8 @@ int main(int argc, char *argv[]) {
         std::cerr << "Failed to initialize the netboot image catalog" << std::endl;
         return 1;
     }
-    kvm_startup(); 
+    kvm_startup();
+    mg_timer_add(&mgr, 1000, MG_TIMER_REPEAT, kvm_recheck_disk, nullptr);
     if (hid_uart_enabled()) {
         mg_timer_add(&mgr, HID_KEEPALIVE_MS, MG_TIMER_REPEAT, hid_keepalive_timer, NULL);
     }

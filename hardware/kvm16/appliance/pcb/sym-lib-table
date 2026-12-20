@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "KVM16_BMC") (type "KiCad") (uri "${KIPRJMOD}/KVM16_BMC.kicad_sym") (options "") (descr "KVM16 BMC symbols generated from design.json"))
+)

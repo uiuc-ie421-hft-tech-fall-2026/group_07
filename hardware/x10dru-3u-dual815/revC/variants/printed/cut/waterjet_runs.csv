@@ -1,0 +1,7 @@
+stage,sheet,gauge,waterjet_file
+fit test,3,1/32 in,SHEET_3_24x36_RUN1_fit_test.dxf
+fit test,4,1/64 in,SHEET_4_24x36_RUN1_fit_test.dxf
+production,1,1/32 in,SHEET_1_24x36.dxf
+production,2,1/32 in,SHEET_2_24x36.dxf
+production,3,1/32 in,SHEET_3_24x36_RUN2.dxf
+production,4,1/64 in,SHEET_4_24x36_RUN2.dxf

@@ -338,6 +338,7 @@ LAN_FIELDS = (
     "IP Header", "BMC ARP Control", "Gratituous ARP Intrvl", "Gratuitous ARP Intrvl",
     "Default Gateway IP", "Default Gateway MAC", "Backup Gateway IP", "Backup Gateway MAC",
     "802.1q VLAN ID", "802.1q VLAN Priority", "RMCP+ Cipher Suites", "Cipher Suite Priv Max",
+    "Host Name", "Hostname", "DNS Server IP", "DNS Server", "DNS Domain Name", "RMCP Port",
     "Bad Password Threshold", "Invalid password disable", "Attempt Count Reset Int.", "User Lockout Time",
 )
 
@@ -371,6 +372,7 @@ def parse_lan_config(text, channel=1):
     result = {
         "channel": channel,
         "set_in_progress": value("Set in Progress"),
+        "hostname": value("Host Name") or value("Hostname"),
         "ipv4": {
             "address_source": value("IP Address Source"),
             "address": value("IP Address"),
@@ -407,6 +409,36 @@ def parse_lan_config(text, channel=1):
             "attempt_count_reset_interval": value("Attempt Count Reset Int."),
             "user_lockout_time": value("User Lockout Time"),
         },
+        # ipmitool's IPv4-oriented report normally omits these. Keep explicit nulls so an
+        # absent generation is distinguishable from a populated one after source merging.
+        "dns": {
+            "ipv4_server": value("DNS Server IP") or value("DNS Server"),
+            "ipv6_server": None,
+            "domain_name": value("DNS Domain Name"),
+        },
+        "ipv6": {
+            "support": {"ipv6_only": None, "ipv4_and_ipv6": None,
+                        "ipv6_destination_addresses_for_lan_alerting": None},
+            "addressing_enables": None,
+            "status": {"static_address_max": None, "dynamic_address_max": None,
+                       "dhcpv6_support": None, "slaac_support": None},
+            "static_addresses": [],
+            "dynamic_addresses": [],
+            "static_routers": [],
+            "dynamic_routers": [],
+            "router_configuration": {"enable_static_router_address": None, "enable_dynamic_router_address": None},
+            "autoconf": None,
+            "dhcpv6_mode": None,
+            "addresses": [],
+            "dns_server": None,
+            "duid": None,
+        },
+        "lan_mode": {"mode": None, "code": None},
+        "link": {"active_interface": None,
+                 "dedicated": {"status": None, "speed": None, "duplex": None},
+                 "shared": {"status": None, "speed": None, "duplex": None}},
+        "management_ports": {"rmcp": _port(value("RMCP Port"))},
+        "sources": ["ipmi-lan-print"],
         "fields": fields,
     }
     # The first version of get_bmc_network returned this small flat subset. Keep it beside the
@@ -415,6 +447,104 @@ def parse_lan_config(text, channel=1):
                 "802.1q VLAN ID", "Cipher Suite Priv Max", "RMCP+ Cipher Suites", "Auth Type Enable"):
         if key in block:
             result[key] = block[key]
+    return result
+
+
+def _port(text):
+    """A decimal TCP/UDP port when it is complete and in range, else None."""
+    try:
+        value = int(str(text).strip(), 10)
+    except (TypeError, ValueError):
+        return None
+    return value if 1 <= value <= 65535 else None
+
+
+def _lan6_scalar(text):
+    value = str(text or "").strip()
+    if not value:
+        return None
+    lowered = value.lower()
+    if lowered == "yes":
+        return True
+    if lowered == "no":
+        return False
+    if re.fullmatch(r"\d+", value):
+        return int(value)
+    return value
+
+
+def _lan6_key(text):
+    return re.sub(r"_+", "_", re.sub(r"[^0-9a-z]+", "_", str(text).lower())).strip("_")
+
+
+def parse_lan6_config(text):
+    """`ipmitool lan6 print` as normalized IPv6 inventory.
+
+    The command's nested report varies by ipmitool version and BMC firmware. This parser keeps
+    the standard support, address and router sections independent and leaves absent values null;
+    a truncated reply therefore cannot erase data another source already knows."""
+    support = {"ipv6_only": None, "ipv4_and_ipv6": None,
+               "ipv6_destination_addresses_for_lan_alerting": None}
+    status = {"static_address_max": None, "dynamic_address_max": None,
+              "dhcpv6_support": None, "slaac_support": None}
+    router = {"enable_static_router_address": None, "enable_dynamic_router_address": None}
+    result = {
+        "support": support,
+        "addressing_enables": None,
+        "status": status,
+        "static_addresses": [],
+        "dynamic_addresses": [],
+        "static_routers": [],
+        "dynamic_routers": [],
+        "router_configuration": router,
+        # ATEN-specific IPv6 details are filled by the web source when available. Keep
+        # explicit nulls here so a successful lan6 read retains the stable inventory shape.
+        "autoconf": None,
+        "dhcpv6_mode": None,
+        "addresses": [],
+        "dns_server": None,
+        "duid": None,
+    }
+    section = None
+    item = None
+    for raw_line in (text or "").splitlines():
+        if not raw_line.strip() or raw_line.strip() == "Getting parameter(s)...":
+            continue
+        indented = raw_line[:1].isspace()
+        line = raw_line.strip()
+        if not indented and line.endswith(":"):
+            title = line[:-1].strip()
+            match = re.fullmatch(r"IPv6 (Static|Dynamic) (Address|Router) (\d+)", title)
+            if match:
+                item = {"index": int(match.group(3))}
+                kind = "addresses" if match.group(2) == "Address" else "routers"
+                result[("static_" if match.group(1) == "Static" else "dynamic_") + kind].append(item)
+                section = None
+            else:
+                section = title
+                item = None
+            continue
+        key, separator, raw_value = line.partition(":")
+        if not separator:
+            continue
+        key = key.strip()
+        value = _lan6_scalar(raw_value)
+        if item is not None and indented:
+            item[_lan6_key(key)] = value
+            continue
+        if item is not None and not indented:
+            # A top-level DHCPv6/channel setting after the last address belongs to the
+            # channel, not to that address entry.
+            item = None
+        if not indented and key == "IPv6/IPv4 Addressing Enables":
+            result["addressing_enables"] = value
+            section = None
+        elif section == "IPv6/IPv4 Support":
+            support[_lan6_key(key)] = value
+        elif section == "IPv6 Status":
+            status[_lan6_key(key)] = value
+        elif section == "IPv6 Router Address Configuration Control":
+            router[_lan6_key(key)] = value
     return result
 
 
@@ -455,8 +585,11 @@ class IpmiDriver:
         return {"power": True, "boot_device": True, "sensors": True, "event_log": True, "inventory": True,
                 "identify": True, "serial_console": True, "bmc_reset": True, "raw": True, "users": True,
                 "lan_config": True, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True,
-                # IPMI has no standard virtual media; it goes over Redfish when the BMC has it.
-                "virtual_media": self.redfish is not None}
+                # IPMI has no standard virtual media or inventory reads; those go over Redfish when present.
+                "virtual_media": self.redfish is not None, "service_inventory": self.redfish is not None,
+                "clock_inventory": self.redfish is not None, "threshold_inventory": self.redfish is not None,
+                "storage_inventory": self.redfish is not None, "power_inventory": self.redfish is not None,
+                "identity_policy": self.redfish is not None, "post_codes": self.redfish is not None}
 
     # IPMI failures after which the same read is worth trying over Redfish. A timeout is not in
     # FALLBACK_CONTROL: the command may still have reached the BMC.
@@ -604,18 +737,135 @@ class IpmiDriver:
                 "last_add_time": info.get("Last Add Time"), "events": parse_sel(text)}
 
     def inventory(self):
-        fru = parse_colon_block(self._optional("fru", "print", "0", timeout=30) or "")
+        shortcut = self._skip_ipmi(lambda driver: driver.inventory())
+        if shortcut is not _SKIP:
+            return shortcut
+        try:
+            bmc = self.bmc_info()
+        except IpmiError as error:
+            return self._fallback(error, self.FALLBACK_READ, lambda driver: driver.inventory())
+        try:
+            fru_text = self.ipmi.run("fru", "print", "0", timeout=30)
+        except IpmiError as error:
+            # FRU is a separate IPMI read: mc info can answer while the BMC does
+            # not implement FRU. When Redfish is present its system inventory is
+            # better evidence than an empty FRU; without it the old partial
+            # IPMI inventory remains useful.
+            if self.redfish is not None and error.kind in self.FALLBACK_READ:
+                try:
+                    return self._fallback(error, self.FALLBACK_READ, lambda driver: driver.inventory())
+                except IpmiError:
+                    # Redfish is an opportunity to fill the missing FRU, not a
+                    # reason to discard the controller inventory IPMI already read.
+                    pass
+            fru_text = ""
+        fru = parse_colon_block(fru_text)
         keep = ("Chassis Type", "Chassis Part Number", "Chassis Serial", "Board Mfg Date", "Board Mfg",
                 "Board Product", "Board Serial", "Board Part Number", "Product Manufacturer", "Product Name",
                 "Product Part Number", "Product Version", "Product Serial", "Product Asset Tag")
-        return {"bmc": self.bmc_info(), "fru": {key: fru[key] for key in keep if key in fru}}
+        return {"bmc": bmc, "fru": {key: fru[key] for key in keep if key in fru}}
 
     def board_name(self, inventory=None):
         fru = (inventory or self.inventory())["fru"]
         return fru.get("Board Product") or fru.get("Board Part Number") or fru.get("Product Name")
 
     def lan_config(self, channel=1):
-        return parse_lan_config(self.ipmi.run("lan", "print", str(channel), timeout=20), channel=channel)
+        result = parse_lan_config(self.ipmi.run("lan", "print", str(channel), timeout=20), channel=channel)
+        ipv6_text = self._optional("lan6", "print", str(channel), timeout=20)
+        if ipv6_text:
+            result["ipv6"] = parse_lan6_config(ipv6_text)
+            result["sources"].append("ipmi-lan6-print")
+        return result
+
+    def service_inventory(self):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard service inventory read", "unsupported")
+        import service_inventory
+        return service_inventory.collect_redfish(self.redfish)
+
+    def clock_inventory(self, include_details=False):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard clock inventory read", "unsupported")
+        import clock_inventory
+        return clock_inventory.collect_redfish(self.redfish, include_details=include_details)
+
+    def threshold_inventory(self):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard threshold inventory read", "unsupported")
+        import threshold_inventory
+        return threshold_inventory.collect_redfish(self.redfish)
+
+    def storage_inventory(self):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard storage inventory read", "unsupported")
+        import storage_inventory
+        return storage_inventory.collect_redfish(self.redfish)
+
+    def power_inventory(self):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard power inventory read", "unsupported")
+        import power_inventory
+        return power_inventory.collect_redfish(self.redfish)
+
+    def identity_policy(self):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard external identity read", "unsupported")
+        import identity_policy
+        return identity_policy.collect_redfish(self.redfish)
+
+    def post_codes(self):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard POST code read", "unsupported")
+        import post_codes
+        return post_codes.collect_redfish(self.redfish)
+
+    def alert_inventory(self, channel=1):
+        """Read BMC-native alert/PEF inventory without dispatching any alert or action."""
+        import alert_inventory
+        commands = {
+            "pef_info": ("pef", "info"),
+            "pef_status": ("pef", "status"),
+            "lan_alert_print": ("lan", "alert", "print", str(channel)),
+            "pef_policy_list": ("pef", "policy", "list"),
+            "pef_filter_list": ("pef", "filter", "list"),
+        }
+        parsers = {
+            "pef_info": alert_inventory.parse_pef_info,
+            "pef_status": alert_inventory.parse_pef_status,
+            "lan_alert_print": lambda output: alert_inventory.parse_lan_alert_print(output, channel=channel),
+            "pef_policy_list": alert_inventory.parse_pef_policy,
+            "pef_filter_list": alert_inventory.parse_pef_filter_list,
+        }
+        outputs = {}
+        errors = {}
+        first_error = None
+        for key, arguments in commands.items():
+            try:
+                outputs[key] = self.ipmi.run(*arguments, timeout=20)
+            except IpmiError as error:
+                errors[key] = error.kind
+                if first_error is None:
+                    first_error = error
+                if error.kind in ("auth", "session", "unreachable", "no_ipmitool"):
+                    # Repeating the same failed session across four more commands can trip
+                    # BMC password lockout and only adds delay. Optional per-command
+                    # unsupported/malformed failures still allow the remaining reads.
+                    raise
+        if not outputs and first_error is not None:
+            raise first_error
+        parsed = {}
+        for key, output in outputs.items():
+            try:
+                parsed[key] = parsers[key](output)
+            except ValueError:
+                errors[key] = "malformed_response"
+        return alert_inventory.build_alert_inventory(
+            info=parsed.get("pef_info"),
+            status=parsed.get("pef_status"),
+            destinations=parsed.get("lan_alert_print"),
+            policies=parsed.get("pef_policy_list"),
+            filters=parsed.get("pef_filter_list"),
+            source_errors=errors)
 
     def users(self, channel=1):
         return parse_user_list(self.ipmi.run("user", "list", str(channel), timeout=20))
@@ -654,7 +904,10 @@ class IpmiDriver:
         if options:
             arguments.append("options=" + ",".join(options))
         output = self.ipmi.run(*arguments, timeout=15)
-        return {"device": device, "persistent": persistent, "efi": efi, "bmc_reply": output.strip()}
+        # An absent preference (None) is a legacy-mode command on this wire either way — ipmitool
+        # cannot express "no mode preference" — but the reply must report the boolean that was
+        # actually requested, never the caller's None.
+        return {"device": device, "persistent": persistent, "efi": bool(efi), "bmc_reply": output.strip()}
 
     def identify(self, seconds=15, force=False):
         arguments = ["chassis", "identify", "force" if force else str(int(seconds))]
