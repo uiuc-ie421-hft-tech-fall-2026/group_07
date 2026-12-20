@@ -19,8 +19,8 @@ ACM_PROFILE = "acm-console"
 ACM_FUNCTION = "acm.usb0"
 ACM_COMPOSITION = FUNCTIONS["full"] + (ACM_FUNCTION,)
 ENDPOINT_COSTS = {
-    "hid.usb0": {"interrupt_in": 1},
-    "hid.usb1": {"interrupt_in": 1},
+    "hid.usb0": {"interrupt_in": 1, "interrupt_out": 1},
+    "hid.usb1": {"interrupt_in": 1, "interrupt_out": 1},
     "mass_storage.usb0": {"bulk_in": 1, "bulk_out": 1},
     # CDC control has one interrupt-IN endpoint; CDC data is bulk in both directions.
     "ncm.usb0": {"interrupt_in": 1, "bulk_in": 1, "bulk_out": 1},
@@ -29,7 +29,7 @@ ENDPOINT_COSTS = {
 INTERFACE_ROLES = {
     "hid.usb0": "keyboard HID",
     "hid.usb1": "mouse HID",
-    "mass_storage.usb0": "read-only virtual storage",
+    "mass_storage.usb0": "virtual storage",
     "ncm.usb0": "CDC NCM network control and data",
     ACM_FUNCTION: "CDC ACM control and data; no login service attached",
 }
@@ -62,7 +62,7 @@ def profile_for(functions):
 
 
 def endpoint_requirements(functions=ACM_COMPOSITION):
-    totals = {"interrupt_in": 0, "bulk_in": 0, "bulk_out": 0}
+    totals = {"interrupt_in": 0, "interrupt_out": 0, "bulk_in": 0, "bulk_out": 0}
     for name in functions:
         for kind, count in ENDPOINT_COSTS.get(name, {}).items():
             totals[kind] += count
@@ -78,7 +78,7 @@ def _controller_capabilities(controller):
     endpoints = controller.get("endpoints") if isinstance(controller, dict) else None
     endpoints = endpoints if isinstance(endpoints, dict) else {}
     capacity = {}
-    for kind in ("interrupt_in", "bulk_in", "bulk_out"):
+    for kind in ("interrupt_in", "interrupt_out", "bulk_in", "bulk_out"):
         value = endpoints.get(kind)
         capacity[kind] = value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
     functions = controller.get("functions") if isinstance(controller, dict) else None

@@ -38,20 +38,20 @@ is a screening budget rather than a live feasibility proof. Missing
 controller endpoint data or missing ACM kernel/function evidence is reported
 as `unknown`, not as support.
 
-| Function | Interfaces | Interrupt IN | Bulk IN | Bulk OUT |
-|---|---|---:|---:|---:|
-| `hid.usb0` | keyboard HID | 1 | 0 | 0 |
-| `hid.usb1` | mouse HID | 1 | 0 | 0 |
-| `mass_storage.usb0` | virtual storage | 0 | 1 | 1 |
-| `ncm.usb0` | CDC NCM control + data | 1 | 1 | 1 |
-| `acm.usb0` (preview only) | CDC ACM control + data, no login service | 1 | 1 | 1 |
+| Function | Interfaces | Interrupt IN | Interrupt OUT | Bulk IN | Bulk OUT |
+|---|---|---:|---:|---:|---:|
+| `hid.usb0` | keyboard HID | 1 | 1 | 0 | 0 |
+| `hid.usb1` | mouse HID | 1 | 1 | 0 | 0 |
+| `mass_storage.usb0` | virtual storage | 0 | 0 | 1 | 1 |
+| `ncm.usb0` | CDC NCM control + data | 1 | 0 | 1 | 1 |
+| `acm.usb0` (preview only) | CDC ACM control + data, no login service | 1 | 0 | 1 | 1 |
 
-| Profile | Composition | Interrupt IN | Bulk IN | Bulk OUT |
-|---|---|---:|---:|---:|
-| `kvm` | keyboard, mouse, storage | 2 | 1 | 1 |
-| `netboot` | keyboard, mouse, NCM | 3 | 1 | 1 |
-| `full` | keyboard, mouse, storage, NCM | 3 | 2 | 2 |
-| `acm-console` (disabled preview) | `full` plus ACM | 4 | 3 | 3 |
+| Profile | Composition | Interrupt IN | Interrupt OUT | Bulk IN | Bulk OUT |
+|---|---|---:|---:|---:|---:|
+| `kvm` | keyboard, mouse, storage | 2 | 2 | 1 | 1 |
+| `netboot` | keyboard, mouse, NCM | 3 | 2 | 1 | 1 |
+| `full` | keyboard, mouse, storage, NCM | 3 | 2 | 2 | 2 |
+| `acm-console` (disabled preview) | `full` plus ACM | 4 | 2 | 3 | 3 |
 
 Run the read-only assessment with an offline controller fixture:
 
@@ -63,14 +63,15 @@ The fixture shape is:
 
 ```json
 {
-  "endpoints": {"interrupt_in": 4, "bulk_in": 3, "bulk_out": 3},
+  "endpoints": {"interrupt_in": 4, "interrupt_out": 2, "bulk_in": 3, "bulk_out": 3},
   "functions": {"acm.usb0": true}
 }
 ```
 
 With exactly those values and available ACM function evidence the endpoint
-pressure is `4/4` interrupt-IN, `3/3` bulk-IN and `3/3` bulk-OUT. One fewer
-interrupt endpoint makes the preview `infeasible_insufficient_endpoints`.
+pressure is `4/4` interrupt-IN, `2/2` interrupt-OUT, `3/3` bulk-IN and `3/3`
+bulk-OUT. One fewer interrupt-IN endpoint makes the preview
+`infeasible_insufficient_endpoints`.
 An explicit unsupported ACM function is `unsupported_function`. Missing
 controller or function data is `unknown_hardware_capability`. **Feasibility
 decision: do not enable ACM now.** The descriptor composition is feasible

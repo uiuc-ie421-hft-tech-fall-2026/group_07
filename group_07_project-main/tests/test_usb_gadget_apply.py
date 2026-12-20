@@ -289,7 +289,7 @@ class UsbProfilesTest(unittest.TestCase):
         self.assert_profile("kvm")
 
     def capable_controller(self, **endpoints):
-        values = {"interrupt_in": 4, "bulk_in": 3, "bulk_out": 3}
+        values = {"interrupt_in": 4, "interrupt_out": 2, "bulk_in": 3, "bulk_out": 3}
         values.update(endpoints)
         return {"endpoints": values, "functions": {profiles.ACM_FUNCTION: True}}
 
@@ -301,9 +301,9 @@ class UsbProfilesTest(unittest.TestCase):
         self.assertFalse(result["apply_supported"])
         self.assertEqual(result["decision"], "preview_feasible_hardware_unverified")
         self.assertEqual(result["endpoint_budget"]["required"],
-                         {"interrupt_in": 4, "bulk_in": 3, "bulk_out": 3})
+                         {"interrupt_in": 4, "interrupt_out": 2, "bulk_in": 3, "bulk_out": 3})
         self.assertEqual(result["endpoint_budget"]["pressure"],
-                         {"interrupt_in": "4/4", "bulk_in": "3/3", "bulk_out": "3/3"})
+                         {"interrupt_in": "4/4", "interrupt_out": "2/2", "bulk_in": "3/3", "bulk_out": "3/3"})
         self.assertEqual(result["endpoint_budget"]["result"], "sufficient")
         self.assertFalse(result["console_ownership"]["shell_attached"])
         self.assertFalse(result["console_ownership"]["hub_shell_attached"])
@@ -327,13 +327,16 @@ class UsbProfilesTest(unittest.TestCase):
 
     def test_acm_preview_blocks_an_insufficient_endpoint_fixture_without_mutation(self):
         before = self.links()
-        controller = self.capable_controller(interrupt_in=3)
-        result = profiles.acm_assessment(self.root, controller)
-        self.assertEqual(result["decision"], "infeasible_insufficient_endpoints")
-        self.assertEqual(result["endpoint_budget"]["result"], "insufficient")
-        self.assertEqual(result["endpoint_budget"]["shortfalls"], ["interrupt_in"])
-        self.assertEqual(self.links(), before)
-        self.assertEqual((self.root / "UDC").read_text(), "test-udc")
+        fitting = self.capable_controller()["endpoints"]
+        for kind, fitting_count in fitting.items():
+            with self.subTest(kind=kind):
+                controller = self.capable_controller(**{kind: fitting_count - 1})
+                result = profiles.acm_assessment(self.root, controller)
+                self.assertEqual(result["decision"], "infeasible_insufficient_endpoints")
+                self.assertEqual(result["endpoint_budget"]["result"], "insufficient")
+                self.assertEqual(result["endpoint_budget"]["shortfalls"], [kind])
+                self.assertEqual(self.links(), before)
+                self.assertEqual((self.root / "UDC").read_text(), "test-udc")
 
     def test_acm_preview_blocks_an_unsupported_function_without_mutation(self):
         before = self.links()
