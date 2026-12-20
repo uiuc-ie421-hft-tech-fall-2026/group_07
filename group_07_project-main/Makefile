@@ -261,6 +261,12 @@ FRONTEND_TESTS := $(wildcard tests/*.test.cjs tests/frontend/*.test.cjs)
 test-frontend:
 	"$(NODE)" --test $(FRONTEND_TESTS)
 
+# The download client's sidecar manifest verifies copied inputs and artifacts without compilers.
+.PHONY: test-usb-client-manifest
+test: test-usb-client-manifest
+test-usb-client-manifest:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_usb_client_manifest
+
 # The native disk client's NBD handling, against temporary image files only.
 .PHONY: test-usb-client
 test: test-usb-client

@@ -70,7 +70,7 @@ Open `http://127.0.0.1:8000/login.html` locally, or use an SSH tunnel. Browser v
 
 Five failed sign-ins from one client address within a minute lock that address out for `KVM_LOGIN_LOCKOUT_S` seconds (default 60); further attempts get `429` with `Retry-After` and are refused before the password is checked. The failure window and lockout use a monotonic clock, so wall-clock adjustments do not change their duration. Behind Caddy the client address is taken from `X-Forwarded-For`; requests that do not arrive over loopback are identified by their peer address. Every sign-in is written to the audit log as `login` with result `ok`, `denied` or `throttled` and the client address; the attempted username and password are never logged for failures.
 
-The native `usb_client` connects through the hub over `wss://` with a hub token and a trusted CA certificate (`--token-file` and `--ca-file`). Browser HID uses same-origin WebSockets and selects `wss://` under HTTPS.
+The native `usb_client` connects through the hub over `wss://` with a hub token and a trusted CA certificate (`--token-file` and `--ca-file`). Browser HID uses same-origin WebSockets and selects `wss://` under HTTPS. Download integrity and regeneration are documented in [USB client downloads](USB-CLIENTS.md).
 
 ## Endpoints
 
