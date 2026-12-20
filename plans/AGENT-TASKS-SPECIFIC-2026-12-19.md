@@ -788,7 +788,7 @@
 
 <a id="pin03"></a>
 
-- [ ] **PIN03 · Add a supervised CMOS proposal boundary** · P1 · After [PIN02](#pin02), [AG02](#ag02)
+- [x] **PIN03 · Add a supervised CMOS proposal boundary** · P1 · After [PIN02](#pin02), [AG02](#ag02)
   - **Open** — [`services/kvm-hub/playbook.py`](../group_07_project-main/services/kvm-hub/playbook.py) → `preview` · [`web/playbook.js`](../group_07_project-main/web/playbook.js) · [Short card](AGENT-TASKS-2026-12-19.md#pin03)
   - **Baseline** — `node --test tests/playbook_ui.test.cjs`
   - **Implement** — Specify a target-bound proposal in `services/kvm-hub/playbook.py` and `web/playbook.js`. Bind physical mapping and fresh off evidence to the reviewed plan. Keep the actual confirmation in the existing admin flow. Never expose automatic CMOS actuation or persist a confirmation token.

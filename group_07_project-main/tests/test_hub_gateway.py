@@ -629,6 +629,25 @@ class PlaybookPreviewApiTest(GatewayCase):
         self.assertEqual((status, body["next_test"]["id"]), (200, "read_bmc_sensors"))
         self.assertEqual(seen, [("session=op", "bob")])
 
+    def test_cmos_proposal_route_is_operator_gated_and_passes_server_and_session(self):
+        seen = []
+
+        def cmos_proposal(cookie, actor, server=None):
+            seen.append((cookie, actor, server))
+            return {"status": "denied", "reason": "unmapped"}
+
+        self.service.playbook.cmos_proposal = cmos_proposal
+        path = "/hub/api/agent/playbook/cmos-proposal"
+        self.assertEqual(self.json_request("GET", path)[0], 401)
+        self.assertEqual(self.json_request("GET", path, headers={"Cookie": "session=view"})[0], 403)
+        status, body = self.json_request("GET", path + "?server=lab-a", headers={"Cookie": "session=op"})
+        self.assertEqual((status, body["reason"]), (200, "unmapped"))
+        self.assertEqual(seen, [("session=op", "bob", "lab-a")])
+        # A blank server name is a 400 before any evidence is read.
+        seen.clear()
+        self.assertEqual(self.json_request("GET", path + "?server=", headers={"Cookie": "session=op"})[0], 400)
+        self.assertEqual(seen, [])
+
     def test_followup_route_passes_expected_test_to_supervised_session(self):
         seen = []
 
