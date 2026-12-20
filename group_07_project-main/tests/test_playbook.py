@@ -761,5 +761,96 @@ class PlaybookTest(unittest.TestCase):
         return call
 
 
+
+    def test_cmos_proposal_binds_target_mapping_and_fresh_off_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MultiBmcHub({"lab-a": {"host": "192.0.2.1", "access": "read"}})
+            hub.warning_servers.clear()
+            hub.power_states["lab-a"] = "off"
+            (Path(directory) / "racks.json").write_text(json.dumps({
+                "version": 3, "updated": None, "updated_by": None,
+                "racks": [{"name": "rack-1", "height": 12,
+                           "items": [{"server": "lab-a", "bottom": 2, "height": 2, "console": True}]}]}))
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            answer = playbook.cmos_proposal("sid=local", "operator", server="lab-a")
+            self.assertEqual(answer["status"], "proposal")
+            proposal = answer["proposal"]
+            self.assertEqual(proposal["server"], "lab-a")
+            self.assertEqual(proposal["controller_machine"], "lab-a")
+            self.assertEqual(proposal["mapping_revision"], answer["endpoint_revision"])
+            self.assertEqual(proposal["layout_version"], 3)
+            self.assertEqual(proposal["power_state"], "off")
+            self.assertTrue(proposal["sampled_at"])
+            self.assertIn("manual", proposal["manual_recovery"])
+            # Nothing in the proposal may actuate or be reused as proof of consent.
+            blob = json.dumps(answer).lower()
+            self.assertNotIn("token", blob)
+            self.assertNotIn("confirm", blob)
+            self.assertFalse((Path(directory) / "playbook.json").exists(),
+                             "an inert proposal must not persist playbook state")
+
+    def test_cmos_proposal_denies_unmapped_wrong_machine_on_and_unknown_power(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MultiBmcHub({"lab-a": {"host": "192.0.2.1", "access": "read"},
+                               "lab-b": {"host": "192.0.2.2", "access": "read"}})
+            hub.warning_servers.clear()
+            hub.power_states.update({"lab-a": "off", "lab-b": "off"})
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+
+            # No layout at all: the mapping is unknown, and unknown mapping never acts.
+            answer = playbook.cmos_proposal("sid=local", "operator", server="lab-a")
+            self.assertEqual((answer["status"], answer["reason"]), ("denied", "unmapped"))
+
+            # The pins reach a different machine: lab-a must not be proposed.
+            (Path(directory) / "racks.json").write_text(json.dumps({
+                "version": 4, "updated": None, "updated_by": None,
+                "racks": [{"name": "rack-1", "height": 12,
+                           "items": [{"server": "lab-b", "bottom": 2, "height": 2, "console": True}]}]}))
+            answer = playbook.cmos_proposal("sid=local", "operator", server="lab-a")
+            self.assertEqual((answer["status"], answer["reason"]), ("denied", "unmapped"))
+            self.assertIn("lab-b", answer["detail"])
+            # ...while lab-b, the machine actually reached, is fine.
+            answer = playbook.cmos_proposal("sid=local", "operator", server="lab-b")
+            self.assertEqual(answer["status"], "proposal")
+
+            # Power on: refused however well mapped.
+            hub.power_states["lab-b"] = "on"
+            answer = playbook.cmos_proposal("sid=local", "operator", server="lab-b")
+            self.assertEqual((answer["status"], answer["reason"]), ("denied", "power_not_off"))
+            self.assertEqual(answer["power_state"], "on")
+
+            # Power unreadable: refused, never assumed off.
+            del hub.power_states["lab-b"]
+            answer = playbook.cmos_proposal("sid=local", "operator", server="lab-b")
+            self.assertEqual((answer["status"], answer["reason"]), ("denied", "power_unknown"))
+
+    def test_cmos_proposal_reflects_mapping_changes_immediately_and_stale_revision_refuses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MultiBmcHub({"lab-a": {"host": "192.0.2.1", "access": "read"}})
+            hub.warning_servers.clear()
+            hub.power_states["lab-a"] = "off"
+            layout = {"version": 3, "updated": None, "updated_by": None,
+                      "racks": [{"name": "rack-1", "height": 12,
+                                 "items": [{"server": "lab-a", "bottom": 2, "height": 2, "console": True}]}]}
+            (Path(directory) / "racks.json").write_text(json.dumps(layout))
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            first = playbook.cmos_proposal("sid=local", "operator", server="lab-a")
+            self.assertEqual(first["status"], "proposal")
+            # The layout is reassigned away: the very next call is obsolete-aware, nothing cached.
+            layout["racks"][0]["items"] = []
+            layout["version"] = 4
+            (Path(directory) / "racks.json").write_text(json.dumps(layout))
+            answer = playbook.cmos_proposal("sid=local", "operator", server="lab-a")
+            self.assertEqual((answer["status"], answer["reason"]), ("denied", "unmapped"))
+            # A caller carrying an old endpoint revision is refused before any evidence is read.
+            with self.assertRaises(PlaybookError) as raised:
+                playbook.cmos_proposal("sid=local", "operator", server="lab-a",
+                                       endpoint_revision="0" * 24)
+            self.assertEqual(raised.exception.code, "preview_stale")
+            with self.assertRaises(PlaybookError) as raised:
+                playbook.cmos_proposal("sid=local", "operator", server="no-such-machine")
+            self.assertEqual(raised.exception.code, "target_missing")
+
+
 if __name__ == "__main__":
     unittest.main()

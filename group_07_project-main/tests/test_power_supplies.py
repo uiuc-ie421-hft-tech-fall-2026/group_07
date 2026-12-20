@@ -1,4 +1,4 @@
-"""Power supplies: decoding the IPMI sensor state, the expected-against-detected summary, the
+"""Power supplies: decoding the IPMI sensor state, the intended-against-present summary, the
 power_supply_status tool on the fake X9 and a fake Redfish service, and the fleet's attention.
 
 No hardware: the fake ipmitool (tests/fixtures/fake_ipmitool.py) answers like the lab's X9,
@@ -76,39 +76,62 @@ class SummaryTest(unittest.TestCase):
                  "sensor_number": 0xC8 + index} for index, state in enumerate(states)]
 
     def test_one_of_two_detected(self):
-        summary = psu.summarize(self.supplies("Presence detected"), 2, "manual")
+        summary = psu.summarize(self.supplies("Presence detected"), 2, "manual", bay_count=2)
         self.assertEqual({key: summary[key] for key in ("expected", "expected_source", "detected", "ok", "fault",
                                                          "not_detected", "unknown")},
                          {"expected": 2, "expected_source": "manual", "detected": 1, "ok": 1, "fault": 0,
                           "not_detected": 1, "unknown": 0})
-        self.assertEqual(summary["text"], "1 of 2 detected · 1 OK, 1 not detected")
+        self.assertEqual((summary["desired"], summary["desired_source"]), (2, "manual"))
+        self.assertEqual(summary["text"], "1 of 2 intended supplies present · 1 OK, 1 not detected")
+        self.assertEqual(summary["assessment"], "lost_redundancy")
         self.assertEqual(summary["supplies"][1]["status"], "not_detected")
-        self.assertIn("power supplies: 1 of 2 detected", summary["attention"])
+        self.assertIn("power supplies: 1 of 2 intended supplies present", summary["attention"])
 
     def test_one_fault_one_ok(self):
         summary = psu.summarize(self.supplies("Presence detected", "Presence detected, Failure detected"), 2, "ai")
-        self.assertEqual(summary["text"], "2 of 2 detected · 1 fault, 1 OK")
+        self.assertEqual(summary["text"], "2 of 2 intended supplies present · 1 fault, 1 OK")
+        self.assertEqual(summary["assessment"], "failed_supply")
         self.assertEqual(summary["attention"], ["power supply PS2 Status fault: presence detected, failure detected"])
 
     def test_no_expected_count_is_never_invented(self):
         summary = psu.summarize(self.supplies("Presence detected"))
         self.assertIsNone(summary["expected"])
         self.assertIsNone(summary["expected_source"])
-        self.assertEqual(summary["text"], "1 detected (expected count unknown) · 1 OK")
+        self.assertEqual(summary["text"], "1 present (intended count unknown) · 1 OK")
+        self.assertEqual(summary["assessment"], "unknown_intent")
         self.assertEqual(summary["attention"], [])
 
     def test_an_absent_sensor_and_an_unreadable_one(self):
-        summary = psu.summarize(self.supplies("Presence detected", "0x0", "No Reading"), 3, "manual")
+        summary = psu.summarize(self.supplies("Presence detected", "0x0", "No Reading"), 3, "manual", bay_count=3)
         self.assertEqual((summary["detected"], summary["ok"], summary["not_detected"], summary["unknown"]),
                          (1, 1, 1, 1))
-        self.assertIn("power supplies: 1 of 3 detected", summary["attention"])
+        self.assertIn("power supplies: 1 of 3 intended supplies present", summary["attention"])
+
+    def test_input_lost_is_a_live_fault_and_a_cleared_input_is_not(self):
+        lost = psu.summarize(self.supplies("Presence detected, Power Supply AC lost"), 1, "manual")
+        self.assertEqual((lost["supplies"][0]["status"], lost["assessment"]), ("fault", "failed_supply"))
+        self.assertIn("input lost", lost["attention"][0])
+        clear = psu.summarize(self.supplies("Presence detected"), 1, "manual")
+        self.assertEqual((clear["supplies"][0]["status"], clear["assessment"], clear["attention"]),
+                         ("ok", "intentional_single", []))
+
+    def test_noncontiguous_supply_numbering_is_explicit_not_renumbered(self):
+        rows = [{"name": "PSU2", "status": "ok", "detail": "Redfish: Enabled, Ok"}]
+        summary = psu.summarize(rows, 2, "manual", bay_count=2, source="redfish")
+        self.assertTrue(summary["numbering_disagreement"])
+        self.assertEqual(summary["supplies"][0]["name"], "PSU2")
+        self.assertIn("numbering is not contiguous", summary["supplies"][1]["detail"])
 
     def test_redfish_listing_empty_bays_gives_the_count(self):
         rows = [{"name": "PSU1", "status": "ok", "detail": "Redfish: Enabled, Ok"},
                 {"name": "PSU2", "status": "not_detected", "detail": "Redfish: Absent"}]
         summary = psu.summarize(rows, slots_reported=True, source="redfish")
-        self.assertEqual((summary["expected"], summary["expected_source"], summary["text"]),
-                         (2, "redfish", "1 of 2 detected · 1 OK, 1 not detected"))
+        self.assertEqual((summary["expected"], summary["bay_count"], summary["bay_count_source"],
+                          summary["assessment"]),
+                         (None, 2, "redfish", "unknown_intent"))
+        self.assertEqual(summary["text"], "1 present in 2 bays (intended count unknown) · 1 OK, 1 not detected")
+        intended = psu.summarize(rows, 1, "manual", slots_reported=True, source="redfish")
+        self.assertEqual((intended["assessment"], intended["attention"]), ("intentional_single", []))
 
     def test_event_log_adds_detail_but_the_live_state_decides(self):
         events = [{"date": "11/02/2026", "time": "14:05:31", "sensor": "Power Supply #0xc8",
@@ -192,7 +215,7 @@ class ToolTest(unittest.TestCase):
         result = self.call()
         self.assertEqual((result["detected"], result["ok"], result["expected"], result["source"]),
                          (1, 1, None, "ipmi"))
-        self.assertEqual(result["text"], "1 detected (expected count unknown) · 1 OK")
+        self.assertEqual(result["text"], "1 present (intended count unknown) · 1 OK")
         self.assertEqual(result["supplies"][0]["state"], "Presence detected")
         # The fake X9's SEL holds "Power Supply #0xc8 Failure detected": detail, not the status.
         self.assertEqual(result["supplies"][0]["status"], "ok")
@@ -204,22 +227,36 @@ class ToolTest(unittest.TestCase):
         self.set_state(psu_sdr=X9_LINE.replace("ok  | 10.1 | Presence detected",
                                                "cr  | 10.1 | Presence detected, Failure detected")
                        + "PS2 Status       | C9h | ok  | 10.2 | Presence detected\n")
-        profiles = type("Profiles", (), {"expected_psus": lambda self, server: {
-            "value": 2, "source": "manual", "confirmed": True}})()
+        profiles = type("Profiles", (), {
+            "expected_psus": lambda self, server: {"value": 2, "source": "manual", "confirmed": True},
+            "desired_psus": lambda self, server: {"value": 2, "source": "manual", "confirmed": True}})()
         self.hub.hardware_profiles = profiles
         result = self.call(events=0)
-        self.assertEqual(result["text"], "2 of 2 detected · 1 fault, 1 OK")
-        self.assertEqual((result["expected_source"], result["expected_confirmed"]), ("manual", True))
+        self.assertEqual(result["text"], "2 of 2 intended supplies present · 1 fault, 1 OK")
+        self.assertEqual((result["expected_source"], result["expected_confirmed"], result["assessment"]),
+                         ("manual", True, "failed_supply"))
         self.assertEqual(result["events"], [])
 
-    def test_an_ai_guess_is_shown_unconfirmed(self):
+    def test_a_bay_count_alone_leaves_the_intent_unknown(self):
         profiles = type("Profiles", (), {"expected_psus": lambda self, server: {
             "value": 2, "source": "ai", "confirmed": False}})()
         self.hub.hardware_profiles = profiles
         result = self.call(events=0)
-        self.assertEqual((result["expected"], result["expected_source"], result["expected_confirmed"]),
-                         (2, "ai", False))
-        self.assertEqual(result["text"], "1 of 2 detected · 1 OK, 1 not detected")
+        self.assertEqual((result["expected"], result["bay_count"], result["bay_count_source"],
+                          result["bay_count_confirmed"], result["assessment"]),
+                         (None, 2, "ai", False, "unknown_intent"))
+        self.assertEqual(result["text"], "1 present in 2 bays (intended count unknown) · 1 OK, 1 not detected")
+        self.assertEqual(result["attention"], [])
+
+    def test_an_intentional_single_supply_is_not_a_redundancy_shortfall(self):
+        profiles = type("Profiles", (), {
+            "expected_psus": lambda self, server: {"value": 2, "source": "manual", "confirmed": True},
+            "desired_psus": lambda self, server: {"value": 1, "source": "manual", "confirmed": True}})()
+        self.hub.hardware_profiles = profiles
+        result = self.call(events=0)
+        self.assertEqual((result["expected"], result["bay_count"], result["assessment"], result["attention"]),
+                         (1, 2, "intentional_single", []))
+        self.assertEqual(result["text"], "1 of 1 intended supply present · 1 OK, 1 not detected")
 
     def test_stdio_has_no_profiles(self):
         result = mcp.McpServer(self.hub, output=None).call_tool("hardware_questions", {})
@@ -227,7 +264,31 @@ class ToolTest(unittest.TestCase):
 
 
 class FleetTest(gateway.GatewayCase):
-    def test_fewer_supplies_than_expected_puts_the_server_in_attention(self):
+    def test_fewer_supplies_than_intended_puts_the_server_in_attention(self):
+        self.service.hub.console_audit = None
+        self.service.agents.config.update({"HW_LOOKUP_AUTO": "0"})
+        hardware = self.service.hardware
+        view = hardware.view("x9-lab")
+        hardware.answer("x9-lab", "psu_expected", "set", {"psu_expected": 2, "psu_desired": 2},
+                        view["version"], "alice")
+        self.service.fleet.after_check.clear()
+        snapshot = self.service.fleet.check("x9-lab")
+        self.assertEqual(snapshot["power_supplies"]["text"], "1 of 2 intended supplies present · 1 OK, 1 not detected")
+        self.assertEqual(snapshot["power_supplies"]["assessment"], "lost_redundancy")
+        self.assertIn("power supplies: 1 of 2 intended supplies present", snapshot["attention"])
+        self.assertEqual(snapshot["state"], "attention")
+        status, fleet = self.json_request("GET", "/hub/api/fleet", headers={"Cookie": "session=view"})
+        self.assertEqual(status, 200)
+        self.assertEqual(fleet["power_supplies"]["servers_short"], 1)
+        self.assertEqual(fleet["servers"][0]["power_supplies"]["expected"], 2)
+        self.assertEqual(fleet["servers"][0]["power_supplies"]["bay_count"], 2)
+        self.assertEqual(fleet["servers"][0]["power_supplies"]["installed"], 1)
+        self.assertGreater(fleet["servers"][0]["info_needed"]["open"], 0)
+        self.assertEqual(fleet["info_needed"], 1)
+        published = json.loads((self.temp / "agent" / "fleet-servers.json").read_text())
+        self.assertIn("power supplies: 1 of 2 intended supplies present", published["servers"][0]["attention"])
+
+    def test_bay_capacity_alone_does_not_create_a_redundancy_shortfall(self):
         self.service.hub.console_audit = None
         self.service.agents.config.update({"HW_LOOKUP_AUTO": "0"})
         hardware = self.service.hardware
@@ -235,17 +296,11 @@ class FleetTest(gateway.GatewayCase):
         hardware.answer("x9-lab", "psu_expected", "set", {"psu_expected": 2}, view["version"], "alice")
         self.service.fleet.after_check.clear()
         snapshot = self.service.fleet.check("x9-lab")
-        self.assertEqual(snapshot["power_supplies"]["text"], "1 of 2 detected · 1 OK, 1 not detected")
-        self.assertIn("power supplies: 1 of 2 detected", snapshot["attention"])
-        self.assertEqual(snapshot["state"], "attention")
+        self.assertEqual(snapshot["power_supplies"]["assessment"], "unknown_intent")
+        self.assertNotIn("power supplies:", "\n".join(snapshot["attention"]))
         status, fleet = self.json_request("GET", "/hub/api/fleet", headers={"Cookie": "session=view"})
         self.assertEqual(status, 200)
-        self.assertEqual(fleet["power_supplies"]["servers_short"], 1)
-        self.assertEqual(fleet["servers"][0]["power_supplies"]["expected"], 2)
-        self.assertGreater(fleet["servers"][0]["info_needed"]["open"], 0)
-        self.assertEqual(fleet["info_needed"], 1)
-        published = json.loads((self.temp / "agent" / "fleet-servers.json").read_text())
-        self.assertIn("power supplies: 1 of 2 detected", published["servers"][0]["attention"])
+        self.assertEqual(fleet["power_supplies"]["servers_short"], 0)
 
 
 if __name__ == "__main__":
