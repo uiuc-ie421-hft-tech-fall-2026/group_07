@@ -28,6 +28,8 @@ MAX_RACKS = 16
 MAX_ITEMS = 240
 MIN_HEIGHT_U = 1
 MAX_HEIGHT_U = 60
+MIN_GRID = 1
+MAX_GRID = 8
 MAX_NAME = 48
 DEVICE_KINDS = ("switch", "pdu", "patch-panel", "blank", "other")
 CONSOLE_ID = "@console"
@@ -50,6 +52,7 @@ class RackConflict(Exception):
 
 def limits():
     return {"racks": MAX_RACKS, "items": MAX_ITEMS, "min_height": MIN_HEIGHT_U, "max_height": MAX_HEIGHT_U,
+            "min_grid": MIN_GRID, "max_grid": MAX_GRID,
             "kinds": list(DEVICE_KINDS), "console_id": CONSOLE_ID, "name_length": MAX_NAME}
 
 
@@ -72,6 +75,25 @@ def describe_item(item):
     return item["server"] if "server" in item else (item.get("label") or item["kind"])
 
 
+def _validate_grid(raw, problems):
+    """Validate optional floor grid {depth, width}; returns clean dict or None."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        problems.append("grid must be an object with depth and width")
+        return None
+    depth = _int(raw.get("depth"))
+    width = _int(raw.get("width"))
+    ok = True
+    if depth is None or not MIN_GRID <= depth <= MAX_GRID:
+        problems.append(f"grid depth must be {MIN_GRID} to {MAX_GRID}")
+        ok = False
+    if width is None or not MIN_GRID <= width <= MAX_GRID:
+        problems.append(f"grid width must be {MIN_GRID} to {MAX_GRID}")
+        ok = False
+    return {"depth": depth, "width": width} if ok else None
+
+
 def validate(data, known=()):
     """A layout from the editor -> (clean layout, notes). Raises RackError with every problem.
 
@@ -87,8 +109,11 @@ def validate(data, known=()):
     if sum(len(r.get("items") or []) if isinstance(r, dict) and isinstance(r.get("items") or [], list) else 0
            for r in racks_in) > MAX_ITEMS:
         raise RackError([f"at most {MAX_ITEMS} items across all racks"])
+    grid = _validate_grid(data.get("grid"), problems)
+    if grid and len(racks_in) > grid["depth"] * grid["width"]:
+        problems.append(f"grid {grid['depth']}x{grid['width']} cannot hold {len(racks_in)} racks")
     known = set(known)
-    racks, ids, placed, console_items = [], set(), {}, []
+    racks, ids, placed, console_items, cells = [], set(), {}, [], {}
     for index, raw in enumerate(racks_in):
         where = f"rack {index + 1}"
         if not isinstance(raw, dict):
@@ -143,7 +168,25 @@ def validate(data, known=()):
         if rack_id:
             ids.add(rack_id)
         items.sort(key=lambda entry: entry["bottom"])
-        racks.append({"id": rack_id, "name": name, "height": height, "items": items})
+        entry = {"id": rack_id, "name": name, "height": height, "items": items}
+        raw_row = raw.get("row")
+        raw_col = raw.get("col")
+        if raw_row is not None or raw_col is not None:
+            row = _int(raw_row)
+            col = _int(raw_col)
+            if grid is None:
+                problems.append(f"{where}: row and col require a grid")
+            elif row is None or col is None:
+                problems.append(f"{where}: specify both row and col as whole numbers")
+            elif not (1 <= row <= grid["depth"] and 1 <= col <= grid["width"]):
+                problems.append(f"{where}: cell ({row}, {col}) is outside grid {grid['depth']}x{grid['width']}")
+            elif (row, col) in cells:
+                problems.append(f"{where}: cell ({row}, {col}) is already used by {cells[(row, col)]}")
+            else:
+                cells[(row, col)] = where
+                entry["row"] = row
+                entry["col"] = col
+        racks.append(entry)
     if len(console_items) + (CONSOLE_ID in placed) > 1:
         problems.append("only one server can be the IP-KVM console's machine")
     if problems:
@@ -155,7 +198,10 @@ def validate(data, known=()):
                 number += 1
             rack["id"] = f"rack-{number}"
             ids.add(rack["id"])
-    return {"racks": racks}, notes
+    result = {"racks": racks}
+    if grid is not None:
+        result["grid"] = grid
+    return result, notes
 
 
 def _item(item, where, rack_height, problems):
@@ -250,7 +296,7 @@ class RackStore:
                         if item.get("console") is True and item["server"] != CONSOLE_ID), None)
         if machine is None and CONSOLE_ID in placed:
             machine = CONSOLE_ID
-        payload = {key: record.get(key) for key in ("version", "racks", "updated", "updated_by")}
+        payload = {key: record.get(key) for key in ("version", "grid", "racks", "updated", "updated_by")}
         payload.update(servers=known, unplaced=[server for server in known if server not in placed],
                        missing=[server for server in placed if server not in known and server != CONSOLE_ID],
                        console={"id": CONSOLE_ID, "machine": machine},
@@ -270,6 +316,8 @@ class RackStore:
             record = {"version": current["version"] + 1, "racks": layout["racks"],
                       "updated": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(self.clock())),
                       "updated_by": actor}
+            if "grid" in layout:
+                record["grid"] = layout["grid"]
             self.path.parent.mkdir(parents=True, exist_ok=True)
             temp = self.path.with_name(f"{FILE_NAME}.{threading.get_ident()}.tmp")
             try:

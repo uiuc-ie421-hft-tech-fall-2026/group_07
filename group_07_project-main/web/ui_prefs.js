@@ -20,8 +20,8 @@
 //                                     fired whenever tempUnit changes.
 //
 // Preferences (defaults in DEFAULTS):
-//   rackView      "dashboard" | "2d" | "3d"   the home page's view: the servers dashboard (the
-//                               default), the 2D rack elevation or the 3D aisle
+//   rackView      "dashboard" | "3d"          the home page's view: the servers dashboard (the
+//                               default) or the configured 3D rack view
 //   perfMode      boolean       performance mode: no 3D, no animations or
 //                               transitions, and slower polling (polling code reads
 //                               uiPrefs.get("perfMode"))
@@ -48,7 +48,7 @@
   const TEMP_UNIT_EVENT = "kvm-temp-unit";
   const HOME = "dashboard";  // marks prefs stored since the dashboard became the default
   const DEFAULTS = Object.freeze({ rackView: "dashboard", perfMode: false, landing: "rack", showUnplaced: true, tempUnit: "C" });
-  const CHOICES = { rackView: ["dashboard", "2d", "3d"], landing: ["rack", "console", "servers"], tempUnit: ["C", "F"] };
+  const CHOICES = { rackView: ["dashboard", "3d"], landing: ["rack", "console", "servers"], tempUnit: ["C", "F"] };
 
   function normalizeTempUnit(unit) {
     if (typeof unit !== "string") return "C";
@@ -94,12 +94,7 @@
       if (text != null) {
         try {
           const parsed = JSON.parse(text);
-          const prefs = clean(parsed && parsed.v === VERSION ? parsed.prefs : null);
-          if (parsed && parsed.v === VERSION && parsed.home !== HOME && prefs.rackView === "2d") {
-            prefs.rackView = HOME;
-            if (keep) write(prefs);
-          }
-          return prefs;
+          return clean(parsed && parsed.v === VERSION ? parsed.prefs : null);
         } catch (error) {
           return { ...DEFAULTS };
         }
@@ -179,8 +174,7 @@
     <p class="ui-settings-note">Saved in this browser only.</p>
     <fieldset class="ui-settings-field"><legend>Home view <small>applies now</small></legend>
       <label><input type="radio" name="ui-rackView" value="dashboard"> Dashboard</label>
-      <label><input type="radio" name="ui-rackView" value="2d"> 2D rack elevation</label>
-      <label><input type="radio" name="ui-rackView" value="3d"> 3D aisle</label>
+      <label><input type="radio" name="ui-rackView" value="3d"> 3D rack</label>
       <small class="ui-settings-hint" data-perf-hint hidden>Performance mode turns the 3D view off.</small>
     </fieldset>
     <label class="ui-settings-check"><input type="checkbox" name="ui-perfMode">

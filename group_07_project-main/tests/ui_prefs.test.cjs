@@ -25,23 +25,20 @@ test("the old rack-view-mode key is moved in once", () => {
   assert.equal(prefs.get("rackView"), "3d");
   assert.equal(storage.getItem(LEGACY_RACK_KEY), null);
   assert.deepEqual(JSON.parse(storage.getItem(STORAGE_KEY)), { v: 1, prefs: { ...DEFAULTS, rackView: "3d" }, home: "dashboard" });
-  // An unknown old value is ignored; the old 2D (then the default) becomes the dashboard.
+  // An unknown old value or legacy 2D setting becomes the dashboard.
   assert.equal(createUiPrefs(memoryStorage({ [LEGACY_RACK_KEY]: "4d" }), null).get("rackView"), "dashboard");
   assert.equal(createUiPrefs(memoryStorage({ [LEGACY_RACK_KEY]: "2d" }), null).get("rackView"), "dashboard");
   // The new key wins over a stale old one.
-  const both = memoryStorage({ [LEGACY_RACK_KEY]: "3d", [STORAGE_KEY]: JSON.stringify({ v: 1, prefs: { rackView: "2d" }, home: "dashboard" }) });
-  assert.equal(createUiPrefs(both, null).get("rackView"), "2d");
+  const both = memoryStorage({ [LEGACY_RACK_KEY]: "3d", [STORAGE_KEY]: JSON.stringify({ v: 1, prefs: { rackView: "dashboard" }, home: "dashboard" }) });
+  assert.equal(createUiPrefs(both, null).get("rackView"), "dashboard");
 });
 
-test("a 2D view stored before the dashboard existed opens the dashboard once", () => {
-  // Stored before the dashboard: 2D was the default, so it moves to the dashboard and is marked.
+test("a removed 2D view stored previously falls back to dashboard", () => {
   const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ v: 1, prefs: { ...DEFAULTS, rackView: "2d", perfMode: true } }) });
   const prefs = createUiPrefs(storage, null);
   assert.deepEqual(prefs.all(), { ...DEFAULTS, perfMode: true });
-  assert.deepEqual(JSON.parse(storage.getItem(STORAGE_KEY)), { v: 1, prefs: { ...DEFAULTS, perfMode: true }, home: "dashboard" });
-  // Chosen again afterwards, 2D stays; 3D was always a choice.
-  assert.equal(prefs.set("rackView", "2d"), true);
-  assert.equal(createUiPrefs(storage, null).get("rackView"), "2d");
+  assert.equal(prefs.set("rackView", "2d"), false);
+  assert.equal(createUiPrefs(storage, null).get("rackView"), "dashboard");
   const old3d = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ v: 1, prefs: { rackView: "3d" } }) });
   assert.equal(createUiPrefs(old3d, null).get("rackView"), "3d");
   // Another tab's write is read without being written back.

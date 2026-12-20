@@ -1,17 +1,18 @@
-// The home page (docs/RACK.md): the dashboard (dashboard.js) by default, or every server at its
-// real place in the rack, drawn flat (2D) or as an aisle (3D).
+// The home page (docs/RACK.md): the dashboard (dashboard.js) by default, or the 3D rack room
+// (rack_3d.js) when a rack layout is configured.
 //
-// The layout comes from the hub (GET /hub/api/racks): racks with a height in U, each
-// holding servers (bmc-targets.ini names, or "@console" for the IP-KVM console's machine)
-// and other equipment, each a U range. The 2D view draws every rack to scale; the 3D
-// view (rack_3d.js) builds the same racks as an aisle. Admins edit the layout here and
-// save it with the version they started from, so two editors cannot overwrite each other.
-// The pure functions at the top are the layout maths and the editor's state; the DOM
-// code below them only draws.
+// The layout comes from the hub (GET /hub/api/racks): an optional floor grid {depth, width}
+// plus racks with name, height in U, optional floor cell (row, col), and items (servers from
+// bmc-targets.ini, legacy "@console", or other equipment), each occupying a U range
+// (bottom..bottom+height-1). There is no 2D rack elevation view; admins configure the floor
+// grid, rack count, rack heights, rack cells, and server U ranges right here when opening
+// 3D rack or clicking Configure racks.
+// The pure functions at the top are the layout validation and draft state; the DOM code
+// below them only renders.
 
 const RACK_CONSOLE_ID = "@console";
 const RACK_KINDS = { switch: "Switch", pdu: "PDU", "patch-panel": "Patch panel", blank: "Blank panel", other: "Other" };
-const RACK_LIMITS = { racks: 16, items: 240, min: 1, max: 60, name: 48 };
+const RACK_LIMITS = { racks: 16, items: 240, min: 1, max: 60, minGrid: 1, maxGrid: 8, name: 48 };
 
 function rackAlertEntries(fleet, selected) {
   return (Array.isArray(fleet?.servers) ? fleet.servers : [])
@@ -39,7 +40,6 @@ function rackUnitAt(rackHeight, offsetY, unitPx) {
   return Math.max(1, Math.min(rackHeight, unit));
 }
 
-// Pixels per U so the tallest rack fits `availablePx`; every rack shares it, so they are to scale.
 function rackUnitScale(tallestU, availablePx) {
   return Math.max(10, Math.min(22, Math.floor(availablePx / Math.max(1, tallestU))));
 }
@@ -50,14 +50,70 @@ function rackItemName(item) {
   return item.label || RACK_KINDS[item.kind] || "Equipment";
 }
 
-// The "info needed" marker: the hub has open questions about a server's hardware (hardware_ui.js).
-// It is not a fault, so it never changes the item's state colour.
+function rackRangeText(item) {
+  const end = item.bottom + item.height - 1;
+  return item.height > 1 ? `U${item.bottom}–U${end} (${item.height}U)` : `U${item.bottom} (1U)`;
+}
+
 function rackInfoLabel(open) {
   return `info needed: ${open} question${open === 1 ? "" : "s"} (Servers page)`;
 }
 
 function rackWholeNumber(value) {
   return typeof value === "number" && Number.isInteger(value) ? value : null;
+}
+
+function rackDefaultGrid(racks) {
+  const list = Array.isArray(racks) ? racks : [];
+  if (!list.length) return { depth: 1, width: 1 };
+  const maxRow = list.reduce((m, r) => Math.max(m, rackWholeNumber(r?.row) || 0), 0);
+  const maxCol = list.reduce((m, r) => Math.max(m, rackWholeNumber(r?.col) || 0), 0);
+  if (maxRow > 0 || maxCol > 0) {
+    return {
+      depth: Math.min(RACK_LIMITS.maxGrid, Math.max(1, maxRow || 1)),
+      width: Math.min(RACK_LIMITS.maxGrid, Math.max(1, maxCol || 1)),
+    };
+  }
+  const width = Math.min(2, list.length);
+  return { depth: Math.min(RACK_LIMITS.maxGrid, Math.max(1, Math.ceil(list.length / width))), width };
+}
+
+function rackGridProblems(grid, racks) {
+  const problems = [];
+  if (grid === null || grid === undefined) return problems;
+  const depth = rackWholeNumber(grid?.depth);
+  const width = rackWholeNumber(grid?.width);
+  if (depth === null || depth < RACK_LIMITS.minGrid || depth > RACK_LIMITS.maxGrid) {
+    problems.push({ message: `Grid depth must be ${RACK_LIMITS.minGrid}–${RACK_LIMITS.maxGrid}.` });
+  }
+  if (width === null || width < RACK_LIMITS.minGrid || width > RACK_LIMITS.maxGrid) {
+    problems.push({ message: `Grid width must be ${RACK_LIMITS.minGrid}–${RACK_LIMITS.maxGrid}.` });
+  }
+  if (problems.length) return problems;
+  if (racks.length > depth * width) {
+    problems.push({ message: `Grid ${depth}×${width} cannot hold ${racks.length} racks.` });
+  }
+  const cells = new Map();
+  for (const rack of racks) {
+    const where = String(rack.name || "").trim() || "Unnamed rack";
+    if (rack.row === undefined && rack.col === undefined) continue;
+    if (rack.row === null && rack.col === null) continue;
+    const row = rackWholeNumber(rack.row);
+    const col = rackWholeNumber(rack.col);
+    if (row === null || col === null) {
+      problems.push({ rack: rack.key, message: `${where}: specify both row and column.` });
+    } else if (row < 1 || row > depth || col < 1 || col > width) {
+      problems.push({ rack: rack.key, message: `${where}: cell (${row}, ${col}) is outside grid ${depth}×${width}.` });
+    } else {
+      const id = `${row},${col}`;
+      if (cells.has(id)) {
+        problems.push({ rack: rack.key, message: `${where}: cell (${row}, ${col}) is already used by ${cells.get(id)}.` });
+      } else {
+        cells.set(id, where);
+      }
+    }
+  }
+  return problems;
 }
 
 // Why a U range cannot go in this rack (null when it can). `skipKey` is the item being moved.
@@ -93,6 +149,9 @@ function rackProblems(layout) {
   if (racks.length > RACK_LIMITS.racks) problems.push({ message: `At most ${RACK_LIMITS.racks} racks.` });
   const count = racks.reduce((sum, rack) => sum + (rack.items || []).length, 0);
   if (count > RACK_LIMITS.items) problems.push({ message: `At most ${RACK_LIMITS.items} items in all.` });
+  if (layout?.grid !== undefined && layout?.grid !== null) {
+    problems.push(...rackGridProblems(layout.grid, racks));
+  }
   const placed = new Map();
   let consoles = 0;
   for (const rack of racks) {
@@ -125,26 +184,20 @@ function rackPlacedServers(layout) {
   return (layout?.racks || []).flatMap((rack) => (rack.items || []).filter((item) => item.server).map((item) => item.server));
 }
 
-// The machines in a server list: "@console" is a way to reach the console, not a machine,
-// so it is never counted (an older hub listed it among the servers).
 function rackMachines(servers) {
   return (servers || []).filter((server) => server !== RACK_CONSOLE_ID);
 }
 
-// Servers that exist but have no place yet, in the hub's order.
 function rackUnplaced(servers, layout) {
   const placed = new Set(rackPlacedServers(layout));
   return rackMachines(servers).filter((server) => !placed.has(server));
 }
 
-// Servers in the layout that no longer exist (renamed or removed from bmc-targets.ini).
 function rackMissing(servers, layout) {
   const known = new Set(servers || []);
   return rackMachines(rackPlacedServers(layout)).filter((server) => !known.has(server));
 }
 
-// The item the IP-KVM console shows: the server marked "console", else "@console" when that
-// entry is placed, else null (the console can still be placed or assigned).
 function rackConsoleMachine(layout) {
   const items = (layout?.racks || []).flatMap((rack) => rack.items || []).filter((item) => item.server);
   const marked = items.find((item) => item.console && item.server !== RACK_CONSOLE_ID);
@@ -173,24 +226,17 @@ function rackLegendText(view) {
   return parts.join(" · ");
 }
 
-// When nothing is laid out, the 3D aisle shows empty racks. The IP-KVM console is a connection,
-// not a server, so it is not drawn as one.
+// 3D rack requires explicit configuration: never invent placeholder racks.
 function rackFallbackLayout() {
-  const racks = [];
-  for (let n = 0; n < 8; n++) racks.push({ key: `fallback-${n}`, name: `Rack ${String(n + 1).padStart(2, "0")}`, height: 42, items: [] });
-  return { fallback: true, racks };
+  return { configured: false, fallback: true, grid: null, racks: [] };
 }
 
-// The home view a preference names: "dashboard" (the default), "2d" or "3d". Performance mode
-// never shows 3D; an older or unknown value shows the dashboard.
+// Only "dashboard" (default) and "3d" exist; legacy "2d" and unknown values open Dashboard.
 function rackHomeMode(rackView, perfMode) {
   if (rackView === "3d") return perfMode ? "dashboard" : "3d";
-  return rackView === "2d" ? "2d" : "dashboard";
+  return "dashboard";
 }
 
-// What opening a server does: the console view for the IP-KVM machine, else its Servers card.
-// The console is told which server it is (null for the bare "@console" entry), so it shows that
-// server's BMC video and says so, rather than whichever BMC is the default.
 function rackOpenTarget(item) {
   if (!item?.server) return null;
   if (item.server === RACK_CONSOLE_ID || item.console) {
@@ -200,14 +246,11 @@ function rackOpenTarget(item) {
   return { kind: "servers", href: `/servers.html#server-${encodeURIComponent(item.server)}`, label: "Open server details" };
 }
 
-// The console view's URL fragment: #console, or #console=<server> to show that server.
-const RACK_SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;  // bmc-targets.ini names
+const RACK_SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 function rackConsoleHash(server) {
   return server && RACK_SERVER_NAME.test(server) ? `#console=${encodeURIComponent(server)}` : "#console";
 }
 
-// Which view a fragment opens, and the server it names: {view: "console" | "rack", server}.
-// A name that is not a bmc-targets.ini name is dropped, never shown or sent on.
 function rackHashView(hash) {
   const match = /^#console(?:=(.*))?$/.exec(hash || "");
   if (!match) return { view: "rack", server: null };
@@ -218,24 +261,48 @@ function rackHashView(hash) {
 
 // --- the editor's draft ------------------------------------------------------------
 
-// A working copy of the layout. Racks and items get local keys so a selection survives
-// sorting; the keys are dropped when the layout is sent.
 function createRackDraft(view) {
   let counter = 0;
   const key = (prefix) => `${prefix}${++counter}`;
-  const racks = (view?.racks || []).map((rack) => ({
-    key: key("r"), id: rack.id || null, name: rack.name || "", height: rack.height,
-    items: (rack.items || []).map((item) => ({ ...item, key: key("i") })),
-  }));
-  function strip(list) {
-    return list.map((rack) => {
-      const out = { name: String(rack.name || "").trim(), height: rack.height,
-        items: rack.items.map(({ key: _key, ...item }) => item).sort((a, b) => a.bottom - b.bottom) };
-      if (rack.id) out.id = rack.id;
-      return out;
-    });
+  const grid = view?.grid && rackWholeNumber(view.grid.depth) && rackWholeNumber(view.grid.width)
+    ? { depth: view.grid.depth, width: view.grid.width }
+    : rackDefaultGrid(view?.racks || []);
+  const usedCells = new Set();
+  const racks = (view?.racks || []).map((rack, index) => {
+    let row = rackWholeNumber(rack.row);
+    let col = rackWholeNumber(rack.col);
+    if (row === null || col === null) {
+      row = Math.floor(index / grid.width) + 1;
+      col = (index % grid.width) + 1;
+    }
+    usedCells.add(`${row},${col}`);
+    return {
+      key: key("r"),
+      id: rack.id || null,
+      name: rack.name || "",
+      height: rack.height,
+      row,
+      col,
+      items: (rack.items || []).map((item) => ({ ...item, key: key("i") })),
+    };
+  });
+  function strip() {
+    return {
+      grid: { depth: grid.depth, width: grid.width },
+      racks: racks.map((rack) => {
+        const out = {
+          name: String(rack.name || "").trim(),
+          height: rack.height,
+          row: rack.row,
+          col: rack.col,
+          items: rack.items.map(({ key: _key, ...item }) => item).sort((a, b) => a.bottom - b.bottom),
+        };
+        if (rack.id) out.id = rack.id;
+        return out;
+      }),
+    };
   }
-  const original = JSON.stringify(strip(racks));
+  const original = JSON.stringify(strip());
   const findRack = (rackKey) => racks.find((rack) => rack.key === rackKey) || null;
   function findItem(itemKey) {
     for (const rack of racks) {
@@ -244,13 +311,48 @@ function createRackDraft(view) {
     }
     return null;
   }
+  function nextFreeCell() {
+    const taken = new Set(racks.map((r) => `${r.row},${r.col}`));
+    for (let r = 1; r <= grid.depth; r++) {
+      for (let c = 1; c <= grid.width; c++) {
+        if (!taken.has(`${r},${c}`)) return { row: r, col: c };
+      }
+    }
+    return null;
+  }
   const sort = (rack) => rack.items.sort((a, b) => a.bottom - b.bottom);
   return {
+    grid,
     racks,
-    findRack, findItem,
-    addRack(name, height = 42) {
+    findRack, findItem, nextFreeCell,
+    setGrid(depth, width) {
+      grid.depth = depth;
+      grid.width = width;
+      return grid;
+    },
+    addRack(name, height = 42, row = undefined, col = undefined) {
       if (racks.length >= RACK_LIMITS.racks) return null;
-      const rack = { key: key("r"), id: null, name: name || `Rack ${racks.length + 1}`, height, items: [] };
+      let cell = row !== undefined && col !== undefined ? { row, col } : nextFreeCell();
+      if (!cell) {
+        if (grid.depth < RACK_LIMITS.maxGrid) {
+          grid.depth += 1;
+          cell = nextFreeCell();
+        } else if (grid.width < RACK_LIMITS.maxGrid) {
+          grid.width += 1;
+          cell = nextFreeCell();
+        } else {
+          return null;
+        }
+      }
+      const rack = {
+        key: key("r"),
+        id: null,
+        name: name || `Rack ${racks.length + 1}`,
+        height,
+        row: cell.row,
+        col: cell.col,
+        items: [],
+      };
       racks.push(rack);
       return rack;
     },
@@ -259,6 +361,8 @@ function createRackDraft(view) {
       if (!rack) return null;
       if ("name" in changes) rack.name = String(changes.name ?? "");
       if ("height" in changes) rack.height = changes.height;
+      if ("row" in changes) rack.row = changes.row;
+      if ("col" in changes) rack.col = changes.col;
       return rack;
     },
     removeRack(rackKey) {
@@ -267,7 +371,6 @@ function createRackDraft(view) {
       racks.splice(index, 1);
       return true;
     },
-    // Place a server or a piece of equipment; returns {item} or {error}.
     place(rackKey, fields) {
       const rack = findRack(rackKey);
       if (!rack) return { error: "Pick a rack first." };
@@ -287,7 +390,6 @@ function createRackDraft(view) {
       sort(rack);
       return { item };
     },
-    // Move or resize an item, possibly into another rack; returns {item} or {error}.
     move(itemKey, changes) {
       const found = findItem(itemKey);
       if (!found) return { error: "That item is no longer in the layout." };
@@ -316,33 +418,34 @@ function createRackDraft(view) {
       found.rack.items.splice(found.rack.items.indexOf(found.item), 1);
       return true;
     },
-    problems: () => rackProblems({ racks }),
-    dirty: () => JSON.stringify(strip(racks)) !== original,
-    payload: (version) => ({ version, racks: strip(racks) }),
+    problems: () => rackProblems({ grid, racks }),
+    dirty: () => JSON.stringify(strip()) !== original,
+    payload: (version) => ({ version, ...strip() }),
   };
 }
 
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { rackAlertEntries, rackItemBox, rackUnitAt, rackUnitScale, rackRangeProblem, rackFreeBottom,
-    rackProblems, rackUnplaced, rackMissing, rackCounts, rackLegendText, rackFallbackLayout, rackOpenTarget,
-    rackConsoleMachine, rackConsoleHash, rackHashView, rackHomeMode,
-    createRackDraft, rackItemName, rackInfoLabel, RACK_CONSOLE_ID };
+    rackProblems, rackGridProblems, rackDefaultGrid, rackUnplaced, rackMissing, rackCounts, rackLegendText,
+    rackFallbackLayout, rackOpenTarget, rackConsoleMachine, rackConsoleHash, rackHashView, rackHomeMode,
+    createRackDraft, rackItemName, rackRangeText, rackInfoLabel, RACK_CONSOLE_ID };
 }
 
 // --- the page -------------------------------------------------------------------
 
 if (typeof document !== "undefined" && typeof document.getElementById === "function") document.addEventListener("DOMContentLoaded", () => {
   const $ = (id) => document.getElementById(id);
-  // announceConsoleMachine() sets window.rackConsoleMachine (an object app.js reads), which in a
-  // plain script replaces the global function of that name: keep the function here first.
   const consoleMachineOf = rackConsoleMachine;
   const rackView = $("rack-view");
   const consoleView = $("console-view");
   const back = $("rack-back");
   if (!rackView || !consoleView || !back) return;
   const scene = document.querySelector(".rack-scene");
-  const mode3d = $("rack-mode-3d"), mode2d = $("rack-mode-2d"), modeDash = $("rack-mode-dash"), dashboard = $("dashboard");
-  const elevation = $("rack-elevation"), elevations = $("rack-elevations"), picker = $("rack-picker");
+  const mode3d = $("rack-mode-3d"), modeDash = $("rack-mode-dash"), dashboard = $("dashboard");
+  const configPanel = $("rack-config"), configBody = $("rack-config-body");
+  const gridDepthInput = $("rack-grid-depth"), gridWidthInput = $("rack-grid-width");
+  const gridSummary = $("rack-grid-summary"), gridPreview = $("rack-grid-preview");
+  const rackList = $("rack-list");
   const editButton = $("rack-edit"), addRackButton = $("rack-add"), editor = $("rack-editor");
   const fallbackPrefs = { rackView: "dashboard", perfMode: false, landing: "rack", showUnplaced: true };
   const prefs = window.uiPrefs || { get: (name) => fallbackPrefs[name], set() {} };
@@ -360,16 +463,14 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     return node;
   };
 
-  let view = null;            // GET /hub/api/racks
-  let status = {};            // the latest console:status
+  let view = null;
+  let status = {};
   let fleetSignature = "";
-  let draft = null;           // the editor's working copy, while editing
-  let selectedKey = null;     // the item being edited
-  let pickedRack = null;      // the rack shown on narrow screens
-  let selected3d = null;      // the server picked in the 3D aisle
+  let draft = null;
+  let selectedKey = null;
+  let pickedRack = null;
+  let selected3d = null;
   let alertSignature = null;
-
-  // --- view switching -----------------------------------------------------------
 
   function show(which) {
     const inConsole = which === "console";
@@ -379,9 +480,8 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     document.body.classList.toggle("rack-mode", !inConsole);
     document.dispatchEvent(new CustomEvent("rack:view", { detail: { view: which } }));
     if (inConsole) $("capture-area")?.focus?.();
-    else renderElevations();
+    else applyMode();
   }
-  // The fragment names the server (#console=x10), so the console shows it and a reload keeps it.
   function openConsole(server) { location.hash = rackConsoleHash(server).slice(1); show("console"); }
   function openItem(item) {
     const target = rackOpenTarget(item);
@@ -389,34 +489,42 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     if (target.kind === "console") openConsole(target.server); else location.href = target.href;
   }
 
-  // Editing the layout always shows the 2D rack.
+  function hasConfiguredRacks() {
+    return Array.isArray(view?.racks) && view.racks.length > 0;
+  }
   function currentMode() {
-    return draft ? "2d" : rackHomeMode(prefs.get("rackView"), !!prefs.get("perfMode"));
+    return draft ? "3d" : rackHomeMode(prefs.get("rackView"), !!prefs.get("perfMode"));
   }
   function applyMode() {
     const mode = currentMode();
-    const flat = mode !== "3d";  // the dashboard and the 2D rack share the flat page layout
+    const configured = hasConfiguredRacks();
+    const showConfig = mode === "3d" && (!!draft || !configured);
+    const flat = mode !== "3d" || showConfig;
     scene.classList.toggle("two-d", flat);
     rackView.classList.toggle("two-d", flat);
     rackView.classList.toggle("dash-mode", mode === "dashboard");
-    elevation.hidden = mode !== "2d";
     if (dashboard) dashboard.hidden = mode !== "dashboard";
-    for (const [button, which] of [[modeDash, "dashboard"], [mode2d, "2d"], [mode3d, "3d"]]) {
-      button?.setAttribute("aria-pressed", String(mode === which));
+    if (configPanel) configPanel.hidden = !showConfig;
+    if (configBody) configBody.hidden = !draft;
+    if (modeDash) {
+      modeDash.setAttribute("aria-pressed", String(mode === "dashboard"));
+      modeDash.disabled = !!draft;
     }
-    if (modeDash) modeDash.disabled = !!draft;
+    mode3d.setAttribute("aria-pressed", String(mode === "3d"));
     mode3d.disabled = !!prefs.get("perfMode") || !!draft;
     mode3d.title = prefs.get("perfMode") ? "Performance mode turns the 3D view off (Settings)" : "";
-    scene.dispatchEvent(new CustomEvent("rack:mode", { detail: { mode } }));
+    editButton.hidden = mode !== "3d" || !view?.can_edit || !!draft;
+    scene.dispatchEvent(new CustomEvent("rack:mode", { detail: { mode: showConfig ? "config" : mode } }));
     document.dispatchEvent(new CustomEvent("rack:home-mode", { detail: { mode } }));
     renderEyebrow();
-    if (mode === "2d") renderElevations(); else if (mode === "3d") load3d();
+    if (showConfig) renderConfig();
+    else if (mode === "3d" && configured) load3d();
   }
-  // The 3D aisle (rack_3d.js, and three.js behind it) is fetched only when 3D is first shown.
+
   let loading3d = null;
   function load3d() {
-    if (loading3d || prefs.get("perfMode")) return;
-    const load = typeof window.kvmLoadRack3d === "function" ? () => window.kvmLoadRack3d() : () => import("./rack_3d.js?v=psu1");
+    if (loading3d || prefs.get("perfMode") || !hasConfiguredRacks()) return;
+    const load = typeof window.kvmLoadRack3d === "function" ? () => window.kvmLoadRack3d() : () => import("./rack_3d.js?v=grid1");
     loading3d = Promise.resolve().then(load).then((module) => module?.init?.()).catch((error) => {
       loading3d = null;
       console.warn("3D rack could not be loaded", error);
@@ -424,14 +532,12 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     });
   }
   mode3d.addEventListener("click", () => { if (draft) return; prefs.set("rackView", "3d"); applyMode(); });
-  mode2d.addEventListener("click", () => { prefs.set("rackView", "2d"); applyMode(); });
   modeDash?.addEventListener("click", () => { if (draft) return; prefs.set("rackView", "dashboard"); applyMode(); });
   document.addEventListener("kvm-ui-prefs", (event) => {
     const changed = event.detail?.changed || [];
     if (changed.includes("rackView") || changed.includes("perfMode")) applyMode();
     if (changed.includes("showUnplaced")) renderSide();
   });
-  // WebGL is unavailable: the 3D view cannot be drawn, so show the dashboard.
   scene.addEventListener("rack:no-webgl", () => {
     mode3d.disabled = true;
     mode3d.title = "3D needs WebGL, which this browser has turned off";
@@ -456,206 +562,157 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
       attention: Array.isArray(server.attention) ? server.attention : [], description: server.description || "",
       infoNeeded: server.info_needed?.open || 0 };
   }
-  function itemTitle(item, info) {
-    const range = item.height > 1 ? `U${item.bottom}–U${item.bottom + item.height - 1}` : `U${item.bottom}`;
-    if (!item.server) return `${rackItemName(item)} (${RACK_KINDS[item.kind] || item.kind}), ${range}`;
-    const bits = [item.height ? `${info.name}, ${range}, ${item.height}U` : info.name, `state ${info.state}`];
-    if (info.power) bits.push(`power ${info.power}`);
-    if (info.attention.length) bits.push(info.attention.slice(0, 3).join("; "));
-    if (item.console && item.server !== RACK_CONSOLE_ID) bits.push("IP-KVM console");
-    if (info.infoNeeded) bits.push(rackInfoLabel(info.infoNeeded));
-    return bits.join(" · ");
+
+  // --- 3D rack configuration panel ----------------------------------------------
+
+  function renderGridPreview(problems) {
+    if (!draft || !gridPreview) return;
+    const depth = rackWholeNumber(draft.grid.depth) && draft.grid.depth >= 1 ? Math.min(RACK_LIMITS.maxGrid, draft.grid.depth) : 1;
+    const width = rackWholeNumber(draft.grid.width) && draft.grid.width >= 1 ? Math.min(RACK_LIMITS.maxGrid, draft.grid.width) : 1;
+    if (gridDepthInput) gridDepthInput.value = String(draft.grid.depth);
+    if (gridWidthInput) gridWidthInput.value = String(draft.grid.width);
+    if (gridSummary) gridSummary.textContent = `${draft.grid.depth} × ${draft.grid.width} floor grid (${depth * width} slots, ${draft.racks.length} used)`;
+    gridPreview.style.gridTemplateColumns = `repeat(${width}, minmax(86px, 1fr))`;
+    const byCell = new Map();
+    for (const rack of draft.racks) {
+      const id = `${rack.row},${rack.col}`;
+      const list = byCell.get(id) || [];
+      list.push(rack);
+      byCell.set(id, list);
+    }
+    const cells = [];
+    for (let r = 1; r <= depth; r++) {
+      for (let c = 1; c <= width; c++) {
+        const occupants = byCell.get(`${r},${c}`) || [];
+        const clash = occupants.length > 1;
+        if (occupants.length) {
+          const rack = occupants[0];
+          const btn = el("button", {
+            type: "button",
+            class: `rack-grid-cell filled${rack.key === pickedRack ? " picked" : ""}${clash ? " bad" : ""}`,
+            title: clash ? `Overlap at row ${r}, col ${c}` : `${rack.name || "Unnamed"} · ${rack.height}U · row ${r}, col ${c}`,
+            text: clash ? `${occupants.length} racks (${r},${c})` : `${rack.name || "Unnamed"}\n${rack.height}U`,
+          });
+          btn.addEventListener("click", () => { pickedRack = rack.key; rackSelect.value = rack.key; renderConfig(); });
+          cells.push(btn);
+        } else {
+          cells.push(el("div", { class: "rack-grid-cell", text: `R${r}C${c}` }));
+        }
+      }
+    }
+    gridPreview.replaceChildren(...cells);
+    if (problems) renderProblems(problems);
   }
 
-  // --- the 2D elevation ---------------------------------------------------------
-
-  function layoutNow() { return draft ? draft : { racks: (view?.racks || []).map((rack) => ({ ...rack, key: rack.id })) }; }
-
-  function renderElevations() {
-    if (elevation.hidden || rackView.hidden) return;
-    const layout = layoutNow();
-    const racks = layout.racks;
-    const tallest = Math.max(12, ...racks.map((rack) => rackWholeNumber(rack.height) || 1));
-    const unitPx = rackUnitScale(tallest, Math.max(320, (window.innerHeight || 800) - 290));
-    elevations.style.setProperty("--u", `${unitPx}px`);
-    if (!racks.some((rack) => rack.key === pickedRack)) pickedRack = racks[0]?.key || null;
-    picker.replaceChildren(...racks.map((rack) => el("option", { value: rack.key, text: `${rack.name || "Unnamed"} · ${rack.height}U`, selected: rack.key === pickedRack })));
-    picker.closest("label").hidden = racks.length < 2;
-    const problems = draft ? draft.problems() : [];
-    const badItems = new Set(problems.map((problem) => problem.item).filter(Boolean));
-    const badRacks = new Set(problems.filter((problem) => problem.rack && !problem.item).map((problem) => problem.rack));
-    elevations.replaceChildren(...racks.map((rack, index) => rackColumn(rack, index, unitPx, badItems, badRacks.has(rack.key))));
-    const empty = $("rack-empty");
-    empty.hidden = racks.length > 0;
-    empty.textContent = !view ? "The rack layout could not be loaded from the hub." :
-      draft ? "No racks yet: add one with Add rack." :
-      view.can_edit ? "No rack layout yet. Choose Edit layout, add a rack with its height, then place each server at its U position." :
-      "No rack layout has been set up yet. An admin can map the servers to their racks.";
-    renderSide();
-    renderProblems(problems);
-    if (draft) syncEditorFields();
-  }
-
-  function rackColumn(rack, index, unitPx, badItems, badRack) {
-    const height = rackWholeNumber(rack.height) && rack.height >= 1 && rack.height <= 60 ? rack.height : 42;
-    const head = el("header", { class: "rack-elev-head" });
-    if (draft) {
+  function renderRackCards(badItems, badRacks) {
+    if (!draft || !rackList) return;
+    const cards = draft.racks.map((rack, index) => {
       const name = el("input", { class: "rack-name-input", value: rack.name, maxLength: RACK_LIMITS.name, "aria-label": `Name of rack ${index + 1}` });
-      name.addEventListener("input", () => { draft.updateRack(rack.key, { name: name.value }); renderProblems(draft.problems()); refreshRackSelects(); });
+      name.addEventListener("input", () => {
+        draft.updateRack(rack.key, { name: name.value });
+        renderGridPreview(draft.problems());
+        refreshRackSelects();
+      });
       const size = el("input", { class: "rack-height-input", type: "number", min: 1, max: 60, step: 1, value: rack.height,
         "aria-label": `Height of ${rack.name || "rack " + (index + 1)} in U` });
       size.setAttribute("list", "rack-heights");
-      size.addEventListener("change", () => { draft.updateRack(rack.key, { height: Number(size.value) }); renderElevations(); });
+      size.addEventListener("change", () => { draft.updateRack(rack.key, { height: Number(size.value) }); renderConfig(); });
+      const rowInput = el("input", { class: "rack-cell-input", type: "number", min: 1, max: RACK_LIMITS.maxGrid, step: 1, value: rack.row,
+        "aria-label": `Grid row of ${rack.name || "rack " + (index + 1)}` });
+      rowInput.addEventListener("change", () => { draft.updateRack(rack.key, { row: Number(rowInput.value) }); renderConfig(); });
+      const colInput = el("input", { class: "rack-cell-input", type: "number", min: 1, max: RACK_LIMITS.maxGrid, step: 1, value: rack.col,
+        "aria-label": `Grid column of ${rack.name || "rack " + (index + 1)}` });
+      colInput.addEventListener("change", () => { draft.updateRack(rack.key, { col: Number(colInput.value) }); renderConfig(); });
       const remove = el("button", { type: "button", class: "rack-delete", text: "Delete", "aria-label": `Delete ${rack.name || "this rack"}` });
       remove.addEventListener("click", () => {
         if (rack.items.length && !confirm(`Delete ${rack.name || "this rack"}? Its ${rack.items.length} item(s) become unplaced (until you save).`)) return;
         draft.removeRack(rack.key);
         if (selectedKey && !draft.findItem(selectedKey)) selectedKey = null;
-        renderElevations(); fillEditor();
+        renderConfig(); fillEditor();
       });
-      head.append(name, el("label", { class: "rack-height-label" }, size, el("span", { text: "U" })), remove);
-    } else {
-      const servers = rack.items.filter((item) => item.server).length;
-      head.append(el("strong", { text: rack.name }), el("span", { text: `${rack.height}U · ${servers} server${servers === 1 ? "" : "s"}` }));
-    }
-    const units = el("ol", { class: "rack-elev-units", "aria-hidden": "true" });
-    const labelEvery = unitPx >= 13 ? 1 : 2;
-    for (let unit = height; unit >= 1; unit--) units.append(el("li", { text: unit % labelEvery === 0 || unit === 1 ? String(unit) : "" }));
-    const slots = el("div", { class: "rack-elev-slots", style: { height: `${height * unitPx}px` } });
-    for (const item of rack.items) slots.append(itemNode({ ...rack, height }, item, unitPx, badItems.has(item.key)));
-    if (draft) wireDrop(slots, rack, unitPx);
-    return el("section", { class: `rack-elev${rack.key === pickedRack ? " picked" : ""}${badRack ? " bad" : ""}`, "data-rack": rack.key,
-      "aria-label": `${rack.name || "Unnamed rack"}, ${rack.height}U` },
-      head, el("div", { class: "rack-elev-body" }, units, slots));
-  }
-
-  // The "info needed" triangle: opens the Servers page's "Fill in server info" panel for the server.
-  // (The whole item stays the console button; keyboard users get the same panel on the Servers page.)
-  function infoMarker(server, open) {
-    const marker = el("span", { class: "rack-item-info", text: "⚠", title: `${rackInfoLabel(open)}: click to fill in`, "aria-hidden": "true" });
-    marker.addEventListener("click", (event) => {
-      event.stopPropagation();
-      location.assign(`/servers.html#info-${encodeURIComponent(server)}`);
+      const head = el("div", { class: "rack-cfg-head" },
+        name,
+        el("label", { class: "rack-height-label" }, el("span", { text: "U" }), size),
+        el("label", { class: "rack-height-label" }, el("span", { text: "Row" }), rowInput),
+        el("label", { class: "rack-height-label" }, el("span", { text: "Col" }), colInput),
+        remove,
+      );
+      const items = el("ul", { class: "rack-cfg-items" },
+        ...rack.items.map((item) => {
+          const btn = el("button", {
+            type: "button",
+            class: `rack-cfg-item${item.key === selectedKey ? " selected" : ""}${badItems.has(item.key) ? " bad" : ""}`,
+            "aria-label": `Edit ${rackItemName(item)}, ${rackRangeText(item)}`,
+          },
+          el("span", { text: `${rackItemName(item)}${item.console ? " · KVM" : ""}` }),
+          el("small", { text: rackRangeText(item) }));
+          btn.addEventListener("click", () => { selectedKey = item.key; pickedRack = rack.key; renderConfig(); fillEditor(); bottomInput.focus(); });
+          return el("li", {}, btn);
+        }));
+      return el("section", { class: `rack-cfg-card${rack.key === pickedRack ? " picked" : ""}${badRacks.has(rack.key) ? " bad" : ""}`,
+        "data-rack": rack.key, "aria-label": `${rack.name || "Unnamed rack"}, ${rack.height}U` },
+      head,
+      rack.items.length ? items : el("p", { class: "rack-cfg-empty", text: "No servers placed in this rack yet." }));
     });
-    return marker;
+    rackList.replaceChildren(...cards);
   }
 
-  function itemNode(rack, item, unitPx, bad) {
-    const box = rackItemBox(rack.height, item, unitPx);
-    const info = item.server ? serverInfo(item.server) : null;
-    const range = item.height > 1 ? `U${item.bottom}–${item.bottom + item.height - 1}` : `U${item.bottom}`;
-    const meta = item.server ? [`${item.height}U`, info.power ? `power ${info.power}` : null].filter(Boolean).join(" · ")
-      : `${RACK_KINDS[item.kind] || item.kind} · ${item.height}U`;
-    const interactive = !!(draft || item.server);
-    const node = el(interactive ? "button" : "div", {
-      class: `rack-item${item.server ? " server" : " device"}${bad ? " bad" : ""}${item.key === selectedKey ? " selected" : ""}${item.height === 1 ? " one-u" : ""}`,
-      type: interactive ? "button" : undefined, title: itemTitle(item, info || {}),
-      "data-state": info?.state, "data-kind": item.kind, "data-key": item.key,
-      "aria-label": draft ? `Edit ${rackItemName(item)}, ${range}` : item.server ? `${itemTitle(item, info)}. ${rackOpenTarget(item).label}` : undefined,
-      style: { top: `${box.top}px`, height: `${box.height}px` } },
-      item.server ? el("i", { class: "rack-led", "aria-hidden": "true" }) : null,
-      el("span", { class: "rack-item-name", text: item.server ? info.name : rackItemName(item) }),
-      el("span", { class: "rack-item-meta", text: meta }),
-      info?.infoNeeded && !draft ? infoMarker(item.server, info.infoNeeded) : null,
-      item.console || item.server === RACK_CONSOLE_ID ? el("span", { class: "rack-item-tag", text: "KVM" }) : null);
-    if (draft) {
-      node.draggable = true;
-      node.addEventListener("dragstart", (event) => startDrag(event, { item: item.key, height: item.height }));
-      node.addEventListener("click", () => { selectedKey = item.key; renderElevations(); fillEditor(); bottomInput.focus(); });
-    } else if (item.server) {
-      node.addEventListener("click", () => openItem(item));
+  function renderConfig() {
+    if (!configPanel || configPanel.hidden || rackView.hidden) return;
+    const empty = $("rack-empty");
+    if (!draft) {
+      empty.hidden = false;
+      empty.textContent = !view ? "The rack layout could not be loaded from the hub." :
+        view.can_edit ? "3D rack requires configuration. Click Configure racks to set the floor grid (depth × width), number of racks, rack heights, and each server's U range." :
+        "3D rack has not been configured yet. An admin can set the floor grid, racks, and server U ranges; the Dashboard shows every server meanwhile.";
+      return;
     }
-    return node;
+    const problems = draft.problems();
+    const badItems = new Set(problems.map((problem) => problem.item).filter(Boolean));
+    const badRacks = new Set(problems.filter((problem) => problem.rack && !problem.item).map((problem) => problem.rack));
+    if (!draft.racks.some((rack) => rack.key === pickedRack)) pickedRack = draft.racks[0]?.key || null;
+    empty.hidden = draft.racks.length > 0;
+    empty.textContent = "No racks yet: click + Add rack to begin.";
+    renderGridPreview(problems);
+    renderRackCards(badItems, badRacks);
+    renderSide();
+    renderProblems(problems);
+    syncEditorFields();
   }
 
-  picker.addEventListener("change", () => {
-    pickedRack = picker.value;
-    for (const column of elevations.querySelectorAll(".rack-elev")) column.classList.toggle("picked", column.dataset.rack === pickedRack);
+  gridDepthInput?.addEventListener("change", () => {
+    if (!draft) return;
+    draft.setGrid(Number(gridDepthInput.value), draft.grid.width);
+    renderConfig();
   });
-  let resizeTimer = null;
-  window.addEventListener("resize", () => {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(renderElevations, 150);
+  gridWidthInput?.addEventListener("change", () => {
+    if (!draft) return;
+    draft.setGrid(draft.grid.depth, Number(gridWidthInput.value));
+    renderConfig();
   });
 
   // --- unplaced and missing lists -----------------------------------------------
 
   function renderSide() {
-    const layout = layoutNow();
+    if (!draft) return;
     const servers = view?.servers || [];
-    const unplaced = rackUnplaced(servers, layout);
-    const missing = rackMissing(servers, layout);
-    const showUnplaced = !!draft || prefs.get("showUnplaced") !== false;
-    $("rack-unplaced-box").hidden = !showUnplaced || (!unplaced.length && !draft);
+    const unplaced = rackUnplaced(servers, draft);
+    const missing = rackMissing(servers, draft);
+    $("rack-unplaced-box").hidden = false;
     $("rack-unplaced-count").textContent = String(unplaced.length);
     $("rack-unplaced").replaceChildren(...unplaced.map((server) => {
       const info = serverInfo(server);
       const chip = el("button", { type: "button", class: "rack-chip", "data-state": info.state,
-        title: draft ? "Drag into a rack, or pick it in the form" : itemTitle({ server, bottom: 0, height: 0 }, info),
-        "aria-label": draft ? `Place ${info.name}` : `${info.name}, not in a rack, state ${info.state}. Open it` },
+        title: "Click to place in a rack", "aria-label": `Place ${info.name}` },
         el("i", { class: "rack-led", "aria-hidden": "true" }), el("span", { text: info.name }));
-      if (draft) {
-        chip.draggable = true;
-        chip.addEventListener("dragstart", (event) => startDrag(event, { server, height: Number(heightInput.value) || 2 }));
-        chip.addEventListener("click", () => { selectedKey = null; fillEditor(`server:${server}`); bottomInput.focus(); });
-      } else {
-        chip.addEventListener("click", () => openItem({ server }));
-      }
+      chip.addEventListener("click", () => { selectedKey = null; fillEditor(`server:${server}`); bottomInput.focus(); });
       return el("li", {}, chip);
     }));
-    $("rack-unplaced-hint").textContent = draft ? "Drag a server into a rack, or choose it in the form below." :
-      unplaced.length ? "Not in a rack yet. Click one to open it." : "";
+    $("rack-unplaced-hint").textContent = unplaced.length ? "Click a server to fill the form below and set its rack and U range." : "Every server is placed.";
     $("rack-missing-box").hidden = !missing.length;
     $("rack-missing").replaceChildren(...missing.map((server) => el("li", { text: server })));
-    $("rack-side").hidden = $("rack-unplaced-box").hidden && $("rack-missing-box").hidden && !draft;
+    $("rack-side").hidden = false;
   }
-
-  // --- drag and drop --------------------------------------------------------------
-
-  let dragging = null;
-  function startDrag(event, what) {
-    dragging = what;
-    event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData("text/plain", what.server || what.item);
-  }
-  function dropRange(event, slots, rack, unitPx) {
-    const offset = event.clientY - slots.getBoundingClientRect().top;
-    const height = dragging.height || 1;
-    const top = rackUnitAt(rack.height, offset, unitPx);
-    return { bottom: Math.max(1, top - height + 1), height };
-  }
-  function wireDrop(slots, rack, unitPx) {
-    const ghost = el("div", { class: "rack-ghost", hidden: true, "aria-hidden": "true" });
-    slots.append(ghost);
-    slots.addEventListener("dragover", (event) => {
-      if (!dragging) return;
-      event.preventDefault();
-      const range = dropRange(event, slots, rack, unitPx);
-      const problem = rackRangeProblem(rack, range.bottom, range.height, dragging.item);
-      const box = rackItemBox(rack.height, range, unitPx);
-      Object.assign(ghost.style, { top: `${box.top}px`, height: `${box.height}px` });
-      ghost.hidden = false;
-      ghost.classList.toggle("bad", !!problem);
-      ghost.textContent = problem || `U${range.bottom}${range.height > 1 ? `–${range.bottom + range.height - 1}` : ""}`;
-      event.dataTransfer.dropEffect = problem ? "none" : "move";
-    });
-    slots.addEventListener("dragleave", (event) => { if (!slots.contains(event.relatedTarget)) ghost.hidden = true; });
-    slots.addEventListener("drop", (event) => {
-      event.preventDefault();
-      ghost.hidden = true;
-      if (!dragging) return;
-      const range = dropRange(event, slots, rack, unitPx);
-      const result = dragging.item ? draft.move(dragging.item, { rack: rack.key, ...range })
-        : draft.place(rack.key, { server: dragging.server, ...range });
-      dragging = null;
-      if (result.error) { feedback(result.error, true); return; }
-      selectedKey = result.item.key;
-      pickedRack = rack.key;
-      renderElevations();
-      fillEditor();
-    });
-  }
-  document.addEventListener("dragend", () => { dragging = null; for (const ghost of document.querySelectorAll(".rack-ghost:not(.preview)")) ghost.hidden = true; });
 
   // --- the editor form ------------------------------------------------------------
 
@@ -670,11 +727,10 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
   function refreshRackSelects() {
     if (!draft) return;
     const current = rackSelect.value;
-    rackSelect.replaceChildren(...draft.racks.map((rack) => el("option", { value: rack.key, text: rack.name || "Unnamed rack" })));
+    rackSelect.replaceChildren(...draft.racks.map((rack) => el("option", { value: rack.key, text: `${rack.name || "Unnamed rack"} (${rack.height}U)` })));
     if (draft.findRack(current)) rackSelect.value = current;
     else if (draft.findRack(pickedRack)) rackSelect.value = pickedRack;
   }
-  // Fill the form for the selected item, or for a new one (`choice`: "server:<id>" or "kind:<kind>").
   function fillEditor(choice) {
     if (!draft) return;
     refreshRackSelects();
@@ -687,8 +743,6 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
       if (!found.item.server) options.push(...Object.entries(RACK_KINDS).map(([kind, label]) => el("option", { value: `kind:${kind}`, text: `Change to: ${label}` })));
     } else {
       const kinds = el("optgroup", { label: "Other equipment" }, ...Object.entries(RACK_KINDS).map(([kind, label]) => el("option", { value: `kind:${kind}`, text: label })));
-      // The IP-KVM console is a connection, not a server, so it is not offered: tick "The IP-KVM
-      // console shows this server" on the server it is cabled to instead.
       if (unplaced.length) options.push(el("optgroup", { label: "Unplaced servers" }, ...unplaced.map((server) => el("option", { value: `server:${server}`, text: serverInfo(server).name }))));
       options.push(kinds);
     }
@@ -726,19 +780,10 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     $("rack-item-console-row").hidden = !isServer || server === RACK_CONSOLE_ID;
     const rack = draft.findRack(rackSelect.value);
     $("rack-item-apply").disabled = !rack || !choice;
-    for (const ghost of elevations.querySelectorAll(".rack-ghost.preview")) ghost.remove();
     if (!rack) { feedback(draft.racks.length ? "Pick a rack." : "Add a rack first.", true); return; }
     const bottom = Number(bottomInput.value), height = Number(heightInput.value);
     const problem = rackRangeProblem(rack, bottom, height, found?.item.key);
-    feedback(problem || `Fits ${rack.name || "the rack"} at U${bottom}${height > 1 ? `–U${bottom + height - 1}` : ""}.`, !!problem);
-    // Show the range being typed in the rack itself.
-    const slots = elevations.querySelector(`.rack-elev[data-rack="${rack.key}"] .rack-elev-slots`);
-    if (!slots || !Number.isInteger(bottom) || !Number.isInteger(height) || height < 1 || bottom < 1) return;
-    const unitPx = parseFloat(elevations.style.getPropertyValue("--u")) || 16;
-    const shownBottom = Math.min(bottom, rack.height), shownHeight = Math.min(height, rack.height - shownBottom + 1);
-    const box = rackItemBox(rack.height, { bottom: shownBottom, height: shownHeight }, unitPx);
-    slots.append(el("div", { class: `rack-ghost preview${problem ? " bad" : ""}`, "aria-hidden": "true",
-      style: { top: `${Math.max(0, box.top)}px`, height: `${box.height}px` } }));
+    feedback(problem || `Occupies ${rack.name || "the rack"} at ${rackRangeText({ bottom, height })}.`, !!problem);
   }
   for (const input of [bottomInput, heightInput]) input.addEventListener("input", syncEditorFields);
   what.addEventListener("change", () => {
@@ -751,7 +796,7 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
       bottomInput.value = rack ? rackFreeBottom(rack, Number(heightInput.value) || 1) || 1 : 1;
     }
     pickedRack = rackSelect.value;
-    renderElevations();
+    renderConfig();
   });
   editor.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -770,24 +815,24 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     if (result.error) { feedback(result.error, true); return; }
     selectedKey = null;
     bottomInput.value = "";
-    renderElevations();
+    renderConfig();
     fillEditor();
-    feedback(`${found ? "Moved" : "Placed"} ${rackItemName(result.item)}. Save to keep it.`);
+    feedback(`${found ? "Moved" : "Placed"} ${rackItemName(result.item)} (${rackRangeText(result.item)}). Save to keep it.`);
   });
   $("rack-item-remove").addEventListener("click", () => {
     if (!selectedKey) return;
     draft.remove(selectedKey);
     selectedKey = null;
-    renderElevations(); fillEditor();
+    renderConfig(); fillEditor();
     feedback("Removed. Save to keep it.");
   });
-  $("rack-item-clear").addEventListener("click", () => { selectedKey = null; renderElevations(); fillEditor(); });
+  $("rack-item-clear").addEventListener("click", () => { selectedKey = null; renderConfig(); fillEditor(); });
   addRackButton.addEventListener("click", () => {
     const rack = draft?.addRack(`Rack ${(draft?.racks.length || 0) + 1}`, 42);
-    if (!rack) { $("rack-save-status").textContent = `At most ${RACK_LIMITS.racks} racks.`; return; }
+    if (!rack) { $("rack-save-status").textContent = `At most ${RACK_LIMITS.racks} racks (or grid is full at ${RACK_LIMITS.maxGrid}×${RACK_LIMITS.maxGrid}).`; return; }
     pickedRack = rack.key;
-    renderElevations(); fillEditor();
-    elevations.querySelector(`.rack-elev[data-rack="${rack.key}"] .rack-name-input`)?.focus();
+    renderConfig(); fillEditor();
+    rackList.querySelector(`.rack-cfg-card[data-rack="${rack.key}"] .rack-name-input`)?.focus();
   });
 
   function renderProblems(problems) {
@@ -807,8 +852,8 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     } catch (error) {
       view = null;
     }
-    editButton.hidden = !view?.can_edit || !!draft;
     refreshLayout();
+    applyMode();
   }
 
   function setEditing(on) {
@@ -817,14 +862,13 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     rackView.classList.toggle("rack-editing", on);
     editor.hidden = !on;
     addRackButton.hidden = !on;
-    editButton.hidden = on || !view?.can_edit;
     $("rack-save-status").textContent = "";
     if (on && !draft.racks.length) draft.addRack("Rack 1", 42);
     applyMode();
-    if (on) { fillEditor(); elevations.querySelector(".rack-name-input")?.focus(); } else editButton.focus();
+    if (on) { fillEditor(); rackList?.querySelector(".rack-name-input")?.focus(); } else editButton.focus();
   }
   editButton.addEventListener("click", async () => {
-    await loadLayout(); // start from the newest version
+    await loadLayout();
     if (view?.can_edit) setEditing(true);
   });
   $("rack-cancel").addEventListener("click", () => {
@@ -841,7 +885,7 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
         headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft.payload(view?.version ?? 0)) });
       const reply = await response.json().catch(() => ({}));
       if (response.status === 409) {
-        note.textContent = `${reply.error || "Someone else saved the layout."} Your edits are still here: Cancel, then Edit layout again to start from the saved version.`;
+        note.textContent = `${reply.error || "Someone else saved the layout."} Your edits are still here: Cancel, then Configure racks again to start from the saved version.`;
         return;
       }
       if (!response.ok) {
@@ -861,27 +905,27 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     }
   });
   editor.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && selectedKey) { event.preventDefault(); selectedKey = null; renderElevations(); fillEditor(); }
+    if (event.key === "Escape" && selectedKey) { event.preventDefault(); selectedKey = null; renderConfig(); fillEditor(); }
   });
   window.addEventListener("beforeunload", (event) => { if (draft?.dirty()) event.preventDefault(); });
 
   // --- 3D, legend and the detail panel ------------------------------------------
 
   function layoutFor3d() {
-    const racks = view?.racks?.length ? view.racks.map((rack) => ({ ...rack, key: rack.id })) : null;
-    const layout = racks ? { fallback: false, racks } : rackFallbackLayout();
-    for (const rack of layout.racks) {
-      rack.items = rack.items.map((item) => {
+    if (!hasConfiguredRacks()) return rackFallbackLayout();
+    const racks = view.racks.map((rack) => ({
+      ...rack,
+      key: rack.id,
+      items: (rack.items || []).map((item) => {
         const info = item.server ? serverInfo(item.server) : null;
         return { ...item, name: info ? info.name : rackItemName(item), state: info?.state || null, power: info?.power || null,
           info: info?.infoNeeded || 0 };
-      });
-    }
-    return layout;
+      }),
+    }));
+    const grid = view.grid && rackWholeNumber(view.grid.depth) && rackWholeNumber(view.grid.width)
+      ? view.grid : rackDefaultGrid(racks);
+    return { configured: true, fallback: false, grid, racks };
   }
-  // Tells the console (app.js) which machine the IP-KVM is cabled to, so it knows whether capture
-  // video and its keyboard and mouse belong to the server it shows. machine is null with no layout
-  // or none marked; loaded is false when the layout could not be read.
   function announceConsoleMachine() {
     const machine = view ? consoleMachineOf(view) : null;
     window.rackConsoleMachine = { machine, loaded: !!view };
@@ -890,20 +934,23 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
   function renderEyebrow() {
     const counts = view ? rackCounts(view) : null;
     $("rack-eyebrow").textContent = currentMode() === "dashboard" ? "SYS://FLEET / DASHBOARD" :
-      counts?.racks ? `SYS://FLEET / ${counts.racks} RACK${counts.racks === 1 ? "" : "S"}` : "SYS://FLEET / UNMAPPED";
+      counts?.racks ? `SYS://FLEET / ${counts.racks} RACK${counts.racks === 1 ? "" : "S"}` : "SYS://FLEET / UNCONFIGURED";
   }
   function refreshLayout() {
     announceConsoleMachine();
     const counts = view ? rackCounts(view) : null;
     $("rack-legend").textContent = rackLegendText(view);
-    $("rack-2d-count").textContent = counts ? `${counts.racks} RACK${counts.racks === 1 ? "" : "S"} · ${counts.placed} PLACED` : "OFFLINE";
+    if ($("rack-config-count")) {
+      $("rack-config-count").textContent = counts ? `${counts.racks} RACK${counts.racks === 1 ? "" : "S"} · ${counts.placed} PLACED` : "OFFLINE";
+    }
     renderEyebrow();
     const layout = layoutFor3d();
     scene.rackLayout = layout;
     scene.dispatchEvent(new CustomEvent("rack:layout", { detail: layout }));
-    $("rack-floor-label").textContent = layout.fallback ? "NO LAYOUT · CONNECTED SERVER ONLY" : `${layout.racks.length} RACK${layout.racks.length === 1 ? "" : "S"} · AISLE VIEW`;
+    $("rack-floor-label").textContent = !layout.configured ? "CONFIGURATION REQUIRED" :
+      `${layout.grid.depth}×${layout.grid.width} GRID · ${layout.racks.length} RACK${layout.racks.length === 1 ? "" : "S"}`;
     renderDetail();
-    renderElevations();
+    renderConfig();
   }
 
   function selectedItem() {
@@ -914,12 +961,12 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     return { rack: null, item: null };
   }
   function renderDetail() {
-    const fallback = !view?.racks?.length;
+    const fallback = !hasConfiguredRacks();
     const { rack, item } = selectedItem();
     const info = item ? serverInfo(item.server) : null;
     $("rack-detail-kicker").textContent = rack ? rack.name.toUpperCase() : "RACK LAYOUT";
-    $("rack-detail-name").textContent = item ? info.name : fallback ? "No rack layout" : "Pick a server";
-    $("rack-detail-slot").textContent = item && rack ? `U${item.bottom}${item.height > 1 ? `–U${item.bottom + item.height - 1}` : ""} · ${item.height}U` : fallback ? "No rack layout" : "No server picked";
+    $("rack-detail-name").textContent = item ? info.name : fallback ? "Not configured" : "Pick a server";
+    $("rack-detail-slot").textContent = item && rack ? rackRangeText(item) : fallback ? "No rack layout" : "No server picked";
     $("rack-power").textContent = item ? `Power ${info.power || "unknown"}` : "Power —";
     $("rack-bmc").textContent = item ? `State ${info.state}` : "State —";
     const target = rackOpenTarget(item);
@@ -929,9 +976,9 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     if (info?.infoNeeded) $("rack-info").href = `/servers.html#info-${encodeURIComponent(item.server)}`;
     $("rack-hint").textContent = item ? (info.attention.length ? info.attention.slice(0, 2).join("; ") : `${info.name} selected.`) +
       (info.infoNeeded ? ` · ⚠ ${rackInfoLabel(info.infoNeeded)}` : "") :
-      fallback ? (view?.can_edit ? "No rack layout yet: switch to 2D and choose Edit layout to map servers to racks." :
-        "No rack layout yet. The dashboard lists every server.") :
-      "Click a server in the aisle, or use the 2D view.";
+      fallback ? (view?.can_edit ? "Click Configure racks to set up the 3D layout." :
+        "3D rack has not been configured yet. Use Dashboard to view servers.") :
+      "Click a server in the 3D room to inspect or open it.";
   }
   function select3d(server) {
     selected3d = server;
@@ -944,15 +991,13 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
 
   document.addEventListener("console:status", (event) => {
     status = event.detail || {};
-    // Redraw only when something the rack shows has changed.
     const signature = JSON.stringify([(status.fleet?.servers || []).map((s) => [s.name, s.state, s.power, (s.attention || []).length,
       s.info_needed?.open || 0]),
       typeof consolePower === "function" ? consolePower(status)?.state : null]);
     if (signature !== fleetSignature) {
       fleetSignature = signature;
-      if (draft) { renderElevations(); } else refreshLayout();
+      if (draft) { renderConfig(); } else refreshLayout();
     }
-
     renderRackAlerts();
   });
 
@@ -973,7 +1018,6 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     }
   }
 
-  // "/" opens the home page chosen in Settings; a #rack or #console link opens that view.
   if (!location.hash && prefs.get("landing") === "servers") { location.replace("/servers.html"); return; }
   show(rackHashView(location.hash).view === "console" || (!location.hash && prefs.get("landing") === "console") ? "console" : "rack");
   applyMode();

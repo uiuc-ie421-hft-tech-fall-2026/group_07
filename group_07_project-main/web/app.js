@@ -1,11 +1,11 @@
 // Lazy 3D rack: three.js (703 KiB, 178 KiB gzipped) is only needed once the 3D walk is on screen.
-// rack.js calls window.kvmLoadRack3d() when it shows the 3D view (not in 2D or performance mode);
+// rack.js calls window.kvmLoadRack3d() when it shows the configured 3D view (not on Dashboard or performance mode);
 // the first call imports rack_3d.js, later calls return the same promise. rack_3d.js must then
 // start from an exported init() (or check document.readyState), not wait for DOMContentLoaded,
 // and index.html drops its <script type="module" src="rack_3d.js">.
 window.kvmLoadRack3d = (() => {
   let loading = null;
-  return () => (loading ||= import("./rack_3d.js?v=psu1"));
+  return () => (loading ||= import("./rack_3d.js?v=grid1"));
 })();
 
 document.addEventListener("DOMContentLoaded", async () => {

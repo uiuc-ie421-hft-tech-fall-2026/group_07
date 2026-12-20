@@ -1,10 +1,10 @@
 # Home page: dashboard and rack layout
 
 The console's home page opens on the **dashboard**: one tile per server with its latest
-screen snapshot. The **2D rack** and **3D walk** buttons show the servers where they really
-are instead: each rack drawn to scale with its U numbers, each server at its U range in its
-real height, with its state and power. The rack layout is stored on the hub and edited by
-admins in the browser (2D rack, **Edit layout**).
+screen snapshot. The **3D rack** button opens a 3D view built from the configured floor
+grid (`depth × width`), rack count, rack heights, and each server's U range. The 2D rack
+elevation view has been removed; when no rack layout is configured yet, selecting **3D rack**
+opens the configuration prompt (**Configure racks** for admins).
 
 ## Dashboard
 
@@ -37,20 +37,18 @@ is open, as soon as it first draws, and once more as it closes, so the picture y
 the dashboard when you come back. When an X9's preview fails because the console holds its only
 iKVM session, the tile says so and shows the newest frame kept.
 
-## Rack views
+## Rack view
 
-- **2D rack**: every rack side by side, bottom-aligned and drawn at the same
-  pixels per U, so a 12U wall rack looks a third the height of a 42U rack. Each server
-  shows its name, a state light (green ok, amber attention, red unreachable or missing,
-  grey off or unknown), its height and its power. Hover for the attention list. On a
-  narrow screen a **Rack** picker shows one rack at a time.
-- **3D walk**: the same racks as cabinets in an aisle, as tall as their U height, with
-  every server at its U range. Click a server to see it in the side panel and open it.
-  With no layout yet the aisle shows empty racks.
-- **Unplaced**: servers that exist but have no rack position. Settings can hide this list.
+- **3D rack**: requires a saved layout (`racks.length > 0`). Racks are positioned in the
+  configured floor grid (`grid: {depth, width}`) using each rack's 1-based `(row, col)` cell,
+  as tall as their U height, with every server at its configured U range (`bottom` to
+  `bottom + height - 1`). Click a server to see it in the side panel and open it.
+  With no layout yet, the 3D view opens the configuration prompt rather than drawing
+  placeholder empty racks.
+- **Unplaced**: servers that exist but have no rack position.
 - **Missing**: servers in the layout that are no longer in `bmc-targets.ini` (renamed or
-  removed). They stay in their place, drawn with a red dashed border, until an admin
-  moves or removes them, so a rename never loses a position silently.
+  removed). They stay in their place until an admin moves or removes them, so a rename never
+  loses a position silently.
 - The legend counts racks, placed, unplaced and missing servers and the U in use. Only
   machines count: the IP-KVM console entry (`@console`) is a connection, not a server, and is
   never listed as unplaced or needing attention.
@@ -62,14 +60,15 @@ and uses capture video and the hub's keyboard and mouse for it; the `@console` e
 
 ## Setting it up (admin)
 
-1. Open the home page, choose **2D RACK**, then **Edit layout**. The editor starts from
+1. Open the home page, choose **3D RACK**, then **Configure racks**. The editor starts from
    the newest saved layout.
-2. Each rack has a name and a height in U (1 to 60; 42, 48, 24 and 12 are suggested).
-   **+ Add rack** adds one; **Delete** removes one (its servers become unplaced).
-3. Place each server: drag it from **Unplaced** onto a rack, or choose it under
-   **Place equipment**, pick the rack, its bottom U and its height in U, and press
-   **Place**. The range you type is outlined in the rack as you type, green when it fits
-   and red when it does not, with the reason (out of the rack, or overlapping what).
+2. Set the floor **Depth (rows)** and **Width (cols)** (`1` to `8` each).
+3. Use **+ Add rack** or **Delete** to set the number of racks. Each rack has a name, a
+   height in U (`1` to `60`; `42`, `48`, `24` and `12` are suggested), and a grid cell
+   (`Row`, `Col`) inside `depth × width`.
+4. Place each server: click it under **Unplaced** or choose it under **Place server or
+   equipment**, pick the rack, its **Bottom U** and its **Height U** (the editor previews
+   the resulting U range, e.g. `U10–U11 (2U)`), and press **Place**.
 4. Add switches, PDUs, patch panels, blanking panels or anything else the same way, with
    a label, so the picture matches the real rack.
 5. Click a placed item (or drag it) to move it, change its height, rename it, or remove it.
