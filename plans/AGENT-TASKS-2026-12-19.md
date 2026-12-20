@@ -907,10 +907,11 @@
 
 <a id="ag07"></a>
 
-- [ ] **AG07 · Design the second supervised repair workflow** · P2 · After [AG02](#ag02), [MED01](#med01), [AG06](#ag06)
+- [x] **AG07 · Design the second supervised repair workflow** · P2 · After [AG02](#ag02), [MED01](#med01), [AG06](#ag06)
   - **Implement** — Add a bounded repair-image plan module under `services/kvm-hub/`. Reuse `plan_impact` in `services/kvm-mcp/server.py` and existing virtual-media orchestration. Bind server, allowlisted image, intended boot and separate approval to a fixed plan. Reject unknown steps. Start with a preview only.
   - **Verify** — Use `make test-playbook test-bmc-mcp` with image drift, expired approval, unavailable boot method and an unrelated target. Preview must send zero device commands.
   - **Write up** — State diagram, typed schema, manual checkpoint and failure recovery.
+  - **Result · 2026-12-20** — [Issue #177](https://github.com/ShadoHax/ie421fa26/issues/177) adds `services/kvm-hub/repair_plan.py`, a pure preview-only planner with a stable exact-plan ID, typed mount/arm/power/observe phases, separate approval and manual power checkpoints, observable recovery criteria, allowlisted image digest binding and machine-readable block reasons. Ten `RepairPlanTest` fixtures cover valid preview stability, same-name image drift, missing capabilities, unknown/reordered/missing steps, expired approval, unrelated target/revision drift, unavailable or persistent boot methods and a driver spy (`make test-playbook` 32/32 OK, `make test-bmc-mcp` 209/209 OK, baseline `PlanImpactTest` 2/2 OK). No executor, device call, live media, deployment or second-playbook live proof is claimed.
   - [Specific instructions for AG07](AGENT-TASKS-SPECIFIC-2026-12-19.md#ag07)
 
 <a id="ag08"></a>
