@@ -1,0 +1,11 @@
+{
+  "description": "Synthetic scrubbed X10 power-state read; no real host, credential, serial or network secret.",
+  "operation": "power_state",
+  "server": "x10-lab",
+  "driver": "supermicro",
+  "source": "driver.power_state",
+  "raw": "on",
+  "expected_fields": {
+    "power_state": "on"
+  }
+}

@@ -105,14 +105,15 @@
 
 <a id="rel05"></a>
 
-- [ ] **REL05 · Detect stale downloads before publishing** · P1 · After [REL04](#rel04)
-  - **Open** — [`scripts/build_usb_clients.sh`](../group_07_project-main/scripts/build_usb_clients.sh) · [`tests/test_repo_hygiene.py`](../group_07_project-main/tests/test_repo_hygiene.py) → `RepositoryIgnoreTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel05)
-  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_repo_hygiene.RepositoryIgnoreTest`
+- [x] **REL05 · Detect stale downloads before publishing** · P1 · After [REL04](#rel04)
+  - **Open** — [`scripts/build_usb_clients.sh`](../group_07_project-main/scripts/build_usb_clients.sh) · [`scripts/usb_client_manifest.py`](../group_07_project-main/scripts/usb_client_manifest.py) · [`tests/test_usb_client_manifest.py`](../group_07_project-main/tests/test_usb_client_manifest.py) · [`tests/test_repo_hygiene.py`](../group_07_project-main/tests/test_repo_hygiene.py) → `RepositoryIgnoreTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel05)
+  - **Baseline** — `make test-usb-client-manifest`
   - **Implement** — In `scripts/build_usb_clients.sh` emit a sidecar manifest of normalized input digests, tool versions and output hashes. Add a test under `tests/` and register it in `Makefile`. Keep release downloads independent of cross-compilers on the Pi.
   - **First step** — Enumerate the actual translation units and local includes used by REL04. Hash sorted relative path and byte digest pairs, the build script and both outputs. Give verification its own read-only entry point so testing needs no compiler.
   - **Check the result** — Copy a clean manifest to two different absolute roots. Both pass. Change just a header, restore it, then truncate only the Windows artifact. Each failure identifies the changed relative path and leaves both downloads untouched.
   - **Verify** — Change a copied input, a vendor header and one artifact byte separately. Each must invalidate the manifest. Verify the clean manifest without a rebuild.
   - **Write up** — Which inputs are protected and how to regenerate.
+  - **Offline result · 2026-12-19** — [Issue #113](https://github.com/ShadoHax/ie421fa26/issues/113): compiler dependency files enumerate `clientside_usb.cpp`, `mongoose.c/.h`, `cJSON.c/.h` and the build script; the sidecar records those sorted digests, toolchain versions and both output hashes. `make test-usb-client-manifest` passed 8/8, `make test-install-scripts` 43/43, `make test-usb-client` and `make test-repo` 8/8 passed. Verification is read-only and needs no compiler; physical drive acceptance remains open.
 
 <a id="rel06"></a>
 
@@ -149,7 +150,7 @@
 
 <a id="rel09"></a>
 
-- [ ] **REL09 · Fix the runbook health checklist** · P0 · After [REL06](#rel06)
+- [x] **REL09 · Fix the runbook health checklist** · P0 · After [REL06](#rel06)
   - **Open** — [`../AGENTS.md`](../AGENTS.md) · [`scripts/activate_release.sh`](../group_07_project-main/scripts/activate_release.sh) → `web_answers` · [Short card](AGENT-TASKS-2026-12-19.md#rel09)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_release_deploy.ActivateReleaseTest`
   - **Implement** — In `../AGENTS.md` propose a minimal replacement of the blanket fan-unit check with core service readiness, expected optional units and fan ownership from the sidecar. Separate disabled-at-start from failed. Retain production restrictions. Coordinate protocol edits with the owner.
@@ -157,7 +158,7 @@
   - **Check the result** — Replay one missing web unit with an absent optional camera, then a healthy core with no standalone fan unit. Only the first fails core readiness. A running but disabled sidecar still prints a restart warning.
   - **Verify** — Walk the revised commands against saved REL06 fixtures and a missing core unit. A missing optional camera must not mask a failed web service.
   - **Write up** — Redacted expected output and owner-reviewed protocol diff.
-  - **Offline result · 2026-12-19** — [Issue #71](https://github.com/ShadoHax/ie421fa26/issues/71) adds a proposed `AGENTS.md` runbook diff and a `StartupStateReportTest` fixture for missing web, absent optional camera and active-but-disabled BMC sidecar. See the [redacted comparison](REL09-HEALTH-CHECK-2026-12-19.md). Await owner review and R02.
+  - **Offline result · 2026-12-19** — [Issue #71](https://github.com/ShadoHax/ie421fa26/issues/71) adds a proposed `AGENTS.md` runbook diff and a `StartupStateReportTest` fixture for missing web, absent optional camera and active-but-disabled BMC sidecar. See the [redacted comparison](REL09-HEALTH-CHECK-2026-12-19.md). The owner approved the merged runbook/`AGENTS.md` diff in [PR #95](https://github.com/ShadoHax/ie421fa26/pull/95); R02 remains open.
 
 <a id="net"></a>
 
@@ -274,7 +275,7 @@
 
 <a id="ui05"></a>
 
-- [ ] **UI05 · Exercise signed WHEP from the browser path** · P1 · After [UI01](#ui01)
+- [x] **UI05 · Exercise signed WHEP from the browser path** · P1 · After [UI01](#ui01)
   - **Open** — [`src/auth.cpp`](../group_07_project-main/src/auth.cpp) → `video_token_allows` · [`tests/test_kvm_api.py`](../group_07_project-main/tests/test_kvm_api.py) → `KvmApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#ui05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_kvm_api.KvmApiTest`
   - **Implement** — Use `config/Caddyfile`, `src/auth.cpp` and `tests/test_kvm_api.py` to build an isolated proxy-to-fixture test with a real generated token. Handle query forwarding, short expiry and cookie precedence without recording token text.
@@ -326,7 +327,7 @@
 
 <a id="con02"></a>
 
-- [ ] **CON02 · Validate viewer identity behind the embedded console** · P0 · After [CON01](#con01)
+- [x] **CON02 · Validate viewer identity behind the embedded console** · P0 · After [CON01](#con01)
   - **Open** — [`web/app.js`](../group_07_project-main/web/app.js) · [`tests/frontend/bmc_console.test.cjs`](../group_07_project-main/tests/frontend/bmc_console.test.cjs) · [Short card](AGENT-TASKS-2026-12-19.md#con02)
   - **Baseline** — `node --test tests/frontend/bmc_console.test.cjs`
   - **Implement** — Coordinate with #4 before touching `web/app.js` or `web/bmc-console.html`. Simulate two eligible machines with no default. Exercise server picker, pending readiness, same-target takeover, denied newcomer, expiry and return to the first tab.
@@ -422,7 +423,7 @@
 
 <a id="vid04"></a>
 
-- [ ] **VID04 · Exercise a stalled remote publisher** · P1 · After [VID03](#vid03)
+- [x] **VID04 · Exercise a stalled remote publisher** · P1 · After [VID03](#vid03)
   - **Open** — [`scripts/remote_snapshot_loop.sh`](../group_07_project-main/scripts/remote_snapshot_loop.sh) · [`tests/test_video_snapshot.py`](../group_07_project-main/tests/test_video_snapshot.py) → `VideoSnapshotTest` · [Short card](AGENT-TASKS-2026-12-19.md#vid04)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_video_snapshot.VideoSnapshotTest`
   - **Implement** — Use `scripts/remote_snapshot_loop.sh`, `scripts/capture_node_start.sh` and `tests/test_capture_receiver.py` with a disposable stream. Interrupt mid-frame, restart the publisher, swap timing and reconnect. Keep heartbeat tied to completed frames.
@@ -444,7 +445,7 @@
 
 <a id="vid06"></a>
 
-- [ ] **VID06 · Validate consent and source selection for screen reads** · P1 · After [CON03](#con03), [VID05](#vid05)
+- [x] **VID06 · Validate consent and source selection for screen reads** · P1 · After [CON03](#con03), [VID05](#vid05)
   - **Open** — [`services/kvm-hub/screen_read.py`](../group_07_project-main/services/kvm-hub/screen_read.py) → `grab` · [`web/screen_read.js`](../group_07_project-main/web/screen_read.js) → `readNow` · [Short card](AGENT-TASKS-2026-12-19.md#vid06)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_screen_read`
   - **Implement** — In `services/kvm-hub/screen_read.py` and `web/screen_read.js` trace the selected server, browser frame, preview and capture fallback. Add fixtures for unlinked capture, stale generation, provider off, blank screen and cached result.
@@ -495,14 +496,15 @@
 
 <a id="med04"></a>
 
-- [ ] **MED04 · Test a second vendor without promising console support** · P2 · After [MED03](#med03)
-  - **Open** — [`services/kvm-mcp/dell.py`](../group_07_project-main/services/kvm-mcp/dell.py) · [`tests/test_bmc_fallbacks.py`](../group_07_project-main/tests/test_bmc_fallbacks.py) → `RedfishDriverTests` · [Short card](AGENT-TASKS-2026-12-19.md#med04)
-  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_fallbacks.RedfishDriverTests`
+- [x] **MED04 · Test a second vendor without promising console support** · P2 · After [MED03](#med03)
+  - **Open** — [`services/kvm-mcp/dell.py`](../group_07_project-main/services/kvm-mcp/dell.py) · [`tests/test_bmc_fallbacks.py`](../group_07_project-main/tests/test_bmc_fallbacks.py) → `SecondVendorTest` · [Short card](AGENT-TASKS-2026-12-19.md#med04)
+  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_fallbacks.SecondVendorTest`
   - **Implement** — Use `services/kvm-mcp/dell.py`, `redfish.py` and `tests/test_bmc_fallbacks.py` for a sanitized non-Supermicro fixture. Exercise discovery, power state, inventory, SEL and media capability selection. Leave unsupported console dialects unavailable.
   - **First step** — Feed discovery a fixture containing a system member, manager member, one event and no compatible console endpoint. Follow only supplied resource links and retain source labels on fallback reads.
   - **Check the result** — Remove the media collection, then return a malformed member. Each time power and inventory remain readable, media is unavailable with a reason, no ATEN session is attempted and the fake request log contains only intended reads.
   - **Verify** — `make test-bmc-mcp test-bmc-video`. No ATEN traffic to a configured incompatible driver. Missing links degrade one capability only.
   - **Write up** — Supported methods, unsupported rows and physical vendor needed for acceptance.
+  - **Result · 2026-12-19** — [#105](https://github.com/ShadoHax/ie421fa26/issues/105) adds a sanitized Dell-like fixture with one system, one manager and one SEL event. Discovery selects the Dell driver without a console endpoint; unreachable IPMI now falls back to Redfish inventory as it already did for power, sensors and SEL, with Redfish inventory/log reads labeled `source: "redfish"` and hardware profiles preserving that label instead of misclassifying the fallback as FRU. Standard media keeps the collection-supplied `CD` identity without reading system-owned media unnecessarily; a missing collection is unsupported and a malformed member is unavailable while power, inventory and SEL remain readable. The incompatible driver produces zero ATEN logins or sessions. `make test-bmc-mcp` passed 185 tests, `make test-bmc-video` passed 107 and `test_hardware_profile` passed 32. No physical non-Supermicro vendor actuation or acceptance is claimed.
 
 <a id="boot"></a>
 
@@ -766,14 +768,15 @@
 
 <a id="pin01"></a>
 
-- [ ] **PIN01 · Preserve deployment-specific pin selection** · P1 · No preceding task
-  - **Open** — [`src/gpio.cpp`](../group_07_project-main/src/gpio.cpp) → `gpio_load_config` · [`src/main.cpp`](../group_07_project-main/src/main.cpp) → `run_hardware_action` · [Short card](AGENT-TASKS-2026-12-19.md#pin01)
+- [x] **PIN01 · Preserve deployment-specific pin selection** · P1 · No preceding task
+  - **Open** — [`src/gpio.cpp`](../group_07_project-main/src/gpio.cpp) → `gpio_load_config`/`gpio_init_pins` · [`src/main.cpp`](../group_07_project-main/src/main.cpp) → `gpio_configure_at_startup` · [`docs/GPIO.md`](../group_07_project-main/docs/GPIO.md) · [Short card](AGENT-TASKS-2026-12-19.md#pin01)
   - **Baseline** — `make test-kvm-api`
-  - **Implement** — Trace the default `config/gpio_pinout.conf` lookup from `src/main.cpp`. Add an explicit locally managed override with strict validation and disabled defaults. Keep private site values out of Git. Document migration and rollback in `docs/GPIO.md`.
-  - **First step** — Document precedence between a proposed site file and packaged defaults. Parse the entire chosen mapping before initializing outputs. Treat a present but invalid override as an error with controls disabled. Do not silently substitute a different line.
-  - **Check the result** — Use synthetic line names and a fake chip. Test missing override, duplicate mapping, truncated stanza and an explicitly disabled output. Check the fake request log for zero actuation on every rejected configuration.
-  - **Verify** — `make test-system test-install-scripts test-release-deploy`. Test absent override, malformed values, duplicate lines and old release rollback. Config errors must not activate example pins.
+  - **Implement** — `/etc/kvm/gpio_pinout.conf` is the locally managed override. When present it is the complete pinout; when absent `config/gpio_pinout.conf` supplies disabled packaged defaults. There is no merge or invalid-override fallback. `KVM_GPIO_PINOUT_OVERRIDE` isolates tests and nonstandard offline layouts, while production uses the fixed path.
+  - **First step** — Parse the entire chosen file into a temporary mapping before assigning it. Accept each known key at most once, reject unknown keys, empty or malformed `KEY=VALUE` lines, invalid booleans and pulse widths outside 1–5000 ms, and support only the documented pin forms. Preserve power-only and explicitly disabled configurations.
+  - **Check the result** — Resolve line names before requesting any output, require every configured input or output to identify a distinct electrical line, and reject forms incompatible with the selected backend. In `GpioChardevTest` use synthetic chips and lines for missing override, override precedence, duplicate mapping/key/line, malformed or truncated assignments, backend mismatch, missing or repeated names and explicitly disabled output. Every rejected configuration must produce zero fake GPIO requests and zero `pinctrl` commands.
+  - **Verify** — `make test-system test-install-scripts test-release-deploy` (or the full staged regression). Activation and install fixtures must prove an existing override is preserved and permissions normalized without seeding or copying it into a release, including across rollback. Config errors must not activate example pins.
   - **Write up** — Chosen precedence and upgrade behavior.
+  - **Result · 2026-12-19** — [#111](https://github.com/ShadoHax/ie421fa26/issues/111) integrates the persistent override with current `main` and re-verifies the offline deliverable. `/etc/kvm/gpio_pinout.conf` wins wholesale when present; packaged pins ship disabled; malformed, duplicate, truncated or incompatible mappings fail closed with zero fake GPIO or `pinctrl` actuation; installer/activation fixtures preserve the local file outside releases across rollback. Integrated verification passed `test-kvm-api` 78 tests, `test-system` 37 tests, `test-install-scripts`/`test_system_units` 44 tests and `test-release-deploy` 48 tests. No deployment or physical GPIO actuation is claimed; W08/R10 migration and acceptance remain open.
 
 <a id="pin02"></a>
 
@@ -1010,7 +1013,7 @@
 
 <a id="fan05"></a>
 
-- [ ] **FAN05 · Validate tuning rollback and stale evidence** · P1 · After [FAN02](#fan02)
+- [x] **FAN05 · Validate tuning rollback and stale evidence** · P1 · After [FAN02](#fan02)
   - **Open** — [`services/kvm-hub/thermal_tuning.py`](../group_07_project-main/services/kvm-hub/thermal_tuning.py) → `verify` · [`tests/test_thermal_tuning.py`](../group_07_project-main/tests/test_thermal_tuning.py) → `TunerTest` · [Short card](AGENT-TASKS-2026-12-19.md#fan05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_thermal_tuning.TunerTest`
   - **Implement** — Extend `services/kvm-hub/thermal_tuning.py` and `tests/test_thermal_tuning.py` with a fake clock, changed sidecar, drifted policy, missing data, approval timeout and breached limit at recheck.
@@ -1126,7 +1129,7 @@
 
 <a id="ag02"></a>
 
-- [ ] **AG02 · Carry target identity across every playbook step** · P0 · After [AG01](#ag01)
+- [x] **AG02 · Carry target identity across every playbook step** · P0 · After [AG01](#ag01)
   - **Open** — [`services/kvm-hub/playbook.py`](../group_07_project-main/services/kvm-hub/playbook.py) → `continue_test` · [`tests/test_playbook.py`](../group_07_project-main/tests/test_playbook.py) → `PlaybookTest` · [Short card](AGENT-TASKS-2026-12-19.md#ag02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_playbook.PlaybookTest`
   - **Implement** — Implement the selected context in `services/kvm-hub/playbook.py` and `hub.py`. Preserve the existing expected-test check. Store the verified target in the session and refuse a changed target at follow-up, image inspection and verification. Do not infer a new host from the current list.
@@ -1134,6 +1137,7 @@
   - **Check the result** — Pause a read of A, replace its endpoint, select B and finish the old read. No result may be appended to B. Check counters for zero calls to B and zero follow-up calls to the replacement. A valid unchanged session should continue.
   - **Verify** — `make test-playbook test-hub-gateway`. Use two BMCs, no explicit server, rename, replacement, local-only observation, takeover during a pending read and a valid second step. Count per-server calls.
   - **Write up** — Session trace showing preflight, first test, verification and stop reasons.
+  - **Result · 2026-12-19** — [Issue #77](https://github.com/ShadoHax/ie421fa26/issues/77) persists validated `target` (`server`, `inventory_id`, non-secret `endpoint_revision`) in `Playbook` sessions and re-verifies it before preview, start, follow-up, image inspection and outcome verification. `PlaybookTest` (22/22) and `PlaybookTargetBindingApiTest` (`test-hub-gateway` 180/180) cover zero/one/two targets, missing alias, drift, in-place replacement, unlinked local LEDs, legacy targetless sessions, paused-read replacement with takeover/switch to B, and per-server call counts. AG03 UI binding and R10 live acceptance remain open.
 
 <a id="ag03"></a>
 
@@ -1179,7 +1183,7 @@
   - **Check the result** — Assert the internal proposal identity and original digest control the decision. Reject truthy strings, reuse, drift and expired scope. Record remaining budget across resume. A prior decline stays terminal and memory remains unchanged.
   - **Verify** — `make test-hub-gateway` and `node --test tests/hub_ui.test.cjs`. Check one-use decision, no widened permissions on resume, bounded job and no unattended memory write.
   - **Write up** — Which A1–A11 findings have tests and any remaining reproducer.
-  - **Result · 2026-12-19** — [Issue #90](https://github.com/ShadoHax/ie421fa26/issues/90) adds `CombinedWorkflowTest` in `tests/test_hosted_agent_approvals.py` exercising A1–A4, A7, A10, and restart invalidation as two combined HTTP workflows (`test_hosted_agent_approvals` 23/23 OK, `hub_ui.test.cjs` 16/16 pass; A5/A6/A11 remain covered by existing suites). Remaining open reproducer filed as [#107](https://github.com/ShadoHax/ie421fa26/issues/107): `services/kvm-hub/hub.py:979` omits `agent/decide` from `fresh=True`, allowing a cached demoted cookie HTTP 200 within 15 s (not fixed here).
+  - **Result · 2026-12-19** — [Issue #90](https://github.com/ShadoHax/ie421fa26/issues/90) adds `CombinedWorkflowTest` in `tests/test_hosted_agent_approvals.py` exercising A1–A4, A7, A10, and restart invalidation as two combined HTTP workflows (`test_hosted_agent_approvals` 23/23 OK, `hub_ui.test.cjs` 16/16 pass; A5/A6/A11 remain covered by existing suites). Remaining open reproducer filed as [#107](https://github.com/ShadoHax/ie421fa26/issues/107): `services/kvm-hub/hub.py:979` omits `agent/decide` from `fresh=True`, allowing a cached demoted cookie HTTP 200 within 15 s (not fixed in that change). Follow-up [#107](https://github.com/ShadoHax/ie421fa26/issues/107) now closes that gap offline by rechecking the actor before accepting a decision.
 
 <a id="ag07"></a>
 
@@ -1345,25 +1349,27 @@
 
 <a id="par02"></a>
 
-- [ ] **PAR02 · Define the shared read adapter** · P1 · After [PAR01](#par01)
-  - **Open** — [`services/kvm-mcp/server.py`](../group_07_project-main/services/kvm-mcp/server.py) → `section` · [`tests/test_bmc_mcp.py`](../group_07_project-main/tests/test_bmc_mcp.py) → `ParserTest` · [Short card](AGENT-TASKS-2026-12-19.md#par02)
+- [x] **PAR02 · Define the shared read adapter** · P1 · After [PAR01](#par01)
+  - **Open** — [`services/kvm-mcp/read_adapter.py`](../group_07_project-main/services/kvm-mcp/read_adapter.py) → `adapt_read` · [`tests/test_bmc_mcp.py`](../group_07_project-main/tests/test_bmc_mcp.py) → `ReadAdapterTest` · [Short card](AGENT-TASKS-2026-12-19.md#par02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_mcp.ParserTest`
   - **Implement** — Under `services/kvm-mcp/` add a typed result for supported, unsupported, partial, denied and unavailable with provenance, sample time and an allowlisted field set. Add scrubbed X9, X10 and unsupported fixtures. Keep generic request forwarding out of the interface.
   - **First step** — Draft a named result object with status, source, observed time, safe fields and bounded reason code. Implement one pure converter for a single read. Classify policy denial before calling the driver and transport failure separately from absence of support.
   - **Check the result** — Use a complete record, empty supported list, missing property, malformed object, denial and timeout. Assert exact output keys. Include a sentinel in an unexpected nested field and check that neither result nor error text contains it.
   - **Verify** — Use a fake driver with valid, missing, empty, malformed, extra-sensitive and timed-out responses. Verify allowlisted fields only and no request on denied access.
   - **Write up** — Fixture contract for PAR03–PAR10 and example refusal.
+  - **Result · 2026-12-19** — [Issue #118](https://github.com/ShadoHax/ie421fa26/issues/118) adds [`read_adapter.py`](../group_07_project-main/services/kvm-mcp/read_adapter.py) with typed `supported`/`unsupported`/`partial`/`denied`/`unavailable` results, stable output keys, provenance, sample time, recursive field allowlists and bounded reason codes. `convert_power_state` is the first pure converter; policy denial and capability absence return before a driver call, while timeout, transport failure, malformed data and missing fields are distinct. Scrubbed X9, X10 and unsupported fixtures plus the [fixture contract](../group_07_project-main/docs/BMC-READ-ADAPTER.md) are in place. `ReadAdapterTest` (12/12) and `make test-bmc-mcp` (194/194) passed offline; no live BMC or deployment is claimed.
 
 <a id="par03"></a>
 
-- [ ] **PAR03 · Complete network inventory reads** · P1 · After [PAR02](#par02)
-  - **Open** — [`services/kvm-mcp/ipmi.py`](../group_07_project-main/services/kvm-mcp/ipmi.py) → `parse_lan_config` · [`tests/test_bmc_mcp.py`](../group_07_project-main/tests/test_bmc_mcp.py) → `ParserTest` · [Short card](AGENT-TASKS-2026-12-19.md#par03)
+- [x] **PAR03 · Complete network inventory reads** · P1 · After [PAR02](#par02)
+  - **Open** — [`services/kvm-mcp/ipmi.py`](../group_07_project-main/services/kvm-mcp/ipmi.py) → `parse_lan_config`/`parse_lan6_config` · [`services/kvm-mcp/network_inventory.py`](../group_07_project-main/services/kvm-mcp/network_inventory.py) → `parse_aten_network_config` · [`tests/test_bmc_mcp.py`](../group_07_project-main/tests/test_bmc_mcp.py) → `ParserTest` · [Short card](AGENT-TASKS-2026-12-19.md#par03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_mcp.ParserTest`
   - **Implement** — Extend `services/kvm-mcp/ipmi.py` or a focused adapter for hostname, address source, both IP families, DNS, VLAN, LAN mode, link and management ports where the fixture supports them. Preserve existing fields. Omit SNMP communities.
   - **First step** — Start with address source and VLAN only. Extend a copy of the existing LAN text fixture and compare normalized output against the current parser. Add each remaining field family independently, preserving raw unsupported values only when safe.
   - **Check the result** — Include a disabled VLAN, valid numeric zero, second address family and unknown mode. An absent gateway must stay absent. Confirm old keys retain their types and unapproved community or credential fields never reach the result.
   - **Verify** — Test dual stack, omitted gateway, unknown LAN mode, invalid port, truncated replies and secret-shaped fields. Missing must remain unknown.
   - **Write up** — Per-generation availability list and migration notes.
+  - **Result · 2026-12-20** — [Issue #133](https://github.com/ShadoHax/ie421fa26/issues/133) extends `parse_lan_config` with explicit unknown network sections, adds `parse_lan6_config`, and introduces [`network_inventory.py`](../group_07_project-main/services/kvm-mcp/network_inventory.py) plus the read-only ATEN `CONFIG_INFO.XML`/`CONFIG_IPV6.XML` path. Fixtures cover dual-stack data, disabled VLAN and valid numeric zero, omitted gateway, unknown mode, invalid port, truncated replies and sentinel/community redaction; existing flat and nested IPv4 fields keep their types. [`BMC-NETWORK-INVENTORY.md`](../group_07_project-main/docs/BMC-NETWORK-INVENTORY.md) records per-generation availability and migration semantics. Offline `ParserTest` passed 10/10 and `make test-bmc-mcp` 199/199. No network write, deployment or live status is claimed.
 
 <a id="par04"></a>
 
@@ -1400,14 +1406,15 @@
 
 <a id="par07"></a>
 
-- [ ] **PAR07 · Inspect certificate metadata** · P1 · After [PAR02](#par02)
-  - **Open** — [`services/kvm-mcp/web.py`](../group_07_project-main/services/kvm-mcp/web.py) → `ssl_context` · [`tests/test_bmc_fallbacks.py`](../group_07_project-main/tests/test_bmc_fallbacks.py) · [Short card](AGENT-TASKS-2026-12-19.md#par07)
+- [x] **PAR07 · Inspect certificate metadata** · P1 · After [PAR02](#par02)
+  - **Open** — [`services/kvm-mcp/certificate_metadata.py`](../group_07_project-main/services/kvm-mcp/certificate_metadata.py) → `adapt_certificate_metadata` · [`tests/test_bmc_fallbacks.py`](../group_07_project-main/tests/test_bmc_fallbacks.py) → `CertificateMetadataTest` · [Short card](AGENT-TASKS-2026-12-19.md#par07)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_fallbacks`
   - **Implement** — Use an established certificate parser in a dedicated MCP read adapter. Return public identity summary, validity window and status only. Preserve an explicit unknown clock or unsupported format state. No private material in fixtures.
   - **First step** — Use a public fixture certificate and the project's existing TLS conventions to design a metadata-only decoder. Pass observation time explicitly. Return the intended identity summary and validity bounds without retaining encoded material or altering connection verification.
   - **Check the result** — Check one instant inside the validity window and one on either side. With no trusted time the temporal conclusion is unknown. A malformed sample yields a bounded reason. Audit output must omit the original certificate and private fields.
   - **Verify** — Check current, expired, not yet valid, malformed and unavailable samples with a fixed clock. Audit contains only the necessary summary.
   - **Write up** — Displayed expiry semantics and future rotation prerequisite.
+  - **Result · 2026-12-19** — [Issue #129](https://github.com/ShadoHax/ie421fa26/issues/129) adds [`certificate_metadata.py`](../group_07_project-main/services/kvm-mcp/certificate_metadata.py) behind the PAR02 result boundary. The public fixture proves subject/issuer, DNS/IP SANs, serial, SHA-256 fingerprint and fixed UTC validity bounds without retaining encoded certificate material; fixed clocks on both sides of the window yield `not_yet_valid`/`current`/`expired`, while no trusted clock yields `unknown_time`. Private-key and non-certificate PEM inputs are explicit unsupported formats, malformed and transport failures stay bounded, and policy/capability refusal happens before the read callback. [`BMC-CERTIFICATE-METADATA.md`](../group_07_project-main/docs/BMC-CERTIFICATE-METADATA.md) records display semantics and the future rotation prerequisite; `install.sh` declares `python3-cryptography`. Offline `CertificateMetadataTest` passed 9/9, `test_bmc_fallbacks` 54/54, `make test-bmc-mcp` 203/203, and `make test-install-scripts` 43/43. No BMC retrieval route, deployment or live claim.
 
 <a id="par08"></a>
 
@@ -1665,7 +1672,7 @@
 
 <a id="opt03"></a>
 
-- [ ] **OPT03 · Bound the Android IR alternative** · P3 · No preceding task
+- [x] **OPT03 · Bound the Android IR alternative** · P3 · No preceding task
   - **Open** — [`../plans/09-telemetry-thermal-cad/04-android-ir-emulator-stretch.md`](09-telemetry-thermal-cad/04-android-ir-emulator-stretch.md) · [`docs/THERMAL-CAMERA.md`](../group_07_project-main/docs/THERMAL-CAMERA.md) · [Short card](AGENT-TASKS-2026-12-19.md#opt03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_thermal_camera.SourceTest`
   - **Implement** — Review `../plans/09-telemetry-thermal-cad/04-android-ir-emulator-stretch.md` only for a chosen camera lacking native support. Compare USB passthrough, radiometric access, app permissions and export controls. Keep an unsupported result valid.
@@ -1673,6 +1680,7 @@
   - **Check the result** — An RGB screenshot or vendor color scale alone fails the temperature-data requirement. A permitted offline sample must retain dimensions, units and reference values across export. Record unknown capabilities as blockers and leave the path parked.
   - **Verify** — Using documented capabilities or an isolated fixture, distinguish an image preview from actual temperature samples. No app account or external upload assumed.
   - **Write up** — R3 feasibility or stop decision.
+  - **Result · 2026-12-19** — [Issue #126](https://github.com/ShadoHax/ie421fa26/issues/126) updates [04-android-ir-emulator-stretch.md](09-telemetry-thermal-cad/04-android-ir-emulator-stretch.md) with a path matrix, reopen evidence checklist and footer decision: emulator USB is unsupported/fragile, Genymotion is not an arm64-SBC or offline-account-free product path, the closed vendor application is excluded as a dependency, and open Tiny1-C Android applications are only possible side-channel evidence sources after exact-camera validation. The existing isolated parser check distinguishes documented bottom-half 1/64 K samples from malformed streams; `test_thermal_camera.SourceTest` passed 5/5 offline. No hardware capability is claimed.
 
 <a id="opt04"></a>
 

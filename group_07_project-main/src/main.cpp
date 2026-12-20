@@ -56,7 +56,12 @@
 
 static const char *s_root_dir  = "web";         
 static const char *s_upload_dir = "uploads";    
-static const char *s_config_file = "config/gpio_pinout.conf"; 
+static const char *s_config_file = "config/gpio_pinout.conf";
+// Deployment-specific wiring is local state, never release content. When this
+// file exists it is the only pinout read; when it does not, the packaged
+// disabled defaults above apply. KVM_GPIO_PINOUT_OVERRIDE exists so tests and
+// nonstandard offline layouts can point at an isolated local file.
+static const char *s_local_config_file = "/etc/kvm/gpio_pinout.conf";
 
 static const char *s_usb_lun_file = "/sys/kernel/config/usb_gadget/pikvm/functions/mass_storage.usb0/lun.0/file";
 // Present once kvm-usb has set the gadget up; it binds the gadget to the board's UDC.
@@ -128,6 +133,51 @@ static std::string s_usb_media;
 
 // Global GPIO Config
 GpioConfig g_gpio;
+
+static bool path_present(const char *path) {
+    struct stat st {};
+    return path && path[0] && lstat(path, &st) == 0;
+}
+
+static const char *gpio_override_path() {
+    const char *custom = std::getenv("KVM_GPIO_PINOUT_OVERRIDE");
+    return custom && custom[0] ? custom : s_local_config_file;
+}
+
+// Choose the complete pinout before any line is initialized. A present local
+// override wins wholesale: merging it with packaged lines could substitute a
+// line the operator did not choose. If the chosen file is malformed, every
+// pin remains disabled rather than falling back to another mapping.
+static void gpio_configure_at_startup() {
+    const char *override_path = gpio_override_path();
+    const bool use_override = path_present(override_path);
+    const char *path = use_override ? override_path : s_config_file;
+    const char *source = use_override ? "local override" : "packaged default";
+    bool valid = true;
+
+    if (!path_present(path)) {
+        if (use_override) {
+            // It was present when selected and then disappeared or became a
+            // broken link. Never treat that race as permission to use packaged pins.
+            valid = false;
+        } else {
+            std::cerr << "Warning: Could not open " << path
+                      << ". No GPIO pins are configured." << std::endl;
+            g_gpio = GpioConfig{};
+        }
+    } else {
+        valid = gpio_load_config(path, &g_gpio);
+    }
+
+    if (!valid) {
+        g_gpio = GpioConfig{};
+        std::cerr << "GPIO config error: " << source << " at " << path
+                  << " rejected; all GPIO controls are disabled" << std::endl;
+        return;
+    }
+    std::cout << "GPIO config source: " << source << " (" << path << ")" << std::endl;
+    gpio_init_pins(g_gpio);
+}
 
 static bool body_is_json_object(const struct mg_str &body) {
     size_t i = 0;
@@ -1669,8 +1719,7 @@ int main(int argc, char *argv[]) {
     if (upload_storage.recovered_files() != 0)
         std::cout << "Removed " << upload_storage.recovered_files()
                   << " abandoned upload(s)." << std::endl;
-    gpio_load_config(s_config_file, &g_gpio);
-    gpio_init_pins(g_gpio);
+    gpio_configure_at_startup();
     auth_init();
     audit_init();
     

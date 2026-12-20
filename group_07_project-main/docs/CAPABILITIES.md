@@ -39,3 +39,18 @@ the configured bit in addition to its runtime status. UI03 fixtures cover a
 missing key, explicit false, true with absent video/input or unreachable BMC,
 and true with fresh observed health. A configured GPIO pin is not evidence of
 electrical connection or successful target actuation.
+
+## Refresh semantics · 2026-12-19 (UI04)
+
+`console_status.js` now re-reads `/api/capabilities` on every slow poll cycle, on
+`console:refresh` (which settings saves and profile switches already dispatch), on
+`pageshow` when the browser restores the page from its cache, and when a hidden tab
+becomes visible again. Replies are generation-tracked: a slow older answer resolving
+after a newer one is dropped, so a flag that flipped off cannot be re-enabled by a
+stale reply. When `bmc` is not exactly true — off, missing, or the read failed — the
+console clears any BMC health and sensor evidence it gathered under the earlier
+configuration rather than acting on last-known-true; affected panels show their
+unknown state with the setup route still reachable. Before UI04 the first successful
+read was kept for the lifetime of the page, so a same-session settings change never
+reached any capability-driven control.
+

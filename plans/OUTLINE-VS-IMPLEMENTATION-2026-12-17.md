@@ -20,9 +20,11 @@ incomplete · **Not built** — nothing exists.
 Everything the project started from (fall-2025 group-05 PiKVM prototype) is still working
 and tested: HDMI→WHEP video (prototype — but note: no capture hardware on the current
 platform, so this path is presently dark, see P2 in the companion doc), HID over `/control`,
-USB media files, NBD client drives, GPIO power pulse. The two baseline rows the original
-outline listed as **Missing** — auth/TLS/audit and the netboot catalog — are both **Live**
-today. The original baseline is fully delivered; what the prototype never had is what the
+USB media files, NBD client drives, GPIO power pulse. REL05
+([#113](https://github.com/ShadoHax/ie421fa26/issues/113)) adds offline compiler-independent
+integrity verification for the two NBD client downloads; physical drive acceptance remains open.
+The two baseline rows the original outline listed as **Missing** — auth/TLS/audit and the netboot
+catalog — are both **Live** today. The original baseline is fully delivered; what the prototype never had is what the
 rest of this document measures.
 
 ---
@@ -49,11 +51,11 @@ rest of this document measures.
 | Power on/off/cycle/reset over BMC | **Live** | Timed on the X9 2026-12-15 (T7). The Servers-panel power endpoint's authorization chain — session, role, per-target access, exact-match confirmation, audit — verified live on production 2026-12-18 (issue #6 record); actuation itself was already proven in the X10 acceptance pass. |
 | Sensors into the dashboard | **Live** | X9 temperatures/fans/voltages in the Monitoring panel. |
 | BMC event log / SEL | **Live** | SEL reads live; routine sweep even saves and proposes clears (approval flow fake-tested). |
-| Serial-over-LAN available in UI | **Built**, backend partially live | SOL works through IPMI (GRUB and BIOS setup verified live) and exists as an MCP tool. A bounded per-server browser surface is now merged — short sessions, role-gated input, no takeover. CON05 ([#64](https://github.com/ShadoHax/ie421fa26/issues/64)) tests current selection, authorization, endpoint drift, exact output cap and cleanup offline; the UI path still needs R05 on hardware. Reconciled against `e577e17` in [PAR01 #82](https://github.com/ShadoHax/ie421fa26/issues/82) ([parity addendum](IPMI-CONSOLE-PARITY-2026-12-18.md#reconciliation-2026-12-19)): `get_boot_device`/`get_bmc_users`/`get_bmc_network` remain MCP-only with no panel, and `#serial-panel`/`#inventory-bmc` lack live browser-path target proof. |
+| Serial-over-LAN available in UI | **Built**, backend partially live | SOL works through IPMI (GRUB and BIOS setup verified live) and exists as an MCP tool. A bounded per-server browser surface is now merged — short sessions, role-gated input, no takeover. CON05 ([#64](https://github.com/ShadoHax/ie421fa26/issues/64)) tests current selection, authorization, endpoint drift, exact output cap and cleanup offline; the UI path still needs R05 on hardware. Reconciled against `e577e17` in [PAR01 #82](https://github.com/ShadoHax/ie421fa26/issues/82) ([parity addendum](IPMI-CONSOLE-PARITY-2026-12-18.md#reconciliation-2026-12-19)): `get_boot_device`/`get_bmc_users`/`get_bmc_network` remain MCP-only with no panel, and `#serial-panel`/`#inventory-bmc` lack live browser-path target proof. [PAR02 #118](https://github.com/ShadoHax/ie421fa26/issues/118) adds only the offline shared read-result boundary and fixtures for later native reads. [PAR03 #133](https://github.com/ShadoHax/ie421fa26/issues/133) adds only the offline network inventory parser/model and read-only ATEN/IPMI fixture coverage. [PAR07 #129](https://github.com/ShadoHax/ie421fa26/issues/129) adds only an offline metadata-only certificate decoder, with no BMC retrieval route or panel. |
 | BMC virtual console as fallback display/input | **Deployed** | The ATEN browser console showed real live frames (Debian login, 2026-12-11) and is the automatic fallback when capture fails; hardened 2026-12-17 (staleness, takeover admission, handshake validation). Input filtering by access tier enforced. |
 | Inventory record per machine | **Deployed** | Inventory API, hardware profiles, component maps exist and serve the live UI — but no dated end-to-end live inventory capture is recorded, so this does not meet the strict Live bar. (Corrected 2026-12-18; was mis-graded Live on existence-not-evidence.) [INV01 #60](https://github.com/ShadoHax/ie421fa26/issues/60) offline fixtures now cover explicit unique binding, missing or duplicated IDs, FRU/SMBIOS conflict evidence and scan-timeout preservation; no deployment or live capture is claimed. |
 
-**Verdict: beyond-specification complete on Supermicro; the SOL UI surface is built but still needs live browser-path verification. Multi-vendor is the open frontier (Dell management exists, no console dialect).**
+**Verdict: beyond-specification complete on Supermicro; the SOL UI surface is built but still needs live browser-path verification. MED04 ([#105](https://github.com/ShadoHax/ie421fa26/issues/105)) proves offline that Dell-like Redfish fallback keeps power/inventory/SEL readable while missing or malformed media degrades only media and no ATEN console session is attempted. Multi-vendor remains fixture-backed, not hardware-accepted (Dell management exists, no console dialect).**
 
 ### 3. BIOS-Level GPIO — *"Opto-isolated GPIO for power, reset, CMOS-clear; power-LED read; software interlock."*
 
@@ -62,7 +64,7 @@ rest of this document measures.
 | Remote reset pulse | **Partial** | Software complete; never wired to a target. |
 | CMOS clear interlock (only when off) | **Partial** | Software gate exists; PIN02 ([#54](https://github.com/ShadoHax/ie421fa26/issues/54)) offline shim tests cover worker-boundary races, actor/role/token revalidation and line release. [Board instructions in W08](MANUAL-CHECKLIST-2026-12-19.md#gpio) require physical isolation from AC and additional service steps. Leave the output disabled. |
 | Power state from LED as `GET /api/power/state` | **Partial** | Backend written, untested on hardware. |
-| Opto-isolated wiring documented in pin map | **Built** | `config/gpio_pinout.conf` + `docs/GPIO.md` exist; pins ship disabled. |
+| Opto-isolated wiring documented in pin map | **Built** | `config/gpio_pinout.conf` + `docs/GPIO.md` exist; pins ship disabled. PIN01 ([#111](https://github.com/ShadoHax/ie421fa26/issues/111)) adds an offline-tested release-independent local override and fail-closed validation; deployment migration remains open under W08. |
 | Actions audit-logged | **Built** | Same audit path as everything else. |
 
 **Verdict.** No hardware acceptance. Test isolated button outputs and LED sense separately. An off reading cannot satisfy the boards’ CMOS service requirements.
@@ -85,7 +87,7 @@ rest of this document measures.
 |---|---|---|
 | Classify screen states (POST error, BIOS menu, panic, boot loop, login, desktop) | **Built** | `read_screen` VLM pipeline with blank detection and rate limits, plus an offline labeled synthetic-frame replay harness. VID05 ([#40](https://github.com/ShadoHax/ie421fa26/issues/40)) reports coverage and conditional accuracy by state and source; live-frame acceptance remains open. |
 | Root-cause hypothesis correlated with BMC telemetry | **Built**, partially live | Triage produces ranked hypotheses + first test; supervised read-only steps ran live on the hub. [AG04 #41](https://github.com/ShadoHax/ie421fa26/issues/41) Thirty shared cases check ordered causes, evidence and all four first tests in Python and JavaScript. |
-| Two supervised playbooks end-to-end | **Partial** | Hung-host recovery playbook exists (propose BMC reset, act on approval) but has never run on a target; no second playbook has run end-to-end. AG01 ([#48](https://github.com/ShadoHax/ie421fa26/issues/48)) specifies one-server binding; AG02 implementation remains open. AG05 ([#66](https://github.com/ShadoHax/ie421fa26/issues/66)) tests refusal on approval-time target or peer-evidence drift offline. |
+| Two supervised playbooks end-to-end | **Partial** | Hung-host recovery playbook exists (propose BMC reset, act on approval) but has never run on a target; no second playbook has run end-to-end. AG01 ([#48](https://github.com/ShadoHax/ie421fa26/issues/48)) and AG02 ([#77](https://github.com/ShadoHax/ie421fa26/issues/77)) specify and offline-test one-server binding across playbook steps (AG03 UI wiring remains open). AG05 ([#66](https://github.com/ShadoHax/ie421fa26/issues/66)) tests refusal on approval-time target or peer-evidence drift offline. |
 | Destructive actions block on approval | **Built** | One-use digest-bound approvals, audited; CMOS hardware proof remains blocked by the service requirements in W08. |
 | All agent actions audit-logged with rationale | **Built** | |
 | Measurable: accuracy, resolution rate, TTR | **Partial** | Offline scoring separates hardware and replay accuracy and a synthetic won't-boot replay runs through the real triage rules; no live evaluation has run. Offline checks cover frozen plans, episode matching, interrupted attempts, distinct fault counts and synthetic boot traces. [EV01 #35](https://github.com/ShadoHax/ie421fa26/issues/35) [EV02 #37](https://github.com/ShadoHax/ie421fa26/issues/37) [EV03 #38](https://github.com/ShadoHax/ie421fa26/issues/38) [EV04 #39](https://github.com/ShadoHax/ie421fa26/issues/39) [EV05 #42](https://github.com/ShadoHax/ie421fa26/issues/42) |
@@ -137,7 +139,7 @@ rest of this document measures.
 | Dashboard per-DIMM temps when exposed | **Built** | Panel exists with correct empty state — the X9 exposes no per-DIMM sensor, so it has never shown real data. [INV08 #91](https://github.com/ShadoHax/ie421fa26/issues/91) adds offline attribution/reordering/dropped-mapping fixtures; [#108](https://github.com/ShadoHax/ie421fa26/issues/108) adds persistent per-target fan-number labels. |
 | SVG/CAD highlights failing slot | **Built** | Map API + SVG renderer + exact-match highlighting; never displayed a real board (no reviewed map). |
 | Thermal camera preview in UI | **Built** | Merged in `main`: opt-in sidecar, kvm-web relay, Thermal tab, monitor alerts, agent tool and tests. Simulated camera only; no camera verified live. |
-| Android-emulator stretch path researched | **Partial** | Notes only. |
+| Android-emulator stretch path researched | **Done as a stop decision** | [OPT03 #126](https://github.com/ShadoHax/ie421fa26/issues/126) documents why emulator/USB-passthrough is not a product path and what exact-camera evidence would be required for a physical-Android side channel. |
 
 **Verdict: software ready on all three rows; each awaits one physical artifact (sensor-equipped target, reviewed map, actual camera).**
 
@@ -172,7 +174,7 @@ rest of this document measures.
 
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
-| Recovery without the old settings-only drawer | **Deployed** | Tabbed console UI in daily use. [#94](https://github.com/ShadoHax/ie421fa26/issues/94) adds a direct link to the existing authenticated camera reader on the Hub page, deployed December 19 at 18:04 UTC on `27f15c3`. Fresh local USB webcam frames and refusal of unauthenticated reader access were observed after activation; the owner reported those frames also appeared briefly in the BMC console fallback. The #94 follow-up uses a dedicated webcam mode and keeps signed HDMI links and server screen files on the console path. Separated browser playback remains open. |
+| Recovery without the old settings-only drawer | **Deployed** | Tabbed console UI in daily use. [#94](https://github.com/ShadoHax/ie421fa26/issues/94) adds a direct link to the existing authenticated camera reader on the Hub page, deployed December 19 at 18:04 UTC on `27f15c3`. Fresh local USB webcam frames and refusal of unauthenticated reader access were observed after activation; the owner reported those frames also appeared briefly in the BMC console fallback. The #94 follow-up uses a dedicated webcam mode and keeps signed HDMI links and server screen files on the console path. Separated browser playback remains open. [#206](https://github.com/ShadoHax/ie421fa26/issues/206) adds opt-in webcam audio and a five-minute level and spectrum display. The December 20 audio-only release `de1bbb2` produced live stereo Opus and fresh levels and spectra. Verify signed-in playback and chart presentation separately. Grafana installation is deferred. |
 | Panels appear/hide by capability flags | **Built** | The configured flags from `docs/CAPABILITIES.md` are included in [release `a19176d14592`](PROJECT-PROGRESS-2026-12-19.md) as of 2026-12-19 UTC. Browser response to changed flags and target-side operation still require separate evidence. |
 | Auth session required for mutating UI | **Live** | |
 | CAD highlight + audit + triage in one machine view | **Deployed** | Servers/machine view composition exists. |
