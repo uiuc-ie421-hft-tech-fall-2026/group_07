@@ -659,10 +659,35 @@ if (typeof document !== "undefined") {
       return ok;  // false: the poller backs off while the hub does not answer
     }
 
+    // Capability replies are generation-tracked: a slow older reply resolving after a newer
+    // one must not re-enable controls the newer answer just turned off (UI04).
+    let capabilitiesGeneration = 0;
+    async function refreshCapabilities() {
+      const generation = ++capabilitiesGeneration;
+      try {
+        const reply = await getJson("/api/capabilities");
+        if (generation !== capabilitiesGeneration) return false;  // stale: a newer read owns the state
+        state.capabilities = reply;
+        delete state.failed.capabilities;
+        return true;
+      } catch (error) {
+        if (generation !== capabilitiesGeneration) return false;
+        state.capabilities = null;
+        state.failed.capabilities = true;
+        return false;
+      }
+    }
+
     async function refreshSlow() {
-      // A failed check at load is not an answer: keep asking until the hub says what it has,
-      // otherwise BMC health, sensors and BMC power routing stay off until the page is reloaded.
-      if (!state.capabilities) await load("capabilities", "/api/capabilities");
+      // Capabilities are recomputed by the hub on each request and re-read here every slow
+      // cycle: a profile or settings change must reach the panels without a page reload.
+      await refreshCapabilities();
+      if (state.capabilities?.bmc !== true) {
+        // The flag flipped off (or is unknown): any earlier BMC health is configuration history,
+        // not evidence, and must not keep power routing or reachability alive.
+        state.bmc = undefined;
+        state.bmcSensors = null;
+      }
       const jobs = [
         load("netboot", "/api/netboot"),
         load("netdisk", "/api/netdisk/status"),
@@ -685,12 +710,19 @@ if (typeof document !== "undefined") {
       publish();
     }
 
-    // Other views ask for an immediate refresh after they change something.
+    // Other views ask for an immediate refresh after they change something; a settings save
+    // or USB profile switch flips capability flags, so the re-read happens here, not on reload.
     document.addEventListener("console:refresh", () => {
       previewLoadedAt = 0;
       refreshFast();
       refreshSlow();
     });
+    // Returning to the tab (or restoring it from the browser's page cache) re-reads too:
+    // another tab may have changed the profile while this one was away.
+    if (typeof window !== "undefined" && window && typeof window.addEventListener === "function") {
+      window.addEventListener("pageshow", (event) => { if (event.persisted) refreshSlow(); });
+    }
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshSlow(); });
 
     (async () => {
       await Promise.all([load("capabilities", "/api/capabilities"), load("me", "/api/auth/me")]);
