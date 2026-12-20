@@ -12,3 +12,5 @@ paths:
   webcam:
     runOnInit: /opt/pikvm/scripts/stream_loop.sh
     runOnInitRestart: yes
+    runOnReady: python3 /opt/pikvm/scripts/webcam_audio_monitor.py
+    runOnReadyRestart: no
