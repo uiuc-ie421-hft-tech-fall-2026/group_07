@@ -316,12 +316,13 @@ test: test-bios-optimize
 test-bios-optimize:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bios_optimize
 
-# The experiment loop (EXP01/EXP02): workload/run validation, metric extraction, noise-aware
-# comparison, and the bench report ingestion endpoint (the latter needs the server binary).
+# The experiment loop: workload/run validation, metric extraction, noise-aware comparison,
+# orchestration, no-op variance analysis, and the bench report ingestion endpoint (the latter
+# needs the server binary).
 .PHONY: test-experiment
 test: test-experiment
 test-experiment: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment test_experiment_orchestrator test_experiment_report_api
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment test_experiment_orchestrator test_experiment_report_api test_experiment_variance
 
 # Uplink failover (S5) and NET02 role separation: rules with fake commands plus, as root,
 # real traffic between disposable network namespaces.
