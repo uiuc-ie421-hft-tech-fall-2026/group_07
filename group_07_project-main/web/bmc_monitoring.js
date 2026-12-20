@@ -26,6 +26,12 @@ function trendSummary(series, intervalSeconds) {
   return `${Math.min(...values)}–${Math.max(...values)}${unit} over ${minutes} min`;
 }
 
+function isAbsentSensor(sensor) {
+  const state = typeof sensor?.state === "string" ? sensor.state.trim().toLowerCase() : "";
+  const status = typeof sensor?.status === "string" ? sensor.status.trim().toLowerCase() : "";
+  return state === "absent" || status === "absent" || status === "unavailable";
+}
+
 function dimmTemperatureSensors(sensors) {
   if (!Array.isArray(sensors)) return [];
   return sensors.filter((sensor) => {
@@ -34,7 +40,8 @@ function dimmTemperatureSensors(sensors) {
     const unit = typeof sensor?.unit === "string" ? sensor.unit.toLowerCase() : "";
     return /(?:^|[^A-Z0-9])DIMM[_\s-]*(?:[A-Z]+[0-9]+|[0-9]+)\b/i.test(`${name} ${locator}`) &&
       (unit === "c" || unit === "°c" || unit === "cel" || unit === "celsius") &&
-      typeof sensor.value === "number" && Number.isFinite(sensor.value);
+      typeof sensor.value === "number" && Number.isFinite(sensor.value) &&
+      !isAbsentSensor(sensor);
   }).sort((a, b) => b.value - a.value);
 }
 
@@ -183,6 +190,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   let fanLabelError = "";
   let savingFanLabel = false;
   let latestSensors = [];
+  let latestStale = false;
   let rendered = {};
   let busy = false;
 
@@ -280,25 +288,42 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     return form;
   }
 
+  function stateNode(stateText) {
+    if (!latestStale) return part("sensor-state", stateText);
+    const node = document.createElement("span");
+    node.className = "sensor-state";
+    const stale = part("sensor-stale", "stale");
+    stale.setAttribute("aria-label", "stale reading");
+    node.append(part("sensor-state-text", stateText), stale);
+    return node;
+  }
+
   function renderSensors(force = false) {
-    const stateKey = [latestSensors, history, fanLabels, canEditFanLabels, editingFanKey, fanLabelError, savingFanLabel];
+    const stateKey = [latestSensors, latestStale, history, fanLabels, canEditFanLabels, editingFanKey, fanLabelError, savingFanLabel];
     if (!force && !changed("sensors", stateKey)) return;
     if (force) rendered.sensors = JSON.stringify(stateKey) ?? "";
     const trends = new Map((Array.isArray(history?.series) ? history.series : [])
       .filter((series) => series && typeof series.id === "string").map((series) => [series.id, series]));
     if (dimmList) renderList(dimmList, dimmTemperatureSensors(latestSensors), (item, sensor) => {
       item.dataset.tone = toneFor(sensor.status);
+      if (latestStale) item.dataset.stale = "true";
       const label = sensor.locator && sensor.locator !== sensor.name
         ? `${sensor.locator} · ${sensor.name || "Temperature"}` : sensor.name;
       item.append(part("sensor-name", label), part("sensor-trend", ""),
                   part("sensor-value", `${sensor.value} ${sensor.unit}`),
-                  part("sensor-state", sensor.status || "unknown"));
+                  stateNode(sensor.status || "unknown"));
     }, "No individual DIMM temperature sensors reported by this BMC.");
     renderList(sensorsList, latestSensors, (item, sensor) => {
       const name = sensor?.name || sensor?.id || "Unknown sensor";
-      const value = typeof sensor?.value === "number" ? `${sensor.value} ${sensor.unit || ""}`.trim() : "—";
-      const state = typeof sensor?.status === "string" && sensor.status ? sensor.status : "unknown";
+      const absent = isAbsentSensor(sensor);
+      const value = absent ? "unavailable"
+        : typeof sensor?.value === "number" ? `${sensor.value} ${sensor.unit || ""}`.trim() : "—";
+      const rawStatus = typeof sensor?.status === "string" && sensor.status ? sensor.status : "unknown";
+      const rawState = typeof sensor?.state === "string" ? sensor.state.trim().toLowerCase() : "";
+      const state = absent && rawStatus.toLowerCase() === "unknown" && rawState === "absent"
+        ? "absent" : rawStatus;
       item.dataset.tone = toneFor(state);
+      if (latestStale) item.dataset.stale = "true";
       const fan = isFanSensor(sensor);
       const match = fan ? matchingFanLabelEntry(fanLabels, sensor) : null;
       const customLabel = match ? match.label : "";
@@ -329,7 +354,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
         if (customLabel) nameCell.title = `Raw fan: ${name}`;
       }
       item.append(nameCell, trendNode(trends.get(sensor?.id), history?.interval_s),
-                  part("sensor-value", value), part("sensor-state", state));
+                  part("sensor-value", value), stateNode(state));
       if (fan && canEditFanLabels && key && editingFanKey === key) {
         item.appendChild(buildFanLabelEditor(name, key, customLabel));
       }
@@ -404,6 +429,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       const firmware = typeof health.firmwareVersion === "string" ? ` · firmware ${health.firmwareVersion}` : "";
       healthText.textContent = `BMC ${health.reachable ? "reachable" : "unavailable"} · ${freshness} · observed ${observed} · power ${power}${firmware}`;
       healthText.dataset.tone = health.reachable && !health.stale ? "ok" : health.reachable ? "warn" : "fault";
+      latestStale = health.stale === true;
       latestSensors = Array.isArray(sensors?.sensors) ? sensors.sensors : [];
       if (editingFanKey === null) renderSensors();
       const records = ipmiServer ? (events.events || []).map((event) => ({
@@ -424,6 +450,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       sensorsList.replaceChildren();
       if (dimmList) dimmList.replaceChildren();
       eventsList.replaceChildren();
+      latestStale = false;
       latestSensors = [];
       rendered = {};
     } finally {
