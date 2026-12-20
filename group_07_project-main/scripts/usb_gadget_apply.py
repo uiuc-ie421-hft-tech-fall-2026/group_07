@@ -90,9 +90,9 @@ def acm_assessment(root, controller=None):
     """Read-only endpoint/function assessment for a disabled ACM preview profile."""
     root = Path(root)
     config = root / "configs/c.1"
-    if not config.is_dir() or not (root / "UDC").is_file():
-        raise ValueError("PiKVM ConfigFS gadget is unavailable")
-    current = sorted(name for name in MANAGED if (config / name).is_symlink())
+    udc = root / "UDC"
+    gadget_available = config.is_dir() and udc.is_file()
+    current = sorted(name for name in MANAGED if (config / name).is_symlink()) if gadget_available else []
     required = endpoint_requirements()
     capacity, declared = _controller_capabilities(controller or {})
     acm_exists = (root / "functions" / ACM_FUNCTION).is_dir()
@@ -122,14 +122,19 @@ def acm_assessment(root, controller=None):
                 for kind in required}
     tables = {profile: function_table(names) for profile, names in FUNCTIONS.items()}
     tables[ACM_PROFILE] = function_table()
+    current_profile = profile_for(current) if gadget_available else "unknown"
+    rollback_plan = None
+    if gadget_available:
+        rollback_plan = {"restore_profile": current_profile, "restore_functions": current,
+                         "restore_udc": udc.read_text().strip(), "executed": False,
+                         "required_after_any_future_apply": True}
     return {"profile": ACM_PROFILE, "enabled": False, "apply_supported": False,
             "decision": decision, "function_state": function_state,
-            "current_profile": profile_for(current), "current": current,
+            "gadget_available": gadget_available,
+            "current_profile": current_profile, "current": current,
             "original_profile_preserved": True, "rollback_required": False,
             "rollback_state": "not_applicable_preview_is_read_only",
-            "rollback_plan": {"restore_profile": profile_for(current), "restore_functions": current,
-                              "restore_udc": (root / "UDC").read_text().strip(), "executed": False,
-                              "required_after_any_future_apply": True},
+            "rollback_plan": rollback_plan,
             "serial_login_services": "unchanged_not_inspected",
             "function_table": tables, "descriptor_plan": tables[ACM_PROFILE],
             "endpoint_budget": {"required": required, "capacity": capacity, "pressure": pressure,

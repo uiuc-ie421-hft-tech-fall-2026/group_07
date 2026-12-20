@@ -325,6 +325,16 @@ class UsbProfilesTest(unittest.TestCase):
         for profile in profiles.FUNCTIONS:
             self.assertIn(profile, result["function_table"])
 
+    def test_acm_preview_with_a_controller_fixture_does_not_require_a_configured_gadget(self):
+        missing = Path(self.temp.name) / "no-such-gadget"
+        result = profiles.acm_assessment(missing, self.capable_controller())
+        self.assertEqual(result["decision"], "preview_feasible_hardware_unverified")
+        self.assertEqual(result["endpoint_budget"]["result"], "sufficient")
+        self.assertFalse(result["gadget_available"])
+        self.assertEqual(result["current_profile"], "unknown")
+        self.assertIsNone(result["rollback_plan"])
+        self.assertEqual(result["live_usb_controller"], "unchanged")
+
     def test_acm_preview_blocks_an_insufficient_endpoint_fixture_without_mutation(self):
         before = self.links()
         fitting = self.capable_controller()["endpoints"]

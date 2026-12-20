@@ -24,7 +24,10 @@ claiming a clean restoration.
 
 USB07 adds a separate **preview-only** `acm-console` descriptor assessment.
 It is not in the three applicable profiles, does not create or link
-`acm.usb0`, never writes the UDC, and cannot be used with `--apply`. Its
+`acm.usb0`, never writes the UDC, and cannot be used with `--apply`. A
+controller fixture is enough for the endpoint calculation even when no
+configured PiKVM gadget exists; the current profile and rollback target are
+then explicitly unknown. Its
 console design attaches no login shell: neither a hub shell nor a target
 shell exists by default. USB host access to the ACM device is not
 authorization. Any future byte-stream bridge must be owned by an audited hub
