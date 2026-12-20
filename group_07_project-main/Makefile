@@ -208,7 +208,7 @@ test-video-snapshot: $(BUILD_DIR)/kvm-web-test
 .PHONY: test-capture-receiver
 test: test-capture-receiver
 test-capture-receiver:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_capture_receiver
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_capture_receiver test_webcam_audio
 
 test-agent-observation: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_agent_observation
