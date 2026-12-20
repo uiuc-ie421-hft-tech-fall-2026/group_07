@@ -39,7 +39,12 @@
       const rows = [];
       const fru = body.fru && typeof body.fru === "object" ? body.fru : {};
       const product = [fru["Product Manufacturer"], fru["Product Name"]].filter(Boolean).join(" ");
-      const board = fru["Board Product"];
+      // Factory-default board values ("To be filled by O.E.M." and friends) are placeholders,
+      // not models: a valid product name must never be diluted with one, and even alone the
+      // placeholder is not a machine identifier.
+      const rawBoard = fru["Board Product"];
+      const placeholder = !rawBoard || /to be filled|default string|not specified|^none$/i.test(String(rawBoard).trim());
+      const board = placeholder ? null : String(rawBoard).trim();
       // A manufacturer without a product name must not hide the board model — report both.
       const machine = product && board && !product.includes(board) ? product + " / " + board : product || board;
       if (machine) rows.push(["Machine", String(machine)]);

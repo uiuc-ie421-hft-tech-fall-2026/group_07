@@ -64,6 +64,10 @@ test("settle explains denials and permanent incapability differently", () => {
   assert.deepEqual(partial, [["Machine", "Supermicro / X9DRi-LN4+"]]);
   assert.deepEqual(rowsFor("system", { fru: { "Product Manufacturer": "Supermicro", "Product Name": "X9", "Board Product": "X9DRi" } }),
     [["Machine", "Supermicro X9 / X9DRi"]]);
+  // a factory-default board placeholder never dilutes or impersonates a machine identifier
+  assert.deepEqual(rowsFor("system", { fru: { "Product Name": "X9DRi", "Board Product": "To be filled by O.E.M." } }),
+    [["Machine", "X9DRi"]]);
+  assert.deepEqual(rowsFor("system", { fru: { "Board Product": "To Be Filled By O.E.M." } }), []);
 });
 
 test("a slow reply for server A never lands in server B's panel", async () => {
