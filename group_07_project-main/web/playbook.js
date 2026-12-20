@@ -70,7 +70,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const server = sessionServer(session);
     const mismatched = Boolean(session && selected && (!server || server !== selected));
     const busy = ["running", "verifying", "inspecting_image"].includes(session?.state);
-    start.disabled = !expectedTest || ["running", "awaiting_next_test"].includes(session?.state) ||
+    const currentBlocksStart = !mismatched && ["running", "awaiting_next_test"].includes(session?.state);
+    start.disabled = !expectedTest || currentBlocksStart ||
       Boolean(selected && previewTarget && previewTarget !== selected);
     followup.hidden = mismatched || session?.state !== "awaiting_next_test" || !session.next_test?.id;
     followup.disabled = busy;

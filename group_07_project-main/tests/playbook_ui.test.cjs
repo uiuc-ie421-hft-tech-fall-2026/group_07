@@ -248,6 +248,25 @@ test("switching machines discards the old preview and a late result from it", as
   assert.match(h.nodes["playbook-status"].textContent, /Preview for lab-b: read_bmc_events/);
 });
 
+
+test("a fresh preview on another server can supersede its pending session", async () => {
+  const pending = { id: "pa", state: "awaiting_next_test",
+    target: { server: "lab-a", endpoint_revision: "lab-a-rev" },
+    test: { id: "read_bmc_sensors" }, result: { status: "observed" },
+    next_test: { id: "read_bmc_events" } };
+  const h = targetHarness({ initial: pending });
+  await h.document.ready();
+  await settle();
+  assert.equal(h.nodes["playbook-continue"].hidden, false);
+
+  h.changeTarget("lab-b");
+  assert.equal(h.nodes["playbook-continue"].hidden, true);
+  assert.equal(h.nodes["playbook-start"].disabled, true);
+  h.document.dispatchEvent(h.preview("lab-b", "read_bmc_events"));
+  assert.equal(h.nodes["playbook-start"].disabled, false);
+  assert.match(h.nodes["playbook-status"].textContent, /Preview for lab-b: read_bmc_events/);
+});
+
 test("takeover cancels a pending follow-up response instead of applying it", async () => {
   let releaseContinue;
   const continued = new Promise((resolve) => { releaseContinue = resolve; });
