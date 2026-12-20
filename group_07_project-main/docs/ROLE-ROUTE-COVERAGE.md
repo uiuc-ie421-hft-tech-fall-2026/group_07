@@ -51,6 +51,21 @@ several of them is the control role because the global method gate cannot tell t
    the requested target — a driver or endpoint mixup — the reply is 503, so a read issued
    against one machine can never deliver another machine's data.
 
+### A timed physical mutation: `POST /hub/api/bmc/x9-lab/identify` with `{"seconds": 15, "confirm": {...}}`
+
+1. Same edge and fresh session path as power — the route ends in `/identify`, so a revoked
+   operator dies at re-check before anything else.
+2. `need("operator")` first; unknown server 404, non-JSON 415. `seconds` must be an integer
+   0–255 — 0 is the honest LED-off request; there is no way to reach the driver's forced
+   continuous mode because the handler always passes `force: false`.
+3. The confirmation echoes `{server, host, seconds, endpoint}` exactly as presented, where
+   endpoint derives from the current target config. Anything else is 409, so a stale page
+   cannot blink a re-aimed machine.
+4. Only then `hub.call("identify_led", ..., caller={"access": "control"})` runs; the control
+   level means a read-only target refuses even an admin, and the call is audited with the
+   operator's console identity. The physical LED itself is outside what software can confirm —
+   the page keeps "LED seen blinking" as a separate human observation field.
+
 ### A confirmed mutation: `POST /hub/api/bmc/x9-lab/power` with `{"action": "soft", "confirm": {...}}`
 
 1. Same edge path as the read: `forward_auth`, then the hub.

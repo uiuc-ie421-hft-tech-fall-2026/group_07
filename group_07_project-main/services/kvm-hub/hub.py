@@ -1011,7 +1011,7 @@ class Handler(BaseHTTPRequestHandler):
     def console_api(self, method, path):
         try:
             # A revoked operator session must not outlive sign-out in the fleet cache.
-            fresh = path.endswith(("/serial", "/power")) or path == "agent/decide"
+            fresh = path.endswith(("/serial", "/power", "/identify")) or path == "agent/decide"
             user = self.service.console_user(self.headers.get("Cookie", ""), fresh=fresh)
         except ConsoleUnavailable:
             return self.send_json(503, {"error": "the console's sign-in service is not answering; try again shortly"},
@@ -1211,6 +1211,36 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(409, {"error": "Check the server address and confirm the power action again."})
                 try:
                     result, _ = service.hub.call("power", {"server": server, "action": action},
+                                                 caller={"name": "console:" + name, "access": "control"})
+                except mcp.ToolError as error:
+                    return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 400),
+                                          {"error": str(error)})
+                except IpmiError as error:
+                    return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
+                return self.send_json(200, result)
+            match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/identify", path)
+            if match and method == "POST":
+                # Bounded chassis identify (PAR13): a timed blink request, never the forced
+                # continuous mode. Same target-bound confirmation as power, so a stale page
+                # cannot blink a re-aimed machine.
+                if not need("operator"):
+                    return
+                server = match.group(1)
+                target = service.hub.targets.get(server)
+                if not target:
+                    return self.send_json(404, {"error": "server not found"})
+                if self.headers.get_content_type() != "application/json":
+                    return self.send_json(415, {"error": "expected application/json"})
+                body = self.read_json()
+                seconds = body.get("seconds")
+                if not isinstance(seconds, int) or isinstance(seconds, bool) or not 0 <= seconds <= 255:
+                    return self.send_json(400, {"error": "seconds must be an integer from 0 (off) to 255"})
+                expected = {"server": server, "host": target["host"], "seconds": seconds,
+                            "endpoint": target_config.control_endpoint(target)}
+                if body.get("confirm") != expected:
+                    return self.send_json(409, {"error": "Check the server address and confirm the identify request again."})
+                try:
+                    result, _ = service.hub.call("identify_led", {"server": server, "seconds": seconds, "force": False},
                                                  caller={"name": "console:" + name, "access": "control"})
                 except mcp.ToolError as error:
                     return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 400),

@@ -423,8 +423,8 @@ test("power buttons disable inapplicable actions; power itself is the card's dot
   // The attention badge names its severity.
   assert.match(text(findIn(onCard, (node) => node.className === "status-badge")), /CRITICAL - needs attention/);
   assert.deepEqual(shown.buttons.map(button => button.textContent),
-    ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off"]);
-  assert.deepEqual(shown.buttons.map(button => button.disabled), [true, false, false, false, false]);
+    ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off", "Blink identify LED (15 s)"]);
+  assert.deepEqual(shown.buttons.map(button => button.disabled), [true, false, false, false, false, false]);
   assert.equal(shown.buttons[0].title, "The server is already on.");
   assert.match(text(shown.group), /Hard reset keeps power applied; power cycle removes power first/);
 
@@ -434,7 +434,7 @@ test("power buttons disable inapplicable actions; power itself is the card's dot
   const offCard = off.nodes["selected-card"].children[0];
   assert.equal(findIn(offCard, (node) => node.className === "fleet-dot").attributes["data-power"], "off");
   assert.equal(findIn(offCard, (node) => node.className === "fleet-dot-note"), undefined);
-  assert.deepEqual(shown.buttons.map(button => button.disabled), [false, true, true, true, true]);
+  assert.deepEqual(shown.buttons.map(button => button.disabled), [false, true, true, true, true, false]);
   assert.equal(shown.buttons[1].title, "The server is already off.");
   assert.match(text(shown.group), /Only Power on is available while the server is off/);
 
@@ -447,7 +447,7 @@ test("power buttons disable inapplicable actions; power itself is the card's dot
   assert.equal(unknownDot.attributes["aria-label"], "Power unknown");
   // Only now does the note appear next to the dot: the dot alone cannot say why.
   assert.equal(findIn(unknownCard, (node) => node.className === "fleet-dot-note").textContent, "Power unknown");
-  assert.deepEqual(shown.buttons.map(button => button.disabled), [true, true, true, true, true]);
+  assert.deepEqual(shown.buttons.map(button => button.disabled), [true, true, true, true, true, false]);
   assert.equal(shown.buttons[0].title, "The BMC has not reported whether the server is on or off.");
   assert.match(text(shown.group), /until the BMC reports whether the server is on or off/);
 });
@@ -462,7 +462,7 @@ test("power actions are for the selected writable BMC only and require confirmat
   const hardReset = () => buttons().find(button => button.textContent === "Hard reset");
   assert.match(text(selected), /BMC · 192.0.2.10/);
   assert.deepEqual(buttons().map(item => item.textContent),
-    ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off"]);
+    ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off", "Blink identify LED (15 s)"]);
   const requests = [];
   const original = context.fetch;
   context.fetch = async (url, options) => {
@@ -490,6 +490,52 @@ test("power actions are for the selected writable BMC only and require confirmat
   events.hashchange();
   assert.equal(controls(), undefined);
   assert.doesNotMatch(text(selected), /Hard reset sent/);
+});
+
+test("the identify request is timed, target-bound and single-submission", async () => {
+  const { nodes, context } = await openPage("#server-x10", null, true);
+  const selected = nodes["selected-card"];
+  const identify = () => powerControls(nodes).buttons.find(button => /identify LED/.test(button.textContent));
+  const requests = [];
+  const original = context.fetch;
+  context.fetch = async (url, options) => {
+    if (options?.method === "POST") requests.push([url, JSON.parse(options.body)]);
+    return original(url, options);
+  };
+  context.confirm = message => {
+    assert.match(message, /identify LED of x10 .*192.0.2.10/);
+    return true;
+  };
+  const sent = identify().listeners.click();
+  assert.ok(identify().disabled);  // a second click while pending cannot submit again
+  await sent;
+  await settle();
+  assert.deepEqual(requests, [["/hub/api/bmc/x10/identify",
+    { seconds: 15, confirm: { seconds: 15, server: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" } } }]]);
+  assert.match(text(selected), /Identify request accepted/);
+  // the physical observation stays a separate, unfilled field — the page cannot see the LED
+  assert.match(text(selected), /LED seen blinking: not observed/);
+  // a driver note (Redfish: no timed blink) replaces the automatic-shutoff promise
+  const noted = await openPage("#server-x10", null, true);
+  const notedIdentify = () => powerControls(noted.nodes).buttons.find(button => /identify LED/.test(button.textContent));
+  const originalNoted = noted.context.fetch;
+  noted.context.fetch = async (url, options) => {
+    if (options?.method === "POST" && url.includes("/identify")) {
+      return { ok: true, status: 200, json: async () => ({ note: "Redfish has no timed blink; the LED stays on until turned off (seconds=0)" }) };
+    }
+    return originalNoted(url, options);
+  };
+  noted.context.confirm = () => true;
+  await notedIdentify().listeners.click();
+  await settle();
+  const notedText = text(noted.nodes["selected-card"]);
+  assert.match(notedText, /stays on until turned off/);
+  assert.doesNotMatch(notedText, /The LED blinks for 15 seconds\."/);
+  // declined confirmation sends nothing
+  context.confirm = () => false;
+  requests.length = 0;
+  await identify().listeners.click();
+  assert.equal(requests.length, 0);
 });
 
 const MEMTEST_ISO = "smb://192.0.2.5/vmedia/memtest86plus.iso";
