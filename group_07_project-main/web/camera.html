@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Hub camera · Management Hub</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="stylesheet" href="styles.css?v=wake1" />
+    <script src="camera.js?v=cam1" defer></script>
+    <style>
+      html, body.camera-page { height: 100%; margin: 0; overflow: hidden; background: #070b12; color: var(--text); }
+      .camera-shell { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
+      .camera-bar {
+        display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+        padding: 10px var(--space-4); background: var(--bg-panel); border-bottom: 1px solid var(--border);
+      }
+      .camera-title-group { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+      .camera-title-group h1 { font-size: 15px; font-weight: 600; margin: 0; }
+      .camera-live {
+        display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px;
+        border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .04em;
+        text-transform: uppercase; border: 1px solid var(--border); color: var(--text-dim);
+      }
+      .camera-live::before {
+        content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+      }
+      .camera-live[data-tone="live"] { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+      .camera-live[data-tone="paused"] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+      .camera-live[data-tone="error"] { color: var(--fault); border-color: color-mix(in srgb, var(--fault) 45%, transparent); }
+      .camera-stage {
+        position: relative; display: grid; place-items: center; min-height: 0; background: #05080d;
+      }
+      .camera-video { width: 100%; height: 100%; object-fit: contain; cursor: pointer; background: #05080d; }
+      .camera-overlay {
+        position: absolute; inset: auto var(--space-4) var(--space-4) var(--space-4);
+        display: flex; justify-content: center; pointer-events: none;
+      }
+      .camera-status {
+        margin: 0; padding: 6px 12px; border-radius: var(--radius);
+        background: rgba(10, 15, 24, 0.82); color: var(--text-dim); font-size: 13px;
+        border: 1px solid var(--border-subtle);
+      }
+      .camera-controls {
+        display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+        padding: 10px var(--space-4); background: var(--bg-panel); border-top: 1px solid var(--border);
+      }
+      .camera-actions { display: flex; align-items: center; gap: var(--space-2); }
+      .camera-note { margin: 0; font-size: 12px; color: var(--text-faint); }
+    </style>
+  </head>
+  <body class="camera-page">
+    <div class="camera-shell">
+      <header class="camera-bar">
+        <div class="camera-title-group">
+          <h1>Hub camera</h1>
+          <span id="camera-badge" class="camera-live" data-tone="connecting" role="status" aria-live="polite">Connecting…</span>
+        </div>
+        <a class="btn-text" href="/hub.html">← Hub</a>
+      </header>
+
+      <main id="camera-stage" class="camera-stage">
+        <video id="camera-video" class="camera-video" autoplay muted playsinline></video>
+        <div class="camera-overlay">
+          <p id="camera-status" class="camera-status" role="status" aria-live="polite">Connecting to live camera…</p>
+        </div>
+      </main>
+
+      <footer class="camera-controls">
+        <div class="camera-actions">
+          <button id="camera-pause" class="btn" type="button" aria-pressed="false">Pause</button>
+          <button id="camera-mute" class="btn" type="button" aria-pressed="true">Unmute</button>
+          <button id="camera-fullscreen" class="btn btn-quiet" type="button">Fullscreen</button>
+        </div>
+        <p class="camera-note">Always live · starts muted · click video or press Space to pause</p>
+      </footer>
+    </div>
+  </body>
+</html>
