@@ -764,7 +764,7 @@
 
 <a id="fan05"></a>
 
-- [ ] **FAN05 · Validate tuning rollback and stale evidence** · P1 · After [FAN02](#fan02)
+- [x] **FAN05 · Validate tuning rollback and stale evidence** · P1 · After [FAN02](#fan02)
   - **Implement** — Extend `services/kvm-hub/thermal_tuning.py` and `tests/test_thermal_tuning.py` with a fake clock, changed sidecar, drifted policy, missing data, approval timeout and breached limit at recheck.
   - **Verify** — `make test-thermal-tuning test-bmc-fans`. Simulate the 30-minute recheck, including restart across the interval. No tuning on unverified identity. A failed revert remains visible.
   - **Write up** — Proposal-through-recheck timeline, with R12 still separate.
