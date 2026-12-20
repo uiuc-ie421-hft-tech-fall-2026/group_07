@@ -47,6 +47,7 @@ class NetbootSetupTest(unittest.TestCase):
                     "KVM_FAKE_HAS_ADDR": "0", "KVM_FAKE_MISSING_LINK": "0",
                     "KVM_FAKE_ROUTE_FAILURE": "0",
                     "KVM_FAKE_DNSMASQ_FAILURE": "0",
+                    "KVM_FAKE_LINK_SET_FAILURE": "0",
                     "KVM_HUB_NET_RUN_DIR": str(self.root / "hub-net")}
         self.fake("ip", '''
 printf 'ip %s\\n' "$*" >> "$KVM_SHELL_LOG"
@@ -62,7 +63,8 @@ case "$*" in
       echo "2: boot0    inet $KVM_FAKE_LAN_ADDR brd 100.69.1.255 scope global dynamic noprefixroute boot0\\       valid_lft 85754sec preferred_lft 85754sec"
       echo '2: boot0    inet 10.9.9.9/24 scope global secondary boot0\\       valid_lft forever preferred_lft forever'
     fi ;;
-  'link set dev boot0 up'|'-4 addr add 192.168.66.1/24 dev boot0') : ;;
+  'link set dev boot0 up') [ "$KVM_FAKE_LINK_SET_FAILURE" = 0 ] ;;
+  '-4 addr add 192.168.66.1/24 dev boot0') : ;;
   *) echo "Unexpected ip command: $*" >&2; exit 99 ;;
 esac
 ''')
@@ -119,6 +121,19 @@ if [ "$1" = --test ] && [ "$KVM_FAKE_DNSMASQ_FAILURE" = 1 ]; then exit 42; fi
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Failed to query default routes", result.stderr)
         self.assertFalse(any("link set" in command or "dnsmasq" in command for command in self.commands()))
+
+    def test_interface_lost_between_validation_and_setup_starts_no_responder(self):
+        # Validation is deliberately before the first network mutation. If the port disappears as
+        # that mutation begins, the script must stop there: no address is added, no dnsmasq
+        # configuration is published, and no broad DHCP/TFTP responder starts.
+        self.env["KVM_FAKE_LINK_SET_FAILURE"] = "1"
+        result = self.run_setup()
+        self.assertNotEqual(result.returncode, 0)
+        commands = self.commands()
+        self.assertIn("ip link set dev boot0 up", commands)
+        self.assertFalse(any("addr add" in command or "dnsmasq" in command for command in commands), commands)
+        self.assertFalse((self.root / "run/dnsmasq.conf").exists())
+        self.assertFalse((self.root / "run/http-host").exists())
 
     def test_invalid_configuration_is_rejected_before_network_mutation(self):
         for key, value in (("IFACE", "boot0;touch oops"), ("ADDR", "garbage"),
