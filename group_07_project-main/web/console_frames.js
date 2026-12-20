@@ -55,6 +55,7 @@
     return copy;
   }
 
+  const published = new WeakMap();
   let sending = false;
   let refused = false; // a viewer may watch the console but not supply the screen agents see
   // last: app.js is closing the console (the "bmc:closing" event), so send a copy of what it
@@ -62,7 +63,13 @@
   async function share(last = false) {
     if (refused || (sending && !last) || !shouldShare(document)) return;
     const source = frameSource(document);
-    const canvas = last ? copyCanvas(document, consoleCanvas(document)) : consoleCanvas(document);
+    const original = consoleCanvas(document);
+    if (!original || !source) return;
+    const decoded = original.kvmDecoded;
+    const epoch = original.kvmEpoch;
+    // A timer tick alone cannot renew a frozen picture.
+    if (decoded !== undefined && published.get(original) === decoded) return;
+    const canvas = last ? copyCanvas(document, original) : original;
     if (!canvas) return;
     if (!last) sending = true;
     try {
@@ -71,20 +78,24 @@
       // Another server or a reload while encoding: this frame may not be the named server's.
       // And a sleep, drop or takeover in that time invalidates this very canvas: the encoded
       // image is then a pre-invalidation frame, which must not be uploaded as a fresh one.
-      // A closing console's copy carries the mark it had when captured, so this one check
-      // covers both; the close-time send alone skips the source and visibility re-checks.
-      if (blob && canvas.kvmCompleteFrame && (last || (now && now.server === source.server && now.src === source.src && shouldShare(document)))) {
-        const response = await fetch(frameEndpoint(source.server), {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "image/jpeg" },
-          body: blob
-        });
-        if (response.status === 403) refused = true;
-        // The dashboard lists again, if it is on screen, to show this frame.
-        else if (response.ok && typeof CustomEvent === "function") {
-          document.dispatchEvent(new CustomEvent("console:frame-shared", { detail: { server: source.server } }));
-        }
+      // The same canvas can already be marked again after waking. Closing may
+      // detach it, but must never overwrite a newer decode or a new session.
+      if (!blob || !canvas.kvmCompleteFrame || original.kvmEpoch !== epoch) return;
+      if (decoded !== undefined && published.get(original) >= decoded) return;
+      if (last ? (now && now.src && now.src !== "about:blank" && now.src !== source.src) :
+          (!now || now.server !== source.server || now.src !== source.src ||
+           document.hidden || consoleCanvas(document) !== original)) return;
+      if (decoded !== undefined) published.set(original, decoded);
+      const response = await fetch(frameEndpoint(source.server), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "image/jpeg" },
+        body: blob
+      });
+      if (response.status === 403) refused = true;
+      // The dashboard lists again, if it is on screen, to show this frame.
+      else if (response.ok && typeof CustomEvent === "function") {
+        document.dispatchEvent(new CustomEvent("console:frame-shared", { detail: { server: source.server } }));
       }
     } catch {
       // The next tick tries again; a missing frame only makes the screenshot fall back.
