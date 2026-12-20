@@ -104,7 +104,7 @@ INTEGRATION_TEST_HEADERS := $(UPLOAD_TEST_HEADERS) src/upload_access.hpp src/aut
 
 $(INTEGRATION_TEST_BIN): $(INTEGRATION_TEST_SOURCES) $(INTEGRATION_TEST_HEADERS) $(BUILD_DIR)/src/vendor/mongoose.o $(BUILD_DIR)/src/vendor/cJSON.o Makefile
 	@mkdir -p $(dir $@)
-	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INTEGRATION_TEST_SOURCES) $(BUILD_DIR)/src/vendor/mongoose.o $(BUILD_DIR)/src/vendor/cJSON.o -o $@ $(LDFLAGS) $(LDLIBS)
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wl,--wrap=time $(INTEGRATION_TEST_SOURCES) $(BUILD_DIR)/src/vendor/mongoose.o $(BUILD_DIR)/src/vendor/cJSON.o -o $@ $(LDFLAGS) $(LDLIBS)
 
 test-integration: $(INTEGRATION_TEST_BIN)
 	$(PYTHON) tests/integration_auth/test_integration.py --server $(INTEGRATION_TEST_BIN)

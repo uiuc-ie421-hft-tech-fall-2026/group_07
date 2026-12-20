@@ -206,7 +206,8 @@
 
 <a id="ui05"></a>
 
-- [ ] **UI05 · Exercise signed WHEP from the browser path** · P1 · After [UI01](#ui01)
+- [x] **UI05 · Exercise signed WHEP from the browser path** · P1 · After [UI01](#ui01)
+  - **Offline evidence** — [#189](https://github.com/ShadoHax/ie421fa26/issues/189) · `codex/189-whep-proxy`. Loopback Caddy with the production auth module and a test-only clock returned 200 on issuance, 201 on cookie-free HDMI and 401 on missing, wrong-path or expired tokens with no offer delivered. A live cookie still worked after expiry. Install Caddy to run this fixture. Actual streaming remains R03.
   - **Implement** — Use `config/Caddyfile`, `src/auth.cpp` and `tests/test_kvm_api.py` to build an isolated proxy-to-fixture test with a real generated token. Handle query forwarding, short expiry and cookie precedence without recording token text.
   - **Verify** — `make test-kvm-api test-integration` plus a loopback proxy test. Positive cookie-free offer reaches the fake media upstream, while an expired, wrong-path or missing token does not.
   - **Write up** — HTTP status at each hop and the remaining stream test.
