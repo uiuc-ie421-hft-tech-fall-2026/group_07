@@ -266,10 +266,10 @@ class WebRuntimeProbeTest(unittest.TestCase):
         status, _, body = fans({"mode": "auto"}, operator)
         self.assertEqual((status, json.loads(body)["error"]), (403, "forbidden"))
         self.assertEqual(FanSidecar.posts, [])  # zero calls to the fake actuator so far
-        # The same operator is allowed a manual profile: the boundary is specifically auto mode.
-        status, _, body = fans({"profile": "cool"}, operator)
+        # Operators may select quiet, and automatic takeover requires an admin.
+        status, _, body = fans({"profile": "quiet"}, operator)
         self.assertEqual((status, json.loads(body)["status"]), (200, "ok"))
-        self.assertEqual(FanSidecar.posts, [("/fans", {"profile": "cool"})])
+        self.assertEqual(FanSidecar.posts, [("/fans", {"profile": "quiet"})])
         # The admin passes and the relay happens.
         self.assertEqual(fans({"mode": "auto"}, admin)[0], 200)
         self.assertEqual(FanSidecar.posts[-1], ("/fans", {"mode": "auto"}))
@@ -278,7 +278,7 @@ class WebRuntimeProbeTest(unittest.TestCase):
         status, _, body = server.request("/api/audit?action=fan_control", headers=admin)
         events = sorted((event["target"], event["result"], event["user"]) for event in json.loads(body))
         self.assertEqual(events, sorted([("mode=auto", "denied", "operator"),
-                                         ("profile=cool", "ok", "operator"),
+                                         ("profile=quiet", "ok", "operator"),
                                          ("mode=auto", "ok", "admin")]))
 
 

@@ -727,24 +727,24 @@ class ServerTests(unittest.TestCase):
 
         viewer, operator, admin = self.login("viewer"), self.login("operator"), self.login()
         policy = "/api/bmc/thermal-policy"
-        self.assertEqual(self.request("POST", policy, {"profile": "cool"})[0], 401)
-        self.assertEqual(self.request("POST", policy, {"profile": "cool"}, viewer)[0], 403)
+        self.assertEqual(self.request("POST", policy, {"profile": "quiet"})[0], 401)
+        self.assertEqual(self.request("POST", policy, {"profile": "quiet"}, viewer)[0], 403)
         self.assertEqual(self.request("POST", "/api/bmc/dump", b"", viewer)[0], 403)
         self.assertEqual(self.request("GET", "/api/bmc/dump", cookie=operator)[0], 405)
         status, _, reply = self.request("POST", policy, {"mode": "auto"}, operator)
         self.assertEqual((status, json.loads(reply)["error"]), (403, "forbidden"))
         self.assertEqual(posts, [])
 
-        self.assertEqual(self.request("POST", policy, {"targets": {"cpu": 65}}, operator)[0], 200)
+        self.assertEqual(self.request("POST", policy, {"profile": "quiet", "targets": {"cpu": 65}}, operator)[0], 200)
         self.assertEqual(self.request("POST", policy, {"mode": "auto", "targets": {"cpu": 75}}, admin)[0], 200)
         self.assertEqual(self.request("POST", "/api/bmc/dump", b"", operator)[0], 200)
         # The sidecar decides what loosens cooling, from the role kvm-web passes on.
-        self.assertEqual(posts, [("/thermal-policy", {"targets": {"cpu": 65}, "admin": False}),
+        self.assertEqual(posts, [("/thermal-policy", {"profile": "quiet", "targets": {"cpu": 65}, "admin": False}),
                                  ("/thermal-policy", {"mode": "auto", "targets": {"cpu": 75}, "admin": True}),
                                  ("/dump", {})])
         rows = [(row["user"], row["action"], row["target"], row["result"]) for row in self.audit()]
         self.assertEqual(rows, [("operator", "thermal_policy", "mode=auto", "denied"),
-                                ("operator", "thermal_policy", "targets=cpu:65", "ok"),
+                                ("operator", "thermal_policy", "profile=quiet targets=cpu:65", "ok"),
                                 ("admin", "thermal_policy", "mode=auto targets=cpu:75", "ok"),
                                 ("operator", "bmc_dump", "bmc", "ok")])
 
