@@ -2033,3 +2033,25 @@ html.perf-mode .rack-intro, html.perf-mode .rack-detail { backdrop-filter: none;
   .server-info-domain dl { grid-template-columns: 1fr; }
   .server-info-domain dt { margin-top: 4px; }
 }
+
+/* Telemetry history graphs (overview tab) */
+.telemetry-body { display: grid; gap: var(--space-3); margin-top: var(--space-2); }
+.telemetry-chart {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 6px);
+  padding: var(--space-2) var(--space-3);
+}
+.telemetry-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+.telemetry-chart-head h4 { margin: 0; font-size: 0.85rem; }
+.telemetry-legend { display: flex; flex-wrap: wrap; gap: 8px; font-size: 0.72rem; color: var(--fg-muted, #999); }
+.telemetry-chip { display: inline-flex; align-items: center; gap: 4px; }
+.telemetry-chip i { display: inline-block; width: 10px; height: 3px; border-radius: 1px; }
+.telemetry-canvas { width: 100%; height: 160px; display: block; }
+.telemetry-empty { color: var(--fg-muted, #999); font-size: 0.85rem; margin: var(--space-2) 0; }

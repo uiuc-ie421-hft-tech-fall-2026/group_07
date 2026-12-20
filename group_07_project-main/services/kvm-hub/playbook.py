@@ -5,11 +5,13 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import threading
 import time
 import urllib.error
 import urllib.request
 
+from inventory_merge import link_state as inventory_link_state
 import racks as rack_layout
 
 TRIAGE_PATH = Path(__file__).resolve().parents[2] / "agent" / "triage.py"
@@ -255,8 +257,9 @@ class Playbook:
         observation = dict(local_observation)
         observation.pop("power", None)
         memory = observation.get("memory_finding")
-        if (not target.get("inventory_id") or not isinstance(memory, dict)
-                or memory.get("machine_id") != target["inventory_id"]):
+        link = inventory_link_state(target.get("server"), getattr(self.hub, "targets", {}) or {})
+        if (not link["linked"] or link["machine_id"] != target.get("inventory_id")
+                or not isinstance(memory, dict) or memory.get("machine_id") != link["machine_id"]):
             observation.pop("memory_finding", None)
         self._assert_target_current(target)
         try:
@@ -630,6 +633,7 @@ class Playbook:
 
 
 MEMORY_TRANSCRIPT_LIMIT = 16384
+MEMORY_ANSI_SEQUENCE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]")
 MEMORY_DIAGNOSTIC_ENTRIES = {
     "memtest86plus": {
         "label": "memtest86+ (x86_64)",
@@ -690,6 +694,20 @@ def _memory_resolve_target(hub, server=None, expected_revision=None):
             f"target {ref['server']!r} endpoint changed since proposal; review it before continuing",
             409,
         )
+    link = inventory_link_state(ref["server"], targets)
+    if link["status"] == "missing":
+        raise PlaybookError(
+            "inventory_link_missing",
+            f"target {ref['server']!r} has no reviewed inventory binding; memory evidence cannot be attributed safely",
+            409,
+        )
+    if link["status"] != "explicit":
+        raise PlaybookError(
+            "inventory_link_ambiguous",
+            f"target {ref['server']!r} shares its inventory binding; memory evidence cannot be attributed safely",
+            409,
+        )
+    ref["inventory_id"] = link["machine_id"]
     return ref
 
 
@@ -700,8 +718,12 @@ def _memory_target_matches(hub, target):
     revision = target.get("endpoint_revision")
     if not isinstance(server, str) or not server or not isinstance(revision, str) or not revision:
         return False
-    cfg = (getattr(hub, "targets", {}) or {}).get(server)
+    targets = getattr(hub, "targets", {}) or {}
+    cfg = targets.get(server)
     if cfg is None or not target_allows_read(cfg):
+        return False
+    link = inventory_link_state(server, targets)
+    if not link["linked"] or link["machine_id"] != (cfg.get("inventory_id") or None):
         return False
     return (endpoint_revision(cfg) == revision
             and (cfg.get("inventory_id") or None) == (target.get("inventory_id") or None))
@@ -833,7 +855,7 @@ class MemoryDiagnosticWorkflow:
                 "entry_id": entry_id,
                 "entry": {"label": entry["label"], "boot_entry": entry["boot_entry"]},
                 "target": dict(target),
-                "machine_id": target.get("inventory_id") or target["server"],
+                "machine_id": target["inventory_id"],
                 "proposed_by": actor,
                 "proposed_at": time.time(),
                 "boot": {"status": "not_attested", "approval": "separate-operator-boot"},
@@ -908,9 +930,11 @@ class MemoryDiagnosticWorkflow:
 
     @staticmethod
     def _valid_transcript(transcript):
+        printable = MEMORY_ANSI_SEQUENCE.sub("", transcript) if isinstance(transcript, str) else transcript
         if (not isinstance(transcript, str) or not 0 < len(transcript) <= MEMORY_TRANSCRIPT_LIMIT
+                or not printable
                 or any((ord(character) < 32 and character not in "\n\r\t") or ord(character) == 127
-                       for character in transcript)):
+                       for character in printable)):
             raise PlaybookError(
                 "invalid_transcript",
                 f"supply 1 to {MEMORY_TRANSCRIPT_LIMIT} printable characters from one memtest run",
@@ -942,7 +966,11 @@ class MemoryDiagnosticWorkflow:
         if not isinstance(board, dict) or not board:
             return {"status": "missing", "draft": None,
                     "detail": "No reviewed component map exists for this machine."}
-        draft = memtest_parser.draft(analysis, board)
+        try:
+            draft = memtest_parser.draft(analysis, board)
+        except (AttributeError, TypeError, KeyError) as error:
+            return {"status": "unreadable", "draft": None,
+                    "detail": "The reviewed component map is malformed: " + str(error)[:160]}
         if not draft:
             return {"status": "no_exact_match", "draft": None,
                     "detail": "The transcript locator has no exact unique reviewed-map match."}
@@ -972,7 +1000,7 @@ class MemoryDiagnosticWorkflow:
                     409,
                 )
             self._valid_transcript(transcript)
-            machine_id = target.get("inventory_id") or target["server"]
+            machine_id = target["inventory_id"]
             try:
                 analysis = self._analyze(machine_id, transcript, actor)
             except ValueError as error:
@@ -980,6 +1008,7 @@ class MemoryDiagnosticWorkflow:
             if not isinstance(analysis, dict) or analysis.get("machine_id") != machine_id:
                 raise PlaybookError("invalid_analysis", "analyze_memtest returned an invalid result", 502)
             digest = hashlib.sha256(transcript.encode("utf-8")).hexdigest()
+            map_match = self._map_match(analysis, machine_id)
             run["evidence"] = {
                 "run_id": run_id,
                 "machine_id": machine_id,
@@ -990,7 +1019,7 @@ class MemoryDiagnosticWorkflow:
                 "received_at": time.time(),
             }
             run["analysis"] = analysis
-            run["map_match"] = self._map_match(analysis, machine_id)
+            run["map_match"] = map_match
             run["diagnose"] = {
                 "machine_id": machine_id,
                 "transcript_sha256": digest,

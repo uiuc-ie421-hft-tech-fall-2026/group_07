@@ -225,6 +225,20 @@ class PlaybookTest(unittest.TestCase):
                 preview = playbook.preview("sid=local", "operator")
             self.assertEqual(preview["hypotheses"][0]["cause"], "unknown")
 
+    def test_memory_finding_with_an_ambiguous_inventory_link_is_not_attributed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            observation = {"memory_finding": {"machine_id": "shared-host", "confidence": 0.9,
+                                              "evidence": ["ECC"]}}
+            hub = MultiBmcHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read", "inventory_id": "shared-host"},
+                "lab-b": {"host": "192.0.2.2", "access": "read", "inventory_id": "shared-host"},
+            })
+            hub.warning_servers.clear()
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen", return_value=Response(observation)):
+                preview = playbook.preview("sid=local", "operator", server="lab-a")
+            self.assertEqual(preview["hypotheses"][0]["cause"], "unknown")
+
     def test_selected_bmc_power_off_drives_and_answers_the_power_check(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = MultiBmcHub({"lab-a": {"host": "192.0.2.1", "access": "read"}})
@@ -800,7 +814,7 @@ class PlaybookTest(unittest.TestCase):
             self.assertEqual(booted["boot"]["status"], "operator_attested")
             self.assertEqual(hub.calls, [])
 
-            transcript = "Memtest86+\nErrors: 4\nFailing Address: 0xABCDEF\nDIMM: CPU0_A1"
+            transcript = "\x1b[2J\x1b[HMemtest86+\nErrors: 4\nFailing Address: 0xABCDEF\nDIMM: CPU0_A1"
             received = workflow.submit_transcript(run_id, transcript, run_id, "operator",
                                                   server="lab-a",
                                                   endpoint_revision=proposal["target"]["endpoint_revision"])
@@ -848,6 +862,24 @@ class PlaybookTest(unittest.TestCase):
             self.assertEqual(clean_reviewed["state"], "reviewed")
             self.assertEqual(len(workflow.history()), 1)
             self.assertEqual(workflow.history()[0]["id"], run_id)
+
+    def test_memory_workflow_requires_an_explicit_unique_inventory_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MemoryWorkflowHub({
+                "unlinked": {"host": "192.0.2.1", "access": "read"},
+                "shared-a": {"host": "192.0.2.2", "access": "read", "inventory_id": "shared-host"},
+                "shared-b": {"host": "192.0.2.3", "access": "read", "inventory_id": "shared-host"},
+            })
+            workflow = MemoryDiagnosticWorkflow(hub, directory)
+            with self.assertRaises(PlaybookError) as missing:
+                workflow.propose("unlinked", "memtest86plus", "operator")
+            self.assertEqual(missing.exception.code, "inventory_link_missing")
+            with self.assertRaises(PlaybookError) as ambiguous:
+                workflow.propose("shared-a", "memtest86plus", "operator")
+            self.assertEqual(ambiguous.exception.code, "inventory_link_ambiguous")
+            self.assertFalse((Path(directory) / "memory-workflow.json").exists())
+            self.assertEqual(hub.analyze_calls, [])
+            self.assertEqual(hub.calls, [])
 
     def test_memory_workflow_refuses_arbitrary_entry_fake_boot_and_transcript_before_boot(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -904,6 +936,9 @@ class PlaybookTest(unittest.TestCase):
             with self.assertRaises(PlaybookError) as oversized:
                 workflow.submit_transcript(run_id, "x" * 16385, run_id, "operator")
             self.assertEqual(oversized.exception.code, "invalid_transcript")
+            with self.assertRaises(PlaybookError) as ansi_only:
+                workflow.submit_transcript(run_id, "\x1b[2J\x1b[H", run_id, "operator")
+            self.assertEqual(ansi_only.exception.code, "invalid_transcript")
             self.assertEqual(workflow.current()["state"], "waiting_for_operator")
             self.assertEqual(hub.analyze_calls, [])
 
@@ -960,6 +995,43 @@ class PlaybookTest(unittest.TestCase):
             self.assertNotIn("reviewed_map", reviewed["review_decision"])
             self.assertEqual(len(hub.analyze_calls), 1)
             self.assertEqual(hub.calls, [])
+
+    def test_memory_workflow_malformed_mapping_is_unreadable_without_losing_transcript_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MemoryWorkflowHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read", "inventory_id": "host-a"},
+            })
+            board = {"machine_id": "host-a", "frus": ["malformed"]}
+            workflow = MemoryDiagnosticWorkflow(hub, directory, component_map_reader=lambda machine_id: board)
+            proposal = workflow.propose("lab-a", "memtest86plus", "operator")
+            workflow.select_entry(proposal["id"], "memtest86plus", "operator", operator_approved=True)
+            workflow.record_boot(proposal["id"], "memtest86plus", "operator", operator_attested=True)
+            transcript = "Memtest86+\nErrors: 4\nFailing Address: 0xABCDEF\nDIMM: CPU0_A1"
+            received = workflow.submit_transcript(proposal["id"], transcript, proposal["id"], "operator")
+            self.assertEqual(received["state"], "transcript_received")
+            self.assertEqual(received["map_match"]["status"], "unreadable")
+            self.assertIsNone(received["map_match"]["draft"])
+            with self.assertRaises(PlaybookError) as accept:
+                workflow.record_review(proposal["id"], "accept-draft", "operator")
+            self.assertEqual(accept.exception.code, "review_without_draft")
+
+    def test_memory_workflow_inventory_link_drift_blocks_transcript_attribution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MemoryWorkflowHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read", "inventory_id": "host-a"},
+                "lab-b": {"host": "192.0.2.2", "access": "read", "inventory_id": "host-b"},
+            })
+            workflow = MemoryDiagnosticWorkflow(hub, directory)
+            proposal = workflow.propose("lab-a", "memtest86plus", "operator")
+            workflow.select_entry(proposal["id"], "memtest86plus", "operator", operator_approved=True)
+            workflow.record_boot(proposal["id"], "memtest86plus", "operator", operator_attested=True)
+            hub.targets["lab-b"]["inventory_id"] = "host-a"
+            with self.assertRaises(PlaybookError) as drift:
+                workflow.submit_transcript(proposal["id"], "Errors: 1", proposal["id"], "operator")
+            self.assertEqual(drift.exception.code, "target_changed")
+            self.assertEqual(workflow.current()["state"], "waiting_for_operator")
+            self.assertNotIn("evidence", workflow.current())
+            self.assertEqual(hub.analyze_calls, [])
 
     def test_memory_workflow_target_drift_blocks_transcript_and_review_without_calling_replacement(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -797,6 +797,21 @@ static std::string usb_gadget_root() {
     return override && *override ? override : "/sys/kernel/config/usb_gadget/pikvm";
 }
 
+static std::vector<std::string> usb_config_links(const std::string &config_dir) {
+    std::vector<std::string> links;
+    if (DIR *config = opendir(config_dir.c_str())) {
+        while (dirent *entry = readdir(config)) {
+            if (entry->d_name[0] == '.') continue;
+            struct stat st{};
+            const std::string path = config_dir + "/" + entry->d_name;
+            if (lstat(path.c_str(), &st) == 0 && S_ISLNK(st.st_mode)) links.push_back(entry->d_name);
+        }
+        closedir(config);
+    }
+    std::sort(links.begin(), links.end());
+    return links;
+}
+
 static std::string usb_udc_root() {
     // Tests point this at a fixture. The production default is the kernel's
     // USB device-controller class; no path in /sys is ever written here.
@@ -1064,22 +1079,35 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         if (memory_findings_handle_http(c, hm, audit_user)) return;
         if (mg_match(hm->uri, mg_str("/api/usb/profile"), NULL)) {
             if (mg_strcasecmp(hm->method, mg_str("GET")) == 0) {
-                auto linked = [](const char *name) {
-                    const std::string path = std::string("/sys/kernel/config/usb_gadget/pikvm/configs/c.1/") + name;
-                    struct stat st{};
-                    return lstat(path.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
+                const std::string config_dir = usb_gadget_root() + "/configs/c.1";
+                const std::vector<std::string> active = usb_config_links(config_dir);
+                auto linked = [&active](const char *name) {
+                    return std::find(active.begin(), active.end(), name) != active.end();
                 };
+                const std::set<std::string> managed = {"hid.usb0", "hid.usb1", "mass_storage.usb0", "ncm.usb0"};
+                std::vector<std::string> unmanaged;
+                for (const std::string &name : active) {
+                    if (!managed.count(name)) unmanaged.push_back(name);
+                }
                 const bool hid = linked("hid.usb0") && linked("hid.usb1");
                 const bool ncm = linked("ncm.usb0");
                 const bool media = linked("mass_storage.usb0");
-                const char *profile = !hid ? "unavailable" : ncm ? (media ? "full" : "netboot") :
-                                      media ? "kvm" : "unknown";
+                const char *profile = !unmanaged.empty() ? "custom" : !hid ? "unavailable" :
+                                      ncm ? (media ? "full" : "netboot") : media ? "kvm" : "unknown";
+                std::string unmanaged_json = "[";
+                for (size_t index = 0; index < unmanaged.size(); ++index) {
+                    if (index) unmanaged_json += ",";
+                    unmanaged_json += json_string(unmanaged[index]);
+                }
+                unmanaged_json += "]";
                 const char *enabled = std::getenv("KVM_USB_PROFILE_ACTIONS");
                 mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
                               "{\"profile\":\"%s\",\"actions_enabled\":%s,"
+                              "\"unmanaged_functions\":%s,"
                               "\"network_configuration\":\"unchanged\","
                               "\"target_enumeration\":\"unverified\"}\n",
-                              profile, enabled && std::strcmp(enabled, "1") == 0 ? "true" : "false");
+                              profile, enabled && std::strcmp(enabled, "1") == 0 ? "true" : "false",
+                              unmanaged_json.c_str());
                 return;
             }
             if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {

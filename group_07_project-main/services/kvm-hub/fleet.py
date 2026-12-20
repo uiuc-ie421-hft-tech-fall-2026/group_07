@@ -22,6 +22,7 @@ import threading
 import time
 
 import node_metrics
+import telemetry_history
 import server as mcp  # services/kvm-mcp/server.py
 from ipmi import IpmiError
 
@@ -117,7 +118,8 @@ class Fleet:
         # and hooks run in the background after each check (name, snapshot).
         self.info_needed = None
         self.after_check = []
-        self.node_metrics = node_metrics.NodeMetrics(hub, clock=clock)
+        self.telemetry = telemetry_history.TelemetryHistory(self.state_dir, clock=clock)
+        self.node_metrics = node_metrics.NodeMetrics(hub, clock=clock, recorder=self.telemetry.record_usage)
         self._metrics_thread = None
 
     # Snapshots ------------------------------------------------------------------------
@@ -157,6 +159,11 @@ class Fleet:
             snapshot["sensor_count"] = sensors.get("count") if isinstance(sensors, dict) else None
             if isinstance(sensors, dict) and sensors.get("error") and not snapshot.get("error"):
                 snapshot["attention"].append("sensors unreadable: " + sensors["error"])
+            if isinstance(sensors, dict):
+                try:
+                    self.telemetry.record_sensors(name, sensors.get("readings"), at=self.clock())
+                except Exception:
+                    pass  # history must never break the fleet check
             fan = overview.get("fan_mode")
             snapshot["fan_mode"] = fan if isinstance(fan, str) else None
             if isinstance(events, dict) and not events.get("error"):
@@ -387,3 +394,4 @@ class Fleet:
         self._stop.set()
         self._wake.set()
         self.node_metrics.stop()
+        self.telemetry.stop()
