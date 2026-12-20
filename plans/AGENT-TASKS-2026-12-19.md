@@ -650,7 +650,7 @@
 
 <a id="inv05"></a>
 
-- [ ] **INV05 · Reconcile time and error observation history** · P1 · After [DISK06](#disk06)
+- [x] **INV05 · Reconcile time and error observation history** · P1 · After [DISK06](#disk06)
   - **Implement** — Use `web/clock_observations_ui.js`, `web/edac_finding.js`, `tests/test_clock_api.py` and `tests/test_edac_api.py`. Keep unavailable PTP distinct from a measured offset and historical errors distinct from a new count increase. Prevent silent source switching.
   - **Verify** — `make test-memory-findings test-frontend`. Replay counter reset, unavailable device, future timestamp, reordered imports and another target with the same locator.
   - **Write up** — What is measured, what is derived and what cannot be concluded.
