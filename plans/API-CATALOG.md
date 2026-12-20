@@ -237,7 +237,7 @@ a BMC. Continue, image inspection and verify stay bound to the session's origina
 power/LED observations remain unlinked until a physical mapping is verified; automated
 power evidence comes only from the selected BMC. A memory finding is used only when its
 machine ID matches the target's linked inventory ID.
-Implemented in `services/kvm-hub/playbook.py` and `services/kvm-hub/hub.py` with offline tests ([#77](https://github.com/ShadoHax/ie421fa26/issues/77)); UI wiring (AG03) and live acceptance (R10) remain open.
+Implemented in `services/kvm-hub/playbook.py` and `services/kvm-hub/hub.py` with offline tests ([#77](https://github.com/ShadoHax/ie421fa26/issues/77)); the console UI sends the displayed target and endpoint revision after AG03 ([#130](https://github.com/ShadoHax/ie421fa26/issues/130)). Live acceptance (R10) remains open.
 
 | Method | Path | Notes |
 |---|---|---|
@@ -290,7 +290,7 @@ Plan states: `awaiting_approval`, `declined`, `expired` (4 h, or a hub restart),
 
 ### Power supplies and hardware profiles
 
-Served by kvm-hub with the console's sign-in (**exists**; see `docs/HARDWARE-PROFILES.md`). Stored in the hub's state directory as `hardware-profiles.json`. The power supply summary is in each `GET /hub/api/fleet` server as `power_supplies {expected, expected_source, expected_confirmed?, detected, ok, fault, warning, not_detected, unknown, text, source, supplies[{name, status, detail, state}]}`, with `info_needed {open, questions[]}`; the fleet adds `power_supplies {servers_with_fault, servers_short, faults, warnings, expected_unknown}` and `info_needed` (servers with open questions). A supply in fault, or fewer detected than expected, is added to the server's `attention` list.
+Served by kvm-hub with the console's sign-in (**exists**; see `docs/HARDWARE-PROFILES.md`). Stored in the hub's state directory as `hardware-profiles.json`. The power supply summary is in each `GET /hub/api/fleet` server as `power_supplies {desired, desired_source, desired_confirmed?, expected, expected_source, expected_confirmed?, bay_count, bay_count_source, bay_count_confirmed?, detected, installed, assessment, numbering_disagreement, ok, fault, warning, not_detected, unknown, text, source, supplies[{name, status, detail, state}]}`, with `info_needed {open, questions[]}`. `desired` is the reviewed intended installed count (`psu_desired`), independent of physical `bay_count`; the `expected` fields are compatibility aliases; `installed`/`detected` is observed presence and `supplies[]` keeps per-bay presence and health. The fleet adds `power_supplies {servers_with_fault, servers_short, faults, warnings, expected_unknown}` and `info_needed` (servers with open questions). A supply in fault, or fewer installed than the reviewed intent, is added to the server's `attention` list.
 
 | Method | Path | Notes |
 |---|---|---|
@@ -340,9 +340,9 @@ Not a kvm-web JSON API, but part of the contract:
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/api/video/token` | `{url, token, expires_in}` for players that struggle with cookies. Any signed-in role. 60 s, reusable for the HDMI WHEP offer and its session resource (`?token=` appended); `/api/auth/verify` accepts it only for those paths in Caddy's `X-Forwarded-Uri`. The separate webcam viewer requires a signed-in browser session. Bound to the issuing session (ends at sign-out or role change); ≤ 8 per session. (**exists**; see `docs/AUTH.md`) |
-| GET | `/api/video/health` | `{ok, last_frame_age_s}` based on tee mtime |
+| GET | `/api/video/health` | `{ok, last_frame_age_s, capture_mode, capture_mode_state, frame_freshness}`; `ok`/`last_frame_age_s` keep their old boolean/number-or-null types, while mode and freshness separately report trusted capture configuration and heartbeat age (see `docs/VIDEO-HEALTH.md`) |
 | GET | `/api/agent/snapshot` | Authenticated JPEG still from the existing capture process; 503 if missing or older than 3 seconds. |
-| GET | `/api/agent/observation` | Authenticated read-only power LED state and video heartbeat with observation time, input status, `action_in_progress` and the latest memory finding; no BMC inference. |
+| GET | `/api/agent/observation` | Authenticated read-only power LED state and the same video health object with observation time, input status, `action_in_progress` and the latest memory finding; `hardware.capture_device` remains only the local `/dev/video*` probe, with no BMC or remote-capture inference. |
 
 Stall signal for UI: if `last_frame_age_s > 2.5`, show stall banner (replaces guessing from MediaMTX alone).
 

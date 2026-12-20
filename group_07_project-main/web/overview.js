@@ -104,9 +104,9 @@ function overviewRows(state) {
     value: state.bmcVideoSource ? "BMC iKVM" : !video ? "Unknown" : video.ok ? "Frames arriving" : age === null ? "No frame observed" : "Stale",
     detail: state.bmcVideoSource ? "BMC transport available; a visible target frame is not confirmed."
       : !video ? "Video health unavailable"
-      : age === null ? hardware?.capture_device === false
-        ? "No video capture device is detected on the hub"
-        : "The capture pipeline has not written a frame"
+      : age === null ? (typeof captureEligibility === "function" && captureEligibility(video, hardware).state === "unavailable"
+        ? captureEligibility(video, hardware).detail
+        : "The capture pipeline has not written a frame")
       : `Last frame ${age < 120 ? `${age.toFixed(1)} s` : `${Math.round(age / 60)} min`} ago`,
   });
 

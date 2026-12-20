@@ -179,7 +179,9 @@ TOOLS = [
          "Override the boot device for the next boot (or every boot with persistent=true).",
          {"device": {"type": "string", "enum": list(BOOT_DEVICES)},
           "persistent": {"type": "boolean", "default": False},
-          "efi": {"type": "boolean", "default": False, "description": "Request UEFI boot"}},
+          # No default: an absent efi means the caller expressed no firmware-mode preference,
+          # and a Redfish target then keeps its current mode instead of being forced to legacy.
+          "efi": {"type": "boolean", "description": "Request UEFI boot; omit for no mode preference"}},
          required=("server", "device"), level="control", capability="boot_device"),
     tool("identify_led", "Chassis identify LED",
          "Blink the chassis identify LED for some seconds, force it on, or turn it off (seconds=0).",
@@ -187,7 +189,10 @@ TOOLS = [
           "force": {"type": "boolean", "default": False}},
          level="control", capability="identify"),
     tool("get_fan_status", "Read fan status",
-         "BMC fan mode, zone duties where readable, and fan speed sensors.", capability="fan_mode"),
+         "BMC fan mode, zone duties where readable, and fan speed sensors.",
+         {"max_age": {"type": "integer", "minimum": 0, "maximum": 300, "default": 30,
+                      "description": "Maximum sensor sample age in seconds; 0 forces a fresh read"}},
+         capability="fan_mode"),
     tool("set_fan_mode", "Set BMC fan mode",
          "Set the BMC's fan mode (Supermicro: standard, full, optimal, heavy_io; X10+ also pue. Dell iDRAC 7/8: "
          "standard = automatic, full = manual). Use full before set_fan_duty.",
@@ -632,13 +637,13 @@ class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTool
     def tool_power(self, driver, server, action):
         return {"server": server, **driver.power(action)}
 
-    def tool_set_boot_device(self, driver, server, device, persistent, efi):
+    def tool_set_boot_device(self, driver, server, device, persistent=False, efi=None):
         return {"server": server, **driver.set_boot_device(device, persistent, efi)}
 
     def tool_identify_led(self, driver, server, seconds, force):
         return {"server": server, **driver.identify(seconds, force)}
 
-    def tool_get_fan_status(self, driver, server):
+    def tool_get_fan_status(self, driver, server, max_age=30):
         result = {"server": server, **driver.fan_mode()}
         duties = []
         for zone in driver.fan_zones:
@@ -648,7 +653,7 @@ class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTool
                 duties.append({"zone": zone, "error": str(error)})
         result["zones"] = duties
         try:
-            result["fans"] = driver.sensors(kind="fan", thresholds=False, max_age=30)
+            result["fans"] = driver.sensors(kind="fan", thresholds=False, max_age=max_age)
         except IpmiError as error:
             result["fans"] = {"error": str(error)}
         return result
@@ -709,21 +714,33 @@ class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTool
                 log = driver.event_log(events).get("events")
             except IpmiError:
                 log = None
-        profile = self.hardware_profiles.expected_psus(server) if self.hardware_profiles else None
+        bay_profile = self.hardware_profiles.expected_psus(server) if self.hardware_profiles else None
+        desired_profile = (self.hardware_profiles.desired_psus(server)
+                           if self.hardware_profiles and hasattr(self.hardware_profiles, "desired_psus") else None)
         expected = expected_source = confirmed = None
-        # A person's answer (or confirmed guess) first, then the bays a Redfish BMC lists, then a guess.
-        if profile and profile["confirmed"] and profile["source"] != "redfish":
-            expected, expected_source, confirmed = profile["value"], profile["source"], True
+        bay_count = bay_count_source = bay_count_confirmed = None
+        # The chassis bay count and the reviewed intended installed count are separate facts.
+        # A person's bay answer (or confirmed guess) first, then the bays a Redfish BMC lists, then a guess.
+        if bay_profile and bay_profile["confirmed"] and bay_profile["source"] != "redfish":
+            bay_count, bay_count_source, bay_count_confirmed = bay_profile["value"], bay_profile["source"], True
         elif slots:
-            expected, expected_source, confirmed = len(supplies), "redfish", True
-        elif profile:
-            expected, expected_source, confirmed = profile["value"], profile["source"], profile["confirmed"]
+            bay_count, bay_count_source, bay_count_confirmed = len(supplies), "redfish", True
+        elif bay_profile:
+            bay_count = bay_profile["value"]
+            bay_count_source = bay_profile["source"]
+            bay_count_confirmed = bay_profile["confirmed"]
+        if desired_profile:
+            expected = desired_profile["value"]
+            expected_source = desired_profile["source"]
+            confirmed = desired_profile["confirmed"]
         if bays and (source == "ipmi" or not supplies):
             if not supplies:
                 source = "smbios"
             supplies = psu.with_inventory(supplies, bays, scanned_at)
         return {"server": server, **psu.summarize(supplies, expected, expected_source, log, source,
-                                                  expected_confirmed=confirmed)}
+                                                  expected_confirmed=confirmed, bay_count=bay_count,
+                                                  bay_count_source=bay_count_source,
+                                                  bay_count_confirmed=bay_count_confirmed)}
 
     def tool_hardware_profile(self, driver, server):
         view = self._profiles().view(server)

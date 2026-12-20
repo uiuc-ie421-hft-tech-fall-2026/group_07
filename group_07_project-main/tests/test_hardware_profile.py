@@ -136,16 +136,18 @@ class InventoryTest(ProfileCase):
         self.assertNotIn("32768", self.profiles.path.read_text())
         self.assertNotIn("test-only", self.profiles.path.read_text())
         rows = psu.with_inventory([], *self.profiles.supply_inventory("bare"))
-        self.assertEqual(psu.summarize(rows, expected=2)["detected"], 1)
+        self.assertEqual(psu.summarize(rows, expected=2, bay_count=2)["detected"], 1)
         live = [{"name": "PS2 Status", "bits": [0, 1]}]
         merged = psu.with_inventory(live, *self.profiles.supply_inventory("bare"))
         self.assertEqual(len(merged), 2)
         self.assertEqual(merged[0]["model"], "PWS-751P-1R")
-        self.assertEqual(psu.summarize(merged, expected=2)["fault"], 1)
+        self.assertEqual(psu.summarize(merged, expected=2, bay_count=2)["fault"], 1)
         hub = types.SimpleNamespace(hardware_profiles=self.profiles)
         with patch.object(psu, "read", side_effect=supermicro.IpmiError("unavailable", "unreachable")):
             summary = mcp.Hub.tool_power_supply_status(hub, driver, "bare", 0)
-            self.assertEqual((summary["detected"], summary["expected"], summary["source"]), (1, 2, "smbios"))
+            self.assertEqual((summary["detected"], summary["expected"], summary["bay_count"],
+                              summary["assessment"], summary["source"]),
+                             (1, None, 2, "unknown_intent", "smbios"))
         self.now += hw.OBSERVE_EVERY_S
         self.assertEqual(self.profiles.supply_inventory("bare"), ([], None))
 
@@ -494,8 +496,8 @@ class QuestionTest(ProfileCase):
         self.assertEqual(self.profiles.view("bare")["fields"]["board_model"]["state"], "unknown")
 
     def test_set_confirm_skip_and_reopen(self):
-        view, names = self.profiles.answer("x9", "psu_expected", "set", {"psu_expected": "2"}, 0, "alice")
-        self.assertEqual(names, ["psu_expected"])
+        view, names = self.profiles.answer("x9", "psu_expected", "set", {"psu_expected": "2", "psu_desired": 2}, 0, "alice")
+        self.assertEqual(sorted(names), ["psu_desired", "psu_expected"])
         self.assertEqual((view["fields"]["psu_expected"]["value"], view["fields"]["psu_expected"]["source"],
                           view["fields"]["psu_expected"]["state"], view["version"]), (2, "manual", "known", 1))
         view, _ = self.profiles.answer("x9", "fans", "confirm", None, 1, "alice")
@@ -527,6 +529,39 @@ class QuestionTest(ProfileCase):
         self.assertEqual(view["fields"]["fans"]["value"], "replaced")
         self.assertTrue(any("600-3000 RPM" in note for note in view["notes"]))
 
+    def test_intended_supplies_are_checked_against_known_bays_atomically(self):
+        before = self.version()
+        with self.assertRaises(hw.HardwareError) as caught:
+            self.profiles.edit("x9", {"psu_expected": 1, "psu_desired": 2}, before, "alice")
+        self.assertIn("cannot exceed", str(caught.exception))
+        self.assertEqual(self.version(), before)
+        self.assertIsNone(self.profiles.view("x9")["fields"]["psu_expected"]["value"])
+        self.assertIsNone(self.profiles.desired_psus("x9"))
+
+        view, names = self.profiles.edit("x9", {"psu_expected": 2, "psu_desired": 2}, before, "alice")
+        self.assertEqual(sorted(names), ["psu_desired", "psu_expected"])
+        self.assertEqual(self.profiles.desired_psus("x9"), {"value": 2, "source": "manual", "confirmed": True})
+        with self.assertRaises(hw.HardwareError):
+            self.profiles.edit("x9", {"psu_expected": 1}, view["version"], "bob")
+        self.assertEqual(self.profiles.view("x9")["fields"]["psu_expected"]["value"], 2)
+
+        view, _ = self.profiles.edit("x9", {"psu_expected": 1, "psu_desired": 1}, view["version"], "bob")
+        self.assertEqual((view["fields"]["psu_expected"]["value"], view["fields"]["psu_desired"]["value"]), (1, 1))
+        view, _ = self.profiles.edit("x9", {"psu_expected": 2}, view["version"], "bob")
+        self.assertEqual((view["fields"]["psu_expected"]["value"], view["fields"]["psu_desired"]["value"]), (2, 1))
+
+    def test_known_bays_leave_the_intent_question_open_until_answered_or_skipped(self):
+        view, _ = self.profiles.answer("x9", "psu_expected", "set", {"psu_expected": 2}, 0, "alice")
+        question = next(question for question in view["questions"] if question["id"] == "psu_expected")
+        self.assertEqual((question["state"], question["guess"]), ("unknown", None))
+        self.assertEqual(question["fields"][1]["field"], "psu_desired")
+        view, _ = self.profiles.answer("x9", "psu_expected", "set", {"psu_desired": 1}, view["version"], "alice")
+        self.assertNotIn("psu_expected", [question["id"] for question in view["questions"]])
+
+        view, _ = self.profiles.answer("twin", "psu_expected", "set", {"psu_expected": 2}, 0, "alice")
+        view, _ = self.profiles.answer("twin", "psu_expected", "skip", None, view["version"], "alice")
+        self.assertNotIn("psu_expected", [question["id"] for question in view["questions"]])
+
     def test_version_check(self):
         with self.assertRaises(hw.HardwareError) as caught:
             self.profiles.edit("x9", {"chassis_model": "CSE-815TQ-R700"}, None, "alice")
@@ -536,6 +571,14 @@ class QuestionTest(ProfileCase):
             self.profiles.edit("x9", {"chassis_model": "CSE-815TQ-600B"}, 0, "bob")
         view, _ = self.profiles.edit("x9", {"chassis_model": None}, 1, "bob")
         self.assertEqual(view["fields"]["chassis_model"]["state"], "unknown")
+
+    def test_a_scan_created_psu_conflict_does_not_block_unrelated_profile_edits(self):
+        view, _ = self.profiles.edit("x9", {"psu_desired": 2}, 0, "alice")
+        self.assertTrue(self.profiles.observe_value("x9", "psu_expected", 1, "redfish"))
+        view, _ = self.profiles.edit("x9", {"chassis_model": "CSE-815TQ-R700"}, self.version(), "bob")
+        self.assertEqual(view["fields"]["chassis_model"]["value"], "CSE-815TQ-R700")
+        with self.assertRaises(hw.HardwareError):
+            self.profiles.edit("x9", {"psu_desired": 3}, view["version"], "bob")
 
     def test_a_manual_value_beats_one_read_from_the_bmc(self):
         self.profiles.observe("x9")
@@ -627,7 +670,7 @@ class LookupTest(ProfileCase):
         self.assertEqual(len(self.asked), 1)
 
     def test_redfish_bay_count_is_recorded(self):
-        self.profiles.after_check("x9", {"power_supplies": {"expected": 2, "expected_source": "redfish"}})
+        self.profiles.after_check("x9", {"power_supplies": {"bay_count": 2, "bay_count_source": "redfish"}})
         field = self.profiles.view("x9")["fields"]["psu_expected"]
         self.assertEqual((field["value"], field["source"], field["state"]), (2, "redfish", "known"))
 

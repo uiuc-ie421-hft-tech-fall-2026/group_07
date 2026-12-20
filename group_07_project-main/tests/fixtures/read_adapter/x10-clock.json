@@ -1,0 +1,54 @@
+{
+  "operation": "clock_event_destinations",
+  "server": "x10-lab",
+  "driver": "redfish",
+  "source": "driver.clock_inventory",
+  "raw": {
+    "clock": {
+      "present": true,
+      "local_time": "2026-11-21T09:30:00",
+      "offset": "+00:00",
+      "utc_instant": "2026-11-21T09:30:00Z",
+      "qualification": "normalized",
+      "clock_skew_seconds": 0.0,
+      "provenance": {"datetime": "Manager.DateTime", "offset": "Manager.DateTimeOffset"},
+      "credential_note": "fixture-secret"
+    },
+    "ntp": {"present": true, "enabled": true, "server_count": 1},
+    "syslog": {
+      "present": true,
+      "enabled": true,
+      "destination_count": 1,
+      "destinations": [{"index": 1, "enabled": true}],
+      "inconsistent_flags": false
+    },
+    "restricted": {
+      "ntp": {"servers": ["192.0.2.5"]},
+      "syslog": {"destinations": [{"index": 1, "enabled": true, "address": "192.0.2.20", "port": 514, "protocol": "udp", "password": "fixture-secret"}]}
+    },
+    "unexpected_private": "fixture-secret"
+  },
+  "expected_fields": {
+    "clock": {
+      "present": true,
+      "local_time": "2026-11-21T09:30:00",
+      "offset": "+00:00",
+      "utc_instant": "2026-11-21T09:30:00Z",
+      "qualification": "normalized",
+      "clock_skew_seconds": 0.0,
+      "provenance": {"datetime": "Manager.DateTime", "offset": "Manager.DateTimeOffset"}
+    },
+    "ntp": {"present": true, "enabled": true, "server_count": 1},
+    "syslog": {
+      "present": true,
+      "enabled": true,
+      "destination_count": 1,
+      "destinations": [{"index": 1, "enabled": true}],
+      "inconsistent_flags": false
+    },
+    "restricted": {
+      "ntp": {"servers": ["192.0.2.5"]},
+      "syslog": {"destinations": [{"index": 1, "enabled": true, "address": "192.0.2.20", "port": 514, "protocol": "udp"}]}
+    }
+  }
+}

@@ -199,3 +199,25 @@ and the fake ipmitool X9 in the gateway test. Still to check on hardware:
 - that the SSH check fails during a panic and passes after the reboot;
 - the time from detection to proposal on the live hub;
 - that the Hub page shows the proposal and the alert.
+
+## The CMOS-clear proposal boundary (PIN03)
+
+`GET /hub/api/agent/playbook/cmos-proposal` (operator+) answers an inert proposal — evidence
+and wording, never a decision. The exact manual boundary:
+
+- the proposal exists only while the rack layout assigns the console's pins to the same machine
+  being diagnosed (`unmapped` denial otherwise, naming whichever machine the pins actually reach),
+  and the selected BMC reports chassis power **off** in a fresh read (`power_not_off`,
+  `power_unknown` denials otherwise — power is never assumed);
+- it carries the server alias, the controller machine, the endpoint mapping revision, the layout
+  version, the power sample time, the reason and the expected manual recovery (lost firmware
+  settings, clock, boot order, slower first boot);
+- it holds no confirmation material of any kind and writes nothing to the saved playbook state —
+  there is no token to replay, leak or go stale, and every reload re-reads the evidence, so a
+  changed target, mapping revision or layout produces a different answer on the very next call;
+- the review link in the playbook panel only opens the existing admin confirmation flow on the
+  console page with the machine selected; the attended-only actuation boundary there (admin role,
+  confirmed action, hub pins interlock) is unchanged, and the browser flow performs zero POSTs.
+
+Attended-only proof for T5/T11 stays manual: the offline evidence covers the proposal's binding
+and inertness, not a real clear on these boards — see W08 before any T5 work.

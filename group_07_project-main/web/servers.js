@@ -543,8 +543,43 @@
     group.appendChild(el("span", { class: "summary-meta fleet-power-note" }, powerStateNote(server.power)));
     if (state) group.appendChild(el("span", { class: state.error ? "fleet-error fleet-power-result" : "summary-meta fleet-power-result",
       role: state.error ? "alert" : "status" }, state.message));
+    // Bounded chassis identify (PAR13): one fixed finite duration, target-bound confirmation,
+    // disabled while a request is pending. Physical confirmation that the LED is really
+    // blinking is a separate observation the page cannot make — it stays an unfilled field.
+    const identify = identifyState.get(server.name);
+    const identifyButton = el("button", { class: "btn", type: "button" }, "Blink identify LED (15 s)");
+    identifyButton.title = "Ask the BMC to blink the chassis identify LED for 15 seconds. " +
+      "On a BMC without timed blink the LED stays on until a seconds=0 request turns it off.";
+    identifyButton.disabled = !!identify?.busy;
+    if (identify?.busy) identifyButton.title = "An identify request is already in progress.";
+    identifyButton.addEventListener("click", async () => {
+      if (identifyState.get(server.name)?.busy) return;
+      if (!root.confirm("Blink the identify LED of " + server.name + " (BMC " + destination + ") for 15 seconds?")) return;
+      identifyState.set(server.name, { busy: true, message: "Identify requested…" });
+      renderPage(page.data);
+      try {
+        const confirm = { server: server.name, host: server.host, endpoint: route, seconds: 15 };
+        const reply = await api("bmc/" + encodeURIComponent(server.name) + "/identify",
+          { method: "POST", body: JSON.stringify({ seconds: 15, confirm }) });
+        // Redfish has no timed blink: the driver then says the LED stays on until turned off.
+        // Show that note rather than promising an automatic shutoff the target cannot do.
+        identifyState.set(server.name, { message: reply.note ? "Identify accepted. " + reply.note
+          : "Identify request accepted by the BMC. The LED blinks for 15 seconds." });
+      } catch (error) {
+        identifyState.set(server.name, { error: true, message: "Identify unconfirmed: " + error.message });
+      }
+      renderPage(page.data);
+    });
+    group.appendChild(identifyButton);
+    group.appendChild(el("span", { class: "summary-meta fleet-identify-seen" },
+      "LED seen blinking: " + (identify?.seen || "not observed")));
+    if (identify) group.appendChild(el("span", { class: identify.error ? "fleet-error fleet-power-result" : "summary-meta fleet-power-result",
+      role: identify.error ? "alert" : "status" }, identify.message));
     return group;
   }
+
+  // Keep identify pending state with its target across polls and navigation.
+  const identifyState = new Map();
 
   // Keep memtest pending state, stale-check guard and replies with their target across polls.
   const memtestState = new Map();
@@ -736,6 +771,9 @@
     $("fleet-hardware").hidden = !hardware;
     $("fleet-poll").textContent = data.total ? "Checked every " + Math.round(data.poll_seconds / 60 * 10) / 10 +
       " min" + (data.agent && data.agent.auto && data.agent.provider !== "off" ? "; the agent rewrites the summary when something changes" : "") : "";
+    root.kvmCanControl = !!data.can_control;
+    root.kvmFleetServers = Object.fromEntries(data.servers.map(server =>
+      [server.name, { host: server.host, endpoint: server.endpoint, access: server.access }]));
     const selectedName = focusFrom(location.hash, data.servers.map(server => server.name));
     const selected = data.servers.find(server => server.name === selectedName);
     arrange(!!selected);
