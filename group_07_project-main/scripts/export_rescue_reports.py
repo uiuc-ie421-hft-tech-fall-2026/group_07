@@ -97,7 +97,11 @@ def validate_archive(archive_path):
     if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_ARCHIVE_BYTES or archive_path.is_symlink():
         _fail("archive is not a bounded regular file")
     payloads = {}
-    with tarfile.open(archive_path) as archive:
+    try:
+        archive = tarfile.open(archive_path, "r:")
+    except tarfile.ReadError as exc:
+        _fail(f"archive is not an uncompressed tar: {exc}")
+    with archive:
         members = archive.getmembers()
         if len(members) > MAX_MEMBERS:
             _fail("too many archive members")
@@ -120,6 +124,7 @@ def validate_archive(archive_path):
         total = sum(member.size for member in members if member.isreg())
         if total > MAX_TOTAL_BYTES:
             _fail("archive payloads exceed the total size bound")
+        observations = {}
         for kind, entry in entries.items():
             data = archive.extractfile(entry["path"]).read(MAX_MEMBER_BYTES + 1)
             if len(data) != entry["size"]:
@@ -134,7 +139,23 @@ def validate_archive(archive_path):
                 _fail(f"{kind}: payload is not valid JSON")
             if not isinstance(identity, dict) or identity.get("machine_id") != target:
                 _fail(f"{kind}: payload machine_id does not match the manifest target")
+            observed = identity.get("observed_at")
+            if not isinstance(observed, str) or not TIME.fullmatch(observed):
+                _fail(f"{kind}: payload observed_at is not a UTC timestamp")
             payloads[kind] = data
+            observations[kind] = observed
+    # Filenames repeat across boots, so a bundle can silently mix a retained older
+    # report with this boot's. One collection session completes in seconds: refuse
+    # any spread wider than fifteen minutes, and anything after the manifest time.
+    import datetime as dt
+    times = {kind: dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+             for kind, value in observations.items()}
+    created_dt = dt.datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ")
+    for kind, moment in times.items():
+        if moment > created_dt:
+            _fail(f"{kind}: payload is newer than the manifest itself")
+    if (max(times.values()) - min(times.values())) > dt.timedelta(minutes=15):
+        _fail("payloads span more than fifteen minutes: not one collection session")
     return target, created, payloads
 
 
@@ -175,7 +196,16 @@ def stage(archive_path, staging_root, run_id):
     return run_dir
 
 
-def import_staged(run_dir, store_dir):
+def default_stores():
+    """The stores the hub actually reads, matching the importer service defaults."""
+    return {
+        "inventory": os.environ.get("KVM_INVENTORY_PATH", "/var/lib/kvm/inventory/snapshots.jsonl"),
+        "edac": os.environ.get("KVM_EDAC_PATH", "/var/lib/kvm/diagnostics/edac.jsonl"),
+        "clock": os.environ.get("KVM_CLOCK_PATH", "/var/lib/kvm/diagnostics/clock.jsonl"),
+    }
+
+
+def import_staged(run_dir, stores):
     """Run the three existing importers against a staged tree. Returns per-kind counts."""
     import importlib.util
     counts = {}
@@ -185,7 +215,7 @@ def import_staged(run_dir, store_dir):
             f"import_rescue_{kind}", scripts / f"import_rescue_{kind}.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        counts[kind] = module.import_snapshots(str(run_dir), str(Path(store_dir) / f"{kind}.jsonl"))
+        counts[kind] = module.import_snapshots(str(run_dir), str(stores[kind]))
     return counts
 
 
@@ -200,7 +230,7 @@ def main(argv):
     except Rejected as exc:
         print(f"Rejected: {exc}", file=sys.stderr)
         return 1
-    counts = import_staged(run_dir, Path(argv[2]) / "store")
+    counts = import_staged(run_dir, default_stores())
     print(f"Staged {run_dir}: " + ", ".join(f"{kind}={count}" for kind, count in counts.items()))
     return 0
 

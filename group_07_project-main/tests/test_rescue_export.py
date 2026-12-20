@@ -75,6 +75,7 @@ class ExportTest(unittest.TestCase):
         self.staging.mkdir()
         self.store = self.staging / "store"
         self.store.mkdir()
+        self.stores = {kind: self.store / f"{kind}.jsonl" for kind in export.KINDS}
         self.archive = self.root / "handoff.tar"
 
     def build(self, members=None):
@@ -90,14 +91,14 @@ class ExportTest(unittest.TestCase):
         for kind in export.KINDS:
             staged = (run_dir / TARGET / f"{kind}.json")
             self.assertEqual(json.loads(staged.read_text())["machine_id"], TARGET)
-        counts = export.import_staged(run_dir, self.store)
+        counts = export.import_staged(run_dir, self.stores)
         self.assertEqual(counts, {"inventory": 1, "edac": 1, "clock": 1})
 
     def test_importing_the_same_run_twice_adds_no_history(self):
         self.build()
         run_dir = self.stage()
-        first = export.import_staged(run_dir, self.store)
-        second = export.import_staged(run_dir, self.store)
+        first = export.import_staged(run_dir, self.stores)
+        second = export.import_staged(run_dir, self.stores)
         self.assertEqual(first, {"inventory": 1, "edac": 1, "clock": 1})
         self.assertEqual(second, {"inventory": 0, "edac": 0, "clock": 0})
         lines = (self.store / "inventory.jsonl").read_text().splitlines()
@@ -177,6 +178,32 @@ class ExportTest(unittest.TestCase):
         payloads["inventory"] = dict(payloads["inventory"], machine_id="other-target")
         members = manifest_for(payloads)
         self.reject(members)
+
+    def test_compressed_archive_is_rejected(self):
+        import gzip
+        self.build()
+        compressed = self.root / "handoff.tar.gz"
+        with open(self.archive, "rb") as source, gzip.open(compressed, "wb") as sink:
+            sink.write(source.read())
+        with self.assertRaises(export.Rejected):
+            export.stage(compressed, self.staging, "run-0001")
+        self.assertEqual(os.listdir(self.staging), ["store"])
+
+    def test_reports_spanning_boots_are_rejected(self):
+        payloads = {kind: dict(data) for kind, data in PAYLOADS.items()}
+        # A retained report from an earlier boot rides along: same machine, stale time.
+        payloads["edac"]["observed_at"] = "2026-12-09T10:00:01Z"
+        self.reject(manifest_for(payloads))
+
+    def test_payload_newer_than_manifest_is_rejected(self):
+        payloads = {kind: dict(data) for kind, data in PAYLOADS.items()}
+        payloads["clock"]["observed_at"] = "2026-12-09T12:04:59Z"
+        payloads["inventory"]["observed_at"] = "2026-12-09T12:04:55Z"
+        payloads["edac"]["observed_at"] = "2026-12-09T12:04:56Z"
+        members = manifest_for(payloads)
+        # created_at (12:05) is fine here; now make one payload exceed it
+        payloads["clock"]["observed_at"] = "2026-12-09T12:06:00Z"
+        self.reject(manifest_for(payloads))
 
     def test_run_id_collision_is_rejected(self):
         self.build()

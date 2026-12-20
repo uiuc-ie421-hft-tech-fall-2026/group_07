@@ -15,9 +15,13 @@ rescue LUN (target writes)  →  handoff.tar (manual copy)  →  export_rescue_r
 - Copying is manual and one-way: any transport that preserves bytes (USB stick,
   `scp` from a rescue shell) is acceptable because the boundary validates content,
   not provenance of the copy.
+- The archive must be an **uncompressed** tar (`tar cf`, never `-z`): compression hides
+  parse work behind a small bounded file, so compressed input is refused outright.
 - `scripts/export_rescue_reports.py ARCHIVE STAGING_ROOT RUN_ID` performs validation,
   staging and import in that order. Staging and import never happen unless the whole
-  archive validates.
+  archive validates. Imports write to the stores the hub actually reads
+  (`KVM_INVENTORY_PATH`/`KVM_EDAC_PATH`/`KVM_CLOCK_PATH` or their service defaults),
+  not anywhere inside the staging root.
 
 ## Manifest schema
 
@@ -53,6 +57,10 @@ All of these fail the archive with no staging write at all:
 - any declared digest or size mismatching the payload bytes
 - any payload whose `machine_id` does not match the manifest target (mixed-target bundle)
 - undeclared members, duplicate member names, non-regular members (symlinks, devices)
+- compressed input of any kind (see above)
+- payloads whose observation times span more than fifteen minutes or postdate the
+  manifest — filenames repeat across boots, so a wider spread means the bundle mixes
+  a retained older report with this boot's instead of carrying one collection session
 - member over 64 KiB or total payload over 256 KiB
 - reusing a run id that already has a staging tree
 
