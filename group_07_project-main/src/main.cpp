@@ -134,9 +134,12 @@ static std::string s_usb_media;
 // Global GPIO Config
 GpioConfig g_gpio;
 
-static bool path_present(const char *path) {
+// 1 present, 0 absent, -1 lookup failed (for example an inaccessible parent).
+static int path_lookup_state(const char *path) {
+    if (!path || !path[0]) return 0;
     struct stat st {};
-    return path && path[0] && lstat(path, &st) == 0;
+    if (lstat(path, &st) == 0) return 1;
+    return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
 }
 
 static const char *gpio_override_path() {
@@ -150,15 +153,18 @@ static const char *gpio_override_path() {
 // pin remains disabled rather than falling back to another mapping.
 static void gpio_configure_at_startup() {
     const char *override_path = gpio_override_path();
-    const bool use_override = path_present(override_path);
+    // An inaccessible override is not absence: never fall back to packaged pins
+    // when the operator's mapping cannot even be looked up.
+    const bool use_override = path_lookup_state(override_path) != 0;
     const char *path = use_override ? override_path : s_config_file;
     const char *source = use_override ? "local override" : "packaged default";
     bool valid = true;
 
-    if (!path_present(path)) {
+    if (path_lookup_state(path) != 1) {
         if (use_override) {
-            // It was present when selected and then disappeared or became a
-            // broken link. Never treat that race as permission to use packaged pins.
+            // It was present when selected and then disappeared, became a
+            // broken link, or cannot be looked up. Never treat that as
+            // permission to use packaged pins.
             valid = false;
         } else {
             std::cerr << "Warning: Could not open " << path

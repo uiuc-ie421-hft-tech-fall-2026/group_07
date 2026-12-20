@@ -585,6 +585,20 @@ class GpioChardevTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(json.loads(raw)["gpio"])
 
+    def test_an_inaccessible_override_parent_never_uses_packaged_pins(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\n")
+        self.events(clear=True)
+        override = Path(self.server.env["KVM_GPIO_PINOUT_OVERRIDE"])
+        override.parent.mkdir(parents=True, exist_ok=True)
+        override.parent.chmod(0)
+        try:
+            self.server.restart()
+        finally:
+            override.parent.chmod(0o700)
+        self.assertEqual(self.events(), [])
+        status, body = self.post("/api/power")
+        self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+
     def test_rejected_configs_disable_every_output_before_any_request(self):
         cases = {
             "malformed pin": "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:not-a-line\nRESET_PIN=gpiochip0:2\n",
