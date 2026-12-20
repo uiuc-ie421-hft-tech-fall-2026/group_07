@@ -2,15 +2,17 @@
 """Import bounded rescue EDAC observations without creating memory findings."""
 
 import datetime as dt
-import json
 import os
 from pathlib import Path
 import re
-import stat
 import sys
 
+# These entry points also load by filename in the offline test harness.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rescue_history
 
-SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
+
 MC = re.compile(r"mc[0-9]+\Z")
 DIMM = re.compile(r"dimm[0-9]+\Z")
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
@@ -58,77 +60,11 @@ def validate(raw, machine_id):
 
 
 def snapshot(root_fd, machine_id):
-    directory = os.open(machine_id, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
-    try:
-        fd = os.open("edac.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory)
-        try:
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_size > 8192:
-                raise ValueError("snapshot is not a bounded regular file")
-            payload = os.read(fd, 8193)
-            if len(payload) > 8192:
-                raise ValueError("snapshot exceeds 8192 bytes")
-        finally:
-            os.close(fd)
-    finally:
-        os.close(directory)
-    return validate(json.loads(payload), machine_id)
+    return rescue_history.snapshot(root_fd, machine_id, "edac.json", validate)
 
 
 def import_snapshots(export, store):
-    # A target whose clock runs far ahead must not lock out its own later, correct snapshots.
-    limit = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    root_fd = os.open(export, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        candidates = sorted(name for name in os.listdir(root_fd) if SLUG.fullmatch(name))
-        if len(candidates) > 1000:
-            raise ValueError("too many rescue target directories")
-        store_fd = os.open(store, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-        try:
-            if not stat.S_ISREG(os.fstat(store_fd).st_mode):
-                raise ValueError("EDAC store is not a regular file")
-            # Idempotent re-import is keyed on the exact observation, not on "newer than stored":
-            # snapshots arriving out of order are still history, and dropping them would leave
-            # gaps a count-delta reader cannot distinguish from missing samples.
-            seen = set()
-            with os.fdopen(os.dup(store_fd), "r", encoding="utf-8", errors="replace") as stream:
-                for line in stream:
-                    try:
-                        record = json.loads(line)
-                        name, observed = record.get("machine_id"), record.get("observed_at")
-                        if isinstance(name, str) and isinstance(observed, str) and observed <= limit:
-                            seen.add((name, observed))
-                    except (ValueError, AttributeError):
-                        continue
-            imported = 0
-            for name in candidates:
-                try:
-                    record = snapshot(root_fd, name)
-                except FileNotFoundError:
-                    continue
-                except Exception as exc:  # one bad file (even deeply nested JSON) skips only its target
-                    print(f"Skipping {name}: {exc}", file=sys.stderr)
-                    continue
-                if record["observed_at"] > limit:
-                    print(f"Skipping {name}: observed_at {record['observed_at']} is more than a day ahead "
-                          "of this hub's clock", file=sys.stderr)
-                    continue
-                if (name, record["observed_at"]) in seen:
-                    print(f"Skipping {name}: already imported", file=sys.stderr)
-                    continue
-                record["recorded_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                record["recorded_by"] = "rescue_nfs"
-                line = (json.dumps(record, separators=(",", ":")) + "\n").encode()
-                if os.write(store_fd, line) != len(line):
-                    raise OSError("short EDAC store write")
-                os.fsync(store_fd)
-                seen.add((name, record["observed_at"]))
-                imported += 1
-            return imported
-        finally:
-            os.close(store_fd)
-    finally:
-        os.close(root_fd)
+    return rescue_history.import_nfs(export, store, snapshot)
 
 
 if __name__ == "__main__":
