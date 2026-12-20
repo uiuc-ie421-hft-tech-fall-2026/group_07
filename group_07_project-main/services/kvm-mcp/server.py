@@ -714,21 +714,33 @@ class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTool
                 log = driver.event_log(events).get("events")
             except IpmiError:
                 log = None
-        profile = self.hardware_profiles.expected_psus(server) if self.hardware_profiles else None
+        bay_profile = self.hardware_profiles.expected_psus(server) if self.hardware_profiles else None
+        desired_profile = (self.hardware_profiles.desired_psus(server)
+                           if self.hardware_profiles and hasattr(self.hardware_profiles, "desired_psus") else None)
         expected = expected_source = confirmed = None
-        # A person's answer (or confirmed guess) first, then the bays a Redfish BMC lists, then a guess.
-        if profile and profile["confirmed"] and profile["source"] != "redfish":
-            expected, expected_source, confirmed = profile["value"], profile["source"], True
+        bay_count = bay_count_source = bay_count_confirmed = None
+        # The chassis bay count and the reviewed intended installed count are separate facts.
+        # A person's bay answer (or confirmed guess) first, then the bays a Redfish BMC lists, then a guess.
+        if bay_profile and bay_profile["confirmed"] and bay_profile["source"] != "redfish":
+            bay_count, bay_count_source, bay_count_confirmed = bay_profile["value"], bay_profile["source"], True
         elif slots:
-            expected, expected_source, confirmed = len(supplies), "redfish", True
-        elif profile:
-            expected, expected_source, confirmed = profile["value"], profile["source"], profile["confirmed"]
+            bay_count, bay_count_source, bay_count_confirmed = len(supplies), "redfish", True
+        elif bay_profile:
+            bay_count = bay_profile["value"]
+            bay_count_source = bay_profile["source"]
+            bay_count_confirmed = bay_profile["confirmed"]
+        if desired_profile:
+            expected = desired_profile["value"]
+            expected_source = desired_profile["source"]
+            confirmed = desired_profile["confirmed"]
         if bays and (source == "ipmi" or not supplies):
             if not supplies:
                 source = "smbios"
             supplies = psu.with_inventory(supplies, bays, scanned_at)
         return {"server": server, **psu.summarize(supplies, expected, expected_source, log, source,
-                                                  expected_confirmed=confirmed)}
+                                                  expected_confirmed=confirmed, bay_count=bay_count,
+                                                  bay_count_source=bay_count_source,
+                                                  bay_count_confirmed=bay_count_confirmed)}
 
     def tool_hardware_profile(self, driver, server):
         view = self._profiles().view(server)
