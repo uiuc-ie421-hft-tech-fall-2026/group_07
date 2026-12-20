@@ -669,6 +669,9 @@ if (typeof document !== "undefined") {
       dismiss.addEventListener("click", () => {
         if (banner.remove) banner.remove();
         else banner.hidden = true;
+        // Dismissal acknowledges this flip: without it the next status poll would recreate the
+        // banner while verification still differs from page load. A further flip re-shows it.
+        establishedBmcFlag = current;
       });
       banner.appendChild(text);
       banner.appendChild(reload);

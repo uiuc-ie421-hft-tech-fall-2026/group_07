@@ -1230,6 +1230,14 @@ test("a committed capability flip banners instead of reloading and publishes the
   const banner = document.body.children.find((child) => child.id === "capability-flip-banner");
   assert.ok(banner, "the flip surfaces as a banner offering an explicit reload");
   assert.ok(banner.children.some((child) => child.tag === "button" && typeof child.listeners.click === "function"));
+  // dismissing acknowledges this flip: later polls must not recreate the banner unchanged
+  const dismiss = banner.children.filter((child) => child.tag === "button").pop();
+  dismiss.listeners.click();
+  const before = document.body.children.length;
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(document.body.children.length, before);
+  assert.ok(!document.body.children.some((child) => child.id === "capability-flip-banner" && !child.hidden));
 });
 
 test("a failed capability refresh keeps the setup-reachable unknown state instead of stale truth", async () => {
