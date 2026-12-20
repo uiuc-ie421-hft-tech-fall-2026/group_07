@@ -316,6 +316,7 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(merged["ipv6"]["static_routers"][0]["address"], "fe80::1")
         self.assertIn("autoconf", merged["ipv6"])
         self.assertEqual(merged["ipv6"]["dns_server"], "2001:db8::53")
+        self.assertEqual(merged["IP Address"], "192.168.67.10")
         self.assertEqual(merged["lan_mode"]["mode"], "failover")
         self.assertEqual(merged["lan_mode"]["web_mode"], "unknown (9)")
         self.assertEqual(merged["link"]["shared"]["status"], "connected")

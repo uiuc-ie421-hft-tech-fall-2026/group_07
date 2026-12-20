@@ -247,6 +247,8 @@ class X10WebCgiTest(unittest.TestCase):
         self.assertEqual(result["ipv4"]["address"], "192.0.2.10")
         self.assertEqual(result["hostname"], "bmc-example")
         self.assertEqual(result["management_ports"]["rmcp"], 623)
+        self.assertEqual(result["IP Address"], "192.0.2.10")
+        self.assertEqual(result["Subnet Mask"], "255.255.255.0")
         self.assertIn("aten-web-config", result["sources"])
         self.assertNotIn("ipmi-lan-print", result["sources"])
         self.assertEqual(self.web.ops(), [])

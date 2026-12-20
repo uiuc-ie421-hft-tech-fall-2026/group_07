@@ -241,6 +241,18 @@ def merge_network_inventory(base, *, ipv6=None, web=None, interface_mode=None):
             result["lan_mode"] = {**interface_mode, "web_mode": existing.get("mode"), "web_code": existing.get("code")}
         else:
             result["lan_mode"] = dict(interface_mode)
+    # The original get_bmc_network reply exposed a small flat IPv4 subset. When a
+    # web-only or mixed source fills those values, preserve that compatibility shape
+    # without replacing fields a client already received from ipmitool.
+    for legacy_key, section, structured_key in (
+            ("IP Address Source", "ipv4", "address_source"),
+            ("IP Address", "ipv4", "address"),
+            ("Subnet Mask", "ipv4", "subnet_mask"),
+            ("MAC Address", "ipv4", "mac_address"),
+            ("Default Gateway IP", "gateways", "default_ip")):
+        value = result.get(section, {}).get(structured_key)
+        if legacy_key not in result and isinstance(value, str) and value:
+            result[legacy_key] = value
     return result
 
 
