@@ -20,6 +20,10 @@ import math
 
 ACCESS_ORDER = {"read": 0, "control": 1, "full": 2}
 
+# An actor's role is the capability it can put behind an envelope: the
+# operation's required access must not exceed it.
+ROLE_ACCESS = {"viewer": "read", "operator": "control", "admin": "full"}
+
 # Typed per-operation schemas. `fields` maps each allowed requested-state key
 # to a validator kind: "machine" (non-empty short string), ("int", lo, hi),
 # or ("enum", (values...)). Operations not listed here have no schema and no
@@ -118,6 +122,9 @@ def validate_preview(envelope, now):
         return _denied("unknown_operation")
     if not _valid_actor(envelope["actor"]):
         return _denied("actor_invalid")
+    if ACCESS_ORDER[ROLE_ACCESS[envelope["actor"]["role"]]] < \
+            ACCESS_ORDER[operation["access"]]:
+        reasons.append("insufficient_access")
     if not _valid_target(envelope["target"]):
         return _denied("target_invalid")
     requested = envelope["requested"]
@@ -176,11 +183,17 @@ def validate_confirmation(confirmation, envelope, now, acknowledged=()):
         reasons.append("digest_mismatch")
     actor = confirmation.get("actor")
     envelope_actor = envelope.get("actor", {}) if isinstance(envelope, dict) else {}
-    if not isinstance(actor, dict) or actor.get("name") != envelope_actor.get("name"):
+    if not isinstance(actor, dict) or actor.get("name") != envelope_actor.get("name") or \
+            actor.get("role") != envelope_actor.get("role"):
         reasons.append("actor_mismatch")
     expires = envelope.get("expires_at") if isinstance(envelope, dict) else None
-    if not _integer_seconds(expires) or now > expires:
+    if not _integer_seconds(expires) or now >= expires:
         reasons.append("approval_expired")
+    at = confirmation.get("at")
+    if not _integer_seconds(at):
+        reasons.append("confirmation_time_invalid")
+    elif _integer_seconds(expires) and at > expires:
+        reasons.append("confirmation_after_expiry")
     if digest in acknowledged:
         reasons.append("approval_replayed")
     if confirmation.get("approve") is not True:

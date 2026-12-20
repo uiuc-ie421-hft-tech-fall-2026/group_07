@@ -113,6 +113,19 @@ class PreviewValidationTest(unittest.TestCase):
         for bad in (["identify_led"], {"op": "identify_led"}, 7, None):
             self.assertEqual(change_review.validate_preview(envelope(operation=bad), NOW)["decision"], "denied")
 
+    def test_viewer_cannot_author_a_control_operation(self):
+        env = envelope(actor={"name": "viewer-a", "role": "viewer"})
+        result = change_review.validate_preview(env, NOW)
+        self.assertEqual(result["decision"], "denied")
+        self.assertIn("insufficient_access", result["reasons"])
+
+    def test_read_operation_accepts_a_viewer_actor(self):
+        env = envelope(operation="read_sensors",
+                       actor={"name": "viewer-a", "role": "viewer"},
+                       requested={"sensor": "fan1"})
+        result = change_review.validate_preview(env, NOW)
+        self.assertEqual(result["decision"], "reviewable")
+
 
 class ConfirmationBindingTest(unittest.TestCase):
 
@@ -151,6 +164,35 @@ class ConfirmationBindingTest(unittest.TestCase):
         env = envelope()
         result = change_review.validate_confirmation(confirmation(env, approve=False), env, NOW)
         self.assertIn("not_approved", result["reasons"])
+
+    def test_actor_role_change_invalidates_the_confirmation(self):
+        env = envelope()
+        conf = confirmation(env, actor={"name": "operator-a", "role": "viewer"})
+        result = change_review.validate_confirmation(conf, env, NOW)
+        self.assertIn("actor_mismatch", result["reasons"])
+
+    def test_confirmation_requires_a_valid_time(self):
+        env = envelope()
+        conf = confirmation(env)
+        del conf["at"]
+        result = change_review.validate_confirmation(conf, env, NOW)
+        self.assertIn("confirmation_time_invalid", result["reasons"])
+        conf = confirmation(env, at="soon")
+        result = change_review.validate_confirmation(conf, env, NOW)
+        self.assertIn("confirmation_time_invalid", result["reasons"])
+
+    def test_confirmation_dated_after_expiry_is_non_executable(self):
+        env = envelope()
+        conf = confirmation(env, at=NOW + 601)
+        result = change_review.validate_confirmation(conf, env, NOW)
+        self.assertIn("confirmation_after_expiry", result["reasons"])
+
+    def test_expiry_boundary_is_expired_on_both_sides(self):
+        env = envelope()  # expires_at == NOW + 600
+        result = change_review.validate_confirmation(confirmation(env), env, NOW + 600)
+        self.assertIn("approval_expired", result["reasons"])
+        self.assertIn("already_expired",
+                      change_review.validate_preview(env, NOW + 600)["reasons"])
 
 
 class SchemaCoverageTest(unittest.TestCase):

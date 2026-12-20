@@ -413,7 +413,7 @@ the contract. A future dispatcher must re-validate immediately before acting.
 | Field | Meaning |
 |---|---|
 | `operation` | One of the typed operations below. Anything else is denied — there is no universal passthrough. |
-| `actor` | `{name, role}` of the principal the review is for. |
+| `actor` | `{name, role}` of the principal the review is for. Role is capability: `viewer` → read, `operator` → control, `admin` → full; an envelope asking above the role's access is denied as insufficient access. |
 | `target` | `{machine, revision}` — machine identity plus the upstream revision (inventory/observation generation) the preview was read from. |
 | `current` | Observed current state the change is relative to. Missing or empty → needs-reconciliation. |
 | `requested` | The requested after-state. Keys outside the operation's schema are denied as unspecified arguments. |
@@ -440,8 +440,9 @@ the agent's call digest. Validation order and outcomes:
 | Failure | Decision |
 |---|---|
 | Any envelope field changed after review (digest mismatch) | non-executable |
-| Confirming actor's name differs from the reviewed actor | non-executable |
-| Approval used after `expires_at` | non-executable |
+| Confirming actor's name or role differs from the reviewed actor | non-executable |
+| `at` missing or non-numeric | non-executable |
+| `at` later than `expires_at`, or approval used at/after `expires_at` | non-executable |
 | Same digest acknowledged before (replay) | non-executable |
 | `approve` not literally true | non-executable |
 | All checks pass | **acknowledged** — a record, never a dispatch |
@@ -450,7 +451,7 @@ the agent's call digest. Validation order and outcomes:
 
 | Envelope state | Decision |
 |---|---|
-| Unknown operation, unspecified arguments, out-of-range fields, missing recovery, missing/past/unbounded/ambiguous expiry, malformed actor or target | denied |
+| Unknown operation, unspecified arguments, out-of-range fields, missing recovery, missing/past/unbounded/ambiguous expiry, malformed actor or target, actor role below the operation's access | denied |
 | Missing evidence, unrecorded current state, unrecorded audit id | needs-reconciliation |
 | Complete and exact | reviewable (preview only) |
 
