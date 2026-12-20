@@ -1037,10 +1037,11 @@
 
 <a id="par03"></a>
 
-- [ ] **PAR03 · Complete network inventory reads** · P1 · After [PAR02](#par02)
+- [x] **PAR03 · Complete network inventory reads** · P1 · After [PAR02](#par02)
   - **Implement** — Extend `services/kvm-mcp/ipmi.py` or a focused adapter for hostname, address source, both IP families, DNS, VLAN, LAN mode, link and management ports where the fixture supports them. Preserve existing fields. Omit SNMP communities.
   - **Verify** — Test dual stack, omitted gateway, unknown LAN mode, invalid port, truncated replies and secret-shaped fields. Missing must remain unknown.
   - **Write up** — Per-generation availability list and migration notes.
+  - **Result · 2026-12-20** — [Issue #133](https://github.com/ShadoHax/ie421fa26/issues/133) adds `parse_lan6_config` and the focused `network_inventory` adapter: hostname, address source, IPv4/IPv6, DNS, VLAN including numeric zero, LAN mode, link state and RMCP port are merged from standard IPMI and read-only ATEN fixtures without copying SNMP communities or credential-shaped data. Offline `ParserTest` passed 10/10 and `make test-bmc-mcp` 199/199. No network write, deployment or live status is claimed.
   - [Specific instructions for PAR03](AGENT-TASKS-SPECIFIC-2026-12-19.md#par03)
 
 <a id="par04"></a>
@@ -1069,10 +1070,11 @@
 
 <a id="par07"></a>
 
-- [ ] **PAR07 · Inspect certificate metadata** · P1 · After [PAR02](#par02)
+- [x] **PAR07 · Inspect certificate metadata** · P1 · After [PAR02](#par02)
   - **Implement** — Use an established certificate parser in a dedicated MCP read adapter. Return public identity summary, validity window and status only. Preserve an explicit unknown clock or unsupported format state. No private material in fixtures.
   - **Verify** — Check current, expired, not yet valid, malformed and unavailable samples with a fixed clock. Audit contains only the necessary summary.
   - **Write up** — Displayed expiry semantics and future rotation prerequisite.
+  - **Result · 2026-12-19** — [Issue #129](https://github.com/ShadoHax/ie421fa26/issues/129) adds a metadata-only X.509 adapter in `services/kvm-mcp/certificate_metadata.py`: public identity/SAN/serial/fingerprint plus UTC validity bounds and explicit `current`/`not_yet_valid`/`expired`/`unknown_time` state. PEM and DER parse through `cryptography`; missing parser is `unsupported`/`capability_absent`, non-certificate or private-key input is `unsupported_format`, malformed/unavailable input stays bounded, and encoded/private material is not retained. Offline `CertificateMetadataTest` passed 9/9, `test_bmc_fallbacks` 54/54, `make test-bmc-mcp` 203/203, and `make test-install-scripts` 43/43. No BMC retrieval route, deployment or live claim.
   - [Specific instructions for PAR07](AGENT-TASKS-SPECIFIC-2026-12-19.md#par07)
 
 <a id="par08"></a>
