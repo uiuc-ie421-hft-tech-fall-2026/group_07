@@ -585,9 +585,9 @@ class IpmiDriver:
         return {"power": True, "boot_device": True, "sensors": True, "event_log": True, "inventory": True,
                 "identify": True, "serial_console": True, "bmc_reset": True, "raw": True, "users": True,
                 "lan_config": True, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True,
-                # IPMI has no standard virtual media or clock inventory; those go over Redfish when present.
-                "virtual_media": self.redfish is not None, "clock_inventory": self.redfish is not None,
-                "threshold_inventory": self.redfish is not None,
+                # IPMI has no standard virtual media or inventory reads; those go over Redfish when present.
+                "virtual_media": self.redfish is not None, "service_inventory": self.redfish is not None,
+                "clock_inventory": self.redfish is not None, "threshold_inventory": self.redfish is not None,
                 "storage_inventory": self.redfish is not None, "power_inventory": self.redfish is not None,
                 "identity_policy": self.redfish is not None, "post_codes": self.redfish is not None}
 
@@ -761,6 +761,12 @@ class IpmiDriver:
             result["ipv6"] = parse_lan6_config(ipv6_text)
             result["sources"].append("ipmi-lan6-print")
         return result
+
+    def service_inventory(self):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard service inventory read", "unsupported")
+        import service_inventory
+        return service_inventory.collect_redfish(self.redfish)
 
     def clock_inventory(self, include_details=False):
         if self.redfish is None:
