@@ -1410,8 +1410,9 @@
 
 <a id="run08"></a>
 
-- [ ] **RUN08 · Refresh the two ledgers after each accepted slice** · P1 · No preceding task
+- [x] **RUN08 · Refresh the two ledgers after each accepted slice** · P1 · No preceding task
   - **Implement** — One integration owner at a time. Re-fetch main, check claims and compare dated evidence against the two 2026-12-17 status tables. Edit only affected rows and index new dated evidence. Keep historical review snapshots intact.
   - **Verify** — `make test-repo` and `git diff --check`. Inspect both row wordings, hyperlinks and commit/release attribution. No status advance based on a plan, fake or manual command.
   - **Write up** — Changed row IDs, proof links and remaining acceptance.
+  - **Result · 2026-12-20** — [Issue #170](https://github.com/ShadoHax/ie421fa26/issues/170) at `7d1f7df` repairs only evidenced stale ledger state: the feature-map assignment count is 149; F5·1-2/M7 and the outline supervised-playbook row now credit AG03 [#130](https://github.com/ShadoHax/ie421fa26/issues/130) as offline displayed-machine binding while R10 stays open; the IPMI parity/native-reads map catches up to PAR04 [#137](https://github.com/ShadoHax/ie421fa26/issues/137), PAR06 [#141](https://github.com/ShadoHax/ie421fa26/issues/141), PAR08 [#155](https://github.com/ShadoHax/ie421fa26/issues/155), PAR09 [#144](https://github.com/ShadoHax/ie421fa26/issues/144), PAR16 [#146](https://github.com/ShadoHax/ie421fa26/issues/146), PAR17 [#150](https://github.com/ShadoHax/ie421fa26/issues/150) and PAR18 [#160](https://github.com/ShadoHax/ie421fa26/issues/160); D2 rows now index OPS06 [#142](https://github.com/ShadoHax/ie421fa26/issues/142) as offline Grafana-dashboard evidence while external receipt/private target comparison stay open. The corrupted `P5 ·` separator is restored. No status word advanced. `make test-repo` passed 8/8 and `git diff --check` passed.
   - [Specific instructions for RUN08](AGENT-TASKS-SPECIFIC-2026-12-19.md#run08)

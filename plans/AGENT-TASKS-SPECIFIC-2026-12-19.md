@@ -1854,7 +1854,7 @@
 
 <a id="run08"></a>
 
-- [ ] **RUN08 · Refresh the two ledgers after each accepted slice** · P1 · No preceding task
+- [x] **RUN08 · Refresh the two ledgers after each accepted slice** · P1 · No preceding task
   - **Open** — [`../plans/SCOPE-VS-IMPLEMENTATION-2026-12-17.md`](SCOPE-VS-IMPLEMENTATION-2026-12-17.md) · [`../plans/OUTLINE-VS-IMPLEMENTATION-2026-12-17.md`](OUTLINE-VS-IMPLEMENTATION-2026-12-17.md) · [Short card](AGENT-TASKS-2026-12-19.md#run08)
   - **Baseline** — `make test-repo`
   - **Implement** — One integration owner at a time. Re-fetch main, check claims and compare dated evidence against the two 2026-12-17 status tables. Edit only affected rows and index new dated evidence. Keep historical review snapshots intact.
@@ -1862,3 +1862,4 @@
   - **Check the result** — Check identical card IDs, priorities, dependencies and completion state in both lists. Follow each changed evidence link. A merged fixture test can close a software deliverable while its equipment acceptance stays open. Record that distinction explicitly.
   - **Verify** — `make test-repo` and `git diff --check`. Inspect both row wordings, hyperlinks and commit/release attribution. No status advance based on a plan, fake or manual command.
   - **Write up** — Changed row IDs, proof links and remaining acceptance.
+  - **Result · 2026-12-20** — [Issue #170](https://github.com/ShadoHax/ie421fa26/issues/170) at `7d1f7df` performs the sweep on `origin/main` `abd7b40`. The short/detailed card IDs, priorities, dependencies and completion states already matched; every feature-map task reference resolves and every card now has a feature-map reference. The patch updates only stale evidence rows: AG03 offline UI binding is indexed without advancing R10, PAR04/PAR06/PAR08/PAR09/PAR16/PAR17/PAR18 catch-up links replace an obsolete “remain open” note, OPS06 is indexed as offline Grafana-dashboard evidence without advancing external receipt, and the feature-map count/UTF-8 separator are corrected. R05/R10/R11/R12 and live acceptance boundaries remain unchanged. `make test-repo` passed 8/8 and `git diff --check` passed.
