@@ -88,6 +88,7 @@ class RepositoryIgnoreTest(unittest.TestCase):
             "group_07_project-main/system/capture-node/kvm-capture-node.service",
             "group_07_project-main/config/Caddyfile",
             "group_07_project-main/config/netboot.conf",
+            "group_07_project-main/web/usb_client.manifest.json",
         )
         binary_paths = ("group_07_project-main/web/usb_client",
                         "group_07_project-main/web/usb_client.exe")

@@ -99,6 +99,27 @@ def share_url(config):
     return "smb://" + config["host"] + config["path"].replace("\\", "/")
 
 
+def network_config(driver):
+    """Read the ATEN network form and optional IPv6 form without changing settings."""
+    import network_inventory
+    with session(driver) as web_session:
+        config_text = post(web_session, "/cgi/ipmi.cgi", "CONFIG_INFO.XML=(0,0)&time_stamp=" + stamp(), FORM)
+        try:
+            ipv6_text = post(web_session, "/cgi/ipmi.cgi", "CONFIG_IPV6.XML=(0,0)&time_stamp=" + stamp(), FORM)
+        except IpmiError:
+            # X9 firmware and some X10 builds do not expose the IPv6 form. The primary
+            # CONFIG_INFO reply still carries hostname, IPv4, VLAN, RMCP port and link data.
+            ipv6_text = None
+        try:
+            return network_inventory.parse_aten_network_config(config_text, ipv6_text)
+        except ValueError:
+            if ipv6_text is None:
+                raise
+            # The IPv6 form is optional on these firmware generations. A malformed optional
+            # reply must not erase the primary IPv4/hostname/link inventory.
+            return network_inventory.parse_aten_network_config(config_text, None)
+
+
 # --- console preview ----------------------------------------------------------------------
 
 def screenshot(driver, wait=6.0):

@@ -104,7 +104,7 @@ All paths below are under `group_07_project-main/`. "Tests" names the `make` tar
 Order matters: each test lists what it needs. Before every hardware session:
 
 - Deploy current `main` and write down the release id.
-- Back up `/etc/pikvm/` and `/opt/pikvm/config/gpio_pinout.conf` on the hub. The hub's pin config has local edits.
+- Back up `/etc/pikvm/`, `/etc/kvm/gpio_pinout.conf` when present, and `/opt/pikvm/config/gpio_pinout.conf` on the hub. The override is release-independent; old packaged files can still carry local edits.
 - Have an operator at the target.
 
 Record results in a dated section of IMPLEMENTATION-STATUS.md: what was run, the release, what you saw, and pass/fail.
