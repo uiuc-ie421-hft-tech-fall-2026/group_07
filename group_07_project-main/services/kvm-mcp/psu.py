@@ -334,6 +334,11 @@ def summarize(supplies, expected=None, expected_source=None, events=None, source
     return result
 
 
+def unaccounted_unknown(summary):
+    """Unreadable supplies not already counted as detected through inventory presence."""
+    return sum(1 for row in summary["supplies"] if row["status"] == "unknown" and not row.get("present"))
+
+
 def assess(summary):
     """The operator-visible distinction: live supply health first, then reviewed redundancy intent."""
     if summary["fault"]:
@@ -345,7 +350,7 @@ def assess(summary):
     if summary["detected"] < summary["expected"]:
         # Unreadable sensors may account for the missing installations. Only a
         # shortfall larger than that uncertainty is evidence of lost redundancy.
-        if summary["detected"] + summary["unknown"] >= summary["expected"]:
+        if summary["detected"] + unaccounted_unknown(summary) >= summary["expected"]:
             return "unverified_redundancy"
         return "lost_redundancy"
     if summary["expected"] == 1 and summary["detected"] == 1:
@@ -378,7 +383,7 @@ def attention(summary):
             items.append(f"power supply {row['name']} {row['status']}: {row['detail']}")
     if summary["expected"] is not None and summary["detected"] < summary["expected"]:
         noun = "supply" if summary["expected"] == 1 else "supplies"
-        if summary["detected"] + summary["unknown"] < summary["expected"]:
+        if summary["detected"] + unaccounted_unknown(summary) < summary["expected"]:
             items.append(f"power supplies: {summary['detected']} of {summary['expected']} intended {noun} present")
         else:
             unreadable = [row["name"] for row in summary["supplies"] if row["status"] == "unknown"]
