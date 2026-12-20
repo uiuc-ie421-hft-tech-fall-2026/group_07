@@ -752,7 +752,12 @@ class IpmiDriver:
             # better evidence than an empty FRU; without it the old partial
             # IPMI inventory remains useful.
             if self.redfish is not None and error.kind in self.FALLBACK_READ:
-                return self._fallback(error, self.FALLBACK_READ, lambda driver: driver.inventory())
+                try:
+                    return self._fallback(error, self.FALLBACK_READ, lambda driver: driver.inventory())
+                except IpmiError:
+                    # Redfish is an opportunity to fill the missing FRU, not a
+                    # reason to discard the controller inventory IPMI already read.
+                    pass
             fru_text = ""
         fru = parse_colon_block(fru_text)
         keep = ("Chassis Type", "Chassis Part Number", "Chassis Serial", "Board Mfg Date", "Board Mfg",

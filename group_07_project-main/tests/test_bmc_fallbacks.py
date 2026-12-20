@@ -1198,6 +1198,12 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(bare["bmc"]["manufacturer"], "Dell Inc.")
         self.assertEqual(bare["fru"], {})
 
+        degraded = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client(status=503)).inventory()
+        self.assertNotIn("source", degraded)
+        self.assertEqual(degraded["bmc"]["manufacturer"], "Dell Inc.")
+        self.assertEqual(degraded["bmc"]["firmware"], "2.86.86.86")
+        self.assertEqual(degraded["fru"], {})
+
     def test_a_down_ipmi_is_skipped_for_reads_until_the_retry_time(self):
         tool = FakeIpmitool(stderr=UNREACHABLE)
         driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
