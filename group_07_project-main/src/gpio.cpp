@@ -156,6 +156,13 @@ int pinctrl_get_level(int pin) {
   return -1;
 }
 
+// A read-only probe is the only evidence that this BCM number exists on the
+// host running kvm-web. Validate every line before arming any output: numeric
+// parsing alone cannot distinguish an unexposed or impossible GPIO number.
+bool pinctrl_line_exists(int pin) {
+  return run_cmd("pinctrl get " + std::to_string(pin) + " 2>/dev/null");
+}
+
 bool pinctrl_pulse(int pin, int ms) {
   // Prepare commands before touching hardware. A failed command can have
   // changed the pin before it exited, so every attempted pulse needs cleanup.
@@ -616,6 +623,15 @@ void gpio_init_pins(GpioConfig &cfg) {
 
   if (cfg.backend == GpioBackend::Pinctrl) {
     if (!valid_gpio_mapping(cfg)) {
+      reject_mapping();
+      return;
+    }
+    bool lines_exist = true;
+    for (const GpioPin *pin : {&cfg.power_pin, &cfg.reset_pin, &cfg.cmos_pin, &cfg.power_led_pin}) {
+      if (pin->configured() && !pinctrl_line_exists(pin->line)) lines_exist = false;
+    }
+    if (!lines_exist) {
+      std::cerr << "GPIO config error: a BCM line was missing" << std::endl;
       reject_mapping();
       return;
     }

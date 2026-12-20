@@ -763,6 +763,20 @@ class GpioChardevTest(unittest.TestCase):
         self.assertNotIn("pinctrl", commands)
         self.assertEqual(self.events(), [])
 
+    def test_a_missing_pinctrl_line_rejects_every_output_before_any_command(self):
+        self.start("GPIO_BACKEND=pinctrl\nPOWER_PIN=3\n")
+        self.server.env["KVM_TEST_FAIL_COMMAND"] = "pinctrl get 99"
+        (self.server.work / "config" / "gpio_pinout.conf").write_text(
+            "GPIO_BACKEND=pinctrl\nPOWER_PIN=3\nRESET_PIN=99\n")
+        self.server.command_log.write_text("")
+        self.server.restart()
+        self.assertEqual(self.post("/api/power")[0], 503)
+        self.assertEqual(self.post("/api/reset"),
+                         (503, {"error": "not_configured", "message": "RESET_PIN not set"}))
+        commands = self.server.command_log.read_text() if self.server.command_log.exists() else ""
+        self.assertNotIn("pinctrl set", commands)
+        self.assertEqual(self.events(), [])
+
     @unittest.skipIf(shutil.which("pinctrl"), "pinctrl is installed, so auto picks it")
     def test_auto_uses_the_character_device_without_pinctrl(self):
         self.start("POWER_PIN=gpiochip0:1\n")
