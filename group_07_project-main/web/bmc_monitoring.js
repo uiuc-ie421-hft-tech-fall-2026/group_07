@@ -26,6 +26,13 @@ function trendSummary(series, intervalSeconds) {
   return `${Math.min(...values)}–${Math.max(...values)}${unit} over ${minutes} min`;
 }
 
+// An event's time, or why it has none (an IPMI event logged before the BMC clock was set).
+function eventTimeText(event) {
+  if (typeof event?.ts === "string" && event.ts) return event.ts;
+  const note = typeof event?.time_note === "string" ? event.time_note.trim() : "";
+  return note ? note[0].toUpperCase() + note.slice(1) : "Time unavailable";
+}
+
 function isAbsentSensor(sensor) {
   const state = typeof sensor?.state === "string" ? sensor.state.trim().toLowerCase() : "";
   const status = typeof sensor?.status === "string" ? sensor.status.trim().toLowerCase() : "";
@@ -447,7 +454,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       if (changed("events", records)) renderList(eventsList, records, (item, event) => {
         const severity = typeof event?.severity === "string" && event.severity ? event.severity : "unknown";
         item.dataset.tone = toneFor(severity);
-        item.append(part("record-meta", `${event?.ts || "Time unavailable"} · ${severity}`),
+        item.append(part("record-meta", `${eventTimeText(event)} · ${severity}`),
                     part("record-title", event?.message || "No message"));
       }, "No events available.");
     } catch (error) {

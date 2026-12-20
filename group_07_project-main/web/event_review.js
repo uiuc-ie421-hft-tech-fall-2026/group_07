@@ -34,8 +34,10 @@
     const id = Number.isSafeInteger(event.id) ? String(event.id) : text(event.id);
     const log = text(event.log);
     const identity = id ? (log ? JSON.stringify([log, id]) : id) : JSON.stringify([log, rawTime, message, severity]);
+    // Why an event has no time, when the source says (an IPMI event logged before the BMC clock was set).
+    const timeNote = text(event.time_note);
     return { identity,
-      time: timestamp(rawTime), severity, category, message };
+      time: timestamp(rawTime), timeNote, severity, category, message };
   }
 
   // Each poll supplies a fresh bounded snapshot. Only pages within one generation
@@ -124,7 +126,8 @@
       for (const item of visible.rows) {
         const li = make("li", "", "");
         li.dataset.tone = { critical: "fault", error: "fault", warning: "warn", ok: "ok" }[item.severity] || "unknown";
-        const meta = [item.time || "Time unavailable", item.severity, item.category];
+        const untimed = item.timeNote ? item.timeNote[0].toUpperCase() + item.timeNote.slice(1) : "Time unavailable";
+        const meta = [item.time || untimed, item.severity, item.category];
         if (item.acknowledged !== undefined) meta.push(item.acknowledged ? "Acknowledged" : "Unacknowledged");
         li.append(make("span", "record-meta", meta.join(" · ")),
                   make("span", "record-title", item.message || "No message"));
