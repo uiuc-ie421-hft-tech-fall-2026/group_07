@@ -60,7 +60,9 @@ policy reference to resolve.
 Policy-to-destination references are ambiguous in upstream `ipmitool` output:
 `pef policy list` prints destination type/address metadata but not the explicit
 LAN destination selector. The inventory therefore resolves a policy only when
-its address metadata matches exactly one configured destination slot; zero
+its non-empty IP and MAC metadata match exactly one configured destination slot
+on the same channel, with no conflicting destination type. Missing addresses,
+cross-channel matches and type conflicts are not evidence of a reference: zero
 matches are unresolved and multiple matches are ambiguous. This ambiguity is
 preserved in `ambiguities` instead of being hidden by a guessed slot.
 
