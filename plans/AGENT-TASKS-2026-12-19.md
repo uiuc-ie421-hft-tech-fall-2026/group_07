@@ -1020,10 +1020,11 @@
 
 <a id="par02"></a>
 
-- [ ] **PAR02 · Define the shared read adapter** · P1 · After [PAR01](#par01)
+- [x] **PAR02 · Define the shared read adapter** · P1 · After [PAR01](#par01)
   - **Implement** — Under `services/kvm-mcp/` add a typed result for supported, unsupported, partial, denied and unavailable with provenance, sample time and an allowlisted field set. Add scrubbed X9, X10 and unsupported fixtures. Keep generic request forwarding out of the interface.
   - **Verify** — Use a fake driver with valid, missing, empty, malformed, extra-sensitive and timed-out responses. Verify allowlisted fields only and no request on denied access.
   - **Write up** — Fixture contract for PAR03–PAR10 and example refusal.
+  - **Result · 2026-12-19** — [Issue #118](https://github.com/ShadoHax/ie421fa26/issues/118) implements the shared typed read boundary in `services/kvm-mcp/read_adapter.py`: stable result keys, provenance/sample time, recursive allowlisting, sentinel-safe bounded errors, pre-driver policy/capability refusals, and distinct timeout/transport/malformed/missing outcomes. Scrubbed X9/X10/unsupported fixtures and `docs/BMC-READ-ADAPTER.md` define the PAR03–PAR10 contract. Offline `ReadAdapterTest` (12/12) and `make test-bmc-mcp` (194/194) passed.
   - [Specific instructions for PAR02](AGENT-TASKS-SPECIFIC-2026-12-19.md#par02)
 
 <a id="par03"></a>
@@ -1060,10 +1061,11 @@
 
 <a id="par07"></a>
 
-- [ ] **PAR07 · Inspect certificate metadata** · P1 · After [PAR02](#par02)
+- [x] **PAR07 · Inspect certificate metadata** · P1 · After [PAR02](#par02)
   - **Implement** — Use an established certificate parser in a dedicated MCP read adapter. Return public identity summary, validity window and status only. Preserve an explicit unknown clock or unsupported format state. No private material in fixtures.
   - **Verify** — Check current, expired, not yet valid, malformed and unavailable samples with a fixed clock. Audit contains only the necessary summary.
   - **Write up** — Displayed expiry semantics and future rotation prerequisite.
+  - **Result · 2026-12-19** — [Issue #129](https://github.com/ShadoHax/ie421fa26/issues/129) adds a metadata-only X.509 adapter in `services/kvm-mcp/certificate_metadata.py`: public identity/SAN/serial/fingerprint plus UTC validity bounds and explicit `current`/`not_yet_valid`/`expired`/`unknown_time` state. PEM and DER parse through `cryptography`; missing parser is `unsupported`/`capability_absent`, non-certificate or private-key input is `unsupported_format`, malformed/unavailable input stays bounded, and encoded/private material is not retained. Offline `CertificateMetadataTest` passed 9/9, `test_bmc_fallbacks` 54/54, `make test-bmc-mcp` 203/203, and `make test-install-scripts` 43/43. No BMC retrieval route, deployment or live claim.
   - [Specific instructions for PAR07](AGENT-TASKS-SPECIFIC-2026-12-19.md#par07)
 
 <a id="par08"></a>

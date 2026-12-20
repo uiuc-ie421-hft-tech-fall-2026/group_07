@@ -1,0 +1,10 @@
+{
+  "description": "Synthetic unsupported power-state capability fixture; the read must not invoke a driver.",
+  "operation": "power_state",
+  "server": "unsupported-lab",
+  "driver": "ipmi",
+  "source": "driver.power_state",
+  "supported": false,
+  "expected_status": "unsupported",
+  "expected_reason": "capability_absent"
+}
