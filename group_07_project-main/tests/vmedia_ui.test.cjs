@@ -103,6 +103,7 @@ function installServersPage(options = {}) {
     bootResponder: options.bootResponder || null,
   };
   const sandbox = {
+    kvmServerFocus: options.focus,
     document,
     confirm: (text) => { confirmations.push(text); return controls.allowBoot; },
     fetch: async (url, fetchOptions) => {
@@ -113,6 +114,7 @@ function installServersPage(options = {}) {
           servers: [{ server: "a", sources: [] }, { server: "x9", sources: [SOURCE] }] }) };
       }
       if (method === "GET") {
+        if (options.readDrive) return options.readDrive(url);
         return { ok: true, status: 200, json: async () => ({ devices: [{ id: "CD1", media_types: ["CD"], inserted: false }] }) };
       }
       const payload = JSON.parse(fetchOptions.body);
@@ -331,4 +333,27 @@ test("operators still insert and eject an image from the Servers page", async ()
   await settle();
   assert.equal(nodes["vmedia-form"].hidden, true);
   assert.match(nodes["vmedia-hint"].textContent, /Mounting is off for a/);
+});
+
+test("media follows server focus even while the previous drive is still responding", async () => {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const { nodes, document, requests } = await readyServersPage({ focus: "a", readDrive: async url => {
+    const first = url.endsWith("/a");
+    if (first) await pending;
+    return { ok: true, json: async () => ({ devices: [{ inserted: true, image: first ? "a.iso" : "x9.iso" }] }) };
+  } });
+  assert.equal(nodes["vmedia-server"].value, "a");
+  nodes["vmedia-persistent"].checked = true;
+  document.dispatchEvent({ type: "servers:focus", detail: { server: "x9" } });
+  release();
+  await settle();
+  assert.equal(nodes["vmedia-server"].value, "x9");
+  assert.equal(nodes["vmedia-image"].value, SOURCE);
+  assert.equal(nodes["vmedia-persistent"].checked, false);
+  assert.match(nodes["vmedia-status"].textContent, /x9\.iso/);
+  document.dispatchEvent({ type: "servers:focus", detail: { server: "missing" } });
+  assert.equal(nodes["vmedia-card"].hidden, true);
+  assert.equal(nodes["vmedia-boot"].disabled, true);
+  assert.ok(requests.every(([, method]) => method === "GET"));
 });

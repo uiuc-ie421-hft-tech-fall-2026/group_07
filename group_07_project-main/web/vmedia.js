@@ -71,6 +71,7 @@
     canMount: false,
     busy: false,
     intentVersion: 0,
+    selectionVersion: 0,
     staleBoot: {},
     bootEvidenceActive: false,
   };
@@ -94,7 +95,7 @@
   }
 
   function selected() {
-    return state.servers.find((server) => server.server === $("vmedia-server").value) || state.servers[0] || null;
+    return state.servers.find((server) => server.server === $("vmedia-server").value) || null;
   }
 
   function freshStateRequired(server) {
@@ -168,25 +169,28 @@
   async function readStatus() {
     const server = selected();
     if (!server || state.busy) return;
-    const ticket = ticketFor({ server: server.server });
+    const selection = state.selectionVersion;
     state.busy = true;
     renderControls();
     $("vmedia-status").textContent = "Asking " + server.server + "'s BMC…";
     try {
       const status = await api("vmedia/" + encodeURIComponent(server.server));
-      if (!isCurrent(ticket)) return;
+      if (selection !== state.selectionVersion) return;
       state.bootEvidenceActive = false;
       renderEvidence(null);
       $("vmedia-status").textContent = statusLine(status);
       delete state.staleBoot[server.server];
       showError(null);
     } catch (error) {
-      if (!isCurrent(ticket)) return;
+      if (selection !== state.selectionVersion) return;
       $("vmedia-status").textContent = "";
       showError(error);
     } finally {
       state.busy = false;
       renderControls();
+      // A focus change during a read needs the new drive's own status.
+      // Never replay a mutation or clear a pending boot interlock here.
+      if (selection !== state.selectionVersion && selected() && !freshStateRequired(selected())) readStatus();
     }
   }
 
@@ -277,15 +281,32 @@
   }
 
   function chooseServer() {
+    state.selectionVersion += 1;
     state.intentVersion += 1;
     clearBootEvidence();
+    showError(null);
+    $("vmedia-status").textContent = "";
+    $("vmedia-efi").checked = false;
+    $("vmedia-persistent").checked = false;
     $("vmedia-image").value = suggestedImage(selected());
     renderControls();
+    if (!selected()) return;
     if (state.busy) {
       $("vmedia-status").textContent = "A virtual-media action is still finishing; read this server after it completes.";
       return;
     }
     readStatus();
+  }
+
+  function followFocus(name) {
+    const select = $("vmedia-server");
+    const match = name ? state.servers.find((server) => server.server === name) :
+      state.servers.find((server) => (server.sources || []).length) || state.servers[0];
+    $("vmedia-card").hidden = !match;
+    const next = match?.server || "";
+    if (select.value === next && state.selectionVersion) return;
+    select.value = next;
+    chooseServer();
   }
 
   async function load() {
@@ -306,9 +327,14 @@
       option.textContent = server.server;
       select.appendChild(option);
     });
-    select.value = (state.servers.find((server) => (server.sources || []).length) ||
-      state.servers[0] || {}).server || "";
-    chooseServer();
+    const hash = root.location?.hash || "";
+    let focus = root.kvmServerFocus;
+    if (!focus && hash.startsWith("#server-")) {
+      try { focus = decodeURIComponent(hash.slice("#server-".length)); }
+      catch { focus = hash; }
+    }
+    followFocus(focus);
+    document.addEventListener("servers:focus", (event) => followFocus(event.detail?.server));
   }
 
   document.addEventListener("DOMContentLoaded", () => {
