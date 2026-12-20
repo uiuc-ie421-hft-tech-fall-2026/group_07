@@ -5,7 +5,7 @@
 <text x="24" y="54" class="m">top view, FRONT at the bottom · envelopes are allocations</text>
 <rect x="40" y="90" width="548.0" height="735.5" fill="#eef2f5" stroke="#172d42"/>
 <rect x="56.2" y="90.5" width="275.0" height="175.0" fill="#3b6e8f" fill-opacity="0.18" stroke="#3b6e8f"/>
-<text x="60.2" y="104.5" class="s">24-port GbE switch board</text>
+<text x="60.2" y="104.5" class="s">16FE+2GE switch board (placeholder envelope)</text>
 <text x="60.2" y="117.5" class="s">h 35 @z45</text>
 <rect x="77.5" y="275.5" width="56.2" height="25.0" fill="#c0392b" fill-opacity="0.18" stroke="#c0392b"/>
 <text x="81.5" y="289.5" class="s">12 V to switch rail</text>

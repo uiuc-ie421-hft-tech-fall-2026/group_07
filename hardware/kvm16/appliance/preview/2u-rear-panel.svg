@@ -55,7 +55,7 @@
 <text x="441.4" y="195.6" class="s" text-anchor="middle">VGA 16</text>
 <rect x="511.8" y="107.8" width="422.4" height="61.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
 <rect x="509.6" y="105.6" width="426.8" height="66.0" fill="#172d42" stroke="#172d42" rx="1"/>
-<text x="723.0" y="182.4" class="s" text-anchor="middle">BMC SWITCH 1-24</text>
+<text x="723.0" y="182.4" class="s" text-anchor="middle">BMC 1-16 FE + GE1-2</text>
 <rect x="514.0" y="202.4" width="132.0" height="66.0" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
 <rect x="514.0" y="202.4" width="132.0" height="66.0" fill="#172d42" stroke="#172d42" rx="1"/>
 <text x="580.0" y="281.4" class="s" text-anchor="middle">USB01-16</text>

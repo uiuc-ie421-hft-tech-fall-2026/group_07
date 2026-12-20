@@ -37,7 +37,7 @@ FAULTS = {
     "Pi moved on top of the BMC board":
         lambda d: find(d["floor"]["common"], "PI4").update(x=310),
     "switch board too tall for the 2U lid":
-        lambda d: find(d["floor"]["2U"], "SWITCH24").update(h=45),
+        lambda d: find(d["floor"]["2U"], "BMC_SWITCH").update(h=45),
     "2U kept on 802.3at":
         lambda d: d["power"]["variants"]["2U"].update(poe_class="at-4"),
     "1U aux adapter undersized":

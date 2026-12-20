@@ -58,13 +58,13 @@
 <text x="40" y="524" class="s">front: LEDs, VGA OUT, 2x 40 mm fans</text>
 <rect x="620" y="380" width="560" height="200" rx="8" fill="#eef3f7" stroke="#3b6e8f" stroke-width="2"/>
 <text x="630" y="402" class="m" font-weight="bold">2U: switch built into the rear</text>
-<text x="630" y="422" class="s">24-port GbE board on a rear shelf: ports 1-16 = server BMCs,</text>
-<text x="630" y="439" class="s">17-22 spare (hub, PDU), 23 = KVM jumper, 24 = uplink.</text>
-<text x="630" y="456" class="s">Mode A (aux power): short rear jumper KVM -&gt; port 23,</text>
-<text x="630" y="473" class="s">  one uplink cable from port 24.</text>
+<text x="630" y="422" class="s">16FE+2GE board on a rear shelf: FE1-16 = server BMCs,</text>
+<text x="630" y="439" class="s">GE1 = controller jumper in mode A, GE2 = hub/uplink.</text>
+<text x="630" y="456" class="s">Mode A (aux power): short rear jumper KVM -&gt; GE1,</text>
+<text x="630" y="473" class="s">  one uplink cable from GE2.</text>
 <text x="630" y="490" class="s">Mode B (PoE power): KVM/PoE port to an 802.3bt PSE,</text>
-<text x="630" y="507" class="s">  port 24 to the hub&#x27;s BMC-side port.</text>
+<text x="630" y="507" class="s">  GE2 to the hub&#x27;s BMC-side port.</text>
 <text x="630" y="524" class="s">rear: 16 VGA (2x8), switch jacks, USB entry, AUX, KVM</text>
 <text x="30" y="610" class="m">1U: 12 V bus 14.1 W · PoE needs 16.02 W at the PD (min at-4, planned at-4) · aux 12 V 2.0 A</text>
-<text x="30" y="634" class="m">2U: 12 V bus 30.1 W · PoE needs 34.2 W at the PD (min bt-5, planned bt-6) · aux 12 V 4.0 A</text>
+<text x="30" y="634" class="m">2U: 12 V bus 23.1 W · PoE needs 26.25 W at the PD (min bt-5, planned bt-6) · aux 12 V 4.0 A</text>
 </svg>
