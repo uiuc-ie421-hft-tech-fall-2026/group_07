@@ -392,6 +392,10 @@ class ParserTest(unittest.TestCase):
         self.assertTrue(inventory["status"]["pef_enabled"])
         self.assertTrue(inventory["destinations"][0]["empty"])
         self.assertTrue(inventory["destinations"][1]["configured"])
+        acknowledged = alert_inventory.parse_lan_alert_print(
+            self.fixture("LAN_ALERTS").replace("Retry Interval", "Acknowledge Timeout"))[1]
+        self.assertEqual(acknowledged["retry_interval"], 0)
+        self.assertFalse(acknowledged["partial"])
         self.assertEqual(inventory["references"]["policies_to_destinations"],
                          [{"policy": 1, "destination": 1, "candidates": [1], "state": "resolved"}])
         self.assertEqual(inventory["references"]["filters_to_policies"],

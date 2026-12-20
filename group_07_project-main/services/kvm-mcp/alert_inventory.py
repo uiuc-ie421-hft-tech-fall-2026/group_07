@@ -83,7 +83,7 @@ def parse_lan_alert_print(text):
             current["type"] = re.sub(r"[^0-9a-z]+", "_", value.lower()).strip("_") or None
         elif key == "Alert Acknowledge":
             current["acknowledge"] = value.lower() or None
-        elif key == "Retry Interval":
+        elif key in ("Retry Interval", "Acknowledge Timeout"):
             current["retry_interval"] = _int(value)
         elif key == "Number of Retries":
             current["retries"] = _int(value)
