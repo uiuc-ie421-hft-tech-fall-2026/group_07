@@ -2,7 +2,7 @@
 
 **IE 421 · Group 7 · Fall 2026 · University of Illinois Urbana-Champaign**
 
-Aarav Agarwal · Roger Zhou · Alan Shi
+Aarav Agarwal · Roger Zhou · Alan Shi — [Team and contact](#team)
 
 > **In one sentence:** when a server stops answering, our hub gives an operator, or a supervised AI agent, several independent ways back in: the server's management controller, a network-booted rescue system, and our own hardware console. Every action is checked against a fresh observation before it counts as done.
 
@@ -24,7 +24,8 @@ Aarav Agarwal · Roger Zhou · Alan Shi
 6. [Results](#6-results)
 7. [What went wrong, and what we learned](#7-what-went-wrong-and-what-we-learned)
 8. [Future work](#8-future-work)
-9. [Try it](#try-it) · [References](#references)
+9. [Team](#team)
+10. [Try it](#try-it) · [References](#references)
 
 ---
 
@@ -229,6 +230,22 @@ Ideas for us or a future group, roughly in priority order:
 5. **Build KVM16.** Fabricate the VGA tree and the matching USB selector, so one hub console can serve a full rack.
 6. **Thermal and memory overlays.** Calibrated thermal imaging and reviewed DIMM-slot maps, so a hot spot or memory error points to a physical part.
 7. **Guarded BMC administration.** Account, certificate and configuration backup changes behind the same preview, approve and verify loop.
+
+---
+
+## Team
+
+<table>
+<tr><td><b>Aarav Agarwal</b><br>
+Aarav is a senior at the University of Illinois Urbana-Champaign studying Mathematics and Computer Science. He was also on Group 5, whose KVM prototype this project grew out of.<br>
+<a href="mailto:reachaarav@gmail.com">reachaarav@gmail.com</a> · <a href="https://github.com/AaravAgarwal">GitHub</a></td></tr>
+<tr><td><b>Roger Zhou</b><br>
+Roger studies Mathematics and Computer Science at the University of Illinois Urbana-Champaign.<br>
+<a href="mailto:rogerz3@illinois.edu">rogerz3@illinois.edu</a> · <a href="https://github.com/Roger-Zhou0">GitHub</a></td></tr>
+<tr><td><b>Alan Shi</b><br>
+Alan is a sophomore at the University of Illinois Urbana-Champaign studying Electrical and Computer Engineering.<br>
+<a href="mailto:arctean@gmail.com">arctean@gmail.com</a></td></tr>
+</table>
 
 ---
 
