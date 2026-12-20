@@ -31,13 +31,15 @@ Statuses:
 | Status | Meaning | Bounded reasons |
 |---|---|---|
 | `supported` | The read completed and every required safe field is present. | none |
-| `unsupported` | The target or driver does not offer the read. | `capability_absent`, `driver_unsupported` |
+| `unsupported` | The target, parser or input format does not offer the read. | `capability_absent`, `driver_unsupported`, `unsupported_format` |
 | `partial` | Safe data exists, but required data is absent or an allowlisted value has the wrong type. | `missing_fields`, `malformed_fields` |
 | `denied` | Local policy or BMC authorization refused the read. | `policy_denied`, `bmc_denied` |
 | `unavailable` | The transport timed out/failed or the response was not the expected object shape. | `transport_timeout`, `transport_error`, `malformed_response` |
 
 `policy_denied` and `capability_absent` are classified before the driver is
-called. Driver error text is not copied into the result; only these bounded
+called. A focused adapter may raise `ReadFailure` when it has already reduced
+a parser or format failure to one of these public status/reason pairs; its
+text is still never copied. Driver error text is not copied into the result; only these bounded
 reason codes are returned, so credentials or endpoint details in an exception
 cannot leak through the adapter.
 
@@ -70,7 +72,9 @@ is a valid inventory result.
 
 ## Fixture contract
 
-Fixtures live in `tests/fixtures/read_adapter/`. They must be synthetic or
+Read-adapter JSON fixtures live in `tests/fixtures/read_adapter/`; focused
+source fixtures such as the PAR03 XML files live beside the other parser fixtures in
+`tests/fixtures/`. They must be synthetic or
 scrubbed: no credentials, SNMP communities, real serial numbers, tokens or
 operational network secrets. The initial files are:
 
@@ -82,8 +86,16 @@ operational network secrets. The initial files are:
   documentation/example addresses and credential/community values already
   reduced to presence metadata.
 
-Each fixture names its `operation`, `server`, `driver`, `source`, raw
-scrubbed input and expected safe output or expected refusal. PAR03–PAR10
+- `tests/fixtures/aten_network_config.xml` / `tests/fixtures/aten_network_ipv6.xml` — synthetic ATEN network
+  inventory with documentation-only addresses, hostname, VLAN zero, unknown LAN
+  mode, link state and management-port data. Unexpected credential-shaped
+  attributes are parser sentinels, not secrets.
+- `x509-public.pem` — public synthetic certificate for PAR07 metadata reads;
+  no private key is present.
+
+Each JSON fixture names its `operation`, `server`, `driver`, `source`, raw
+scrubbed input and expected safe output or expected refusal. XML/text fixtures
+use synthetic documentation addresses and sentinel strings only. PAR03–PAR10
 should add focused fixtures beside these rather than embedding credential-like
 values in test code.
 

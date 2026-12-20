@@ -1357,14 +1357,15 @@
 
 <a id="par03"></a>
 
-- [ ] **PAR03 · Complete network inventory reads** · P1 · After [PAR02](#par02)
-  - **Open** — [`services/kvm-mcp/ipmi.py`](../group_07_project-main/services/kvm-mcp/ipmi.py) → `parse_lan_config` · [`tests/test_bmc_mcp.py`](../group_07_project-main/tests/test_bmc_mcp.py) → `ParserTest` · [Short card](AGENT-TASKS-2026-12-19.md#par03)
+- [x] **PAR03 · Complete network inventory reads** · P1 · After [PAR02](#par02)
+  - **Open** — [`services/kvm-mcp/ipmi.py`](../group_07_project-main/services/kvm-mcp/ipmi.py) → `parse_lan_config`/`parse_lan6_config` · [`services/kvm-mcp/network_inventory.py`](../group_07_project-main/services/kvm-mcp/network_inventory.py) → `parse_aten_network_config` · [`tests/test_bmc_mcp.py`](../group_07_project-main/tests/test_bmc_mcp.py) → `ParserTest` · [Short card](AGENT-TASKS-2026-12-19.md#par03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_mcp.ParserTest`
   - **Implement** — Extend `services/kvm-mcp/ipmi.py` or a focused adapter for hostname, address source, both IP families, DNS, VLAN, LAN mode, link and management ports where the fixture supports them. Preserve existing fields. Omit SNMP communities.
   - **First step** — Start with address source and VLAN only. Extend a copy of the existing LAN text fixture and compare normalized output against the current parser. Add each remaining field family independently, preserving raw unsupported values only when safe.
   - **Check the result** — Include a disabled VLAN, valid numeric zero, second address family and unknown mode. An absent gateway must stay absent. Confirm old keys retain their types and unapproved community or credential fields never reach the result.
   - **Verify** — Test dual stack, omitted gateway, unknown LAN mode, invalid port, truncated replies and secret-shaped fields. Missing must remain unknown.
   - **Write up** — Per-generation availability list and migration notes.
+  - **Result · 2026-12-20** — [Issue #133](https://github.com/ShadoHax/ie421fa26/issues/133) extends `parse_lan_config` with explicit unknown network sections, adds `parse_lan6_config`, and introduces [`network_inventory.py`](../group_07_project-main/services/kvm-mcp/network_inventory.py) plus the read-only ATEN `CONFIG_INFO.XML`/`CONFIG_IPV6.XML` path. Fixtures cover dual-stack data, disabled VLAN and valid numeric zero, omitted gateway, unknown mode, invalid port, truncated replies and sentinel/community redaction; existing flat and nested IPv4 fields keep their types. [`BMC-NETWORK-INVENTORY.md`](../group_07_project-main/docs/BMC-NETWORK-INVENTORY.md) records per-generation availability and migration semantics. Offline `ParserTest` passed 10/10 and `make test-bmc-mcp` 199/199. No network write, deployment or live status is claimed.
 
 <a id="par04"></a>
 
@@ -1402,14 +1403,15 @@
 
 <a id="par07"></a>
 
-- [ ] **PAR07 · Inspect certificate metadata** · P1 · After [PAR02](#par02)
-  - **Open** — [`services/kvm-mcp/web.py`](../group_07_project-main/services/kvm-mcp/web.py) → `ssl_context` · [`tests/test_bmc_fallbacks.py`](../group_07_project-main/tests/test_bmc_fallbacks.py) · [Short card](AGENT-TASKS-2026-12-19.md#par07)
+- [x] **PAR07 · Inspect certificate metadata** · P1 · After [PAR02](#par02)
+  - **Open** — [`services/kvm-mcp/certificate_metadata.py`](../group_07_project-main/services/kvm-mcp/certificate_metadata.py) → `adapt_certificate_metadata` · [`tests/test_bmc_fallbacks.py`](../group_07_project-main/tests/test_bmc_fallbacks.py) → `CertificateMetadataTest` · [Short card](AGENT-TASKS-2026-12-19.md#par07)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_fallbacks`
   - **Implement** — Use an established certificate parser in a dedicated MCP read adapter. Return public identity summary, validity window and status only. Preserve an explicit unknown clock or unsupported format state. No private material in fixtures.
   - **First step** — Use a public fixture certificate and the project's existing TLS conventions to design a metadata-only decoder. Pass observation time explicitly. Return the intended identity summary and validity bounds without retaining encoded material or altering connection verification.
   - **Check the result** — Check one instant inside the validity window and one on either side. With no trusted time the temporal conclusion is unknown. A malformed sample yields a bounded reason. Audit output must omit the original certificate and private fields.
   - **Verify** — Check current, expired, not yet valid, malformed and unavailable samples with a fixed clock. Audit contains only the necessary summary.
   - **Write up** — Displayed expiry semantics and future rotation prerequisite.
+  - **Result · 2026-12-19** — [Issue #129](https://github.com/ShadoHax/ie421fa26/issues/129) adds [`certificate_metadata.py`](../group_07_project-main/services/kvm-mcp/certificate_metadata.py) behind the PAR02 result boundary. The public fixture proves subject/issuer, DNS/IP SANs, serial, SHA-256 fingerprint and fixed UTC validity bounds without retaining encoded certificate material; fixed clocks on both sides of the window yield `not_yet_valid`/`current`/`expired`, while no trusted clock yields `unknown_time`. Private-key and non-certificate PEM inputs are explicit unsupported formats, malformed and transport failures stay bounded, and policy/capability refusal happens before the read callback. [`BMC-CERTIFICATE-METADATA.md`](../group_07_project-main/docs/BMC-CERTIFICATE-METADATA.md) records display semantics and the future rotation prerequisite; `install.sh` declares `python3-cryptography`. Offline `CertificateMetadataTest` passed 9/9, `test_bmc_fallbacks` 54/54, `make test-bmc-mcp` 203/203, and `make test-install-scripts` 43/43. No BMC retrieval route, deployment or live claim.
 
 <a id="par08"></a>
 

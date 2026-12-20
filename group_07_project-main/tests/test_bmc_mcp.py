@@ -31,6 +31,7 @@ sys.path.insert(0, str(SERVICE))
 import alert_inventory  # noqa: E402
 import detect  # noqa: E402
 import ipmi  # noqa: E402
+import network_inventory  # noqa: E402
 import read_adapter  # noqa: E402
 import server  # noqa: E402
 import sol  # noqa: E402
@@ -245,6 +246,99 @@ class ParserTest(unittest.TestCase):
         fixed_spelling = ipmi.parse_lan_config(self.fixture("LAN").replace(
             "Gratituous ARP Intrvl", "Gratuitous ARP Intrvl"))
         self.assertEqual(fixed_spelling["arp"]["gratuitous_interval"], "2.0 seconds")
+
+    def test_lan6_config_is_structured_and_truncation_stays_unknown(self):
+        parsed = ipmi.parse_lan6_config(self.fixture("LAN6"))
+        self.assertEqual(parsed["addressing_enables"], "both")
+        self.assertEqual(parsed["support"], {"ipv6_only": False, "ipv4_and_ipv6": True,
+                                             "ipv6_destination_addresses_for_lan_alerting": False})
+        self.assertEqual(parsed["status"]["dhcpv6_support"], True)
+        self.assertEqual(parsed["static_addresses"][0],
+                         {"index": 0, "enabled": True, "address": "2001:db8::10/64", "status": "active"})
+        self.assertEqual(parsed["dynamic_addresses"][0]["source_type"], "SLAAC")
+        self.assertNotIn("ipv6_dhcpv6_duid_storage_length", parsed["dynamic_addresses"][0])
+        self.assertEqual(parsed["static_routers"][0],
+                         {"index": 0, "address": "fe80::1", "prefix": "2001:db8::/64"})
+        self.assertEqual(parsed["dynamic_routers"][0],
+                         {"index": 0, "address": "fe80::2", "mac": "02:00:00:00:00:01", "prefix": "2001:db8:1::/48"})
+        self.assertEqual(parsed["router_configuration"],
+                         {"enable_static_router_address": True, "enable_dynamic_router_address": True})
+        self.assertIsNone(parsed["autoconf"])
+        self.assertIsNone(parsed["dhcpv6_mode"])
+        self.assertEqual(parsed["addresses"], [])
+        self.assertIsNone(parsed["dns_server"])
+        self.assertIsNone(parsed["duid"])
+
+        truncated = ipmi.parse_lan6_config(self.fixture("LAN6").split("IPv6 Dynamic Address 0:")[0])
+        self.assertEqual(truncated["dynamic_addresses"], [])
+        self.assertIsNone(truncated["router_configuration"]["enable_static_router_address"])
+        self.assertEqual(truncated["static_addresses"][0]["address"], "2001:db8::10/64")
+        self.assertIn("autoconf", truncated)
+
+    def test_aten_network_fixture_models_web_only_fields_without_secrets(self):
+        fixture = Path(__file__).resolve().parent / "fixtures"
+        web = network_inventory.parse_aten_network_config(
+            (fixture / "aten_network_config.xml").read_text(),
+            (fixture / "aten_network_ipv6.xml").read_text())
+        self.assertEqual(web["hostname"], "bmc-example")
+        self.assertEqual(web["ipv4"]["address_source"], "Static Address")
+        self.assertIsNone(web["gateways"]["default_ip"])  # an empty gateway stays absent
+        self.assertEqual(web["dns"], {"ipv4_server": "192.0.2.53", "ipv6_server": "2001:db8::53", "domain_name": None})
+        self.assertEqual(web["vlan"], {"enabled": True, "id": 0, "priority": None})  # numeric zero is real data
+        self.assertEqual(web["lan_mode"], {"mode": "unknown (9)", "code": 9})
+        self.assertEqual(web["management_ports"], {"rmcp": 623})
+        self.assertEqual(web["link"]["active_interface"], "shared")
+        self.assertEqual(web["link"]["dedicated"], {"status": "disconnected", "speed": None, "duplex": None})
+        self.assertEqual(web["link"]["shared"], {"status": "connected", "speed": "1G", "duplex": "full"})
+        fast_full = network_inventory.parse_aten_network_config(
+            (fixture / "aten_network_config.xml").read_text().replace('NCSI_SPEED_AND_DUPLEX="7"', 'NCSI_SPEED_AND_DUPLEX="4"'),
+            (fixture / "aten_network_ipv6.xml").read_text())
+        self.assertEqual(fast_full["link"]["shared"], {"status": "connected", "speed": "100M", "duplex": "full"})
+        self.assertEqual(web["ipv6"]["dhcpv6_mode"], "stateful")
+        self.assertEqual(web["ipv6"]["addresses"], ["2001:db8::10/64"])
+        self.assertNotIn("PAR03_COMMUNITY_SENTINEL", json.dumps(web))
+
+        invalid_port = network_inventory.parse_aten_network_config(
+            (fixture / "aten_network_config.xml").read_text().replace('RMCP_PORT="026f"', 'RMCP_PORT="10000"'))
+        self.assertIsNone(invalid_port["management_ports"]["rmcp"])
+        with self.assertRaises(ValueError):
+            network_inventory.parse_aten_network_config("<IPMI><CONFIG_INFO>")
+
+    def test_merged_network_inventory_adapter_preserves_existing_fields_and_bounds_output(self):
+        fixture = Path(__file__).resolve().parent / "fixtures"
+        lan_text = self.fixture("LAN").replace("Default Gateway IP      : 192.168.67.1\n", "")
+        base = ipmi.parse_lan_config(lan_text)
+        web = network_inventory.parse_aten_network_config(
+            (fixture / "aten_network_config.xml").read_text(),
+            (fixture / "aten_network_ipv6.xml").read_text())
+        merged = network_inventory.merge_network_inventory(
+            base,
+            ipv6=ipmi.parse_lan6_config(self.fixture("LAN6")),
+            web=web,
+            interface_mode={"mode": "failover", "code": 2})
+        self.assertEqual(merged["ipv4"]["address_source"], "Static Address")
+        self.assertIsNone(merged["gateways"]["default_ip"])
+        self.assertEqual(merged["vlan"], {"enabled": False, "id": None, "priority": 0})  # known IPv4 report is not erased
+        self.assertEqual(merged["hostname"], "bmc-example")
+        self.assertEqual(merged["ipv6"]["static_addresses"][0]["address"], "2001:db8::10/64")
+        self.assertEqual(merged["ipv6"]["static_routers"][0]["address"], "fe80::1")
+        self.assertIn("autoconf", merged["ipv6"])
+        self.assertEqual(merged["ipv6"]["dns_server"], "2001:db8::53")
+        self.assertEqual(merged["IP Address"], "192.168.67.10")
+        self.assertEqual(merged["lan_mode"]["mode"], "failover")
+        self.assertEqual(merged["lan_mode"]["web_mode"], "unknown (9)")
+        self.assertEqual(merged["link"]["shared"]["status"], "connected")
+        errored = network_inventory.merge_network_inventory(base, web=web, interface_mode={"error": "unavailable"})
+        self.assertEqual(errored["lan_mode"], {"mode": "unknown (9)", "code": 9})
+
+        result = network_inventory.adapt_network_inventory(
+            lambda: merged, server="x10-lab", driver="supermicro", source="fixture", clock=lambda: 1700000000.25)
+        output = result.as_dict()
+        self.assertEqual((result.status, result.reason, result.missing), ("supported", None, ()))
+        self.assertEqual(set(output), {"status", "operation", "provenance", "observed_at", "fields", "reason", "missing"})
+        self.assertNotIn("public", json.dumps(output))
+        self.assertNotIn("PAR03_COMMUNITY_SENTINEL", json.dumps(output))
+        self.assertEqual(output["fields"]["management_ports"]["rmcp"], 623)
 
     def test_boot_flag_rows_canonicalize_device_and_options(self):
         boot = ipmi.parse_boot_flags(self.fixture("boot_flags")({"bootdev": ["pxe", "options=persistent,efiboot"]}))
@@ -798,6 +892,8 @@ class X9DriverTest(unittest.TestCase):
         lan = self.driver.lan_config()
         self.assertEqual(lan["ipv4"]["address"], "192.168.67.10")
         self.assertEqual(lan["authentication"]["enable"]["operator"], ["MD2", "MD5", "PASSWORD"])
+        self.assertEqual(lan["ipv6"]["static_addresses"][0]["address"], "2001:db8::10/64")
+        self.assertIn("ipmi-lan6-print", lan["sources"])
         users = self.driver.users()
         self.assertEqual(users[1]["name"], "ADMIN")
         self.assertEqual(users[1]["privilege"], "ADMINISTRATOR")
@@ -1328,6 +1424,7 @@ class McpProtocolTest(unittest.TestCase):
         self.assertNotIn("public", json.dumps(network))
         self.assertEqual(network["users"][1]["name"], "ADMIN")
         self.assertEqual(network["interface_mode"]["mode"], "shared (onboard LAN1)")
+        self.assertEqual(network["lan"]["lan_mode"], {"mode": "shared (onboard LAN1)", "code": 1})
         users = self.call("get_bmc_users", server="x9-lab")["structuredContent"]
         self.assertEqual((users["channel"], users["count"]), (1, 2))
         self.assertEqual(users["users"][1]["privilege"], "ADMINISTRATOR")

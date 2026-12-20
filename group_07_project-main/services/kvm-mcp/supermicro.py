@@ -37,7 +37,7 @@ import zlib
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
-from ipmi import IpmiDriver, IpmiError
+from ipmi import IpmiDriver, IpmiError, parse_lan_config
 import vmedia
 import web
 
@@ -310,6 +310,34 @@ class SupermicroDriver(IpmiDriver):
             info=result.get("capabilities"), status=result.get("status"), destinations=destinations,
             policies=result.get("policies"), filters=result.get("filters"), smtp=web_inventory.get("smtp"),
             source_errors=result.get("source_errors"), extra_sources=extra_sources)
+
+    def lan_config(self, channel=1):
+        ipmi_error = None
+        try:
+            result = super().lan_config(channel)
+        except IpmiError as error:
+            # X10s with IPMI over LAN disabled still expose the ATEN network form. Start
+            # from the null-shaped IPMI skeleton so the web read can fill the inventory;
+            # if the web read also fails, preserve the original IPMI failure.
+            ipmi_error = error
+            result = parse_lan_config("", channel=channel)
+            result["sources"] = []
+            result["source_errors"] = {"ipmi_lan_print": error.kind}
+        if self.target.get("web") == "off":
+            if ipmi_error is not None:
+                raise ipmi_error
+            return result
+        try:
+            import aten_web
+            web_config = aten_web.network_config(self)
+        except (IpmiError, ValueError) as error:
+            if ipmi_error is not None:
+                raise ipmi_error
+            kind = error.kind if isinstance(error, IpmiError) else "malformed_response"
+            result["source_errors"] = {"aten_web_config": kind}
+            return result
+        import network_inventory
+        return network_inventory.merge_network_inventory(result, web=web_config)
 
     # --- virtual media: standard Redfish VirtualMedia, else the OEM VM1/CfgCD (X10) ----
     # With neither (X10 firmware 3.27), the ATEN web CGI /cgi/op.cgi: see aten_web.virtual_media.
