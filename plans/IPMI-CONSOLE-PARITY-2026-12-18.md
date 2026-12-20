@@ -51,8 +51,8 @@ The first slice therefore closes real representation and coverage gaps rather th
 | Virtual floppy/USB image | **missing** | The product models the CD/DVD use case. It does not implement ATEN floppy image upload/mount semantics. |
 | Java iKVM Virtual Storage streaming | **missing** | The client-streamed virtual-storage protocol is not implemented. The hub's network-share CD path is the supported substitute, not protocol parity. |
 | Virtual Media Attach Mode / remote session settings | **partial** | PAR06 ([#141](https://github.com/ShadoHax/ie421fa26/issues/141)) models remote-storage service state and attach mode as independent read-only fields; unknown enums grant no attach permission. No write and no standard Redfish attach-mode source yet. |
-| Alerts / alert destinations | **missing** | ATEN alert tables, test alerts, and deletion are absent. The hub monitor can notify people, but that is a product feature, not BMC alert parity. |
-| Platform event filters/actions (PEF) | **missing** | No event-filter, alert-policy, or action model exists. |
+| Alerts / alert destinations | **partial** | PAR05 adds a read-only inventory model for IPMI LAN alert slots and ATEN alert-table state, with redacted SMTP/credential fields and no test-alert path. Test alerts, edits, deletion, and UI/MCP exposure remain absent. The hub monitor can notify people, but that is a product feature, not BMC alert parity. |
+| Platform event filters/actions (PEF) | **partial** | PAR05 adds a read-only event-filter, alert-policy and inert action model with reference resolution. Writes, disruptive-action enablement and UI/MCP exposure remain absent. |
 | Date, time, and NTP | **partial** | PAR04 adds an offline-tested read model for BMC local time, unambiguous UTC normalization, clock skew and NTP state. It is not yet a general UI/gateway surface and has no writes. |
 | LDAP authentication | **missing** | No read or write. |
 | Active Directory authentication | **missing** | No read or write. |
@@ -61,7 +61,7 @@ The first slice therefore closes real representation and coverage gaps rather th
 | Network configuration read | **partial** | `get_bmc_network` reads `lan print` plus Supermicro dedicated/shared/failover mode. [PAR03 #133](https://github.com/ShadoHax/ie421fa26/issues/133) adds offline normalized hostname, DNS, IPv4/IPv6, VLAN, LAN-mode, link-state and RMCP-port modeling through standard IPMI and the read-only ATEN network forms, but there is still no panel, Redfish network adapter, network write, or live verification. |
 | Network configuration write | **missing** | No static/DHCP, VLAN, DNS, hostname, IPv6, or LAN-interface write exists. |
 | Dynamic DNS | **missing** | No read or write. |
-| SMTP server settings | **missing** | No read or write. Again, hub notifications are not BMC SMTP parity. |
+| SMTP server settings | **partial** | PAR05 reads ATEN SMTP service state without usernames/passwords or sender-content exposure. No write exists. Again, hub notifications are not BMC SMTP parity. |
 | SSL certificate inspect/upload | **partial** | [PAR07 #129](https://github.com/ShadoHax/ie421fa26/issues/129) adds an offline metadata-only X.509 inspection adapter (identity, fingerprint and validity state), but there is still no BMC retrieval path, browser/API surface, or upload. This remains one of the clearest operational gaps. |
 | User list | **partial** | IPMI `user list` is modeled. Before this branch it was only embedded in `get_bmc_network`; the slice adds dedicated read-only `get_bmc_users`. It reports IDs, names, channel privilege, callin, link-auth, and IPMI-messaging flags, never passwords. |
 | User add/modify/delete | **missing** | No write path. The ATEN form and IPMI user commands both need careful privilege and password handling before this is safe. |

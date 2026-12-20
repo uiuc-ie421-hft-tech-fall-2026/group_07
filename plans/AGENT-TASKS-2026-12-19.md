@@ -1047,10 +1047,11 @@
 
 <a id="par05"></a>
 
-- [ ] **PAR05 · Model BMC-native alerts and PEF** · P1 · After [PAR02](#par02)
+- [x] **PAR05 · Model BMC-native alerts and PEF** · P1 · After [PAR02](#par02)
   - **Implement** — Add a separate alert inventory module for destination slots, event filters, policies and action types. Include SMTP state without credentials. Label this source separately from hub notifications.
   - **Verify** — Test empty slots, unknown severity bits, duplicate index, disabled policy, destructive action metadata and redacted SMTP fields. No test message is sent.
   - **Write up** — Alert-to-policy references and ambiguous fields.
+  - **Result · 2026-12-19** — [Issue #139](https://github.com/ShadoHax/ie421fa26/issues/139) implements `services/kvm-mcp/alert_inventory.py`: read-only LAN-alert destination, PEF policy/filter, action, ATEN alert-slot and SMTP-state inventory with reference resolution, duplicate/partial marking, inert destructive-action metadata, credential/community redaction and PAR02 adapter bounding. ATEN reads use only `CONFIG_INFO.XML`/`ALERT_INFO.XML`; no test alert or configuration endpoint is called. `docs/BMC-ALERT-INVENTORY.md` records reference semantics and ambiguous fields. Offline validation: focused PAR05 tests 8/8, `test_monitor.FleetAlertTest` 5/5, `make test-bmc-mcp` 202/202, and `make test-repo` 8/8.
   - [Specific instructions for PAR05](AGENT-TASKS-SPECIFIC-2026-12-19.md#par05)
 
 <a id="par06"></a>

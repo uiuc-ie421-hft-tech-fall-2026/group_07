@@ -280,6 +280,37 @@ class SupermicroDriver(IpmiDriver):
         code = data[-1] if data else None
         return {"mode": LAN_MODES.get(code, f"unknown ({code})"), "code": code}
 
+    def alert_inventory(self, channel=1):
+        result = super().alert_inventory(channel)
+        if self.target.get("web") == "off":
+            return result
+        try:
+            import aten_web
+            web_inventory = aten_web.alert_inventory(self)
+        except (IpmiError, ValueError) as error:
+            kind = error.kind if isinstance(error, IpmiError) else "malformed_response"
+            errors = result.setdefault("source_errors", {})
+            errors["smtp"] = kind
+            errors["aten_alert_info"] = kind
+            return result
+        import alert_inventory
+        for key, kind in web_inventory.get("source_errors", {}).items():
+            result.setdefault("source_errors", {})[key] = kind
+        if web_inventory.get("smtp") is not None:
+            result["smtp"] = web_inventory["smtp"]
+        destinations = alert_inventory.merge_aten_alert_destinations(
+            result.get("destinations"), web_inventory.get("destinations"))
+        extra_sources = list(result.get("sources", []))
+        for source in web_inventory.get("sources", []):
+            if source not in extra_sources:
+                extra_sources.append(source)
+        # ATEN can reveal a destination absent from the LAN table, so resolve
+        # references only after the merge rather than carrying pre-merge misses.
+        return alert_inventory.build_alert_inventory(
+            info=result.get("capabilities"), status=result.get("status"), destinations=destinations,
+            policies=result.get("policies"), filters=result.get("filters"), smtp=web_inventory.get("smtp"),
+            source_errors=result.get("source_errors"), present_sources=extra_sources)
+
     def lan_config(self, channel=1):
         ipmi_error = None
         try:
