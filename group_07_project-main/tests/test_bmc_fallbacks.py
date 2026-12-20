@@ -478,6 +478,20 @@ class RedfishDriverTests(unittest.TestCase):
                          (610, 0, 15))
         self.assertTrue(control["history_known"])
 
+    def test_absent_psu_bays_are_not_supplies_and_capacity_is_not_output(self):
+        tree = resources()
+        power = tree["/redfish/v1/Chassis/1/Power"]
+        # A bay reporting only a rated capacity publishes no measured output.
+        power["PowerSupplies"][0] = {"MemberId": "ps0", "Name": "PSU 1", "PowerCapacityWatts": 920,
+                                     "Status": {"Health": "OK", "State": "Enabled"}}
+        power["PowerSupplies"].append({"MemberId": "ps2", "Name": "Empty bay",
+                                       "Status": {"State": "Absent"}})
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).power_inventory()
+        self.assertEqual(result["supply_count"], 2)
+        self.assertNotIn("ps2", {s["supply_id"] for s in result["supplies"]})
+        ps0 = next(s for s in result["supplies"] if s["supply_id"] == "ps0")
+        self.assertEqual((ps0["output_watts"], ps0["output_known"]), (None, False))
+
     def test_powerless_board_reports_inventory_unsupported(self):
         tree = resources()
         del tree["/redfish/v1/Chassis/1"]["Power"]
