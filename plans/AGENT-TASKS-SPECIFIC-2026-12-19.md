@@ -632,14 +632,15 @@
 
 <a id="disk06"></a>
 
-- [ ] **DISK06 · Preserve provenance across rescue backends** · P1 · After [DISK05](#disk05)
-  - **Open** — [`scripts/import_rescue_edac.py`](../group_07_project-main/scripts/import_rescue_edac.py) · [`scripts/import_rescue_clock.py`](../group_07_project-main/scripts/import_rescue_clock.py) · [`tests/test_rescue_t9_pipeline.py`](../group_07_project-main/tests/test_rescue_t9_pipeline.py) → `T9Pipeline` · [Short card](AGENT-TASKS-2026-12-19.md#disk06)
+- [x] **DISK06 · Preserve provenance across rescue backends** · P1 · After [DISK05](#disk05)
+  - **Open** — [Handoff](../group_07_project-main/scripts/rescue_handoff.py) · [`scripts/import_rescue_edac.py`](../group_07_project-main/scripts/import_rescue_edac.py) · [`scripts/import_rescue_clock.py`](../group_07_project-main/scripts/import_rescue_clock.py) · [`tests/test_rescue_t9_pipeline.py`](../group_07_project-main/tests/test_rescue_t9_pipeline.py) → `T9Pipeline` · [Short card](AGENT-TASKS-2026-12-19.md#disk06)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_rescue_t9_pipeline.T9Pipeline`
   - **Implement** — Add a validated source distinction in the three importers and downstream readers. Preserve existing `rescue_nfs` history and recognize the approved DISK05 transport explicitly. Extend `tests/test_rescue_t9_pipeline.py` rather than treating an iSCSI image as an NFS directory.
   - **First step** — Start with one importer and a shared test record. Add an explicitly validated provenance field for the transferred data. Preserve old records with their original source. Carry the value through the normalized output and latest/history readers.
   - **Check the result** — Import identical observations from two transports, then an unknown source. Require unambiguous provenance, stable ordering, no silent relabeling and rejection of the unknown source. Repeat for inventory, EDAC and clock.
   - **Verify** — `make test-rescue test-inventory test-memory-findings`. Check idempotent retry, order, mismatched machine IDs, stale timestamps and separate inventory/EDAC/clock results.
   - **Write up** — Trace one accepted report from each backend to the UI.
+  - **Result · 2026-12-20 UTC** — [DISK06 #151](https://github.com/ShadoHax/ie421fa26/issues/151) preserves NFS and manual iSCSI transfer provenance in separate report histories. [Procedure](../group_07_project-main/docs/INVENTORY.md#manual-iscsi-report-transfer) · [R06](REMOTE-ACCEPTANCE-2026-12-19.md#r06) remains open.
 
 <a id="disk07"></a>
 

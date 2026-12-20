@@ -38,7 +38,9 @@ document.addEventListener("DOMContentLoaded", () => {
         meta.className = "record-meta";
         meta.textContent = `observed ${machine?.observed_at || "time unavailable"}` +
           (machine?.recorded_at ? ` · recorded ${machine.recorded_at}` : "") +
-          (machine?.recorded_by ? ` · imported by ${machine.recorded_by}` : "") +
+          (machine?.transport === "rescue_iscsi" ? " · iSCSI transfer" :
+            machine?.transport === "rescue_nfs" || machine?.recorded_by === "rescue_nfs" ? " · NFS" :
+            machine?.recorded_by ? ` · imported by ${machine.recorded_by}` : "") +
           (machine?.status && machine.status !== "observed" ? ` · ${machine.status}` : "");
         const fields = document.createElement("dl");
         fields.className = "record-fields";

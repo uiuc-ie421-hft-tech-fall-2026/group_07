@@ -1,5 +1,6 @@
 """Reviewed DMI snapshot import, persistence, and validation."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -71,6 +72,56 @@ class InventoryApiTest(unittest.TestCase):
             status, _, body = server.request("/api/inventory/target-01")
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(body)["recorded_by"], "rescue_nfs")
+
+    def test_verified_handoff_retains_transport_through_api_and_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            transfer = Path(__file__).resolve().parents[1] / "scripts/rescue_handoff.py"
+            machine = "fixture"
+            sources = {"inventory": "linux_dmi", "edac": "linux_edac", "clock": "linux_ptp_sysfs"}
+            fields = {"inventory": {"system": dict.fromkeys(("vendor", "product", "serial", "uuid")),
+                                    "board": dict.fromkeys(("vendor", "name", "serial")), "bios": {"version": None}},
+                      "edac": {"controllers": []}, "clock": {"clocks": []}}
+            stores = {k: root / f"{k}.jsonl" for k in sources}
+            env = {f"KVM_{k.upper()}_PATH": str(path) for k, path in stores.items()}
+            manifest = {"machine_id": machine, "format": "rescue-iscsi-v1", "files": []}
+            payload = b""
+            for kind, source in sources.items():
+                row = dict(fields[kind], source=source, machine_id=machine, status="unavailable",
+                           observed_at="2026-12-01T00:00:00Z")
+                line = (json.dumps(row) + "\n").encode()
+                manifest["files"].append(dict(name=kind + ".json", observed_at=row["observed_at"],
+                                               size=len(line), sha256=hashlib.sha256(line).hexdigest()))
+                payload += line
+                stores[kind].write_text(json.dumps(dict(row, recorded_by="rescue_nfs")) + "\n")
+            archive = root / "input"
+            archive.write_bytes((json.dumps(manifest) + "\n").encode() + payload)
+            cmd = ["python3", transfer, "--target", machine]
+            run = subprocess.check_output([*cmd, "--staging", root, archive], text=True).strip()
+            for count in (1, 0):
+                result = subprocess.check_output([*cmd, "--import-run", run], env={**os.environ, **env})
+                self.assertEqual(json.loads(result), dict.fromkeys(sources, count))
+            for path in stores.values():
+                last = json.loads(path.read_text().splitlines()[-1])
+                with path.open("a") as stream:
+                    for via in ("other", "rescue_nfs"):
+                        stream.write(json.dumps(dict(last, transport=via)) + "\n")
+            with ServerFixture(extra_env=env) as server:
+                def get(route):
+                    status, _, body = server.request(route)
+                    self.assertEqual(status, 200)
+                    return json.loads(body)
+
+                self.assertEqual(get("/api/inventory/fixture")["transport"], "rescue_iscsi")
+                self.assertEqual(get("/api/inventory")["machines"][0]["transport"], "rescue_iscsi")
+                report = get("/api/diagnostics/report")
+                self.assertEqual(report["inventory"][0]["transport"], "rescue_iscsi")
+                for kind in ("edac", "clock"):
+                    history = get(f"/api/diagnostics/{kind}/history")["observations"]
+                    self.assertEqual([r["recorded_by"] for r in history], ["rescue_nfs", "rescue_iscsi"])
+                    self.assertEqual(history[-1]["source"], sources[kind])
+                    self.assertEqual(get(f"/api/diagnostics/{kind}/latest"), history[-1])
+                    self.assertEqual(report[kind + "_observation"], history[-1])
 
     def test_manual_import_and_lookup_survive_restart(self):
         with tempfile.TemporaryDirectory() as directory:

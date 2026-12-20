@@ -93,7 +93,7 @@ std::vector<std::string> read_jsonl_records(const std::string &path, size_t max_
                     const cJSON *source = source_filter ? cJSON_GetObjectItemCaseSensitive(parsed, "source") : nullptr;
                     if (cJSON_IsObject(parsed) && (!source_filter ||
                         (cJSON_IsString(source) && source->valuestring &&
-                         std::strcmp(source->valuestring, source_filter) == 0))) {
+                         std::strcmp(source->valuestring, source_filter) == 0 && valid_rescue_transport(parsed)))) {
                         result.push_back(line);
                         if (result.size() > max_records) result.erase(result.begin());
                     }

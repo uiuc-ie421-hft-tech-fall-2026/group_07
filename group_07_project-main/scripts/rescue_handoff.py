@@ -14,6 +14,7 @@ import uuid
 import import_rescue_clock
 import import_rescue_edac
 import import_rescue_inventory
+import rescue_history
 
 REPORTS = {"inventory": import_rescue_inventory, "edac": import_rescue_edac, "clock": import_rescue_clock}
 MAX_REPORT = 8192
@@ -28,8 +29,8 @@ def unique_fields(pairs):
     return obj
 
 
-def read_archive(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+def read_archive(path, *, directory=None):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 < info.st_size <= MAX_ARCHIVE:
@@ -41,7 +42,7 @@ def read_archive(path):
 
 
 def unpack(data, target):
-    if not import_rescue_inventory.SLUG.fullmatch(target):
+    if not rescue_history.SLUG.fullmatch(target):
         raise ValueError("invalid expected target")
     lines = data.split(b"\n")
     if len(lines) != len(REPORTS) + 2 or lines[-1] or len(lines[0]) >= MAX_MANIFEST:
@@ -57,6 +58,8 @@ def unpack(data, target):
         observed = report.get("observed_at")
         if not isinstance(observed, str) or observed > limit:
             raise ValueError(f"invalid {kind} observation time")
+        if REPORTS[kind].validate(report, target) != report:
+            raise ValueError(f"incomplete or unexpected {kind} fields")
         name = kind + ".json"
         entries.append({"name": name, "observed_at": observed, "size": len(payload),
                         "sha256": hashlib.sha256(payload).hexdigest()})
@@ -69,7 +72,7 @@ def unpack(data, target):
 
 
 def stage(archive, target, staging):
-    manifest, files, reports = unpack(read_archive(archive), target)
+    manifest, files, _ = unpack(read_archive(archive), target)
     staging = Path(staging)
     if staging.is_symlink() or not staging.is_dir() or staging.stat().st_mode & 0o022:
         raise ValueError("use a trusted staging directory without group or public write access")
@@ -80,26 +83,60 @@ def stage(archive, target, staging):
         directory.mkdir(mode=0o700)
         for name, payload in files.items():
             (directory / name).write_bytes(payload)
-        root = os.open(work, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            for (kind, importer), raw in zip(REPORTS.items(), reports):
-                if importer.snapshot(root, target) != raw:
-                    raise ValueError(f"incomplete or unexpected {kind} fields")
-        finally:
-            os.close(root)
         run = staging / ("run-" + uuid.uuid4().hex)
         work.rename(run)
         return run
 
 
+def import_run(run, target, stores):
+    """Recheck the entire staged set, then append from these same verified bytes."""
+    if not rescue_history.SLUG.fullmatch(target):
+        raise ValueError("invalid expected target")
+    if set(stores) != set(REPORTS) or len({Path(path).resolve() for path in stores.values()}) != len(REPORTS):
+        raise ValueError("provide three distinct stores")
+    root = os.open(run, rescue_history.DIRECTORY)
+    try:
+        if os.fstat(root).st_mode & 0o077 or set(os.listdir(root)) != {"manifest.json", target}:
+            raise ValueError("expected one private run and its manifest")
+        data = read_archive("manifest.json", directory=root)
+        directory = os.open(target, rescue_history.DIRECTORY, dir_fd=root)
+        try:
+            if set(os.listdir(directory)) != {kind + ".json" for kind in REPORTS}:
+                raise ValueError("unexpected staged file set")
+            for kind in REPORTS:
+                payload = read_archive(kind + ".json", directory=directory)
+                if not payload.endswith(b"\n") or payload.count(b"\n") != 1:
+                    raise ValueError("invalid staged report boundary")
+                data += payload
+        finally:
+            os.close(directory)
+    finally:
+        os.close(root)
+    _, _, reports = unpack(data, target)
+    return {kind: rescue_history.append(stores[kind], [report], rescue_history.ISCSI)
+            for kind, report in zip(REPORTS, reports)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", required=True, help="independently verified machine alias")
-    parser.add_argument("--staging", required=True, type=Path, help="private hub staging directory")
-    parser.add_argument("archive", type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--staging", type=Path, help="private hub staging directory")
+    mode.add_argument("--import-run", type=Path, help="import a reviewed staged run")
+    parser.add_argument("archive", type=Path, nargs="?")
     args = parser.parse_args()
     try:
-        print(stage(args.archive, args.target, args.staging))
+        if args.import_run:
+            if args.archive:
+                parser.error("--import-run takes a staged directory only")
+            stores = {"inventory": os.environ.get("KVM_INVENTORY_PATH", "/var/lib/kvm/inventory/snapshots.jsonl"),
+                      "edac": os.environ.get("KVM_EDAC_PATH", "/var/lib/kvm/diagnostics/edac.jsonl"),
+                      "clock": os.environ.get("KVM_CLOCK_PATH", "/var/lib/kvm/diagnostics/clock.jsonl")}
+            print(json.dumps(import_run(args.import_run, args.target, stores)))
+        elif args.archive:
+            print(stage(args.archive, args.target, args.staging))
+        else:
+            parser.error("--staging needs an archive")
     except (ValueError, OSError, RecursionError) as exc:
         parser.exit(1, f"Transfer refused: {exc}\n")
 

@@ -17,6 +17,16 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+bool valid_rescue_transport(const cJSON *record) {
+    const cJSON *via = cJSON_GetObjectItemCaseSensitive(record, "transport");
+    if (!via) return true;
+    const cJSON *actor = cJSON_GetObjectItemCaseSensitive(record, "recorded_by");
+    if (!cJSON_IsString(via) || !cJSON_IsString(actor)) return false;
+    return (std::strcmp(via->valuestring, "rescue_nfs") == 0 ||
+            std::strcmp(via->valuestring, "rescue_iscsi") == 0) &&
+           std::strcmp(via->valuestring, actor->valuestring) == 0;
+}
+
 namespace {
 std::string path() {
     const char *value = std::getenv("KVM_INVENTORY_PATH");
@@ -94,7 +104,7 @@ std::map<std::string, std::string> latest() {
             if (buffer[i] == '\n') {
                 cJSON *record = cJSON_ParseWithLength(line.data(), line.size());
                 const cJSON *id = record ? cJSON_GetObjectItemCaseSensitive(record, "machine_id") : nullptr;
-                if (cJSON_IsObject(record) && cJSON_IsString(id) && boot_report_slug(id->valuestring))
+                if (cJSON_IsObject(record) && valid_rescue_transport(record) && cJSON_IsString(id) && boot_report_slug(id->valuestring))
                     result[id->valuestring] = line;
                 cJSON_Delete(record);
                 line.clear();

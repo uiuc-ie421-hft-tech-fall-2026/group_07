@@ -16,8 +16,10 @@ document.addEventListener("DOMContentLoaded", () => {
         status.textContent = "No imported rescue clock observation. No timing health conclusion is available.";
         return;
       }
+      const via = record.transport === "rescue_iscsi" ? " · iSCSI transfer" :
+        record.transport === "rescue_nfs" || record.recorded_by === "rescue_nfs" ? " · NFS" : "";
       const clocks = Array.isArray(record.clocks) ? record.clocks.slice(0, 16) : [];
-      status.textContent = `${record.machine_id || "Unknown target"} · ${record.observed_at || "time unknown"}: ` +
+      status.textContent = `${record.machine_id || "Unknown target"} · ${record.observed_at || "time unknown"}${via} · ` +
         `${clocks.length} PTP device(s) discovered. Synchronization, offset, and drift are unmeasured.`;
       for (const clock of clocks) {
         const item = document.createElement("li");
