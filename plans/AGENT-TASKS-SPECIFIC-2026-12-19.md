@@ -1051,7 +1051,7 @@
 
 <a id="fan06"></a>
 
-- [ ] **FAN06 · Verify BIOS plans preserve cooling intent** · P1 · After [FAN02](#fan02)
+- [x] **FAN06 · Verify BIOS plans preserve cooling intent** · P1 · After [FAN02](#fan02)
   - **Open** — [`services/kvm-hub/bios_optimize.py`](../group_07_project-main/services/kvm-hub/bios_optimize.py) → `_fan_policy` · [`tests/test_bios_optimize.py`](../group_07_project-main/tests/test_bios_optimize.py) → `RedfishIfMatchTest` · [Short card](AGENT-TASKS-2026-12-19.md#fan06)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bios_optimize.RedfishIfMatchTest`
   - **Implement** — In `services/kvm-hub/bios_optimize.py` and `services/kvm-mcp/bios.py` test recorded-checklist versus Redfish pending writes, current thermal policy, snapshot drift, missing ETag and conditional conflict. Preserve admin approval per batch.
@@ -1059,6 +1059,7 @@
   - **Check the result** — Expect fresh review on drift, no blind retry on conflict and no applied claim for pending values. A checklist-only board must produce instructions and zero Redfish writes. Record current and pending values side by side.
   - **Verify** — `make test-bios-optimize` and `node --test tests/bios_ui.test.cjs`. Reject changed or stale batch, do not reboot on apply, verify actual values only on fresh post-boot evidence.
   - **Write up** — Before/pending/verified table and exact manual reboot gate.
+  - **Offline result · 2026-12-20** — [Issue #211](https://github.com/ShadoHax/ie421fa26/issues/211), tested ref `devin/211-fan06-bios-cooling-intent`: the Dell-style fake registry covers thermal/power-related `SysProfile` and unrelated `ProcVirtualization`; preview, API, reviewed change set and post-write pending state carry current and pending values side by side. Lifecycle evidence: before `SysProfile=PerfPerWattOptimizedDapc` / `ProcVirtualization=Disabled`; approved pending `SysProfile=PerfOptimized` / `ProcVirtualization=Enabled`; pre-reset verification reports `pending`, never applied; only the fake post-boot read verifies them. Attribute snapshot, endpoint metadata, pre-existing pending-write, cooling-policy, approved-payload, exact post-write readback (including a complete future-settings resource projected to effective pending writes) and stale-ETag differences close the batch (`stale`) and refuse retries; a missing ETag after HTTP 428 uses only `If-Match: *` as the pre-existing Redfish fallback. No power/reset call is made by apply. A checklist-only X9 produces manual instructions and zero Redfish writes, with the gate: follow the approved checklist, save/reset, power fully off for 30 s, power on, re-enter setup, record the values again, then Verify. `make test-bios-optimize` passed 33/33, `node --test tests/bios_ui.test.cjs` passed 7/7, and `make test-repo` passed 8/8; offline fakes only, with W04/R12 live acceptance still open.
 
 <a id="exp"></a>
 
