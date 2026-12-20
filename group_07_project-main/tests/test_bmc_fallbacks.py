@@ -264,6 +264,10 @@ class RedfishDriverTests(unittest.TestCase):
         names = {r["sensor_name"] for r in result["records"]}
         self.assertIn("CPU1 Temp", names)
         self.assertIn("CPU2 Temp", names)
+        cpu2 = next(r for r in result["records"] if r["sensor_name"] == "CPU2 Temp")
+        cpu1 = next(r for r in result["records"] if r["sensor_name"] == "CPU1 Temp")
+        self.assertTrue(cpu2["source"].startswith("/redfish/v1/Chassis/2/"))
+        self.assertTrue(cpu1["source"].startswith("/redfish/v1/Chassis/1/"))
 
     def test_unreadable_sensor_collection_falls_back_to_legacy(self):
         tree = resources()

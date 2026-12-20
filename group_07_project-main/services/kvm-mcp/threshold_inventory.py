@@ -97,7 +97,7 @@ def thresholds_from_collection(items, source_prefix):
     return records
 
 
-def thresholds_from_thermal_power(thermal, power):
+def thresholds_from_thermal_power(thermal, power, chassis="Chassis"):
     """The legacy Chassis Thermal/Power flat threshold fields."""
     records = []
     for section, items, reading_key, unit in (
@@ -111,7 +111,7 @@ def thresholds_from_thermal_power(thermal, power):
             sensor_id = _text(item.get("MemberId")) or _text(item.get("Id")) or sensor_name
             measured = _number(item.get(reading_key))
             timestamp = _timestamps(item)
-            source = f"Chassis/{section}"
+            source = f"{chassis}/{section}"
             item_unit = unit if section != "Fans" else (_text(item.get("ReadingUnits")) or unit)
             for member, kind in _THERMAL_KINDS.items():
                 present = member in item
@@ -131,8 +131,10 @@ def normalize(collection_items=None, thermal=None, power=None, *, collection_sou
     if thermal is not None or power is not None:
         pairs.append((thermal, power))
     if pairs:
-        for legacy_thermal, legacy_power in pairs:
-            records += thresholds_from_thermal_power(legacy_thermal, legacy_power)
+        for pair in pairs:
+            legacy_thermal, legacy_power = pair[0], pair[1]
+            chassis = pair[2] if len(pair) > 2 else "Chassis"
+            records += thresholds_from_thermal_power(legacy_thermal, legacy_power, chassis)
         sources.append("Chassis/Thermal+Power")
     return {
         "record_count": len(records),
@@ -164,7 +166,8 @@ def collect_redfish(client, *, max_age=0):
         power_candidate = client.linked(chassis, "Power", max_age)
         if thermal_candidate is not None or power_candidate is not None:
             saw_surface = True
-            legacy.append((thermal_candidate, power_candidate))
+            chassis_id = _text(chassis.get("@odata.id")) or "Chassis"
+            legacy.append((thermal_candidate, power_candidate, chassis_id))
     if not saw_surface:
         raise IpmiError("Redfish publishes no sensor surface", "unsupported")
     result = normalize(collection_items, legacy=legacy)
