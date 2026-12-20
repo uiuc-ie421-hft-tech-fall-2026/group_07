@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import sys
 import threading
+import types
 import unittest
 from unittest import mock
 import urllib.parse
@@ -235,6 +236,20 @@ class X10WebCgiTest(unittest.TestCase):
         self.assertFalse(driver.virtual_media_status()["devices"][0]["inserted"])
         self.assertEqual(driver.unmount_virtual_media()["note"], "nothing was inserted")
         self.assertEqual(len(self.web.op_forms("umount_iso")), 2)
+
+    def test_lan_config_uses_working_web_inventory_when_ipmi_is_unavailable(self):
+        def failing_ipmi(argv, env, timeout, stdin):
+            return types.SimpleNamespace(returncode=1, stdout="",
+                                         stderr="Unable to establish IPMI v2 / RMCP+ session")
+
+        driver = supermicro.SupermicroDriver(self.target(), runner=failing_ipmi, redfish=None)
+        result = driver.lan_config()
+        self.assertEqual(result["ipv4"]["address"], "192.0.2.10")
+        self.assertEqual(result["hostname"], "bmc-example")
+        self.assertEqual(result["management_ports"]["rmcp"], 623)
+        self.assertIn("aten-web-config", result["sources"])
+        self.assertNotIn("ipmi-lan-print", result["sources"])
+        self.assertEqual(self.web.ops(), [])
 
     def test_network_config_reads_the_aten_forms_without_mutating_network_state(self):
         driver = self.driver(resources=False)

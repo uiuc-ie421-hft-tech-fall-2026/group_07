@@ -37,7 +37,7 @@ import zlib
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
-from ipmi import IpmiDriver, IpmiError
+from ipmi import IpmiDriver, IpmiError, parse_lan_config
 import vmedia
 import web
 
@@ -281,13 +281,27 @@ class SupermicroDriver(IpmiDriver):
         return {"mode": LAN_MODES.get(code, f"unknown ({code})"), "code": code}
 
     def lan_config(self, channel=1):
-        result = super().lan_config(channel)
+        ipmi_error = None
+        try:
+            result = super().lan_config(channel)
+        except IpmiError as error:
+            # X10s with IPMI over LAN disabled still expose the ATEN network form. Start
+            # from the null-shaped IPMI skeleton so the web read can fill the inventory;
+            # if the web read also fails, preserve the original IPMI failure.
+            ipmi_error = error
+            result = parse_lan_config("", channel=channel)
+            result["sources"] = []
+            result["source_errors"] = {"ipmi_lan_print": error.kind}
         if self.target.get("web") == "off":
+            if ipmi_error is not None:
+                raise ipmi_error
             return result
         try:
             import aten_web
             web_config = aten_web.network_config(self)
         except (IpmiError, ValueError) as error:
+            if ipmi_error is not None:
+                raise ipmi_error
             kind = error.kind if isinstance(error, IpmiError) else "malformed_response"
             result["source_errors"] = {"aten_web_config": kind}
             return result
