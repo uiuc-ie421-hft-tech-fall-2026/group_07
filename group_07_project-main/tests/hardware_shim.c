@@ -269,6 +269,21 @@ int __wrap_ioctl(int fd, unsigned long request, ...) {
         case NBD_CLEAR_SOCK: __atomic_store_n(&nbd_socket, -1, __ATOMIC_SEQ_CST); return 0;
         case NBD_DISCONNECT: if (sock >= 0) shutdown(sock, SHUT_RDWR); return 0;
         case NBD_DO_IT:
+            /* Ask the disposable image for one sector. The regular file standing
+             * in for the kernel device records what arrived, never the source. */
+            if (sock >= 0 && getenv("KVM_TEST_NBD_READ_SECTOR")) {
+                const unsigned char request[28] = {
+                    0x25, 0x60, 0x95, 0x13, [15] = 1, [26] = 2
+                };
+                const unsigned char reply[16] = {0x67, 0x44, 0x66, 0x98, [15] = 1};
+                unsigned char data[16 + 512];
+                struct stat st;
+                if (fstat(fd, &st) || !S_ISREG(st.st_mode) ||
+                    send(sock, request, sizeof(request), MSG_NOSIGNAL) != sizeof(request) ||
+                    recv(sock, data, sizeof(data), MSG_WAITALL) != sizeof(data) ||
+                    memcmp(reply, data, sizeof(reply)) || pwrite(fd, data + 16, 512, 0) != 512)
+                    return -1;
+            }
             while (sock >= 0 && recv(sock, &byte, 1, 0) > 0) {}
             return 0;
         default: break;

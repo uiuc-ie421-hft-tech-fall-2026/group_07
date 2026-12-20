@@ -59,8 +59,8 @@ POST /api/auth/confirm
 
 | Role | Allowed |
 |---|---|
-| `operator` | Power pulse/cycle (non-CMOS), boot select, media, sensors, agent triage/tests, non-destructive remediate |
-| `admin` | CMOS clear, sanitize, reinstall, thermal quiet overrides, agent mode=optimize, skip-triage |
+| `operator` | Power pulse/cycle (non-CMOS), boot select, media, sensors, agent triage/tests, non-destructive remediate, fan profile selection (including `quiet`) |
+| `admin` | CMOS clear, sanitize, reinstall, automatic fan takeover and above-default temperature targets, agent mode=optimize, skip-triage |
 | `agent` (service) | Same as operator via localhost + service credential; high-risk still needs human `approvals` |
 
 ---
@@ -161,7 +161,7 @@ Browser calls under `/api/bmc` go to kvm-web (auth), which proxies to `kvm-bmc` 
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/hub/api/bmc/:server/power` | The selected server card calls kvm-hub with JSON `{action, confirm: {server, host, endpoint, action}}`. Operators and admins with target access control or full can request `on`, `soft`, `reset`, `cycle` or `off`. A mismatched confirmation returns 409. The audited power tool returns the prior state and BMC reply. |
+| POST | `/hub/api/bmc/:server/power` | The selected server card makes the operator type the exact target name, then calls kvm-hub with JSON `{action, confirm: {server, host, endpoint, action}}`. Operators and admins with target access control or full can request `on`, `soft`, `reset`, `cycle` or `off`. A mismatched confirmation returns 409. The audited power tool returns the prior state and BMC reply. |
 | POST | `/hub/api/bmc/:server/serial` | JSON `{host, endpoint}` plus at most one of `key` or `text`. Any signed-in role may read the bounded serial screen where target access permits; sending a key or text needs operator/admin and target access control/full. Input text is printable ASCII without a leading tilde; busy sessions return 409 and the browser has no takeover path. |
 | POST | `/hub/api/memtest` | `{machine_id, transcript}` from one memtest run. Any signed-in role. Parses explicit evidence and, only for a unique locator matching the reviewed component map, returns a draft finding form; it records nothing. |
 | GET | `/api/bmc/health` | Loopback sidecar cache via authenticated kvm-web proxy; includes `configured`, `reachable`, `stale`, `observed_at`, power and firmware. |
@@ -169,7 +169,7 @@ Browser calls under `/api/bmc` go to kvm-web (auth), which proxies to `kvm-bmc` 
 | GET | `/api/bmc/events` | `{reachable,stale,observed_at,events[]}`; optional `?since=YYYY-MM-DDTHH:MM:SSZ`. |
 | GET | `/api/alerts` | Hub monitor state: `{running, updated_at_unix_ms, poll_s, channels[], active[{id,severity,title,detail,since}], recent[events], last_delivery}`, or `{running:false}`. (**exists**) |
 | GET | `/api/bmc/fans` | Fan controller state: mode, profile, per-zone duty and reason, warnings, recent decisions, plus sidecar/sample identity and ownership/restore/mode-readback evidence; see `docs/FANS.md`. (**exists**) |
-| POST | `/api/bmc/fans` | `{mode?: "bmc"|"advise"|"auto", profile?: "quiet"|"balanced"|"cool"}`; `auto` needs admin and `FAN_CONTROL=1`, and is refused while ownership or restore evidence is uncertain; audited `fan_control`. (**exists**) |
+| POST | `/api/bmc/fans` | `{mode?: "bmc"|"advise"|"auto", profile?: "quiet"|"balanced"|"cool"}`; operators and admins may select any listed profile. `auto` needs admin and `FAN_CONTROL=1`, and is refused while ownership or restore evidence is uncertain; audited `fan_control`. (**exists**) |
 | GET | `/api/bmc/history` | `{reachable,stale,observed_at,interval_s,times[],series[{id,name,unit,values[]}]}`; numeric sensor readings for the last hour. (**exists**) |
 | POST | `/api/bmc/dump` | Operator or admin. Bounded diagnostic dump as **JSON** (`format:"kvm-bmc-dump/1"`): cached health plus fresh `power`, `chassis`, `inventory` (BMC info, FRU), `sensors` (with thresholds) and `sel` sections, `errors`/`skipped` per section, under 180 000 bytes; 409 while one runs, 429 within 30 s of the last. Audited `bmc_dump`. (**exists**; deviation: JSON, not a zip of a Redfish crawl, since the X9 is IPMI-only and the reply is one document for the agent; nothing is stored on disk. See `services/kvm-bmc/README.md`.) |
 | GET/POST | `/api/bmc/thermal-policy` | Fan controller policy: GET `{mode,profile,classes[{class,default_target,target,effective_target,limit,min_target,max_target}],zones,safety,...}`; POST `{mode?, profile?, targets?:{class: °C\|null}\|null}`. Admin for `mode:"auto"` and for any target above its built-in value; operator may lower targets, reset them and pick a profile; limits and full-speed protections never change. Needs `KVM_BMC_VERIFIED=1` to POST. Audited `thermal_policy`. (**exists**; deviation: the planned `max`/`balanced`/`quiet` profiles are the existing controller's modes `bmc`/`advise`/`auto` and profiles `quiet`/`balanced`/`cool`, see `docs/FANS.md`.) |

@@ -21,6 +21,7 @@ import re
 import threading
 import time
 
+import node_metrics
 import server as mcp  # services/kvm-mcp/server.py
 from ipmi import IpmiError
 
@@ -116,6 +117,8 @@ class Fleet:
         # and hooks run in the background after each check (name, snapshot).
         self.info_needed = None
         self.after_check = []
+        self.node_metrics = node_metrics.NodeMetrics(hub, clock=clock)
+        self._metrics_thread = None
 
     # Snapshots ------------------------------------------------------------------------
 
@@ -242,6 +245,9 @@ class Fleet:
             snapshot["checking"] = name in checking
             if self.info_needed is not None:
                 snapshot["info_needed"] = self.info_needed(name)
+            metrics = self.node_metrics.snapshot(name)
+            if metrics is not None:
+                snapshot.update(metrics)
             out.append(snapshot)
         out.sort(key=lambda s: (STATES.index(s["state"]) if s["state"] in STATES else len(STATES), s["name"]))
         return out
@@ -364,6 +370,9 @@ class Fleet:
     # Poller ------------------------------------------------------------------------
 
     def poll_forever(self):
+        if self._metrics_thread is None and self.node_metrics.configured_targets():
+            self._metrics_thread = threading.Thread(target=self.node_metrics.poll_forever, daemon=True)
+            self._metrics_thread.start()
         while not self._stop.is_set():
             if self.hub.targets:
                 self.refresh()
@@ -377,3 +386,4 @@ class Fleet:
     def stop(self):
         self._stop.set()
         self._wake.set()
+        self.node_metrics.stop()

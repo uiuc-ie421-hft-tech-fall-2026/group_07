@@ -131,7 +131,7 @@ test-kvm-api: $(BUILD_DIR)/kvm-web-test
 
 # Hub monitor: shared alert rules, debouncing, notification formats, and a run against kvm-web.
 test-monitor: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_monitor
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_monitor test_grafana_dashboard
 
 test-storage-status:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_storage_status
@@ -165,7 +165,7 @@ test-bmc-video:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_video
 
 test-hub-gateway:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_serial_api test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings test_fan_labels
+PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_serial_api test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings test_fan_labels test_delegation_policy test_node_metrics
 
 # Role/route coverage: the static matrix diff and its negative controls are platform-independent;
 # the runtime probes reuse the hub gateway fixture and need the test binary for kvm-web.
@@ -223,7 +223,7 @@ test-inventory: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_inventory_api test_rescue_inventory_import test_rescue_edac_import test_rescue_clock_import test_component_map_api test_component_map_validator
 
 test-evaluation:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_evaluation test_fault_run
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_evaluation test_fault_run test_boot_cost
 
 test-triage:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_triage
@@ -283,7 +283,7 @@ test-build-deps:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_makefile_deps
 
 test-playbook:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_playbook
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_playbook test_repair_plan
 
 test-diagnostic-run:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_diagnostic_run

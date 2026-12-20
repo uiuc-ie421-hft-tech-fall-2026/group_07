@@ -104,6 +104,7 @@ class ServerTests(unittest.TestCase):
             "PATH": str(self.root / "bin") + os.pathsep + env.get("PATH", ""),
             "LISTEN_ADDR": "127.0.0.1",
             "KVM_AUTH_DISABLED": "0",
+            "KVM_HUB_TOKENS": str(self.root / "hub-tokens"),
             "KVM_COOKIE_SECURE": "0",
             "KVM_AUTH_CONF": str(self.root / "config/auth.conf"),
             "KVM_SESSION_DIR": str(self.root / "sessions"),
@@ -353,9 +354,14 @@ class ServerTests(unittest.TestCase):
 
     def test_websocket_upgrades_require_the_same_session(self):
         cookie = self.login()
+        token = "khub_" + os.urandom(32).hex()
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        (self.root / "hub-tokens").write_text(f"disk:{digest}:nbd:0\n")
+        proxy = "X-KVM-NBD-Authorized: yes\r\n"
         for path in ("/control", "/ws/client"):
             for session, proxy_header, expected in ((None, "", 401), (cookie, "", 101),
-                                                    (None, "X-KVM-NBD-Authorized: yes\r\n",
+                                                    (None, proxy, 401),
+                                                    (None, proxy + f"Authorization: Bearer {token}\r\n",
                                                      101 if path == "/ws/client" else 401)):
                 with socket.create_connection(("127.0.0.1", self.port), timeout=2) as sock:
                     cookie_header = f"Cookie: {session}\r\n" if session else ""
@@ -728,24 +734,24 @@ class ServerTests(unittest.TestCase):
 
         viewer, operator, admin = self.login("viewer"), self.login("operator"), self.login()
         policy = "/api/bmc/thermal-policy"
-        self.assertEqual(self.request("POST", policy, {"profile": "cool"})[0], 401)
-        self.assertEqual(self.request("POST", policy, {"profile": "cool"}, viewer)[0], 403)
+        self.assertEqual(self.request("POST", policy, {"profile": "quiet"})[0], 401)
+        self.assertEqual(self.request("POST", policy, {"profile": "quiet"}, viewer)[0], 403)
         self.assertEqual(self.request("POST", "/api/bmc/dump", b"", viewer)[0], 403)
         self.assertEqual(self.request("GET", "/api/bmc/dump", cookie=operator)[0], 405)
         status, _, reply = self.request("POST", policy, {"mode": "auto"}, operator)
         self.assertEqual((status, json.loads(reply)["error"]), (403, "forbidden"))
         self.assertEqual(posts, [])
 
-        self.assertEqual(self.request("POST", policy, {"targets": {"cpu": 65}}, operator)[0], 200)
+        self.assertEqual(self.request("POST", policy, {"profile": "quiet", "targets": {"cpu": 65}}, operator)[0], 200)
         self.assertEqual(self.request("POST", policy, {"mode": "auto", "targets": {"cpu": 75}}, admin)[0], 200)
         self.assertEqual(self.request("POST", "/api/bmc/dump", b"", operator)[0], 200)
         # The sidecar decides what loosens cooling, from the role kvm-web passes on.
-        self.assertEqual(posts, [("/thermal-policy", {"targets": {"cpu": 65}, "admin": False}),
+        self.assertEqual(posts, [("/thermal-policy", {"profile": "quiet", "targets": {"cpu": 65}, "admin": False}),
                                  ("/thermal-policy", {"mode": "auto", "targets": {"cpu": 75}, "admin": True}),
                                  ("/dump", {})])
         rows = [(row["user"], row["action"], row["target"], row["result"]) for row in self.audit()]
         self.assertEqual(rows, [("operator", "thermal_policy", "mode=auto", "denied"),
-                                ("operator", "thermal_policy", "targets=cpu:65", "ok"),
+                                ("operator", "thermal_policy", "profile=quiet targets=cpu:65", "ok"),
                                 ("admin", "thermal_policy", "mode=auto targets=cpu:75", "ok"),
                                 ("operator", "bmc_dump", "bmc", "ok")])
 

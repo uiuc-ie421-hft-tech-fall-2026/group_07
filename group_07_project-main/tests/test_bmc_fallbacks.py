@@ -23,6 +23,7 @@ SERVICE = ROOT / "services/kvm-mcp"
 sys.path.insert(0, str(SERVICE))
 
 import certificate_metadata  # noqa: E402
+import clock_inventory  # noqa: E402
 import detect  # noqa: E402
 import dell  # noqa: E402
 import ipmi  # noqa: E402
@@ -34,6 +35,7 @@ import server  # noqa: E402
 import power_inventory  # noqa: E402
 import storage_inventory  # noqa: E402
 import threshold_inventory  # noqa: E402
+import service_inventory  # noqa: E402
 import targets  # noqa: E402
 import web  # noqa: E402
 
@@ -108,13 +110,26 @@ def resources():
                  "Status": {"Health": "Critical", "State": "StandbyOffline"}}]},
         "/redfish/v1/Managers": {"Members": [{"@odata.id": "/redfish/v1/Managers/1"}]},
         "/redfish/v1/Managers/1": {
+            "@odata.id": "/redfish/v1/Managers/1",
             "FirmwareVersion": "5.10", "Manufacturer": "Contoso", "Model": "BMC9",
+            "DateTime": "2026-11-21T09:30:00", "DateTimeOffset": "+00:00",
+            "Syslog": {"Enabled": True, "Servers": [
+                {"Index": 1, "Enabled": True, "Address": "192.0.2.20", "Port": 514,
+                 "Protocol": "UDP", "Password": "fixture-secret"}]},
             "NetworkProtocol": {"@odata.id": "/redfish/v1/Managers/1/NetworkProtocol"},
             "LogServices": {"@odata.id": "/redfish/v1/Managers/1/LogServices"}},
-        "/redfish/v1/Managers/1/NetworkProtocol": {
-            "@odata.id": "/redfish/v1/Managers/1/NetworkProtocol",
-            "SNMP": {"ProtocolEnabled": False},
-            "DynamicDNS": {}},
+           "/redfish/v1/Managers/1/NetworkProtocol": {
+               "@odata.id": "/redfish/v1/Managers/1/NetworkProtocol",
+               "HTTP": {"ProtocolEnabled": False, "Port": 80},
+               "HTTPS": {"ProtocolEnabled": True, "Port": 443},
+               "SSH": {"ProtocolEnabled": True, "Port": 22},
+               "KVMIP": {"ProtocolEnabled": True, "Port": 5900},
+               "VirtualMedia": {"ProtocolEnabled": False, "Port": 623},
+               "WSMAN": {"ProtocolEnabled": True, "Port": 5985},
+               "SNMP": {"ProtocolEnabled": False, "Port": 161},
+               "NTP": {"ProtocolEnabled": True, "NTPServers": ["192.0.2.5"]},
+               "DynamicDNS": {},
+               "SessionTimeout": 1800},
         "/redfish/v1/AccountService": {
             "@odata.id": "/redfish/v1/AccountService",
             "LDAP": {"ServiceEnabled": True,
@@ -653,6 +668,37 @@ class RedfishDriverTests(unittest.TestCase):
             redfish.RedfishDriver(TARGET, client=client(tree)).post_codes()
         self.assertEqual(caught.exception.kind, "unsupported")
 
+    def test_service_inventory_keeps_each_service_independent(self):
+        result = self.driver.service_inventory()
+        services = result["services"]
+        self.assertEqual((services["http"]["enabled"], services["http"]["port"]), (False, 80))
+        self.assertEqual((services["https"]["enabled"], services["https"]["port"]), (True, 443))
+        self.assertEqual((services["snmp"]["enabled"], services["snmp"]["port"]), (False, 161))
+        self.assertEqual(services["ikvm"]["port"], 5900)
+        self.assertEqual((result["session"]["web_timeout_seconds"], result["session"]["source"]),
+                         (1800, "NetworkProtocol.SessionTimeout"))
+        self.assertNotIn("community", json.dumps(result).lower())
+
+    def test_absent_network_protocol_is_unsupported_not_empty_inventory(self):
+        tree = resources()
+        del tree["/redfish/v1/Managers/1/NetworkProtocol"]
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).service_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
+
+    def test_unknown_console_enums_grant_no_permissions(self):
+        result = service_inventory.normalize(
+            None, console={"MouseMode": "hyperbolic", "AttachMode": "surprise"})
+        console = result["console"]
+        self.assertEqual((console["mouse_mode"], console["mouse_mode_qualification"]), (None, "unknown_enum"))
+        self.assertEqual((console["attach_mode"], console["attach_mode_qualification"]), (None, "unknown_enum"))
+        self.assertFalse(console["permits_input"])
+        self.assertFalse(console["permits_media_attach"])
+        known = service_inventory.normalize(None, console={"MouseMode": "Absolute", "AttachMode": "attach"})["console"]
+        self.assertEqual((known["mouse_mode"], known["attach_mode"]), ("absolute", "attach"))
+        absent = service_inventory.normalize(None)["console"]
+        self.assertEqual((absent["present"], absent["mouse_mode_qualification"]), (False, "absent"))
+
     def test_sensors_from_thermal_and_power(self):
         sensors = {sensor["name"]: sensor for sensor in self.driver.sensors()}
         self.assertEqual(sensors["CPU1 Temp"]["value"], 48)
@@ -734,6 +780,78 @@ class RedfishDriverTests(unittest.TestCase):
         self.assertEqual(self.driver.board_name(inventory), "R9000")
         status = self.driver.chassis_status()
         self.assertEqual((status["power"], status["chassis_intrusion"]), ("on", False))
+
+
+    def test_clock_inventory_normalizes_time_and_restricts_destination_details(self):
+        result = self.driver.clock_inventory()
+        self.assertEqual(result["clock"]["local_time"], "2026-11-21T09:30:00")
+        self.assertEqual(result["clock"]["utc_instant"], "2026-11-21T09:30:00Z")
+        self.assertEqual(result["clock"]["qualification"], "normalized")
+        self.assertEqual((result["ntp"]["present"], result["ntp"]["enabled"], result["ntp"]["server_count"]),
+                         (True, True, 1))
+        self.assertEqual(result["syslog"]["destination_count"], 1)
+        self.assertEqual(result["syslog"]["destinations"], [{"index": 1, "enabled": True}])
+        self.assertNotIn("192.0.2.20", json.dumps(result))
+        self.assertNotIn("fixture-secret", json.dumps(result))
+
+        restricted = self.driver.clock_inventory(include_details=True)
+        destination = restricted["restricted"]["syslog"]["destinations"][0]
+        self.assertEqual((destination["address"], destination["port"], destination["protocol"]),
+                         ("192.0.2.20", 514, "udp"))
+        self.assertEqual(restricted["restricted"]["ntp"]["servers"], ["192.0.2.5"])
+        self.assertNotIn("fixture-secret", json.dumps(restricted))
+
+    def test_clock_offsets_and_unknown_zone_are_not_confused(self):
+        def inventory(offset):
+            return clock_inventory.normalize(
+                {"DateTime": "2026-11-21T12:00:00", "DateTimeOffset": offset}, observed_at=0)["clock"]
+        plus_two = inventory("+02:00")
+        utc = inventory("+00:00")
+        self.assertEqual(plus_two["utc_instant"], "2026-11-21T10:00:00Z")
+        self.assertEqual(utc["utc_instant"], "2026-11-21T12:00:00Z")
+        unknown = inventory(None)
+        self.assertEqual((unknown["utc_instant"], unknown["qualification"]), (None, "unqualified"))
+        conflict = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00+00:00", "DateTimeOffset": "+02:00"})["clock"]
+        self.assertEqual(conflict["qualification"], "conflicting_offset")
+
+    def test_disabled_ntp_does_not_erase_clock_or_empty_destinations(self):
+        result = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00", "DateTimeOffset": "+00:00"},
+            {"NTP": {"ProtocolEnabled": False, "NTPServers": []}},
+            {"Enabled": False, "Servers": []},
+            observed_at=1795255200.0,
+        )
+        self.assertEqual(result["clock"]["utc_instant"], "2026-11-21T12:00:00Z")
+        self.assertEqual(result["clock"]["clock_skew_seconds"], 7200.0)
+        self.assertEqual((result["ntp"]["enabled"], result["ntp"]["server_count"]), (False, 0))
+        self.assertEqual((result["syslog"]["enabled"], result["syslog"]["destination_count"]), (False, 0))
+
+    def test_fractional_clock_seconds_are_preserved_in_instant_and_skew(self):
+        result = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00.500", "DateTimeOffset": "+00:00"},
+            observed_at=1795262400.25,
+        )["clock"]
+        self.assertEqual(result["utc_instant"], "2026-11-21T12:00:00.500000Z")
+        self.assertEqual(result["clock_skew_seconds"], 0.25)
+        whole = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00", "DateTimeOffset": "+00:00"})["clock"]
+        self.assertEqual(whole["utc_instant"], "2026-11-21T12:00:00Z")
+
+    def test_inconsistent_syslog_flags_and_multiple_destinations_stay_visible(self):
+        result = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00"},
+            syslog={"Enabled": False, "Servers": [
+                {"Index": 2, "Enabled": True, "Address": "192.0.2.30", "Port": "1514"},
+                {"Enabled": False, "Address": "logs.example", "Port": 514}]},
+            include_details=True,
+        )
+        self.assertTrue(result["syslog"]["inconsistent_flags"])
+        self.assertEqual(result["syslog"]["destinations"], [{"index": 2, "enabled": True},
+                                                             {"index": 2, "enabled": False}])
+        restricted = result["restricted"]["syslog"]["destinations"]
+        self.assertEqual(restricted[0]["port"], 1514)
+        self.assertEqual(restricted[1]["index"], 2)
 
     def test_bad_credentials_are_an_auth_error(self):
         with self.assertRaises(IpmiError) as caught:
@@ -987,6 +1105,17 @@ class FallbackTests(unittest.TestCase):
         with self.assertRaises(IpmiError):
             bare.storage_inventory()
 
+    def test_ipmi_driver_uses_redfish_for_service_inventory_when_present(self):
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
+        result = driver.service_inventory()
+        self.assertEqual(result["services"]["https"]["port"], 443)
+        self.assertTrue(driver.capabilities()["service_inventory"])
+        bare = ipmi.IpmiDriver(TARGET, runner=tool)
+        self.assertFalse(bare.capabilities()["service_inventory"])
+        with self.assertRaises(IpmiError):
+            bare.service_inventory()
+
     def test_unreachable_ipmi_reads_over_redfish(self):
         tool = FakeIpmitool(stderr=UNREACHABLE)
         driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
@@ -1028,6 +1157,20 @@ class FallbackTests(unittest.TestCase):
         driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client(status=503))
         driver.ipmi_down_until = float("inf")
         self.assertEqual(driver.power_state(), "on")
+
+
+    def test_ipmi_driver_uses_redfish_for_clock_inventory_when_present(self):
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
+        result = driver.clock_inventory()
+        self.assertEqual(result["clock"]["utc_instant"], "2026-11-21T09:30:00Z")
+        self.assertEqual(tool.calls, [])
+        self.assertTrue(driver.capabilities()["clock_inventory"])
+        without = ipmi.IpmiDriver(TARGET, runner=tool)
+        self.assertFalse(without.capabilities()["clock_inventory"])
+        with self.assertRaises(IpmiError) as caught:
+            without.clock_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
 
     def test_unreachable_ipmi_power_goes_over_redfish(self):
         rf = client()

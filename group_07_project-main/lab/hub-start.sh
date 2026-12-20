@@ -100,7 +100,7 @@ mapfile -t netboot_env < <(grep -E '^[A-Z_]+=' "$SRC/config/netboot.conf")
 ln -sfn "$SRC/web" "$LAB/run/web"
 cd "$LAB/run"
 env PATH="$LAB/bin:$PATH" "${netboot_env[@]}" PORT=8000 LOG_LEVEL=info LISTEN_ADDR=127.0.0.1 \
-    KVM_AUTH_CONF="$LAB/etc/auth.conf" KVM_SESSION_DIR="$LAB/state/sessions" \
+    KVM_HUB_TOKENS="$LAB/etc/hub-tokens" KVM_AUTH_CONF="$LAB/etc/auth.conf" KVM_SESSION_DIR="$LAB/state/sessions" \
     KVM_AUDIT_PATH="$LAB/state/audit/actions.jsonl" KVM_AUTH_DISABLED=0 KVM_COOKIE_SECURE=0 \
     KVM_BMC_VERIFIED=0 NETBOOT_IMAGE_ROOT="$LAB/run/netboot/images" \
     NETBOOT_MENU_PATH="$LAB/run/netboot/http/boot/menu.ipxe" \

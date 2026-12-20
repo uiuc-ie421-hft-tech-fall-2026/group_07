@@ -212,6 +212,117 @@ function rack3dHarness() {
   return { aisle, canvas, events, frames, host, Mesh, Raycaster, click };
 }
 
+// Enough of index.html for rack.js's real page wiring. The point is not layout rendering;
+// the recorded nodes let the test click the exact item the 2D elevation emitted.
+function rackPageElement(tag = "div") {
+  const classes = new Set();
+  return {
+    tag, id: "", textContent: "", className: "", children: [], dataset: {}, listeners: {},
+    hidden: false, disabled: false, value: "", checked: false, title: "", attributes: {},
+    style: {
+      values: {},
+      setProperty(name, value) { this.values[name] = String(value); },
+      getPropertyValue(name) { return this.values[name] || ""; },
+    },
+    classList: {
+      add: (...names) => names.forEach((name) => classes.add(name)),
+      remove: (...names) => names.forEach((name) => classes.delete(name)),
+      contains: (name) => classes.has(name),
+      toggle(name, force) {
+        const on = force === undefined ? !classes.has(name) : !!force;
+        if (on) classes.add(name); else classes.delete(name);
+        return on;
+      },
+    },
+    append(...items) { this.children.push(...items.filter((item) => item !== null && item !== undefined && item !== false)); },
+    replaceChildren(...items) { this.children = [...items]; },
+    addEventListener(type, callback) { (this.listeners[type] ||= []).push(callback); },
+    removeEventListener(type) { delete this.listeners[type]; },
+    click() { for (const callback of this.listeners.click || []) callback({ preventDefault() {} }); },
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    getAttribute(name) { return this.attributes[name]; },
+    removeAttribute(name) { delete this.attributes[name]; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    closest(selector) { return selector === "label" ? { hidden: false } : null; },
+    focus() { this.focused = true; },
+    dispatchEvent(event) {
+      for (const callback of this.listeners[event.type] || []) callback(event);
+      return true;
+    },
+  };
+}
+
+function findNode(node, predicate) {
+  if (predicate(node)) return node;
+  for (const child of node.children) {
+    const found = findNode(child, predicate);
+    if (found) return found;
+  }
+  return null;
+}
+
+async function openRackPage(view) {
+  const html = fs.readFileSync(path.join(__dirname, "../web/index.html"), "utf8");
+  const nodes = {};
+  for (const match of html.matchAll(/<([a-z0-9]+)([^>]*\sid="([^"]+)"[^>]*)>/gi)) {
+    const node = rackPageElement(match[1].toLowerCase());
+    node.id = match[3];
+    node.hidden = /\shidden(?:\s|=|>)/i.test(match[2]);
+    nodes[node.id] = node;
+  }
+  const scene = rackPageElement("div");
+  scene.classList.add("rack-scene");
+  const listeners = new Map();
+  const document = {
+    hidden: false,
+    body: rackPageElement("body"),
+    getElementById: (id) => nodes[id] || null,
+    querySelector: (selector) => selector === ".rack-scene" ? scene : null,
+    querySelectorAll: () => [],
+    createElement: (tag) => rackPageElement(tag),
+    addEventListener(type, callback) {
+      const list = listeners.get(type) || [];
+      list.push(callback);
+      listeners.set(type, list);
+    },
+    dispatchEvent(event) {
+      for (const callback of listeners.get(event.type) || []) callback(event);
+      return true;
+    },
+    async ready() { for (const callback of listeners.get("DOMContentLoaded") || []) await callback(); },
+  };
+  let hashValue = "";
+  const location = {
+    href: "",
+    get hash() { return hashValue; },
+    set hash(value) { hashValue = value ? (String(value).startsWith("#") ? String(value) : `#${value}`) : ""; },
+    assign(url) { this.href = url; },
+    replace(url) { this.replaced = url; },
+  };
+  const fetches = [];
+  const context = vm.createContext({
+    document, location, console,
+    CustomEvent: class { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    fetch: async (url, options = {}) => {
+      fetches.push([url, options.method || "GET"]);
+      return { ok: true, status: 200, json: async () => clone(view) };
+    },
+    confirm: () => true,
+    window: {
+      innerHeight: 800,
+      uiPrefs: { get: (name) => ({ rackView: "2d", perfMode: false, landing: "rack", showUnplaced: true })[name], set() {} },
+      addEventListener() {},
+    },
+  });
+  const source = fs.readFileSync(path.join(__dirname, "../web/rack.js"), "utf8");
+  vm.runInContext(source, context, { filename: "web/rack.js" });
+  await document.ready();
+  const settle = async () => { for (let n = 0; n < 10; n++) await new Promise((resolve) => setImmediate(resolve)); };
+  await settle();
+  return { nodes, scene, location, fetches, settle };
+}
+
 test("U ranges map to pixels top-down, and back", () => {
   assert.deepEqual(rack.rackItemBox(42, { bottom: 1, height: 1 }, 16), { top: 41 * 16, height: 16 });
   assert.deepEqual(rack.rackItemBox(42, { bottom: 41, height: 2 }, 16), { top: 0, height: 32 });
@@ -272,11 +383,6 @@ test("unplaced, missing and counts come from the hub's server list", () => {
 });
 
 test("the shared two-BMC physical fixture round-trips into counts, dimensions and destinations", () => {
-  const pageSource = fs.readFileSync(path.join(__dirname, "../web/rack.js"), "utf8");
-  assert.match(pageSource, /node\.addEventListener\("click",\s*\(\)\s*=>\s*openItem\(item\)\)/,
-    "2D server faces click through the same destination helper");
-  assert.match(pageSource, /\$\("rack-open"\)\.addEventListener\("click",\s*\(\)\s*=>\s*openItem\(selectedItem\(\)\.item\)\)/,
-    "the 3D detail action clicks through the same destination helper");
   const view = { servers: ["x10-db", "x9-lab"], ...clone(roundtripFixture) };
   assert.deepEqual(rack.rackCounts(view), { racks: 1, placed: 2, unplaced: 0, missing: 0, units: 42, used: 8 });
   assert.equal(rack.rackLegendText(view), "1 rack · 2 placed · 8/42 U used");
@@ -343,6 +449,75 @@ test("the shared two-BMC physical fixture round-trips into counts, dimensions an
   assert.deepEqual(rack.rackCounts(partial), { racks: 1, placed: 1, unplaced: 1, missing: 0, units: 42, used: 6 });
   assert.equal(rack.rackLegendText(partial), "1 rack · 1 placed · 1 unplaced · 6/42 U used");
   assert.deepEqual(rack.rackUnplaced(partial.servers, partial), ["x10-db"]);
+});
+
+test("the page's 2D and detail click-through preserve exact targets and viewer editing stays closed", async () => {
+  const view = { version: 2, can_edit: false, servers: ["x10-db", "x9-lab"], ...clone(roundtripFixture) };
+  const page = await openRackPage(view);
+  const { nodes, scene, location } = page;
+
+  assert.equal(nodes["rack-edit"].hidden, true, "a viewer is not offered layout editing");
+  nodes["rack-edit"].click();
+  await page.settle();
+  assert.equal(nodes["rack-editor"].hidden, true, "even a forged click cannot open the viewer editor");
+  assert.ok(page.fetches.length >= 1, "the page loaded the layout");
+  assert.deepEqual(page.fetches.map(([, method]) => method), page.fetches.map(() => "GET"),
+    "the viewer page only reads the layout; the forged click writes nothing");
+  assert.equal(nodes["rack-legend"].textContent, "1 rack · 2 placed · 8/42 U used");
+
+  const item = (title) => findNode(nodes["rack-elevations"],
+    (node) => (node.attributes.title || "").startsWith(title));
+  const x9 = item("x9-lab");
+  const x10 = item("x10-db");
+  const legacyConsole = item("IP-KVM console");
+  const pdu = item("PDU A");
+  const panel = item("Patch panel A");
+  const switchItem = item("ToR switch");
+  assert.ok(x9 && x10 && legacyConsole, "both BMC machines and the legacy shortcut are rendered");
+  assert.equal(x9.tag, "button");
+  assert.equal(x10.tag, "button");
+  assert.equal(legacyConsole.tag, "button");
+  for (const peripheral of [pdu, panel, switchItem]) {
+    assert.ok(peripheral, "each piece of rack equipment is rendered");
+    assert.equal(peripheral.tag, "div");
+    assert.equal(peripheral.listeners.click, undefined, "rack equipment has no click-through");
+  }
+
+  x10.click();
+  assert.equal(location.href, "/servers.html#server-x10-db");
+  x9.click();
+  assert.equal(location.href, "/servers.html#server-x9-lab");
+  legacyConsole.click();
+  assert.equal(location.hash, "#console");
+  assert.equal(nodes["console-view"].hidden, false);
+  assert.equal(nodes["rack-view"].hidden, true);
+  nodes["rack-back"].click();
+  assert.equal(location.hash, "#rack");
+  assert.equal(nodes["rack-view"].hidden, false);
+
+  // A 3D pick reaches the page as rack:select; the detail action then uses the same exact target.
+  location.href = "";
+  scene.dispatchEvent({ type: "rack:select", detail: { server: "x10-db" } });
+  assert.equal(nodes["rack-detail-name"].textContent, "x10-db");
+  assert.equal(nodes["rack-open"].disabled, false);
+  nodes["rack-open"].click();
+  assert.equal(location.href, "/servers.html#server-x10-db");
+  scene.dispatchEvent({ type: "rack:select", detail: { server: "@console" } });
+  nodes["rack-open"].click();
+  assert.equal(location.hash, "#console",
+    "the unmapped detail target stays @console; it does not become either BMC machine");
+
+  // With the modern explicit marker instead, clicking that same physical x9-lab face names x9-lab.
+  const modernView = clone(view);
+  modernView.racks[0].items = modernView.racks[0].items.filter((entry) => entry.server !== "@console");
+  modernView.racks[0].items.find((entry) => entry.server === "x9-lab").console = true;
+  const modernPage = await openRackPage(modernView);
+  const modernX9 = findNode(modernPage.nodes["rack-elevations"],
+    (node) => (node.attributes.title || "").startsWith("x9-lab"));
+  assert.ok(modernX9, "the modern layout still renders the physical x9-lab face");
+  modernX9.click();
+  assert.equal(modernPage.location.hash, "#console=x9-lab");
+  assert.equal(modernPage.nodes["console-view"].hidden, false);
 });
 
 test("the 3D aisle uses the same U placement and only server entries click through", () => {

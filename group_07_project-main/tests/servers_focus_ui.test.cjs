@@ -125,7 +125,7 @@ async function openPage(hash, summary, canControl = false, power = "on") {
   const pushed = [];
   const events = {};
   const fleet = { can_control: canControl, total: 2, counts: { attention: 2 }, poll_seconds: 120, agent: { provider: "anthropic" },
-    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" }, access: "control", state: "attention", power, attention: ["VBAT is non-recoverable"] },
+    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443", driver: "supermicro-x9" }, access: "control", state: "attention", power, attention: ["VBAT is non-recoverable"] },
       { name: "x9-lab", host: "192.0.2.9", access: "read", state: "attention", power: "off", attention: ["FAN2 is warning"] }],
     summary: summary || { ...SUMMARY, servers: { ...SUMMARY.servers, x10: "<b>On</b>; VBAT is non-recoverable" } } };
   const context = vm.createContext({
@@ -140,7 +140,7 @@ async function openPage(hash, summary, canControl = false, power = "on") {
   await document.ready();
   await settle();
   assert.equal(nodes["fleet-error"].textContent, "", "the page rendered without an error");
-  return { nodes, document, location, events, pushed, context };
+  return { nodes, document, location, events, pushed, context, fleet };
 }
 
 function expectFleetWide(nodes) {
@@ -469,21 +469,29 @@ test("power actions are for the selected writable BMC only and require confirmat
     if (options?.method === "POST") requests.push([url, JSON.parse(options.body)]);
     return original(url, options);
   };
-  context.confirm = message => {
+  const prompts = [];
+  context.prompt = message => {
+    prompts.push(message);
     assert.match(message, /Hard reset x10 .*192.0.2.10.*6623.*bmc:8443/);
     assert.match(message, /without cutting power/);
     assert.match(message, /Unsaved data/);
-    return false;
+    assert.match(message, /Type x10 to confirm/);
+    return "x9-lab";
   };
   await hardReset().listeners.click();
   assert.equal(requests.length, 0);
-  context.confirm = () => true;
+  assert.equal(prompts.length, 1);
+  context.prompt = () => "x10 ";
+  await hardReset().listeners.click();
+  assert.equal(requests.length, 0);
+  context.prompt = () => "x10";
   const sent = hardReset().listeners.click();
   assert.ok(hardReset().disabled);
   await sent;
   await settle();
   assert.deepEqual(requests, [["/hub/api/bmc/x10/power",
-    { action: "reset", confirm: { action: "reset", server: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" } } }],
+    { action: "reset", confirm: { action: "reset", server: "x10", host: "192.0.2.10",
+      endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443", driver: "supermicro-x9" } } }],
     ["/hub/api/fleet/refresh", { server: "x10" }]]);
   assert.match(text(selected), /Hard reset sent/);
   location.hash = "#server-x9-lab";
@@ -511,7 +519,7 @@ test("the identify request is timed, target-bound and single-submission", async 
   await sent;
   await settle();
   assert.deepEqual(requests, [["/hub/api/bmc/x10/identify",
-    { seconds: 15, confirm: { seconds: 15, server: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" } } }]]);
+    { seconds: 15, confirm: { seconds: 15, server: "x10", host: "192.0.2.10", endpoint: { driver: "supermicro-x9", ipmi_port: 6623, redfish: "https://bmc:8443" } } }]]);
   assert.match(text(selected), /Identify request accepted/);
   // the physical observation stays a separate, unfilled field — the page cannot see the LED
   assert.match(text(selected), /LED seen blinking: not observed/);
@@ -557,7 +565,7 @@ async function openMemtestPage({ power = "on", memtestImage = MEMTEST_ISO, canCo
   const location = { hash, search: "", pathname: "/servers.html" };
   const requests = [];
   const fleet = { can_control: canControl, total: 2, counts: { attention: 2 }, poll_seconds: 120, agent: { provider: "anthropic" },
-    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" },
+    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { driver: "supermicro-x9", ipmi_port: 6623, redfish: "https://bmc:8443" },
       access, state: "off", power, attention: [], memtest_image: memtestImage, checked_epoch: checkedEpoch },
     { name: "x9-lab", host: "192.0.2.9", access: "read", state: "off", power: "off", attention: [] }],
     summary: SUMMARY };
@@ -860,4 +868,65 @@ test("hottest sensor rejects non-Celsius, malformed, and unavailable readings an
   assert.equal(hottestRow.dataset.tone, "warn");
   assert.match(text(hottestRow), /<img src=x>/);
   assert.match(text(hottestRow), /stale/);
+});
+
+test("vitals strip reflects node_exporter pending CPU, stale badge, and scrape errors honestly", () => {
+  const pending = serverVitalsModel({
+    name: "x9-lab",
+    os_name: "Ubuntu 24.04",
+    usage: {
+      source: "node_exporter",
+      stale: false,
+      error: null,
+      memory: { used_bytes: 8 * 1024 ** 3, total_bytes: 32 * 1024 ** 3 },
+      uptime_s: 3660,
+    },
+  }, { tempUnit: "C" });
+  const p = Object.fromEntries(pending.map((item) => [item.id, item]));
+  assert.equal(p.cpu.value, "Pending");
+  assert.equal(p.cpu.detail, "Waiting for next sample");
+  assert.equal(p.memory.value, "8.0 / 32.0 GiB (25%)");
+  assert.equal(p.memory.badge, "");
+  assert.equal(p.storage.value, "Not reported");
+  assert.equal(p.storage.detail, "Not in exporter output");
+  assert.equal(p.os.value, "Ubuntu 24.04");
+  assert.equal(p.uptime.value, "1h 1m");
+
+  const stale = serverVitalsModel({
+    name: "x9-lab",
+    usage: {
+      source: "node_exporter",
+      stale: true,
+      error: "timed out",
+      cpu: { percent: 25 },
+    },
+  }, { tempUnit: "C" });
+  const s = Object.fromEntries(stale.map((item) => [item.id, item]));
+  assert.equal(s.cpu.value, "25%");
+  assert.equal(s.cpu.badge, "stale");
+  assert.equal(s.cpu.tone, "warn");
+  assert.equal(s.memory.value, "Not reported");
+  assert.equal(s.memory.detail, "timed out");
+  assert.equal(s.memory.tone, "warn");
+});
+
+test("a filtered fleet never offers setup and removing the last server restores the link", async () => {
+  const { nodes, document, location, fleet } = await openPage("");
+  location.search = "?filter=attention";
+  for (const server of fleet.servers) server.state = "ok";
+  document.dispatchEvent({ type: "visibilitychange" });
+  await settle();
+  assert.equal(nodes["fleet-empty"].hidden, false);
+  assert.equal(nodes["fleet-filter-empty"].hidden, false);
+  assert.equal(nodes["fleet-unconfigured"].hidden, true);
+  fleet.total = 0;
+  fleet.servers = [];
+  document.dispatchEvent({ type: "visibilitychange" });
+  await settle();
+  assert.equal(nodes["fleet-filter-empty"].hidden, true);
+  assert.equal(nodes["fleet-unconfigured"].hidden, false);
+  assert.match(HTML, /<a id="fleet-setup-link"[^>]+href="#fleet-setup"/);
+  assert.match(HTML, /<section id="fleet-setup"[^>]+tabindex="-1"/);
+  assert.match(HTML, /\/etc\/kvm\/bmc-targets\.ini/);
+  assert.match(HTML, /operator role alone cannot change/);
 });

@@ -1013,13 +1013,14 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             return;
         }
 
+        bool nbd_client = false;
         // Gate APIs, WebSockets, and static files (except the login allowlist).
         if (!auth_is_public(hm)) {
             AuthUser user;
             const struct mg_str *nbd_header = mg_http_get_header(hm, "X-KVM-NBD-Authorized");
             char peer_ip[64];
             mg_snprintf(peer_ip, sizeof(peer_ip), "%M", mg_print_ip, &c->rem);
-            const bool nbd_client = mg_match(hm->uri, mg_str("/ws/client"), NULL) &&
+            nbd_client = mg_match(hm->uri, mg_str("/ws/client"), NULL) &&
                 std::strcmp(peer_ip, "127.0.0.1") == 0 && nbd_header &&
                 mg_strcmp(*nbd_header, mg_str("yes")) == 0;
             if (!nbd_client && !auth_check(hm, &user)) {
@@ -1329,7 +1330,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             return;
         }
 
-        if (kvm_try_handle_http(c, hm, audit_user.c_str())) return;
+        if (kvm_try_handle_http(c, hm, audit_user.c_str(), nbd_client)) return;
         if (netboot_try_handle_http(c, hm)) {
             if (mg_strcasecmp(hm->method, mg_str("POST")) == 0 ||
                 mg_strcasecmp(hm->method, mg_str("DELETE")) == 0 ||
@@ -1764,7 +1765,8 @@ int main(int argc, char *argv[]) {
         std::cerr << "Failed to initialize the netboot image catalog" << std::endl;
         return 1;
     }
-    kvm_startup(); 
+    kvm_startup();
+    mg_timer_add(&mgr, 1000, MG_TIMER_REPEAT, kvm_recheck_disk, nullptr);
     if (hid_uart_enabled()) {
         mg_timer_add(&mgr, HID_KEEPALIVE_MS, MG_TIMER_REPEAT, hid_keepalive_timer, NULL);
     }

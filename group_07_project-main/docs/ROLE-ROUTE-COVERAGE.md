@@ -122,14 +122,17 @@ several of them is the control role because the global method gate cannot tell t
    open page.
 3. `need("operator")` refuses viewers with 403 before anything else. Unknown server is 404,
    non-JSON is 415, an action outside the five known verbs is 400 — all before any actuator.
-4. The confirmation boundary: the body must echo exactly `{server, host, action, endpoint}` as
-   the fleet view presented them, where endpoint is derived from the *current* target config.
-   Anything else is 409, so a stale or malicious page cannot replay a click onto a re-aimed
-   server.
+4. The confirmation boundary: the Servers page makes the operator type the target's exact name,
+   and the body must echo exactly `{server, host, action, endpoint}` as the fleet view presented
+   them, where endpoint is derived from the *current* target config. Anything else is 409, so a
+   stale or malicious page cannot replay a click onto a re-aimed server.
 5. Only then `hub.call("power", ..., caller={"access": "control"})` runs. kvm-mcp checks the
    caller cap *and* the target's configured access: a target configured `access = read` refuses
    even an admin with 403, and the fake actuator in the tests shows zero invocations (pinned by
-   `test_allowed_global_role_on_read_only_target_is_denied_without_actuator_calls`).
+   `test_allowed_global_role_on_read_only_target_is_denied_without_actuator_calls`). When a
+   `bmc-targets.ini` exists it is the sole source of these per-target levels; the legacy sidecar's
+   `POWER_ACTIONS` setting only shapes the fallback `default` target when no target file exists,
+   so it neither widens a read-only server nor narrows a controllable one.
 6. Because power is a control-level tool, the call — success or post-dispatch failure — is
    written to the hub audit log with the actor's console identity.
 
@@ -144,8 +147,9 @@ construction; there is no separate read-only HID mode.
 only WebSocket route that does. Caddy forwards auth to the hub's `/hub/nbd-auth` instead, which
 requires a `khub_` bearer token with nbd, control or full access. Caddy then proxies to
 loopback-only kvm-web adding `X-KVM-NBD-Authorized: yes` plus the client and hub addresses;
-kvm-web trusts that header only when the peer is loopback, so the header cannot be forged from
-outside. No session cookie is involved anywhere in this chain.
+kvm-web requires a loopback peer and verifies the forwarded token against the shared hub
+token store. The control and mounted drive credentials are tracked separately through
+[revocation and teardown](AUTH.md#network-drive-lifetime-usb03-201). No session cookie is needed.
 
 ## Auth boundaries, one example each
 
@@ -165,7 +169,7 @@ outside. No session cookie is involved anywhere in this chain.
   on loopback kvm-web requires the internal token, no forwarding headers, a bounded body.
 - **Hub bearer token** — `POST /mcp`: `khub_` tokens with per-token access caps; an nbd-only
   token is explicitly refused even though nbd is a valid capability elsewhere.
-- **NBD bearer** — `/ws/client` as traced above: the hub, not kvm-web, is the credential checker.
+- **NBD bearer** — `/ws/client` as traced above: the hub checks admission and kvm-web rechecks continuing access.
 - **BMC video bridge** — `/bmc-vnc`: the edge session gate passes it, and the bridge *again*
   re-checks the cookie against kvm-web's `/api/auth/me`, closing the socket if the session ends
   or the role stops being a control role. BMC credentials never reach the browser.

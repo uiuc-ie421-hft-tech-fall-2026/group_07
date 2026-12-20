@@ -1508,6 +1508,93 @@ class HubApiTest(GatewayCase):
             self.assertEqual(status, 409)
             self.assertIn("thermal evidence", body["error"])
 
+    def test_power_dispatch_binds_selected_target_access_and_actor(self):
+        class RecordingPower:
+            def __init__(self):
+                self.calls = []
+                self.error = None
+
+            def capabilities(self):
+                return {"power": True}
+
+            def power(self, action):
+                self.calls.append(("power", action))
+                if self.error:
+                    raise self.error
+                return {"action": action, "power_before": "on", "bmc_reply": "ok"}
+
+        explicit = self.temp / "power-targets.ini"
+        explicit.write_text(f"[hub]\naudit_log = {self.work.audit}\n\n"
+                            "[readonly-a]\nhost = 127.0.0.1\nuser = ADMIN\npassword = not-audit-a\n"
+                            "access = read\ndriver = supermicro-x9\nweb = off\nipmi_port = 1623\n\n"
+                            "[control-b]\nhost = 127.0.0.1\nuser = ADMIN\npassword = not-audit-b\n"
+                            "access = control\ndriver = supermicro-x9\nweb = off\nipmi_port = 2623\n")
+        explicit.chmod(0o600)
+        legacy = self.temp / "sidecar-bmc.conf"
+        legacy.write_text("ENABLED=1\nHOST=192.0.2.200\nUSER=ADMIN\nPASSWORD=not-audit-sidecar\n"
+                          "POWER_ACTIONS=1\n")
+        with mock.patch.object(targets, "DEFAULT_TARGETS_PATH", str(explicit)), \
+                mock.patch.object(targets, "LEGACY_CONFIG_PATH", str(legacy)):
+            loaded = targets.load()
+        # The enabled sidecar would allow power as one global target; the explicit per-target file wins.
+        self.assertEqual(loaded["source"], str(explicit))
+        self.assertEqual(loaded["targets"]["readonly-a"]["access"], "read")
+        self.assertEqual(loaded["targets"]["control-b"]["access"], "control")
+        self.assertNotIn("default", loaded["targets"])
+        hub = self.service.hub
+        hub.targets = loaded["targets"]
+        drivers = {"readonly-a": RecordingPower(), "control-b": RecordingPower()}
+        original_driver = hub.driver
+        hub.driver = lambda server: drivers[server]
+        self.addCleanup(setattr, hub, "driver", original_driver)
+
+        def body_for(name, action="soft"):
+            target = hub.targets[name]
+            return {"action": action,
+                    "confirm": {"server": name, "host": target["host"], "action": action,
+                                "endpoint": targets.control_endpoint(target)}}
+
+        path_a = "/hub/api/bmc/readonly-a/power"
+        path_b = "/hub/api/bmc/control-b/power"
+        body_b = body_for("control-b")
+        wrong_name = dict(body_b, confirm=dict(body_b["confirm"], server="control-B"))
+        self.assertEqual(self.json_request("POST", path_b, wrong_name, self.OPERATOR)[0], 409)
+        with mock.patch.dict(FakeConsole.USERS, {"session=op": {"user": "bob", "role": "viewer"}}):
+            self.assertEqual(self.json_request("POST", path_b, body_b, self.OPERATOR)[0], 403)
+        self.assertEqual(self.json_request("POST", path_a, body_for("readonly-a"), self.OPERATOR)[0], 403)
+        swapped = dict(body_b, confirm=dict(body_b["confirm"],
+                                            endpoint=targets.control_endpoint(hub.targets["readonly-a"])))
+        self.assertEqual(self.json_request("POST", path_b, swapped, self.OPERATOR)[0], 409)
+        self.assertEqual(drivers["readonly-a"].calls, [])
+        self.assertEqual(drivers["control-b"].calls, [])
+
+        status, result = self.json_request("POST", path_b, body_b, self.OPERATOR)
+        self.assertEqual((status, result["server"], result["action"]), (200, "control-b", "soft"))
+        self.assertEqual(drivers["readonly-a"].calls, [])
+        self.assertEqual(drivers["control-b"].calls, [("power", "soft")])
+        records = [json.loads(line) for line in self.work.audit.read_text().splitlines()
+                   if json.loads(line)["tool"] == "power"]
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.assertEqual((record["actor"], record["ok"]), ("console:bob", True))
+        self.assertEqual(record["arguments"], {"server": "control-b", "action": "soft"})
+        self.assertEqual(record["result"]["action"], "soft")
+        self.assertEqual(record["result"]["power_before"], "on")
+        serialized = json.dumps(record)
+        for credential in ("not-audit-a", "not-audit-b", "not-audit-sidecar", "password"):
+            self.assertNotIn(credential, serialized)
+
+        drivers["control-b"].error = mcp.IpmiError("power reply lost")
+        status, result = self.json_request("POST", path_b, body_b, self.OPERATOR)
+        self.assertEqual((status, result["error"]), (503, "power reply lost"))
+        self.assertEqual(drivers["control-b"].calls, [("power", "soft"), ("power", "soft")])
+        records = [json.loads(line) for line in self.work.audit.read_text().splitlines()
+                   if json.loads(line)["tool"] == "power"]
+        self.assertEqual(len(records), 2)
+        self.assertEqual((records[-1]["actor"], records[-1]["ok"], records[-1]["error"]),
+                         ("console:bob", False, "power reply lost"))
+        self.assertEqual(records[-1]["arguments"], {"server": "control-b", "action": "soft"})
+
     def test_virtual_media_from_the_servers_page(self):
         class FakeMedia:
             family = "fake"

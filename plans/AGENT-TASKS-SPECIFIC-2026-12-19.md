@@ -1,10 +1,10 @@
 # Specific agent instructions · 19 December 2026 UTC
 
-[Choose a task in the short list](AGENT-TASKS-2026-12-19.md). This guide expands the same 145 cards. Each card is one assignment, including when it appears in several rows of the feature map.
+[Choose a task in the short list](AGENT-TASKS-2026-12-19.md). This guide expands the same 146 cards. Each card is one assignment, including when it appears in several rows of the feature map.
 
 [Progress and first dispatch](PROJECT-PROGRESS-2026-12-19.md) · [Feature crosswalk](FEATURE-MAP-2026-12-19.md) · [Manual and apartment gates](MANUAL-CHECKLIST-2026-12-19.md) · [Fabrication only](HARDWARE-CHECKLIST-2026-12-19.md)
 
-**145 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
+**146 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
 
 - Claim one small result at a time through `gh` under [AGENTS.md](../AGENTS.md). Re-fetch first. Respect #4 and PR #20, claim #12 for target records and coordinate #18 via one active owner and separate scoped issues. A prerequisite means the named result must be available. It does not authorize work on a claimed file.
 - Paths and commands start in `group_07_project-main/` unless marked `../`. Run Python in Ubuntu 22.04 WSL. Register new test modules in the applicable Make target. Strip **all** `GIT_*` variables from fixture Git subprocesses. The staged full hook remains required. Use temporary fake services and non-sensitive fixtures by default.
@@ -41,7 +41,7 @@
 | [USB · Direct HID, Pico, drives and NCM](#usb) | 7 | W07, R07–R08 |
 | [PIN · Power, reset and CMOS interlocks](#pin) | 3 | W08, R10 |
 | [INV · Inventory, memory localization and rack views](#inv) | 8 | W09, R09 |
-| [OPS · Notifications, routine maintenance and evidence retention](#ops) | 5 | W09, R11 |
+| [OPS · Notifications, routine maintenance and evidence retention](#ops) | 6 | W09, R11 |
 | [FAN · Fan control, Redfish and BIOS changes](#fan) | 6 | W01, W04, R12 |
 | [EXP · Experiment loop and measured validation](#exp) | 7 | R12 |
 | [AG · Supervised diagnosis and recovery](#ag) | 8 | R10, R13 |
@@ -128,7 +128,7 @@
 
 <a id="rel07"></a>
 
-- [ ] **REL07 · Exercise an upgrade across the current gap** · P1 · After [REL03](#rel03)
+- [x] **REL07 · Exercise an upgrade across the current gap** · P1 · After [REL03](#rel03)
   - **Open** — [`scripts/activate_release.sh`](../group_07_project-main/scripts/activate_release.sh) → `install_units` · [`tests/test_release_deploy.py`](../group_07_project-main/tests/test_release_deploy.py) → `ActivateReleaseTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel07)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_release_deploy.ActivateReleaseTest`
   - **Implement** — Extend `tests/test_release_deploy.py` with old/new fake trees based on `a19176d14592` and main. Include the new camera unit, stream config, MCP and web changes. Preserve local drop-ins, explicit disable choices and rollback retirement rules.
@@ -136,6 +136,7 @@
   - **Check the result** — Verify the current pointer, installed units and drop-in contents after automatic rollback. Repeat without the failure and compare the exact restart set. No unaffected boot job or deliberately disabled service should start.
   - **Verify** — `make test-release-deploy test-install-scripts`. Check failed Caddy refresh, new unit rollback, preserved local override, disabled uplink and pass-through of unchanged boot services.
   - **Write up** — Before/after restart matrix and rollback assertions.
+  - **Result · 2026-12-19** — [#121](https://github.com/ShadoHax/ie421fa26/issues/121) adds integrated old/new activation fixtures for the `a19176d14592`-to-main gap. Forward activation and rollback restart exactly `kvm-web`, `kvm-stream`, `kvm-hub`, `kvm-bmc` and `kvm-bmc-video`; unchanged boot jobs and USB stay untouched, a deliberately disabled uplink stays stopped, the new optional camera unit is installed but not enabled, local drop-ins survive, and the storage timer is not re-enabled. Failed Caddy refresh returns the original pointer/config; automatic rollback now restores a pre-existing unit overwritten by the failed activation and retires only an unmodified new unit first installed by that activation, using exact matches to preserve independent administrator edits. `make test-release-deploy` passed 52 tests and `make test-install-scripts`/`test_system_units` passed 43 tests. Fake systemd/release trees only; no deployment or live rollback is claimed.
 
 <a id="rel08"></a>
 
@@ -241,7 +242,7 @@
 
 <a id="ui02"></a>
 
-- [ ] **UI02 · Enforce a revoked role in an open page** · P0 · After [UI01](#ui01)
+- [x] **UI02 · Enforce a revoked role in an open page** · P0 · After [UI01](#ui01)
   - **Open** — [`web/power_controls.js`](../group_07_project-main/web/power_controls.js) → `confirmAction` · [`tests/frontend/app.test.cjs`](../group_07_project-main/tests/frontend/app.test.cjs) · [Short card](AGENT-TASKS-2026-12-19.md#ui02)
   - **Baseline** — `node --test tests/frontend/app.test.cjs`
   - **Implement** — Extend `web/console_status.js` and `web/power_controls.js` only where stale actions remain enabled. Refresh role on session change, stop pending actions on 401/403 and discard late responses from the prior identity. Server authorization remains authoritative.
@@ -249,6 +250,7 @@
   - **Check the result** — Use a deferred confirmation promise. Demote before resolving it, then release a successful old poll. The request spy must see zero mutation calls and the button must remain disabled until a fresh authorized session.
   - **Verify** — `make test-frontend test-system`. Simulate logout, demotion while a confirmation is open and delayed success from a previous session. Confirm no follow-up action or misleading enabled control.
   - **Write up** — Role transition table and outstanding browser checks.
+  - **Result · 2026-12-19** — [#125](https://github.com/ShadoHax/ie421fa26/issues/125) re-reads `/api/auth/me` on slow and requested refreshes without the short shared cache, serializes overlapping identity answers, and publishes identity generation/refresh evidence. Power controls capture that generation when a confirmation opens, close it on user/role change, fail closed after 401/403, require a fresh identity answer before re-enabling after 403, and discard late mutation success from the prior identity. [`docs/CONSOLE.md`](../group_07_project-main/docs/CONSOLE.md) now carries the role-transition table and real-browser gaps. `make test-frontend` passed 367/367 and `make test-system` 37/37; DOM/fake-server evidence only, with no live browser or hardware acceptance claimed.
 
 <a id="ui03"></a>
 
@@ -294,6 +296,7 @@
   - **Check the result** — Hold A's response, switch focus to B and release A's response. B must retain its own image, event list and target label. Repeat at phone width by keyboard. An empty fleet needs a reachable setup action.
   - **Verify** — Repeat narrow and wide, keyboard only, slow response and empty fleet. Verify no legacy drawer dependency, stale selected server or cross-machine history. Run `make test-frontend`.
   - **Write up** — Screen-by-screen failures, viewport and redacted evidence.
+  - **Partial result (December 19)**. [#190](https://github.com/ShadoHax/ie421fa26/issues/190) records the [Chromium walkthrough](../group_07_project-main/lab/RECOVERY-WALKTHROUGH.md) at 1366 x 900 and keyboard-only 390 x 844. Media, events, Activity and sign-out passed with synthetic data. A delayed diagnostic for A remained visible after selecting B, and empty fleet only showed configuration instructions. The Compose-backed repeat and R03 remain open.
 
 <a id="ui07"></a>
 
@@ -371,14 +374,15 @@
 
 <a id="con06"></a>
 
-- [ ] **CON06 · Check server power independently of the sidecar** · P1 · After [UI01](#ui01)
-  - **Open** — [`services/kvm-hub/hub.py`](../group_07_project-main/services/kvm-hub/hub.py) → `dispatch` · [`tests/test_hub_gateway.py`](../group_07_project-main/tests/test_hub_gateway.py) → `FleetTest` · [Short card](AGENT-TASKS-2026-12-19.md#con06)
-  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hub_gateway.FleetTest`
+- [x] **CON06 · Check server power independently of the sidecar** · P1 · After [UI01](#ui01)
+  - **Open** — [`services/kvm-hub/hub.py`](../group_07_project-main/services/kvm-hub/hub.py) → `dispatch` · [`tests/test_hub_gateway.py`](../group_07_project-main/tests/test_hub_gateway.py) → `HubApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#con06)
+  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hub_gateway.HubApiTest`
   - **Implement** — Test `bmc/<server>/power` handling in `services/kvm-hub/hub.py` and selected controls in `web/servers.js`. Confirm target identity, fresh role, exact typed name and access before dispatch. Keep sidecar permission independent.
   - **First step** — Set up A as read-only, B as controllable and the global sidecar with the opposite policy. Record every invocation of the fake driver. Resolve the selected ID and compare the confirmation to the resolved name immediately before dispatch.
   - **Check the result** — Submit the wrong name, a stale role, the correct name on A and finally an authorized B request. Expect a single B invocation. Compare target, outcome and actor in the audit records without including a credential.
   - **Verify** — `make test-hub-gateway` and `node --test tests/servers_focus_ui.test.cjs`. Use swapped endpoints, target read-only, revoked actor, stale confirmation and a lost reply. Verify one dispatch at most and accurate audit.
   - **Write up** — Per-target versus sidecar results. No live actuation.
+  - **Result · 2026-12-19** — [#103](https://github.com/ShadoHax/ie421fa26/issues/103) requires the Servers-page operator to type the exact target name before power dispatch, keeps `{server, host, action, endpoint}` bound to the current target and proves explicit per-target access independent of the legacy sidecar. Offline fixtures cover a wrong typed name, a stale role, read-only target A, a swapped endpoint, authorized target B and a lost reply: no negative case invokes the driver, while the success and lost reply are audited with actor, target and outcome and without credentials. `make test-hub-gateway` passed 169 tests and `node --test tests/servers_focus_ui.test.cjs` passed 16. No live actuation.
 
 <a id="vid"></a>
 
@@ -515,7 +519,7 @@
 <a id="boot01"></a>
 
 - [x] **BOOT01 · Prove boot selection and audit semantics** · P1 · No preceding task
-  - **Open** — [`src/netboot.cpp`](../group_07_project-main/src/netboot.cpp) → `build_menu` · [`tests/test_netboot_api.py`](../group_07_project-main/tests/test_netboot_api.py) → `NetbootApiTest` · [`tests/test_netboot_toggle_api.py`](../group_07_project-main/tests/test_netboot_toggle_api.py) → `NetbootToggleApiTest` · [`tests/test_boot_asset_server.py`](../group_07_project-main/tests/test_boot_asset_server.py) → `BootAssetServerTest` · [Short card](AGENT-TASKS-2026-12-19.md#boot01)
+  - **Open** — [`src/netboot.cpp`](../group_07_project-main/src/netboot.cpp) → `build_menu` · [`tests/test_netboot_api.py`](../group_07_project-main/tests/test_netboot_api.py) → `NetbootApiTest` · [`tests/test_netboot_toggle_api.py`](../group_07_project-main/tests/test_netboot_toggle_api.py) → `NetbootToggleApiTest` · [`evaluation/boot_cost.py`](../group_07_project-main/evaluation/boot_cost.py) · [`tests/test_boot_cost.py`](../group_07_project-main/tests/test_boot_cost.py) → `BootCostTest` · [`tests/test_boot_asset_server.py`](../group_07_project-main/tests/test_boot_asset_server.py) → `BootAssetServerTest` · [Short card](AGENT-TASKS-2026-12-19.md#boot01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_netboot_api.NetbootApiTest`
   - **Implement** — In `src/netboot.cpp` and `tests/test_netboot_api.py` trace catalog mutations, default selection and actual firmware fetch separately. Document which identity is observable at each stage. Never attribute an anonymous firmware GET to the last signed-in user.
   - **First step** — Use a fixture with two distinct catalog IDs. Record the events produced by adding an entry, choosing a default and serving the generated menu. Inspect the asset server separately for visibility of the eventual client fetch.
@@ -537,7 +541,7 @@
 
 <a id="boot03"></a>
 
-- [ ] **BOOT03 · Exercise isolated mode and proxy coexistence rules** · P1 · After [NET02](#net02)
+- [x] **BOOT03 · Exercise isolated mode and proxy coexistence rules** · P1 · After [NET02](#net02)
   - **Open** — [`scripts/netboot_setup.sh`](../group_07_project-main/scripts/netboot_setup.sh) · [`tests/test_netboot_setup.py`](../group_07_project-main/tests/test_netboot_setup.py) → `NetbootSetupTest` · [Short card](AGENT-TASKS-2026-12-19.md#boot03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_netboot_setup.NetbootSetupTest`
   - **Implement** — In `scripts/netboot_setup.sh` and `tests/test_netboot_setup.py` use isolated interfaces and restricted proxy clients. Check ignored non-target clients, absent interface, wrong address, upstream DHCP, default route and disable/restore.
@@ -545,6 +549,7 @@
   - **Check the result** — Drop the interface between validation and setup. Check that no broad responder starts and prior configuration is retained. On a valid proxy fixture only the intended client receives boot instructions and upstream addressing remains intact.
   - **Verify** — `make test-netboot-control test-netboot-toggle` plus `make test-netboot` for `test_netboot_setup`. No offer or public control route outside intended scope. Confirm ordinary wired fallback.
   - **Write up** — Offer and HTTP-listener matrix by interface and mode.
+  - **Result · 2026-12-19** — [Issue #153](https://github.com/ShadoHax/ie421fa26/issues/153) adds the interface-lost fail-closed fixture and the `docs/NETBOOT-CONTROL.md` offer/listener matrix. Existing fixtures cover proxy target versus unrelated-peer handling, wrong/default-route/upstream-address preservation, disable/rollback, and local-disk fallback. Offline validation: `NetbootSetupTest` 23/23, `make test-netboot-control` 4/4, `make test-netboot-toggle` 1/1, and `make test-netboot` 48/48. No production network, isolated adapter, or live boot is claimed.
 
 <a id="boot04"></a>
 
@@ -560,7 +565,7 @@
 
 <a id="boot05"></a>
 
-- [ ] **BOOT05 · Measure cold versus repeated boot cost** · P2 · After [BOOT02](#boot02), [BOOT04](#boot04)
+- [x] **BOOT05 · Measure cold versus repeated boot cost** · P2 · After [BOOT02](#boot02), [BOOT04](#boot04)
   - **Open** — [`evaluation/README.md`](../group_07_project-main/evaluation/README.md) · [`tests/test_boot_asset_server.py`](../group_07_project-main/tests/test_boot_asset_server.py) → `BootAssetServerTest` · [Short card](AGENT-TASKS-2026-12-19.md#boot05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_boot_asset_server.BootAssetServerTest`
   - **Implement** — Add an offline reducer under `evaluation/` for timestamped firmware, HTTP bytes, boot prompt, RAM usage and operator delay. Distinguish tiny initial loader from full image copies and data disk versus SAN-root boot.
@@ -568,6 +573,7 @@
   - **Check the result** — Use a trace at 0, 3, 5 and 12 seconds with a 2-second menu wait. Report 12 seconds total and 10 excluding that wait. Remove the prompt and require an incomplete run. Never treat a small loader alone as the whole transfer.
   - **Verify** — Run new unit tests on a repeated boot, cache miss, missing clock event and two different link speeds. Refuse negative durations. Report unknown where bytes are absent.
   - **Write up** — Comparable boot-time, link utilization and transferred-byte table.
+  - **Result · 2026-12-20** — [Issue #171](https://github.com/ShadoHax/ie421fa26/issues/171) adds `evaluation/boot_cost.py` and 12 `BootCostTest` fixtures. The reference 0/3/5/12-second trace reports 12 s total and 10 s excluding a 2 s operator wait; repeated runs group independently, retries add bytes, cache hit/miss link rates differ, missing prompt/clock or loader-only RAM transfer stays incomplete or invalid, absent bytes are `null`, and negative durations are rejected. `make test-evaluation` passed 37/37 and baseline `BootAssetServerTest` passed 4/4. Fixture arithmetic only; no live boot time or link utilization was measured.
 
 <a id="disk"></a>
 
@@ -708,13 +714,14 @@
 <a id="usb03"></a>
 
 - [ ] **USB03 · Verify the drive workflow with actual downloadable clients** · P1 · After [REL04](#rel04)
-  - **Open** — [`client/clientside_usb.cpp`](../group_07_project-main/client/clientside_usb.cpp) · [`tests/test_kvm_api.py`](../group_07_project-main/tests/test_kvm_api.py) → `NetworkDriveSessionTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb03)
-  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_kvm_api.NetworkDriveSessionTest`
+  - **Open** — [`client/clientside_usb.cpp`](../group_07_project-main/client/clientside_usb.cpp) · [`tests/test_kvm_api.py`](../group_07_project-main/tests/test_kvm_api.py) → `NetworkDriveSessionTest`, `RevokedDriveTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb03)
+  - **Baseline** — `make build/kvm-web-test && PYTHONPATH=tests python3 -m unittest -v test_kvm_api.NetworkDriveSessionTest test_kvm_api.RevokedDriveTest`. The [#201](https://github.com/ShadoHax/ie421fa26/issues/201) fixture reads one sector from a disposable image. Confirm control loss alone preserves the mount, revoking its token ejects before disconnect, and a replacement keeps its own inventory. See [drive lifetime](../group_07_project-main/docs/AUTH.md#network-drive-lifetime-usb03-201).
   - **Implement** — Extend the disposable lab with the WSS auth path through `config/Caddyfile` and a temporary image via the Linux and Windows clients. Test token revocation and alternate IPv6 callback address. Do not offer real host disks.
   - **First step** — Start with the downloaded client from REL04 and a new throwaway image containing known blocks. Record the session identifier and offered path. Revoke the fake session mid-read, then let a second client offer a different image.
   - **Check the result** — The old connection must lose access, old drive metadata must disappear and a stale selection must never read B. Repeat the fixture on loopback IPv6 where available. Report checksums and disconnect timing separately per platform.
   - **Verify** — `make test-usb-client test-kvm-api`. Validate refusal of an unoffered drive and cleanup on unmount, killed client and reconnect. Compare file digests after read-only use.
   - **Write up** — Client build hashes and per-platform results.
+  - **Offline result · 2026-12-19** — [Issue #191](https://github.com/ShadoHax/ie421fa26/issues/191) adds the [WSS lab](../group_07_project-main/lab/README.md#disposable-disk-client-wss-check). Caddy 2.10.2 passed the connection cases on IPv4 and IPv6 with Linux download SHA-256 `b5acf381541e19a68850f805f81425d1dc7225c6b4ec2561b1af52707c75c8f7` and Windows download SHA-256 `bfccd78c06452412d417657a5ce33f09995ff61b7cce40739f67e470cf0f2f06`. The Linux image hashes stayed unchanged: `785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9` and `3af6dbef8362452d2b45ad97deb9e43180fb90aac309860e26e123860cce62a7`. The NBD connection closed 3–4 ms after Linux client kill in this local run. A revoked reconnect was rejected on both platforms. The already-open NBD stream remained readable after the Linux control disconnect. [#201](https://github.com/ShadoHax/ie421fa26/issues/201) tracks that lifecycle. Windows raw-volume and [R07](REMOTE-ACCEPTANCE-2026-12-19.md#r07) evidence remains pending.
 
 <a id="usb04"></a>
 
@@ -729,7 +736,7 @@
 
 <a id="usb05"></a>
 
-- [ ] **USB05 · Exercise rollback of every gadget transition** · P1 · After [USB01](#usb01)
+- [x] **USB05 · Exercise rollback of every gadget transition** · P1 · After [USB01](#usb01)
   - **Open** — [`scripts/usb_gadget_apply.py`](../group_07_project-main/scripts/usb_gadget_apply.py) → `apply` · [`tests/test_usb_gadget_apply.py`](../group_07_project-main/tests/test_usb_gadget_apply.py) → `UsbProfilesTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_usb_gadget_apply.UsbProfilesTest`
   - **Implement** — In `scripts/usb_gadget_apply.py`, `usb_gadget_boot_profile.py` and `tests/test_usb_gadget_apply.py` cover kvm/netboot/full pairs. Verify active media refusal, descriptor reopen and rollback on bind or web failure. Define the operator warning for an active network dependency.
@@ -854,7 +861,7 @@
 
 <a id="inv05"></a>
 
-- [ ] **INV05 · Reconcile time and error observation history** · P1 · After [DISK06](#disk06)
+- [x] **INV05 · Reconcile time and error observation history** · P1 · After [DISK06](#disk06)
   - **Open** — [`web/clock_observations_ui.js`](../group_07_project-main/web/clock_observations_ui.js) · [`web/edac_finding.js`](../group_07_project-main/web/edac_finding.js) · [`tests/test_clock_api.py`](../group_07_project-main/tests/test_clock_api.py) · [Short card](AGENT-TASKS-2026-12-19.md#inv05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_clock_api`
   - **Implement** — Use `web/clock_observations_ui.js`, `web/edac_finding.js`, `tests/test_clock_api.py` and `tests/test_edac_api.py`. Keep unavailable PTP distinct from a measured offset and historical errors distinct from a new count increase. Prevent silent source switching.
@@ -961,6 +968,18 @@
   - **Write up** — Capacity assumptions, warning thresholds and user-owned retention choices.
   - **Result · 2026-12-19** — [Issue #92](https://github.com/ShadoHax/ie421fa26/issues/92) extends `scripts/storage_status.py` (`smart_state`, `st_dev`-deduplicated `collect_filesystems()`, `evaluate_report_age()`/`evaluate_report()`, zero deletion), expands `tests/test_storage_status.py` (`make test-storage-status` 8/8 OK, 0 skips), and updates `docs/STORAGE.md` with monitored paths, thresholds, capacity assumptions, and user-owned retention. Live hub verification of `/run/kvm/storage.json` and `GET /api/device/storage` remains open.
 
+<a id="ops06"></a>
+
+- [x] **OPS06 · Build a Grafana server metrics dashboard** · P1 · No preceding task
+  - **Open** — [Builder](../group_07_project-main/monitoring/grafana/build.py) · [Workflow](../.github/workflows/grafana.yml) · [Dashboard](../group_07_project-main/monitoring/grafana/server-metrics.json) · [Short card](AGENT-TASKS-2026-12-19.md#ops06)
+  - **Baseline** — `make test-monitor`
+  - **Implement** — Build an importable dashboard for a selected Linux Node Exporter job and instance. Show OS uptime, scrape status, CPU, memory, filesystems and available hardware temperatures.
+  - **First step** — Rebuild the JSON and use the [query fixtures](../group_07_project-main/tests/test_grafana_dashboard.py) to exercise the generated selectors and expressions.
+  - **Check the result** — Compare two instances and a second job sharing a name. Verify reboot reset, suppressed readings on stale or failed scrapes, missing sensors and zero-size mounts.
+  - **Verify** — `make test-monitor`, synthetic PromQL cases and isolated Grafana import with source binding before publishing the artifact.
+  - **Write up** — [Import, evidence limits and rollback](../group_07_project-main/docs/MONITOR.md#grafana-server-metrics).
+  - **Result · 2026-12-20 UTC** — [OPS06 #142](https://github.com/ShadoHax/ie421fa26/issues/142) passed 38 synthetic expressions and an eight-panel Grafana import offline. Private target comparison remains open in [R11](REMOTE-ACCEPTANCE-2026-12-19.md#r11).
+
 <a id="fan"></a>
 
 ## FAN · Fan control, Redfish and BIOS changes
@@ -993,6 +1012,7 @@
 <a id="fan03"></a>
 
 - [ ] **FAN03 · Resolve quiet-profile permission consistency** · P1 · After [UI01](#ui01)
+  - **Owner decision (2026-12-19)**: [#194](https://github.com/ShadoHax/ie421fa26/issues/194) allows operators and admins to select `quiet` through both APIs. Automatic takeover and above-default temperature targets require an admin.
   - **Open** — [`src/bmc_proxy.cpp`](../group_07_project-main/src/bmc_proxy.cpp) · [`web/fan_control.js`](../group_07_project-main/web/fan_control.js) · [`tests/test_bmc_proxy.py`](../group_07_project-main/tests/test_bmc_proxy.py) → `BmcProxyTest` · [Short card](AGENT-TASKS-2026-12-19.md#fan03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_proxy.BmcProxyTest`
   - **Implement** — Compare `src/bmc_proxy.cpp`, `services/kvm-bmc/main.py`, `web/fan_control.js` and role documentation. Present the owner the current matrix. After a decision use one authorization rule across fan and thermal-policy changes. Keep automatic takeover admin-only.
@@ -1189,14 +1209,15 @@
 
 <a id="ag07"></a>
 
-- [ ] **AG07 · Design the second supervised repair workflow** · P2 · After [AG02](#ag02), [MED01](#med01), [AG06](#ag06)
-  - **Open** — [`services/kvm-mcp/server.py`](../group_07_project-main/services/kvm-mcp/server.py) → `plan_impact` · [`services/kvm-hub/hub.py`](../group_07_project-main/services/kvm-hub/hub.py) → `boot_virtual_media` · [`tests/test_bmc_mcp.py`](../group_07_project-main/tests/test_bmc_mcp.py) → `PlanImpactTest` · [Short card](AGENT-TASKS-2026-12-19.md#ag07)
+- [x] **AG07 · Design the second supervised repair workflow** · P2 · After [AG02](#ag02), [MED01](#med01), [AG06](#ag06)
+  - **Open** — [`services/kvm-mcp/server.py`](../group_07_project-main/services/kvm-mcp/server.py) → `plan_impact` · [`services/kvm-hub/hub.py`](../group_07_project-main/services/kvm-hub/hub.py) → `boot_virtual_media` · [`services/kvm-hub/repair_plan.py`](../group_07_project-main/services/kvm-hub/repair_plan.py) · [`tests/test_repair_plan.py`](../group_07_project-main/tests/test_repair_plan.py) → `RepairPlanTest` · [`tests/test_bmc_mcp.py`](../group_07_project-main/tests/test_bmc_mcp.py) → `PlanImpactTest` · [Short card](AGENT-TASKS-2026-12-19.md#ag07)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_mcp.PlanImpactTest`
   - **Implement** — Add a bounded repair-image plan module under `services/kvm-hub/`. Reuse `plan_impact` in `services/kvm-mcp/server.py` and existing virtual-media orchestration. Bind server, allowlisted image, intended boot and separate approval to a fixed plan. Reject unknown steps. Start with a preview only.
   - **First step** — Design a preview-only record containing a stable plan ID, selected target revision, approved image digest, proposed phases, each approval boundary and observable recovery criteria. Adapt a named impact result into this schema without invoking the executor.
   - **Check the result** — Change the image bytes under the same name, remove the boot capability and add an unknown plan step individually. Each blocks approval. Attach a driver spy that raises on any device call, including a preview with valid inputs.
   - **Verify** — Use `make test-playbook test-bmc-mcp` with image drift, expired approval, unavailable boot method and an unrelated target. Preview must send zero device commands.
   - **Write up** — State diagram, typed schema, manual checkpoint and failure recovery.
+  - **Result · 2026-12-20** — [Issue #177](https://github.com/ShadoHax/ie421fa26/issues/177) adds `services/kvm-hub/repair_plan.py`, a pure preview-only planner with a stable exact-plan ID, typed mount/arm/power/observe phases, separate approval and manual power checkpoints, observable recovery criteria, allowlisted image digest binding and machine-readable block reasons. Ten `RepairPlanTest` fixtures cover valid preview stability, same-name image drift, missing capabilities, unknown/reordered/missing steps, expired approval, unrelated target/revision drift, unavailable or persistent boot methods and a driver spy (`make test-playbook` 32/32 OK, `make test-bmc-mcp` 209/209 OK, baseline `PlanImpactTest` 2/2 OK). No executor, device call, live media, deployment or second-playbook live proof is claimed.
 
 <a id="ag08"></a>
 
@@ -1289,8 +1310,8 @@
 
 <a id="del01"></a>
 
-- [ ] **DEL01 · Turn the delegation preview into a pure policy evaluator** · P2 · After [AG06](#ag06)
-  - **Open** — [`../plans/05-agentic-maintenance/AGENT-DELEGATION.md`](05-agentic-maintenance/AGENT-DELEGATION.md) · [`services/kvm-hub/agent.py`](../group_07_project-main/services/kvm-hub/agent.py) → `effective_scopes` · [Short card](AGENT-TASKS-2026-12-19.md#del01)
+- [x] **DEL01 · Turn the delegation preview into a pure policy evaluator** · P2 · After [AG06](#ag06)
+  - **Open** — [`../plans/05-agentic-maintenance/AGENT-DELEGATION.md`](05-agentic-maintenance/AGENT-DELEGATION.md) · [`services/kvm-hub/delegation_policy.py`](../group_07_project-main/services/kvm-hub/delegation_policy.py) → `evaluate_delegation` · [`tests/test_delegation_policy.py`](../group_07_project-main/tests/test_delegation_policy.py) → `DelegationPolicyTest` · [Short card](AGENT-TASKS-2026-12-19.md#del01)
   - **Baseline** — `node --test ../plans/05-agentic-maintenance/autonomy-preview.test.cjs`
   - **Implement** — Follow [the delegation proposal](05-agentic-maintenance/AGENT-DELEGATION.md). Add an isolated module beside `agent.py` with explicit owner, target identity, revision, trigger, expiry, typed task, data consent, pauses and limits. Existing role, access and MCP caps remain ceilings.
   - **First step** — Design a pure decision function using supplied time, grant revision, target revision and effective actor permissions. Return a single bounded proposed step or a machine-readable reason for review. Keep scheduling, network and persistence out of this module.
@@ -1375,7 +1396,7 @@
 
 <a id="par04"></a>
 
-- [ ] **PAR04 · Normalize BMC clock and event destinations** · P1 · After [PAR02](#par02)
+- [x] **PAR04 · Normalize BMC clock and event destinations** · P1 · After [PAR02](#par02)
   - **Open** — [`../plans/IPMI-CONSOLE-PARITY-2026-12-18.md`](IPMI-CONSOLE-PARITY-2026-12-18.md) · [`services/kvm-mcp/server.py`](../group_07_project-main/services/kvm-mcp/server.py) → `tool_get_event_log` · [Short card](AGENT-TASKS-2026-12-19.md#par04)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_fallbacks.RedfishDriverTests`
   - **Implement** — Add focused read models for time, timezone, NTP and syslog in a new MCP module. Preserve raw clock provenance, distinguish local time from UTC and keep destination details restricted.
@@ -1383,10 +1404,11 @@
   - **Check the result** — Pair the same wall time with two offsets and no offset. The first two represent different instants. The last stays unqualified. Disabled time sync cannot erase a measured clock. A restricted role sees no destination details.
   - **Verify** — Test unknown zone, clock skew, disabled NTP, empty destinations, multiple destinations and inconsistent firmware flags. Do not change time.
   - **Write up** — Parsed examples and impact on event correlation.
+  - **Result · 2026-12-20** — [Issue #137](https://github.com/ShadoHax/ie421fa26/issues/137) adds `clock_inventory.py` and a PAR02 `clock_event_destinations` read. Redfish Manager clock/NTP inventory preserves local time, explicit offsets, UTC qualification and skew; syslog/NTP endpoint details are restricted while counts and enablement stay visible. Fixtures cover unknown/conflicting zones, skew, disabled NTP, empty/multiple destinations, inconsistent flags, redaction, policy denial, capability absence and missing clock data. `make test-bmc-mcp` passed 202/202. See [BMC-CLOCK-INVENTORY.md](../group_07_project-main/docs/BMC-CLOCK-INVENTORY.md); no clock/destination write, deployment or live status is claimed.
 
 <a id="par05"></a>
 
-- [ ] **PAR05 · Model BMC-native alerts and PEF** · P1 · After [PAR02](#par02)
+- [x] **PAR05 · Model BMC-native alerts and PEF** · P1 · After [PAR02](#par02)
   - **Open** — [`../plans/IPMI-CONSOLE-PARITY-2026-12-18.md`](IPMI-CONSOLE-PARITY-2026-12-18.md) · [`services/kvm-monitor/monitor.py`](../group_07_project-main/services/kvm-monitor/monitor.py) → `evaluate_fleet` · [Short card](AGENT-TASKS-2026-12-19.md#par05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_monitor.FleetAlertTest`
   - **Implement** — Add a separate alert inventory module for destination slots, event filters, policies and action types. Include SMTP state without credentials. Label this source separately from hub notifications.
@@ -1394,10 +1416,11 @@
   - **Check the result** — Include an empty slot, a duplicate ID, an unresolved policy and a filter with an unknown action bit. Mark partial records and render unsupported actions as inert information. Check with a failing sender stub that nothing is delivered.
   - **Verify** — Test empty slots, unknown severity bits, duplicate index, disabled policy, destructive action metadata and redacted SMTP fields. No test message is sent.
   - **Write up** — Alert-to-policy references and ambiguous fields.
+  - **Result · 2026-12-19** — [Issue #139](https://github.com/ShadoHax/ie421fa26/issues/139) implements `services/kvm-mcp/alert_inventory.py`: read-only LAN-alert destination, PEF policy/filter, action, ATEN alert-slot and SMTP-state inventory with reference resolution, duplicate/partial marking, inert destructive-action metadata, credential/community redaction and PAR02 adapter bounding. ATEN reads use only `CONFIG_INFO.XML`/`ALERT_INFO.XML`; no test alert or configuration endpoint is called. `docs/BMC-ALERT-INVENTORY.md` records reference semantics and ambiguous fields. Offline validation: focused PAR05 tests 8/8, `test_monitor.FleetAlertTest` 5/5, `make test-bmc-mcp` 202/202, and `make test-repo` 8/8.
 
 <a id="par06"></a>
 
-- [ ] **PAR06 · Inspect service availability and session policy** · P1 · After [PAR02](#par02)
+- [x] **PAR06 · Inspect service availability and session policy** · P1 · After [PAR02](#par02)
   - **Open** — [`../plans/IPMI-CONSOLE-PARITY-2026-12-18.md`](IPMI-CONSOLE-PARITY-2026-12-18.md) · [`services/kvm-mcp/targets.py`](../group_07_project-main/services/kvm-mcp/targets.py) → `public` · [Short card](AGENT-TASKS-2026-12-19.md#par06)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_mcp.TargetsTest`
   - **Implement** — Add read models for HTTP/HTTPS, SSH, iKVM, remote storage, WSMAN, SNMP, web timeout, mouse mode and attach mode. Keep each field independent. Do not add input actions.
@@ -1405,6 +1428,7 @@
   - **Check the result** — Disabled HTTPS with a retained port is still disabled. An absent session configuration page cannot erase a known service setting. An unknown attach enumeration gives no permission to send input, attach media or launch a viewer.
   - **Verify** — Fixture tests for disabled service with retained port, unknown enum, absent session page and inconsistent attach state. Ensure no connection secrets reach the UI.
   - **Write up** — Firmware availability and unsupported controls.
+  - **Result · 2026-12-20** — [Issue #141](https://github.com/ShadoHax/ie421fa26/issues/141) adds `service_inventory.py` and a PAR02 `service_session_policy` read. HTTP/HTTPS/SSH/iKVM/remote-storage/WSMAN/SNMP keep independent present/enabled/port triples; disabled services retain their port and absent pages erase nothing. Web-session timeout carries its source; mouse/attach modes are observational only and unknown enums grant no input, attach or viewer permission. SNMP communities and unreviewed fields never pass the allowlist. Fixtures cover the disabled-with-port, absent-page, unknown-enum and secret-redaction cases plus policy denial and capability absence. See [BMC-SERVICE-INVENTORY.md](../group_07_project-main/docs/BMC-SERVICE-INVENTORY.md); no write, deployment or Live status is claimed.
 
 <a id="par07"></a>
 

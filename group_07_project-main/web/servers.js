@@ -521,11 +521,14 @@
       else if (!available[action]) button.title = powerUnavailableReason(action, server.power);
       button.addEventListener("click", async () => {
         if (powerState.get(server.name)?.busy || !bmcPowerAvailability(server.power)[action]) return;
-        if (!root.confirm(label + " " + server.name + " (BMC " + destination + ")?\n\n" + warning)) return;
+        if (typeof root.prompt !== "function") return;
+        const typed = root.prompt(label + " " + server.name + " (BMC " + destination + ")?\n\n" + warning +
+          "\n\nType " + server.name + " to confirm.");
+        if (typed !== server.name) return;
         powerState.set(server.name, { busy: true, message: label + " requested…" });
         renderPage(page.data);
         try {
-          const confirm = { server: server.name, host: server.host, endpoint: route, action };
+          const confirm = { server: typed, host: server.host, endpoint: route, action };
           await api("bmc/" + encodeURIComponent(server.name) + "/power",
             { method: "POST", body: JSON.stringify({ action, confirm }) });
           powerState.set(server.name, { message: label + " sent. Check the power state after the server responds." });
@@ -810,7 +813,9 @@
     if (selected) appendCard(focus, selected);
     shown.forEach(server => appendCard(grid, server));
     $("fleet-empty").hidden = !!selected || shown.length > 0;
-    if (!shown.length && data.total) $("fleet-empty").textContent = "No servers need attention.";
+    // A filter with no matches must not replace the setup link between polls.
+    $("fleet-filter-empty").hidden = !data.servers.length;
+    $("fleet-unconfigured").hidden = !!data.servers.length;
   }
 
   async function load() {

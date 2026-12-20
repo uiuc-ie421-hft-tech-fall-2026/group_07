@@ -956,8 +956,9 @@ class RedfishDriver:
         return {"power": True, "boot_device": True, "sensors": True, "event_log": True, "inventory": True,
                 "identify": True, "serial_console": False, "bmc_reset": False, "raw": False, "users": False,
                 "lan_config": False, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True,
-                "virtual_media": True, "threshold_inventory": True, "storage_inventory": True,
-                "power_inventory": True, "identity_policy": True, "post_codes": True}
+                "virtual_media": True, "service_inventory": True, "clock_inventory": True,
+                "threshold_inventory": True, "storage_inventory": True, "power_inventory": True,
+                "identity_policy": True, "post_codes": True}
 
     def sensors(self, kind=None, thresholds=True, max_age=0):
         sensors = read_sensors(self.redfish, max_age)
@@ -992,6 +993,14 @@ class RedfishDriver:
                     ("Product Manufacturer", system.get("Manufacturer")), ("Product Name", system.get("Model")),
                     ("Product Serial", system.get("SerialNumber")), ("Product Part Number", system.get("PartNumber")),
                     ("Product Version", system.get("BiosVersion"))) if value}}
+
+    def service_inventory(self):
+        import service_inventory
+        return service_inventory.collect_redfish(self.redfish)
+
+    def clock_inventory(self, include_details=False):
+        import clock_inventory
+        return clock_inventory.collect_redfish(self.redfish, include_details=include_details)
 
     def threshold_inventory(self):
         import threshold_inventory
