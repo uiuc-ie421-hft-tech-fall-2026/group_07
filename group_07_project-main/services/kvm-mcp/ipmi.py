@@ -424,6 +424,8 @@ def parse_lan_config(text, channel=1):
                        "dhcpv6_support": None, "slaac_support": None},
             "static_addresses": [],
             "dynamic_addresses": [],
+            "static_routers": [],
+            "dynamic_routers": [],
             "router_configuration": {"enable_static_router_address": None, "enable_dynamic_router_address": None},
             "autoconf": None,
             "dhcpv6_mode": None,
@@ -492,7 +494,16 @@ def parse_lan6_config(text):
         "status": status,
         "static_addresses": [],
         "dynamic_addresses": [],
+        "static_routers": [],
+        "dynamic_routers": [],
         "router_configuration": router,
+        # ATEN-specific IPv6 details are filled by the web source when available. Keep
+        # explicit nulls here so a successful lan6 read retains the stable inventory shape.
+        "autoconf": None,
+        "dhcpv6_mode": None,
+        "addresses": [],
+        "dns_server": None,
+        "duid": None,
     }
     section = None
     item = None
@@ -503,10 +514,11 @@ def parse_lan6_config(text):
         line = raw_line.strip()
         if not indented and line.endswith(":"):
             title = line[:-1].strip()
-            match = re.fullmatch(r"IPv6 (Static|Dynamic) Address (\d+)", title)
+            match = re.fullmatch(r"IPv6 (Static|Dynamic) (Address|Router) (\d+)", title)
             if match:
-                item = {"index": int(match.group(2))}
-                result["static_addresses" if match.group(1) == "Static" else "dynamic_addresses"].append(item)
+                item = {"index": int(match.group(3))}
+                kind = "addresses" if match.group(2) == "Address" else "routers"
+                result[("static_" if match.group(1) == "Static" else "dynamic_") + kind].append(item)
                 section = None
             else:
                 section = title
@@ -517,9 +529,14 @@ def parse_lan6_config(text):
             continue
         key = key.strip()
         value = _lan6_scalar(raw_value)
-        if item is not None:
+        if item is not None and indented:
             item[_lan6_key(key)] = value
-        elif not indented and key == "IPv6/IPv4 Addressing Enables":
+            continue
+        if item is not None and not indented:
+            # A top-level DHCPv6/channel setting after the last address belongs to the
+            # channel, not to that address entry.
+            item = None
+        if not indented and key == "IPv6/IPv4 Addressing Enables":
             result["addressing_enables"] = value
             section = None
         elif section == "IPv6/IPv4 Support":

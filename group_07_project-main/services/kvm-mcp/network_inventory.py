@@ -273,6 +273,8 @@ NETWORK_ALLOWLIST = {
                    "dhcpv6_support": True, "slaac_support": True},
         "static_addresses": [{"index": True, "enabled": True, "address": True, "status": True}],
         "dynamic_addresses": [{"index": True, "source_type": True, "address": True, "status": True}],
+        "static_routers": [{"index": True, "address": True, "prefix": True}],
+        "dynamic_routers": [{"index": True, "address": True, "mac": True, "prefix": True}],
         "router_configuration": {"enable_static_router_address": True, "enable_dynamic_router_address": True},
         "autoconf": True,
         "dhcpv6_mode": True,

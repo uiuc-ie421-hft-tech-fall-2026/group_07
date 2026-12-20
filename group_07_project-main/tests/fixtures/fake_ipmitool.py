@@ -160,6 +160,14 @@ IPv6 Dynamic Address 0:
     Source/Type:    SLAAC
     Address:        fe80::5a20:ffff:feff:ffff/64
     Status:         active
+IPv6 DHCPv6 DUID storage length: 4
+IPv6 Static Router 0:
+    Address:        fe80::1
+    Prefix:         2001:db8::/64
+IPv6 Dynamic Router 0:
+    Address:        fe80::2
+    MAC:            02:00:00:00:00:01
+    Prefix:         2001:db8:1::/48
 IPv6 Router Address Configuration Control:
     Enable static router address:  yes
     Enable dynamic router address: yes

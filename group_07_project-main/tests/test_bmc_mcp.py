@@ -248,13 +248,24 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(parsed["static_addresses"][0],
                          {"index": 0, "enabled": True, "address": "2001:db8::10/64", "status": "active"})
         self.assertEqual(parsed["dynamic_addresses"][0]["source_type"], "SLAAC")
+        self.assertNotIn("ipv6_dhcpv6_duid_storage_length", parsed["dynamic_addresses"][0])
+        self.assertEqual(parsed["static_routers"][0],
+                         {"index": 0, "address": "fe80::1", "prefix": "2001:db8::/64"})
+        self.assertEqual(parsed["dynamic_routers"][0],
+                         {"index": 0, "address": "fe80::2", "mac": "02:00:00:00:00:01", "prefix": "2001:db8:1::/48"})
         self.assertEqual(parsed["router_configuration"],
                          {"enable_static_router_address": True, "enable_dynamic_router_address": True})
+        self.assertIsNone(parsed["autoconf"])
+        self.assertIsNone(parsed["dhcpv6_mode"])
+        self.assertEqual(parsed["addresses"], [])
+        self.assertIsNone(parsed["dns_server"])
+        self.assertIsNone(parsed["duid"])
 
         truncated = ipmi.parse_lan6_config(self.fixture("LAN6").split("IPv6 Dynamic Address 0:")[0])
         self.assertEqual(truncated["dynamic_addresses"], [])
         self.assertIsNone(truncated["router_configuration"]["enable_static_router_address"])
         self.assertEqual(truncated["static_addresses"][0]["address"], "2001:db8::10/64")
+        self.assertIn("autoconf", truncated)
 
     def test_aten_network_fixture_models_web_only_fields_without_secrets(self):
         fixture = Path(__file__).resolve().parent / "fixtures"
@@ -302,6 +313,8 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(merged["vlan"], {"enabled": False, "id": None, "priority": 0})  # known IPv4 report is not erased
         self.assertEqual(merged["hostname"], "bmc-example")
         self.assertEqual(merged["ipv6"]["static_addresses"][0]["address"], "2001:db8::10/64")
+        self.assertEqual(merged["ipv6"]["static_routers"][0]["address"], "fe80::1")
+        self.assertIn("autoconf", merged["ipv6"])
         self.assertEqual(merged["ipv6"]["dns_server"], "2001:db8::53")
         self.assertEqual(merged["lan_mode"]["mode"], "failover")
         self.assertEqual(merged["lan_mode"]["web_mode"], "unknown (9)")
