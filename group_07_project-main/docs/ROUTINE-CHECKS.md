@@ -199,3 +199,27 @@ The sweep and the clear have run only against the fake X9 (`tests/fixtures/fake_
 On the X9 these are unverified: how long `sel elist last 500` takes, whether
 its `sel info` reports `Percent Used` and `Overflow` as the fake does, and that
 `sel clear` leaves one "Log area reset/cleared" entry.
+
+## Reviewing recent BMC events (PAR15)
+
+Open **Review BMC events** on the selected server to fetch its recent log.
+The BMC monitoring tab uses the same controls with its own named source.
+The server panel reads on open or refresh. Monitoring follows its usual poll.
+Switching servers discards the old results and invalidates any pending read.
+
+Each response is an independent snapshot, never a claim to have archived
+the full log. The device or gateway can return fewer than the 500-row cap.
+Within one server and snapshot, overlapping records share an event ID or,
+without an ID, a time, message and severity tuple. The timeline shows ten
+events per page, newest first, with undated entries last. UTC offsets are
+normalized. Unzoned SEL times stay unzoned. Search filters this local copy.
+
+**Export page** saves a JSON array of the current page only. Its only fields are
+`time` (normalized timestamp or null), `severity` and `category` (bounded labels).
+Raw messages, sensor text, machine names, record IDs and firmware fields stay
+out of the download. Acknowledgement state requires explicit firmware support
+and a boolean value. The current drivers offer no acknowledgement write.
+
+**Review archived clears** goes to the daily routine check. An export cannot
+authorize a clear. The existing approval path rechecks the target, archive
+and current log. Even one new record invalidates the earlier clear proposal.

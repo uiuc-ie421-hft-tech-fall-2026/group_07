@@ -32,16 +32,18 @@ PASSWORD = "integration-password"
 
 
 class AuthServer(UploadServer):
-    def __init__(self, root):
+    def __init__(self, root, *, video_ttl=None):
         self.root = root
         env = os.environ.copy()
-        for name in ("KVM_AUTH_DISABLED", "KVM_COOKIE_SECURE", "KVM_SESSION_TTL_S"):
+        for name in ("KVM_AUTH_DISABLED", "KVM_COOKIE_SECURE", "KVM_SESSION_TTL_S", "KVM_VIDEO_TOKEN_TTL_S"):
             env.pop(name, None)
         env.update(KVM_AUTH_CONF=str(root / "auth.conf"),
                    KVM_SESSION_DIR=str(root / "sessions"),
                    KVM_AUDIT_PATH=str(root / "audit.jsonl"),
-                   KVM_MONITOR_TOKEN_PATH=str(root / "monitor.token"),
-                   KVM_VIDEO_TOKEN_TTL_S="2")
+                   KVM_MONITOR_TOKEN_PATH=str(root / "monitor.token"))
+        # The real Caddy fixture verifies the default lifetime using its test clock.
+        if video_ttl is not None:
+            env["KVM_VIDEO_TOKEN_TTL_S"] = str(video_ttl)
         self.log = tempfile.TemporaryFile(mode="w+b")
         self.process = subprocess.Popen(
             [str(SERVER_BINARY), str(root / "uploads")],
@@ -447,7 +449,7 @@ class VideoTokenIntegrationTests(unittest.TestCase):
         self.directory.mkdir()
         (self.root / "auth.conf").write_text(
             f"operator:{self.password_hash}:admin\nviewer:{self.password_hash}:viewer\n")
-        self.server = AuthServer(self.root)
+        self.server = AuthServer(self.root, video_ttl=2)
         self.addCleanup(self.server.close)
         self.proxy = ForwardAuthFixture(self.server.port)
         self.addCleanup(self.proxy.close)

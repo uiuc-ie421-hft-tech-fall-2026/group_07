@@ -490,3 +490,95 @@ test("an IPMI target is still found when the first fleet check fails", async () 
   for (let i = 0; i < 3; i++) await settle();
   assert.equal(h.tab.hidden, false);
 });
+
+const { timeline, pageOf, exportPage, selected } = require("../web/event_review.js");
+
+test("event pages deduplicate within a generation and retain late history across filtering", () => {
+  const old = { id: 1, date: "12/01/2026", time: "09:10:00", sensor: "Fan", event: "failure" };
+  const newEvent = { id: 2, ts: "2026-12-10T10:30:10+02:00", severity: "ok", message: "Memory online" };
+  const late = { id: 3, ts: "2026-11-01T15:20:11Z", message: "power warning" };
+  const page = events => ({ target: "A", generation: 4, events });
+  const pages = [page([old, newEvent]), page([newEvent, late]),
+    { ...page([{ id: 4 }]), target: "B" }, { ...page([{ id: 5 }]), generation: 3 }];
+  const initial = JSON.stringify(pages);
+  const all = timeline("A", 4, pages);
+  assert.deepEqual(all.map(row => row.identity), ["2", "1", "3"]);
+  assert.equal(all[0].time, "2026-12-10T08:30:10.000Z");
+  assert.equal(pageOf(all, "FAN", 2).count, 1);
+  assert.equal(pageOf(all, "", 0).count, 3);
+  assert.equal(JSON.stringify(pages), initial);
+  assert.equal(timeline("A", 5, pages).length, 0);
+});
+
+test("export whitelists only reviewed rows and rejects malformed dates and untrusted strings", () => {
+  const events = Array.from({ length: 512 }, (_, i) => ({
+    id: "private-" + i, ts: "2026-02-30T01:00:00Z", severity: "private",
+    message: "Private fan warning token-" + i, password: "not-for-export" }));
+  events[500] = { id: 500, sensor: "Memory", event: "critical" };
+  const records = timeline("lab", 1, [{ target: "lab", generation: 1, events }]);
+  assert.equal(records.length, 500);
+  const first = pageOf(records, "", 0);
+  assert.equal(first.pages, 50);
+  assert.equal(first.rows.length, 10);
+  assert.equal(pageOf(records, "", 99).index, 49);
+  assert.deepEqual(JSON.parse(exportPage(first)), Array(10).fill({ time: null, severity: "warning", category: "fan" }));
+  assert.deepEqual(JSON.parse(exportPage(pageOf(records, "Memory", 0))),
+    [{ time: null, severity: "critical", category: "memory" }]);
+  assert.deepEqual(JSON.parse(exportPage(pageOf(records, "missing", 0))), []);
+});
+
+test("a late event reply cannot populate a different server or a closed panel", async () => {
+  const panel = element("details"), reload = element("button"), notice = element();
+  panel.open = true;
+  const pending = [], shown = [];
+  const select = selected(panel, { clear() { shown.length = 0; }, update(name) { shown.push(name); } },
+    notice, reload, url => new Promise(resolve => pending.push(server => {
+      assert.match(url, /^\/hub\/api\/bmc\/[AB]\/events$/);
+      resolve({ ok: true, json: async () => ({ server, events: [] }) });
+    })));
+  const a = select("A"), b = select("B");
+  pending[1]("B");
+  await b;
+  pending[0]("A");
+  await a;
+  assert.deepEqual(shown, ["B"]);
+  const mismatch = reload.onclick();
+  pending[2]("A");
+  await mismatch;
+  assert.deepEqual(shown, []);
+  assert.match(notice.textContent, /Unable/);
+  const closing = reload.onclick();
+  panel.open = false;
+  await panel.ontoggle();
+  pending[3]("B");
+  await closing;
+  assert.deepEqual(shown, []);
+});
+
+test("unsupported acknowledgement stays disabled and local filtering leaves the archive workflow separate", () => {
+  const tools = element(), list = element("ul");
+  const document = documentDouble();
+  const context = { document };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/event_review.js"), "utf8"), context);
+  const view = context.kvmEventReview.attach(tools, list);
+  view.update("lab", { events: [{ message: "<b>critical</b>" }, { message: "Fan OK" }] });
+  const [input, , , count] = tools.children[1].children;
+  const [save, acknowledge, archive] = tools.children[2].children;
+  assert.equal(acknowledge.disabled, true);
+  assert.equal(acknowledge.onclick, undefined);
+  assert.equal(archive.href, "/servers.html#server-lab");
+  input.value = "fan";
+  input.oninput();
+  assert.match(count.textContent, /1 of 2/);
+  assert.equal(list.children.length, 1);
+  input.value = "";
+  input.oninput();
+  assert.equal(list.children.length, 2);
+  view.update("lab", { events: [{ message: "Warning", acknowledged: true }] });
+  assert.doesNotMatch(text(list), /Acknowledged/);
+  view.update("lab", { acknowledgement_supported: true, events: [{ message: "Warning", acknowledged: true }] });
+  assert.match(text(list), /Acknowledged/);
+  view.update("lab", { events: [] });
+  assert.equal(save.disabled, true);
+  assert.match(text(list), /No events/);
+});

@@ -88,6 +88,8 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   const dimmList = document.getElementById("bmc-dimm-temps");
   const eventsList = document.getElementById("bmc-events");
   if (!tab || !healthText || !sensorsList || !eventsList) return;
+  const tools = document.getElementById("event-tools");
+  const review = tools && globalThis.kvmEventReview?.attach(tools, eventsList);
   let ipmiServer = null;
 
   // poll.js (absent in unit tests): shared load-time reads, hidden-tab pause, performance mode.
@@ -432,6 +434,10 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       latestStale = health.stale === true;
       latestSensors = Array.isArray(sensors?.sensors) ? sensors.sensors : [];
       if (editingFanKey === null) renderSensors();
+      if (review) {
+        if (changed("events", events)) review.update(ipmiServer, events);
+        return;
+      }
       const records = ipmiServer ? (events.events || []).map((event) => ({
         ts: [event.date, event.time].filter(Boolean).join(" "),
         severity: /non-critical|warn/i.test(event.event || "") ? "warning"
@@ -449,6 +455,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       healthText.dataset.tone = "fault";
       sensorsList.replaceChildren();
       if (dimmList) dimmList.replaceChildren();
+      review?.clear();
       eventsList.replaceChildren();
       latestStale = false;
       latestSensors = [];

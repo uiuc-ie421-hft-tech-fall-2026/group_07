@@ -52,6 +52,7 @@ for path in (str(HERE), str(MCP_DIR)):
         sys.path.insert(0, path)
 
 import agent as hosted  # noqa: E402
+from delegation_store import GrantStore
 from fleet import Fleet  # noqa: E402
 import hub_network  # noqa: E402
 import server as mcp  # noqa: E402
@@ -406,7 +407,7 @@ def fan_write_eligibility(result, ownership):
     }
 
 
-def rollback_boot(hub, server, caller, media_before, clear_override=True, eject_media=True):
+def rollback_boot(hub, server, caller, media_before, clear_override=True, eject_media=True, checkpoint=None):
     """Undo what a failed boot sequence changed, using the exact pre-boot media evidence.
 
     A CD override may be cleared whenever this sequence may have armed it.  Media is different:
@@ -423,12 +424,16 @@ def rollback_boot(hub, server, caller, media_before, clear_override=True, eject_
     media_available = media_before.get("available") is True
     actions = {}
     if clear_override:
+        if checkpoint:
+            checkpoint("rollback", {"server": server, "action": "clear_override"})
         try:
             result, _ = hub.call("set_boot_device", {"server": server, "device": "none"}, caller=caller)
             actions["boot_override"] = {"ok": True, "result": result}
         except Exception as error:
             actions["boot_override"] = {"ok": False, "error": str(error) or type(error).__name__}
     if eject_media and media_available and not media_was_inserted:
+        if checkpoint:
+            checkpoint("rollback", {"server": server, "action": "eject"})
         try:
             result, _ = hub.call("unmount_virtual_media", {"server": server}, caller=caller)
             actions["media"] = {"ok": True, "result": result}
@@ -480,7 +485,7 @@ def uncertain_power_details(action, image):
     }
 
 
-def boot_virtual_media_locked(hub, server, image, efi, persistent, actor, require_power_off=False):
+def boot_virtual_media_locked(hub, server, image, efi, persistent, actor, require_power_off=False, checkpoint=None):
     """Mount an image, aim the next boot at its virtual CD, then power the host into it.
 
     Power is read once before changing anything (a transitional state stops before any write)
@@ -510,7 +515,9 @@ def boot_virtual_media_locked(hub, server, image, efi, persistent, actor, requir
     completed = {}
     # Refuse a host already in transition (or powered on when require_power_off) before changing anything.
     try:
-        boot_power_action(server, driver.power_state(), require_off=require_power_off)
+        initial_action = boot_power_action(server, driver.power_state(), require_off=require_power_off)
+        if checkpoint and initial_action != "reset":
+            raise ValueError("the approved repair requires a powered-on target")
     except Exception as error:
         raise BootIncomplete(error, "power_state", dict(completed)) from error
     try:
@@ -531,6 +538,10 @@ def boot_virtual_media_locked(hub, server, image, efi, persistent, actor, requir
              ("boot_device", "set_boot_device", {"server": server, "device": "cdrom",
                                                  "persistent": persistent, "efi": efi}))
     for key, tool, args in steps:
+        # The optional repair supervisor journals dispatch before each write.
+        # A stopped supervisor must not trigger another write via error cleanup.
+        if checkpoint:
+            checkpoint(tool, args)
         try:
             completed[key], _ = hub.call(tool, args, caller=caller)
             if key == "mount":
@@ -542,27 +553,29 @@ def boot_virtual_media_locked(hub, server, image, efi, persistent, actor, requir
                                         f"requested {parsed['url']}", "failed")
         except Exception as error:
             # A failed write can still have reached the BMC; undo only what this sequence may have changed.
-            rollback = rollback_boot(hub, server, caller, media_before, clear_override=key == "boot_device")
+            rollback = rollback_boot(hub, server, caller, media_before, clear_override=key == "boot_device", checkpoint=checkpoint)
             raise BootIncomplete(error, key, dict(completed), rollback=rollback) from error
     try:
         action = boot_power_action(server, driver.power_state(), require_off=require_power_off)
     except Exception as error:
         # No power command was sent, so removing the image cannot cut it away during a boot.
-        rollback = rollback_boot(hub, server, caller, media_before)
+        rollback = rollback_boot(hub, server, caller, media_before, checkpoint=checkpoint)
         raise BootIncomplete(error, "power_state", dict(completed), rollback=rollback) from error
+    if checkpoint:
+        checkpoint("power", {"server": server, "action": action})
     try:
         completed["power"], _ = hub.call("power", {"server": server, "action": action}, caller=caller)
     except Exception as error:
         # A lost answer can mean the BMC accepted the reset. Clear the armed override, but leave the
         # image in place: if the reset is happening anyway, ejecting now would cut its boot disk away.
-        rollback = rollback_boot(hub, server, caller, media_before, eject_media=False)
+        rollback = rollback_boot(hub, server, caller, media_before, eject_media=False, checkpoint=checkpoint)
         details = uncertain_power_details(action, parsed["url"])
         raise BootIncomplete(error, "power_dispatch", dict(completed), rollback=rollback, details=details) from error
     return {"server": server, "image": parsed["url"], "power_before": completed["power"].get("power_before"),
             "media_before": media_before, **completed}
 
 
-def boot_virtual_media(hub, server, image, efi, persistent, actor, require_power_off=False):
+def boot_virtual_media(hub, server, image, efi, persistent, actor, require_power_off=False, checkpoint=None):
     # Refuse a second sequence rather than queue it: a queued one could reset the host again
     # while the first booted image is still starting.
     lock = boot_lock(hub, server)
@@ -571,9 +584,27 @@ def boot_virtual_media(hub, server, image, efi, persistent, actor, require_power
                             "busy")
     try:
         return boot_virtual_media_locked(hub, server, image, efi, persistent, actor,
-                                         require_power_off=require_power_off)
+                                         require_power_off=require_power_off, checkpoint=checkpoint)
     finally:
         lock.release()
+
+
+def repair_executor(hub):
+    """Inject this adapter only after independent operator and power decisions."""
+    from playbook import endpoint_revision
+
+    def execute(plan, actor, checkpoint):
+        server = plan["server"]
+
+        def guard(tool, args):
+            if endpoint_revision(hub.target(server)) != plan["target_revision"]:
+                raise ValueError("target changed")
+            checkpoint(tool, args)
+
+        return boot_virtual_media(hub, server, plan["image"]["url"], plan["boot"]["efi"],
+                                  False, actor, checkpoint=guard)
+
+    return execute
 
 
 class HubService:
@@ -598,6 +629,7 @@ class HubService:
         self.snapshots = Snapshots(hub, self.screen)
         self.thermal = ThermalTuner(hub, agents, agents.state_dir)
         self.experiments = ExperimentOrchestrator(hub, agents, agents.state_dir)
+        self.delegation = GrantStore(agents.state_dir)
         self.racks = rack_layout.RackStore(agents.state_dir)
         # Hub-wide console settings from the Settings menu (console_settings.py).
         self.console_settings = ConsoleSettings(agents.state_dir)
@@ -1129,7 +1161,7 @@ class Handler(BaseHTTPRequestHandler):
     def console_api(self, method, path):
         try:
             # A revoked operator session must not outlive sign-out in the fleet cache.
-            fresh = path.endswith(("/serial", "/power", "/identify")) or path == "agent/decide" \
+            fresh = path.endswith(("/serial", "/power", "/identify")) or path in ("agent/decide", "agent/grants") \
                     or (method == "POST" and path.endswith(("/boot-device", "/fan-mode", "/fan-duty")))
             user = self.service.console_user(self.headers.get("Cookie", ""), fresh=fresh)
         except ConsoleUnavailable:
@@ -1712,6 +1744,19 @@ class Handler(BaseHTTPRequestHandler):
                                             "scopes": hosted.effective_scopes(service.agents.config.load(),
                                                                               service.agent_grants()),
                                             "memory": service.agents.memory.list()})
+            if path == "agent/grants" and method in ("GET", "POST"):
+                if not user.get("user"):
+                    return self.send_json(403, {"error": "named owner required"})
+                if method == "POST" and not need("operator"):
+                    return
+                body = self.read_json() if method == "POST" else None
+                session = service.playbook.current() or {}
+                taken = (session.get("target") or {}).get("server") if session.get("taken_over_by") else None
+                status, view = service.delegation.request(name, user["role"], service.hub.targets, taken, body)
+                if body and status == 200:
+                    service.hub.audit({"tool": "grant_" + body["action"], "actor": name, "ok": True,
+                                       "arguments": {"server": body["server"], "revision": body["revision"] + 1}})
+                return self.send_json(status, view)
             if path == "agent/catalog" and method == "GET":
                 if not need("admin"):
                     return
@@ -1862,6 +1907,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not need("operator"):
                     return
                 session = service.playbook.takeover(self.read_json().get("id"), name)
+                service.delegation.takeover((session.get("target") or {}).get("server"))
                 service.hub.audit({"tool": "playbook_takeover", "actor": name, "ok": True,
                                    "arguments": {"session": session["id"]}})
                 return self.send_json(200, {"session": session})

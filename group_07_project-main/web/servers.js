@@ -738,7 +738,7 @@
       });
       node.appendChild(dl);
     }
-    if ((server.events || []).length) {
+    if ((selectable || !root.kvmEventReview) && (server.events || []).length) {
       const details = el("details", { class: "fleet-events" });
       details.appendChild(el("summary", {}, "Latest BMC events (" + server.events.length + ")"));
       const list = el("ul");
