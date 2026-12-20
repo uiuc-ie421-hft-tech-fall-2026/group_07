@@ -1416,7 +1416,7 @@
 
 <a id="par08"></a>
 
-- [ ] **PAR08 · Read external identity and access policy safely** · P2 · After [PAR02](#par02)
+- [x] **PAR08 · Read external identity and access policy safely** · P2 · After [PAR02](#par02)
   - **Open** — [`services/kvm-mcp/targets.py`](../group_07_project-main/services/kvm-mcp/targets.py) → `allows` · [`services/kvm-mcp/server.py`](../group_07_project-main/services/kvm-mcp/server.py) → `tool_get_bmc_users` · [Short card](AGENT-TASKS-2026-12-19.md#par08)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_mcp.TargetsTest`
   - **Implement** — Create a redacted model for LDAP, AD, RADIUS, IP access rules, SNMP and dynamic DNS enablement. Represent configured sources and rule ordering, never bind credentials, shared secrets or full private records.
@@ -1424,6 +1424,7 @@
   - **Check the result** — Put fake private strings at the top level, inside nested rules and in a simulated error. Inspect result, display and audit. Rule order must survive normalization. An unknown provider is unsupported and cannot be interpreted as disabled.
   - **Verify** — Verify admin-only access, unknown provider, disabled settings, ordered allow/deny rules and redaction on exception. Fixture inventory only.
   - **Write up** — Non-secret fields and settings requiring separate owner review.
+  - **Result · 2026-12-19** — [Issue #155](https://github.com/ShadoHax/ie421fa26/issues/155): `services/kvm-mcp/identity_policy.py` models external providers (type/enablement/server count only), ordered IP access rules and SNMP/dynamic-DNS enablement through the PAR02 boundary. Unknown providers surface `understood: false` and are never read as disabled; secrets at any depth never reach the model. Offline `test_bmc_fallbacks` + `ReadAdapterTest` passed; fixture-only evidence.
 
 <a id="par09"></a>
 
@@ -1505,27 +1506,30 @@
 
 <a id="par16"></a>
 
-- [ ] **PAR16 · Model BMC storage and RAID inventory** · P2 · After [PAR02](#par02)
+- [x] **PAR16 · Model BMC storage and RAID inventory** · P2 · After [PAR02](#par02)
   - **Implement** — Add a small independent parser under `services/kvm-mcp/` for storage controllers, RAID volumes and drives. Distinguish a missing controller from an empty inventory and an inactive drive from an absent one. Keep BMC storage separate from hub SMART; never join them by label.
   - **Verify** — Fixtures with a missing controller, valid zero capacity, inactive drive and empty volume list. Preserve original unit, source and unsupported state.
   - **Write up** — Result table for the storage domain.
+  - **Result · 2026-12-20** — [Issue #146](https://github.com/ShadoHax/ie421fa26/issues/146) adds `storage_inventory.py` and the PAR02 `storage_inventory` read. Controllers, volumes and drives are independent families preserving firmware identity, original units and source paths. Zero capacity stays numeric zero while unknown stays null; an inactive drive keeps its record with `active: false`; a missing storage surface is unsupported rather than an empty inventory, while an empty collection is honestly empty. BMC storage is never joined to hub SMART. See [BMC-STORAGE-INVENTORY.md](../group_07_project-main/docs/BMC-STORAGE-INVENTORY.md); no write, deployment or Live status is claimed.
   - [Specific instructions for PAR16](AGENT-TASKS-SPECIFIC-2026-12-19.md#par16)
 
 <a id="par17"></a>
 
-- [ ] **PAR17 · Model PMBus and power-consumption detail** · P2 · After [PAR02](#par02)
+- [x] **PAR17 · Model PMBus and power-consumption detail** · P2 · After [PAR02](#par02)
   - **Implement** — Add a small independent parser under `services/kvm-mcp/` for power-supply input/output rails, PMBus readings and consumption history. Preserve original unit, source, history and unsupported state.
   - **Verify** — Fixtures with a missing rail, valid zero reading and inactive supply. Do not merge with the existing flat power sensors.
   - **Write up** — Result table for the power domain.
+  - **Result · 2026-12-20** — [Issue #150](https://github.com/ShadoHax/ie421fa26/issues/150) adds `power_inventory.py` and the PAR02 `power_inventory` read. Supplies and consumption are independent families: published zero watts/volts stay numeric zero while unpublished values stay null with explicit `_known` flags; inactive supplies keep records with `active: false`; firmware aggregate history keeps its interval; a powerless board is unsupported rather than empty. Serials never pass the allowlist. See [BMC-POWER-INVENTORY.md](../group_07_project-main/docs/BMC-POWER-INVENTORY.md); no write, deployment or Live status is claimed.
   - [Specific instructions for PAR17](AGENT-TASKS-SPECIFIC-2026-12-19.md#par17)
 
 <a id="par18"></a>
 
-- [ ] **PAR18 · Model POST code sequences** · P2 · After [PAR02](#par02)
+- [x] **PAR18 · Model POST code sequences** · P2 · After [PAR02](#par02)
   - **Implement** — Add a small independent parser under `services/kvm-mcp/` for BIOS POST codes preserving sequence order and original timestamps. Repeated codes with different sequence numbers stay distinct.
   - **Verify** — Fixtures with out-of-order sequence numbers, repeated codes and an absent POST source. Never reorder or deduplicate by code value.
   - **Write up** — Result table for the POST domain.
   - [Specific instructions for PAR18](AGENT-TASKS-SPECIFIC-2026-12-19.md#par18)
+  - **Result · 2026-12-19** — [Issue #160](https://github.com/ShadoHax/ie421fa26/issues/160): `services/kvm-mcp/post_codes.py` preserves published entry order and original timestamps; repeated codes stay distinct, out-of-order sequences are reported as published, absent POST surface is unsupported. Offline `test_bmc_fallbacks` + `ReadAdapterTest` passed; fixture-only evidence.
 
 <a id="adm"></a>
 

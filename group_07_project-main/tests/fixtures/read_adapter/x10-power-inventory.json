@@ -1,0 +1,48 @@
+{
+  "description": "Synthetic scrubbed X10 power inventory; no real host, credential, serial or network secret.",
+  "operation": "power_inventory",
+  "server": "x10-lab",
+  "driver": "supermicro",
+  "source": "driver.power_inventory",
+  "raw": {
+    "supply_count": 2,
+    "inactive_supply_count": 1,
+    "consumption_count": 1,
+    "supplies": [
+      {"supply_id": "ps0", "name": "PSU 1", "present": true, "active": true, "state": "Enabled", "health": "ok",
+       "input_watts": 640, "input_known": true, "output_watts": 600, "output_known": true,
+       "line_input_volts": 208, "line_input_known": true, "line_input_type": "ACMidLine", "supply_type": "AC",
+       "firmware_version": "1.2", "model": "PWS-1K", "source": "/redfish/v1/Chassis/1/Power",
+       "serial_number": "fixture-secret"},
+      {"supply_id": "ps1", "name": "PSU 2", "present": true, "active": false, "state": "StandbyOffline", "health": "critical",
+       "input_watts": null, "input_known": false, "output_watts": 0, "output_known": true,
+       "line_input_volts": null, "line_input_known": false, "line_input_type": null, "supply_type": "AC",
+       "firmware_version": null, "model": null, "source": "/redfish/v1/Chassis/1/Power"}
+    ],
+    "consumption": [
+      {"name": "System Power", "present": true, "consumed_watts": 610, "capacity_watts": 1200,
+       "min_watts": 0, "max_watts": 810, "average_watts": 540, "interval_minutes": 15,
+       "history_known": true, "source": "/redfish/v1/Chassis/1/Power"}
+    ]
+  },
+  "expected_fields": {
+    "supply_count": 2,
+    "inactive_supply_count": 1,
+    "consumption_count": 1,
+    "supplies": [
+      {"supply_id": "ps0", "name": "PSU 1", "present": true, "active": true, "state": "Enabled", "health": "ok",
+       "input_watts": 640, "input_known": true, "output_watts": 600, "output_known": true,
+       "line_input_volts": 208, "line_input_known": true, "line_input_type": "ACMidLine", "supply_type": "AC",
+       "firmware_version": "1.2", "model": "PWS-1K", "source": "/redfish/v1/Chassis/1/Power"},
+      {"supply_id": "ps1", "name": "PSU 2", "present": true, "active": false, "state": "StandbyOffline", "health": "critical",
+       "input_watts": null, "input_known": false, "output_watts": 0, "output_known": true,
+       "line_input_volts": null, "line_input_known": false, "line_input_type": null, "supply_type": "AC",
+       "firmware_version": null, "model": null, "source": "/redfish/v1/Chassis/1/Power"}
+    ],
+    "consumption": [
+      {"name": "System Power", "present": true, "consumed_watts": 610, "capacity_watts": 1200,
+       "min_watts": 0, "max_watts": 810, "average_watts": 540, "interval_minutes": 15,
+       "history_known": true, "source": "/redfish/v1/Chassis/1/Power"}
+    ]
+  }
+}

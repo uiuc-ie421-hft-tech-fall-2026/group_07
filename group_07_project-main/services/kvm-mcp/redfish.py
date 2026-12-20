@@ -954,7 +954,8 @@ class RedfishDriver:
                 "identify": True, "serial_console": False, "bmc_reset": False, "raw": False, "users": False,
                 "lan_config": False, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True,
                 "virtual_media": True, "clock_inventory": True, "service_inventory": True,
-                "threshold_inventory": True}
+                "threshold_inventory": True, "storage_inventory": True, "power_inventory": True,
+                "identity_policy": True, "post_codes": True}
 
     def sensors(self, kind=None, thresholds=True, max_age=0):
         sensors = read_sensors(self.redfish, max_age)
@@ -1000,6 +1001,22 @@ class RedfishDriver:
     def threshold_inventory(self):
         import threshold_inventory
         return threshold_inventory.collect_redfish(self.redfish)
+
+    def storage_inventory(self):
+        import storage_inventory
+        return storage_inventory.collect_redfish(self.redfish)
+
+    def power_inventory(self):
+        import power_inventory
+        return power_inventory.collect_redfish(self.redfish)
+
+    def identity_policy(self):
+        import identity_policy
+        return identity_policy.collect_redfish(self.redfish)
+
+    def post_codes(self):
+        import post_codes
+        return post_codes.collect_redfish(self.redfish)
 
     def board_name(self, inventory=None):
         return (inventory or self.inventory())["fru"].get("Product Name")
