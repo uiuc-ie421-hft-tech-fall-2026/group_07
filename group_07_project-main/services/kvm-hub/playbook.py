@@ -286,13 +286,14 @@ class Playbook:
         machine, layout_version = self._console_mapping()
         base = {"server": target["server"], "endpoint_revision": target["endpoint_revision"]}
         if machine is None or machine == rack_layout.CONSOLE_ID or machine != target["server"]:
-            detail = ("the rack layout does not say which machine the console's pins reach"
+            detail = ("the rack layout does not say which machine the console is assigned to"
                       if machine is None else
                       "the console entry is placed but not assigned to a machine"
                       if machine == rack_layout.CONSOLE_ID else
-                      f"the console's pins reach {machine!r}, not {target['server']!r}")
+                      f"the console is assigned to {machine!r}, not {target['server']!r}")
             return {"status": "denied", "reason": "unmapped",
                     "detail": "CMOS clear refused as a proposal: " + detail + ".", **base}
+        sampled_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         try:
             power = self._selected_power(target, actor)
         except Exception:
@@ -300,7 +301,6 @@ class Playbook:
                     "detail": "CMOS clear refused as a proposal: the selected BMC did not report "
                               "chassis power, so the off state cannot be evidenced.",
                     **base}
-        sampled_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         if power.get("state") != "off":
             return {"status": "denied", "reason": "power_not_off",
                     "detail": f"CMOS clear refused as a proposal: {target['server']!r} reports power "
@@ -316,6 +316,9 @@ class Playbook:
                 "layout_version": layout_version,
                 "power_state": "off",
                 "sampled_at": sampled_at,
+                "wiring_evidence": "The rack layout assigns the console (its capture and input cabling) "
+                                   "to this machine; whether the CMOS pin harness is wired there is a "
+                                   "physical fact the operator confirms in the attended review.",
                 "reason": "The target is being diagnosed through the supervised playbook and reports "
                           "power off; a CMOS clear may recover corrupt firmware settings.",
                 "manual_recovery": "After a clear, expect the machine to lose firmware settings: boot "

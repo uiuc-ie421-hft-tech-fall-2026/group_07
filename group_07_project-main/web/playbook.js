@@ -251,6 +251,14 @@ document.addEventListener("DOMContentLoaded", () => {
         cmosReview.href = `#console=${encodeURIComponent(selected)}`;
         cmosReview.textContent = `Open the console review for ${selected}`;
         cmosReviewLine.hidden = false;
+        if (!cmosReview.dataset.bound) {
+          cmosReview.dataset.bound = "1";
+          cmosReview.addEventListener("click", () => {
+            // The CMOS decision lives in the Control tab; a bare hash change leaves it hidden.
+            const tab = document.querySelector?.('[data-tab-button="control"]');
+            if (tab && typeof tab.click === "function") tab.click();
+          });
+        }
       } else {
         cmosNote.hidden = false;
         cmosNote.textContent = answer?.detail || "The CMOS-clear proposal was refused.";
