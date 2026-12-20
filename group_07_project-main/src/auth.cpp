@@ -51,6 +51,7 @@ struct VideoToken {
   uint64_t serial = 0;  // issue order, so the oldest can be dropped first
 };
 const int kVideoTokenTtlSec = 60;
+int g_video_token_ttl_s = kVideoTokenTtlSec;
 const size_t kVideoTokensPerSession = 8;
 const size_t kVideoTokensMax = 1024;
 std::mutex g_video_mu;
@@ -557,7 +558,7 @@ std::string issue_video_token(const std::string &session, const std::string &use
   if (held >= kVideoTokensPerSession) g_video_tokens.erase(oldest_of(true));
   if (g_video_tokens.size() >= kVideoTokensMax) g_video_tokens.erase(oldest_of(false));
   static uint64_t issued = 0;
-  g_video_tokens[token] = VideoToken{session, user, now + kVideoTokenTtlSec, ++issued};
+  g_video_tokens[token] = VideoToken{session, user, now + g_video_token_ttl_s, ++issued};
   return token;
 }
 
@@ -597,6 +598,12 @@ void auth_init() {
   if (lockout && *lockout) {
     int value = std::atoi(lockout);
     if (value >= 1 && value <= 3600) g_login_lockout_s = value;
+  }
+  const char *video_ttl = std::getenv("KVM_VIDEO_TOKEN_TTL_S");
+  if (video_ttl && video_ttl[0]) {
+    // Test fixture control for token expiry; production uses the 60 s default.
+    try { g_video_token_ttl_s = std::stoi(video_ttl); } catch (...) { g_video_token_ttl_s = kVideoTokenTtlSec; }
+    if (g_video_token_ttl_s < 1) g_video_token_ttl_s = kVideoTokenTtlSec;
   }
   const char *ttl = std::getenv("KVM_SESSION_TTL_S");
   if (ttl && ttl[0]) {
@@ -871,7 +878,7 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
     // Never written to the audit log or console output.
     mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
                   "{\"url\":\"/whep/hdmi/whep?token=%s\",\"token\":\"%s\",\"expires_in\":%d}\n",
-                  token.c_str(), token.c_str(), kVideoTokenTtlSec);
+                  token.c_str(), token.c_str(), g_video_token_ttl_s);
     return true;
   }
 

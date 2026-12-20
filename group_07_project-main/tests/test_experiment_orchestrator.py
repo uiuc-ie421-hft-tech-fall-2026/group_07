@@ -345,7 +345,9 @@ class LifecycleTest(OrchestratorCase):
         # Boot the baseline run; the composite happened in order.
         self.boot_and_report(experiment_id)
         self.assertEqual(self.netboot.writes[0], "alpine-bench")
-        self.assertEqual(self.driver.boot_devices, [("pxe", False, False)])
+        # The experiment expresses no firmware-mode preference: forcing legacy would break
+        # UEFI-only netboot images, so the driver receives efi=None (no mode assertion).
+        self.assertEqual(self.driver.boot_devices, [("pxe", False, None)])
         self.assertEqual(self.driver.power_calls, ["on"])   # the fake host started off
         experiment = self.experiment(experiment_id)
         self.assertEqual(len(experiment["arms"]["baseline"]), 1)
