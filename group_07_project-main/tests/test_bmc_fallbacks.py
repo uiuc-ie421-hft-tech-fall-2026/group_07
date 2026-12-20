@@ -127,6 +127,28 @@ def client(tree=None, **kwargs):
     return redfish.RedfishClient(TARGET, session=FakeSession(tree, **kwargs), base="https://10.0.0.9")
 
 
+def second_vendor_resources(media=True, malformed_member=False):
+    """A sanitized Dell-like Redfish fixture: one system, one manager, one SEL event and no ATEN endpoint."""
+    tree = resources()
+    system = tree["/redfish/v1/Systems/1"]
+    system.update({"Manufacturer": "Dell Inc.", "Model": "PowerEdge R730xd", "SerialNumber": "SANITIZED-TAG",
+                   "PartNumber": "0TEST", "BiosVersion": "2.15.0"})
+    manager = tree["/redfish/v1/Managers/1"]
+    manager.update({"FirmwareVersion": "2.86.86.86", "Manufacturer": "Dell Inc.", "Model": "iDRAC8"})
+    entries = tree["/redfish/v1/Managers/1/LogServices/SEL/Entries"]
+    entries["Members"] = entries["Members"][:1]
+    entries["Members@odata.count"] = 1
+    if media:
+        collection = "/redfish/v1/Managers/1/VirtualMedia"
+        member = collection + "/CD"
+        manager["VirtualMedia"] = {"@odata.id": collection}
+        tree[collection] = {"Members": [{"@odata.id": member}]}
+        tree[member] = "malformed-member" if malformed_member else {
+            "@odata.id": member, "Id": "CD", "Name": "Virtual CD", "MediaTypes": ["CD", "DVD"],
+            "Image": None, "Inserted": False, "ConnectedVia": "NotConnected", "WriteProtected": True}
+    return tree
+
+
 def done(stdout="", returncode=0, stderr=""):
     return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
 
@@ -286,6 +308,128 @@ class RedfishDriverTests(unittest.TestCase):
         self.assertEqual(caught.exception.kind, "auth")
 
 
+class SecondVendorTest(unittest.TestCase):
+    """The Dell path keeps Redfish reads useful without implying an ATEN browser console."""
+
+    def detection(self):
+        probes = {"rmcp_ping": lambda host, port: {"ipmi_supported": True},
+                  "channel_auth": lambda host, port: None,
+                  "web": lambda *args: self.fail("web UI probed for a target with web=off"),
+                  "redfish": lambda host, verify, base=None: {"version": "1.8.0", "vendor": "Dell", "oem": []},
+                  "identify": lambda target, runner=None: {
+                      "bmc": {"manufacturer_id": 674, "manufacturer": "Dell Inc.", "firmware": "2.86.86.86"},
+                      "fru": {}}}
+        return detect.detect({**TARGET, "web": "off"}, probes=probes)
+
+    def driver_for(self, tree):
+        session = FakeSession(tree)
+        rf = redfish.RedfishClient(TARGET, session=session, base="https://10.0.0.9")
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        return dell.DellDriver(TARGET, runner=tool, redfish=rf), tool, session
+
+    def test_discovery_selects_dell_without_a_console_endpoint(self):
+        found = self.detection()
+        self.assertEqual((found["vendor"], found["driver"]), ("dell", "dell"))
+        self.assertNotIn("web", found)
+        self.assertTrue(any("Redfish" in item for item in found["evidence"]))
+
+        tree = second_vendor_resources()
+        session = FakeSession(tree)
+        rf = redfish.RedfishClient(TARGET, session=session, base="https://10.0.0.9")
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        with mock.patch.object(detect, "RedfishClient", return_value=rf):
+            driver = detect.make_driver({**TARGET, "driver": "auto", "web": "off"}, found, runner=tool)
+        self.assertIsInstance(driver, dell.DellDriver)
+        self.assertIs(driver.redfish, rf)
+        self.assertTrue(driver.capabilities()["virtual_media"])
+        self.assertFalse(driver.capabilities()["screenshot"])
+        self.assertEqual(session.gets, [], "driver construction performs no console or Redfish traffic")
+        self.assertEqual(session.writes, [])
+
+    def test_identify_preserves_fallback_inventory_source(self):
+        for reported, expected in (("redfish", "redfish"), (None, "fru")):
+            with self.subTest(reported=reported):
+                inventory = {"bmc": {"manufacturer": "Dell Inc."},
+                             "fru": {"Product Name": "PowerEdge R730xd"}}
+                if reported:
+                    inventory["source"] = reported
+                with mock.patch.object(detect, "Ipmitool") as tool_class,                         mock.patch.object(detect, "IpmiDriver") as driver_class:
+                    tool = tool_class.return_value
+                    driver = driver_class.return_value
+                    driver.inventory.return_value = inventory
+                    driver.board_name.return_value = "PowerEdge R730xd"
+                    identity = detect.identify(dict(TARGET))
+                self.assertEqual(identity["inventory_source"], expected)
+                self.assertEqual(tool.interface, "lanplus")
+
+    def test_unreachable_ipmi_falls_back_to_labeled_redfish_reads_and_standard_media(self):
+        driver, tool, session = self.driver_for(second_vendor_resources())
+        self.assertEqual(driver.power_state(), "on")
+        inventory = driver.inventory()
+        self.assertEqual(inventory["source"], "redfish")
+        self.assertEqual((inventory["bmc"]["manufacturer"], inventory["bmc"]["firmware"]),
+                         ("Dell Inc.", "2.86.86.86"))
+        self.assertEqual(driver.board_name(inventory), "PowerEdge R730xd")
+        log = driver.event_log(10)
+        self.assertEqual((log["source"], log["entries"], len(log["events"])), ("redfish", 1, 1))
+        self.assertEqual(log["events"][0]["event"], "PSU 1 restored")
+        sensors = driver.sensors()
+        self.assertTrue(sensors)
+        self.assertTrue(all(sensor["source"] == "redfish" for sensor in sensors))
+        status = driver.virtual_media_status()
+        self.assertEqual((status["method"], status["devices"][0]["id"], status["devices"][0]["inserted"]),
+                         ("redfish", "CD", False))
+
+        self.assertEqual(tool.calls, [["chassis", "power", "status"], ["chassis", "power", "status"]],
+                         "lanplus and lan are tried once; later reads skip IPMI instead of repeating it")
+        self.assertEqual(session.writes, [])
+        self.assertTrue(session.gets)
+        self.assertTrue(all(path.startswith("/redfish/v1/") for path in session.gets))
+        self.assertFalse(any(path == "/" or "/cgi/" in path or "VirtualMedia" in path and "/Systems/" in path
+                             for path in session.gets))
+        self.assertEqual(session.gets, [
+            "/redfish/v1/Systems", "/redfish/v1/Systems/1",
+            "/redfish/v1/Systems", "/redfish/v1/Systems/1",
+            "/redfish/v1/Managers", "/redfish/v1/Managers/1",
+            "/redfish/v1/Managers", "/redfish/v1/Managers/1",
+            "/redfish/v1/Managers/1/LogServices",
+            "/redfish/v1/Managers/1/LogServices/SEL",
+            "/redfish/v1/Managers/1/LogServices/SEL/Entries",
+            "/redfish/v1/Chassis", "/redfish/v1/Chassis/1",
+            "/redfish/v1/Chassis/1/Thermal", "/redfish/v1/Chassis/1/Power",
+            "/redfish/v1/Managers", "/redfish/v1/Managers/1",
+            "/redfish/v1/Managers/1/VirtualMedia", "/redfish/v1/Managers/1/VirtualMedia/CD"])
+
+    def test_missing_or_malformed_media_degrades_only_media(self):
+        cases = []
+        missing = second_vendor_resources(media=False)
+        cases.append(("missing", missing, None))
+        malformed = second_vendor_resources(malformed_member=True)
+        cases.append(("malformed member", malformed, "unavailable"))
+        for name, tree, member_state in cases:
+            with self.subTest(name=name):
+                driver, _, session = self.driver_for(tree)
+                if member_state is None:
+                    with self.assertRaises(IpmiError) as caught:
+                        driver.virtual_media_status()
+                    self.assertEqual(caught.exception.kind, "unsupported")
+                    self.assertIn("no VirtualMedia", str(caught.exception))
+                else:
+                    status = driver.virtual_media_status()
+                    self.assertEqual((status["devices"][0]["id"], status["devices"][0]["state"]),
+                                     ("CD", member_state))
+                    self.assertIsNone(status["devices"][0]["inserted"])
+                    self.assertTrue(status["devices"][0]["state_reason"])
+                self.assertEqual(driver.power_state(), "on")
+                inventory = driver.inventory()
+                self.assertEqual((inventory["source"], inventory["fru"]["Product Name"]),
+                                 ("redfish", "PowerEdge R730xd"))
+                self.assertEqual(driver.event_log(1)["entries"], 1)
+                self.assertEqual(session.writes, [])
+                self.assertTrue(all(path.startswith("/redfish/v1/") and "/cgi/" not in path
+                                    for path in session.gets))
+
+
 class PcieTests(unittest.TestCase):
     def test_redfish_inventory(self):
         driver = redfish.RedfishDriver(TARGET, client=client())
@@ -396,6 +540,22 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(driver.power_state(), "on")
         self.assertTrue(any(sensor["name"] == "CPU1 Temp" for sensor in driver.sensors()))
         self.assertEqual(driver.event_log(5)["entries"], 2)
+
+    def test_reachable_ipmi_inventory_stays_ipmi_and_unlabeled(self):
+        rf = client()
+        tool = FakeIpmitool({
+            "mc info": "Firmware Revision     : 2.86.86.86\n"
+                       "Manufacturer ID      : 674\n"
+                       "Manufacturer Name    : Dell Inc.\n"
+                       "Product ID           : 1\n",
+            "fru print 0": "Product Manufacturer  : Dell Inc.\n"
+                           "Product Name          : PowerEdge R730xd\n"})
+        inventory = dell.DellDriver(TARGET, runner=tool, redfish=rf).inventory()
+        self.assertNotIn("source", inventory)
+        self.assertEqual((inventory["bmc"]["manufacturer"], inventory["bmc"]["firmware"]),
+                         ("Dell Inc.", "2.86.86.86"))
+        self.assertEqual(inventory["fru"]["Product Name"], "PowerEdge R730xd")
+        self.assertEqual(rf.session.gets, [])
 
     def test_a_down_ipmi_is_skipped_for_reads_until_the_retry_time(self):
         tool = FakeIpmitool(stderr=UNREACHABLE)

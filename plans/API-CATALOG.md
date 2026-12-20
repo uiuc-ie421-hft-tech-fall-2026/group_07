@@ -335,6 +335,7 @@ Not a kvm-web JSON API, but part of the contract:
 | Path | Upstream | Auth |
 |---|---|---|
 | `/whep/*` (via Caddy) | MediaMTX on localhost | Cookie via `forward_auth` → `/api/auth/verify`. The HDMI offer and session resource also accept a short-lived query token from `GET /api/video/token`. |
+| `/webcam_audio.json` | Volatile webcam level and spectrum history (previous five minutes) | Session cookie via `forward_auth`; no raw PCM and no video token. |
 
 | Method | Path | Notes |
 |---|---|---|

@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <title>Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <script src="ui_prefs.js?v=screen1"></script>
-    <link rel="stylesheet" href="styles.css?v=wake1" />
+    <script src="ui_prefs.js?v=temp1"></script>
+    <link rel="stylesheet" href="styles.css?v=vitals1-inv08p1" />
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <link rel="stylesheet" href="dashboard.css?v=dash4" />
     <script src="poll.js?v=snap2" defer></script>
@@ -14,8 +14,9 @@
     <script src="edac_finding.js" defer></script>
     <script src="clock_observations_ui.js" defer></script>
     <script src="component_map_ui.js" defer></script>
-    <script src="console_status.js?v=usb01a" defer></script>
-    <script src="overview.js?v=usb01a" defer></script>
+    <script src="console_status.js?v=vitals1" defer></script>
+    <script src="server_vitals.js?v=vitals1" defer></script>
+    <script src="overview.js?v=vitals1" defer></script>
     <script src="playbook.js" defer></script>
     <script src="diagnostic_run_ui.js" defer></script>
     <script src="power_controls.js" defer></script>
@@ -25,14 +26,14 @@
     <script src="panel_tabs.js" defer></script>
     <script src="memory_findings_ui.js?v=memtest1" defer></script>
     <script src="memory_sel_ui.js" defer></script>
-    <script src="bmc_monitoring.js?v=fanlabel1" defer></script>
+    <script src="bmc_monitoring.js?v=inv08p1" defer></script>
     <script src="vmedia_boot_evidence.js?v=boot2" defer></script>
     <script src="bmc_vmedia.js?v=boot2" defer></script>
     <script src="fan_control.js?v=fanlabel1" defer></script>
     <script src="thermal_camera.js" defer></script>
     <script src="iscsi_luns.js" defer></script>
     <script src="inventory_ui.js" defer></script>
-    <script src="servers.js?v=power-dots1" defer></script>
+    <script src="servers.js?v=vitals1" defer></script>
     <script src="rack.js?v=dash1" defer></script>
     <script src="dashboard.js?v=dash4" defer></script>
     <script src="ai_banner.js?v=psu1" defer></script>
@@ -258,6 +259,10 @@
           <div class="panel-content">
 
             <!-- ================= Overview ================= -->
+            <section id="overview-vitals-section" class="panel-section vitals-section" data-panel-tab="overview" hidden>
+              <dl id="overview-vitals" class="vitals-strip" aria-label="Server vitals" aria-live="polite"></dl>
+            </section>
+
             <section class="panel-section" data-panel-tab="overview">
               <ul id="console-server" class="record-list fleet-compact panel-section" aria-label="Selected server alerts" aria-live="polite" hidden></ul>
               <div class="section-title">

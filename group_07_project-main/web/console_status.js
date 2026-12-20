@@ -593,8 +593,9 @@ if (typeof document !== "undefined") {
     }
 
     const state = { observation: null, triagePreview: null, netboot: null, netdisk: null, capabilities: null, fleet: null, alerts: null,
-                    bmc: undefined, bmcSensors: null, inventory: null, lastAudit: null, me: null, updatedAt: null,
-                    consoleTarget: null, triagePreviewRequestTarget: null };
+                     hubStorage: null, recovery: null,
+                     bmc: undefined, bmcSensors: null, inventory: null, lastAudit: null, me: null, updatedAt: null,
+                     consoleTarget: null, triagePreviewRequestTarget: null };
     let previewLoadedAt = 0;
     let previewRequestSerial = 0;
     const CONSOLE_SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -667,6 +668,54 @@ if (typeof document !== "undefined") {
       }
     }
 
+    // Panels that read capabilities once at startup (bmc_monitoring, fan_control) cannot
+    // reconfigure themselves when verification flips. A forced reload would collide with
+    // unsaved-edit protection elsewhere on the page, so the flip surfaces as a banner with
+    // an explicit reload action instead — the operator chooses when nothing is at stake.
+    // Meanwhile every startup panel republishes the live flag on window, and write paths
+    // (fan_control) refuse once the flag reads false, so no dead write is ever offered.
+    // A null (unknown/failed) answer is never a flip; the first answer only initializes.
+    let establishedBmcFlag;
+    let flipBanner = null;
+    function bannerOnCapabilityFlip() {
+      if (!state.capabilities) return;
+      const current = state.capabilities.bmc === true;
+      if (typeof window !== "undefined") window.kvmBmcVerified = current;
+      if (establishedBmcFlag === undefined) {
+        establishedBmcFlag = current;
+        return;
+      }
+      if (current === establishedBmcFlag || typeof document.createElement !== "function") return;
+      if (flipBanner) return;
+      const banner = document.createElement("div");
+      banner.id = "capability-flip-banner";
+      banner.className = "capability-flip-banner";
+      const text = document.createElement("span");
+      text.textContent = "Machine verification changed. Fan and monitoring panels on this page are out of date.";
+      const reload = document.createElement("button");
+      reload.type = "button";
+      reload.textContent = "Reload for the current machine";
+      reload.addEventListener("click", () => {
+        if (typeof location !== "undefined" && location.reload) location.reload();
+      });
+      const dismiss = document.createElement("button");
+      dismiss.type = "button";
+      dismiss.textContent = "Dismiss";
+      dismiss.addEventListener("click", () => {
+        if (banner.remove) banner.remove();
+        else banner.hidden = true;
+        flipBanner = null;
+        // Dismissal acknowledges this flip: without it the next status poll would recreate the
+        // banner while verification still differs from page load. A further flip re-shows it.
+        establishedBmcFlag = current;
+      });
+      banner.appendChild(text);
+      banner.appendChild(reload);
+      banner.appendChild(dismiss);
+      if (document.body && document.body.appendChild) document.body.appendChild(banner);
+      flipBanner = banner;
+    }
+
     function publish() {
       state.consoleTarget = selectedConsoleServer();
       if (state.triagePreview && state.triagePreviewRequestTarget !== state.consoleTarget) state.triagePreview = null;
@@ -684,6 +733,7 @@ if (typeof document !== "undefined") {
         }
       }
       if (title) title.textContent = consoleMachineTitle(state);
+      bannerOnCapabilityFlip();
       document.dispatchEvent(new CustomEvent("console:status", { detail: state }));
     }
     document.addEventListener("bmc:source", publish);
@@ -708,15 +758,42 @@ if (typeof document !== "undefined") {
       return ok;  // false: the poller backs off while the hub does not answer
     }
 
+    // Capability replies are generation-tracked: a slow older reply resolving after a newer
+    // one must not re-enable controls the newer answer just turned off (UI04).
+    let capabilitiesGeneration = 0;
+    async function refreshCapabilities() {
+      const generation = ++capabilitiesGeneration;
+      try {
+        const reply = await getJson("/api/capabilities");
+        if (generation !== capabilitiesGeneration) return false;  // stale: a newer read owns the state
+        state.capabilities = reply;
+        delete state.failed.capabilities;
+        return true;
+      } catch (error) {
+        if (generation !== capabilitiesGeneration) return false;
+        state.capabilities = null;
+        state.failed.capabilities = true;
+        return false;
+      }
+    }
+
     async function refreshSlow() {
-      // A failed check at load is not an answer: keep asking until the hub says what it has,
-      // otherwise BMC health, sensors and BMC power routing stay off until the page is reloaded.
-      if (!state.capabilities) await load("capabilities", "/api/capabilities");
+      // Capabilities are recomputed by the hub on each request and re-read here every slow
+      // cycle: a profile or settings change must reach the panels without a page reload.
+      await refreshCapabilities();
+      if (state.capabilities?.bmc !== true) {
+        // The flag flipped off (or is unknown): any earlier BMC health is configuration history,
+        // not evidence, and must not keep power routing or reachability alive.
+        state.bmc = undefined;
+        state.bmcSensors = null;
+      }
       const jobs = [
         load("netboot", "/api/netboot"),
         load("netdisk", "/api/netdisk/status"),
         load("inventory", "/api/inventory"),
         load("fleet", "/hub/api/fleet"),
+        load("recovery", "/hub/api/agent/recovery"),
+        load("hubStorage", "/api/device/storage"),
         load("alerts", "/api/alerts"),
         getJson("/api/audit?limit=1").then((entries) => {
           state.lastAudit = Array.isArray(entries) && entries.length ? entries[entries.length - 1] : null;
@@ -732,12 +809,19 @@ if (typeof document !== "undefined") {
       publish();
     }
 
-    // Other views ask for an immediate refresh after they change something.
+    // Other views ask for an immediate refresh after they change something; a settings save
+    // or USB profile switch flips capability flags, so the re-read happens here, not on reload.
     document.addEventListener("console:refresh", () => {
       previewLoadedAt = 0;
       refreshFast();
       refreshSlow();
     });
+    // Returning to the tab (or restoring it from the browser's page cache) re-reads too:
+    // another tab may have changed the profile while this one was away.
+    if (typeof window !== "undefined" && window && typeof window.addEventListener === "function") {
+      window.addEventListener("pageshow", (event) => { if (event.persisted) refreshSlow(); });
+    }
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshSlow(); });
 
     (async () => {
       await Promise.all([load("capabilities", "/api/capabilities"), load("me", "/api/auth/me")]);
