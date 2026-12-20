@@ -290,6 +290,125 @@ class UsbProfilesTest(unittest.TestCase):
         result = profiles.apply(self.root, "netboot", modprobe=lambda: None)
         self.assertEqual(result["hid_descriptor_reopen"], "caller_required")
 
+    def make_dual_luns(self):
+        base = self.root / "functions/mass_storage.usb0"
+        (base / "lun.1").mkdir()
+        for index in (0, 1):
+            lun = base / f"lun.{index}"
+            (lun / "ro").write_text("1")
+            (lun / "removable").write_text("1")
+            (lun / "cdrom").write_text("0")
+            (lun / "file").write_text("")
+
+    def media_files(self):
+        first = Path(self.temp.name) / "fixture-a.iso"
+        second = Path(self.temp.name) / "fixture-b.iso"
+        first.write_bytes(b"first fixture")
+        second.write_bytes(b"second fixture")
+        return first, second
+
+    def unbind(self):
+        (self.root / "UDC").write_text("")
+
+    def rebind(self):
+        (self.root / "UDC").write_text("test-udc")
+
+    def test_single_lun_media_request_remains_backward_compatible(self):
+        first, _ = self.media_files()
+        self.unbind()
+        result = profiles.apply_lun_media_fixture(self.root, str(first))
+        self.assertTrue(result["applied"])
+        self.assertFalse(result["multi_lun"])
+        self.assertEqual((self.root / "functions/mass_storage.usb0/lun.0/file").read_text(), str(first))
+
+    def test_dual_luns_attach_and_eject_independently(self):
+        self.make_dual_luns()
+        first, second = self.media_files()
+        self.unbind()
+        result = profiles.apply_lun_media_fixture(self.root, {0: str(first), 1: str(second)})
+        self.assertTrue(result["applied"])
+        self.assertTrue(result["multi_lun"])
+        self.rebind()
+        base = self.root / "functions/mass_storage.usb0"
+        self.assertEqual((base / "lun.0/file").read_text(), str(first))
+        self.assertEqual((base / "lun.1/file").read_text(), str(second))
+        self.unbind()
+        profiles.apply_lun_media_fixture(self.root, {0: ""})
+        self.rebind()
+        self.assertEqual((base / "lun.0/file").read_text(), "")
+        self.assertEqual((base / "lun.1/file").read_text(), str(second))
+        state = profiles.mass_storage_luns(self.root)[1]
+        self.assertTrue(state["ro"])
+        self.assertTrue(state["removable"])
+        self.assertFalse(state["cdrom"])
+
+    def test_dual_lun_requires_an_explicit_index(self):
+        self.make_dual_luns()
+        first, _ = self.media_files()
+        with self.assertRaisesRegex(ValueError, "explicit LUN index"):
+            profiles.plan_lun_media(self.root, str(first))
+
+    def test_dual_lun_rejects_aliases_before_any_write(self):
+        self.make_dual_luns()
+        first, _ = self.media_files()
+        alias = Path(self.temp.name) / "alias-to-a.iso"
+        alias.symlink_to(first)
+        self.unbind()
+        with self.assertRaisesRegex(ValueError, "same backing file"):
+            profiles.apply_lun_media_fixture(self.root, {0: str(first), 1: str(alias)})
+        base = self.root / "functions/mass_storage.usb0"
+        self.assertEqual((base / "lun.0/file").read_text(), "")
+        self.assertEqual((base / "lun.1/file").read_text(), "")
+
+    def test_dual_lun_rejects_alias_of_already_attached_medium(self):
+        self.make_dual_luns()
+        first, _ = self.media_files()
+        alias = Path(self.temp.name) / "alias-to-a.iso"
+        alias.symlink_to(first)
+        base = self.root / "functions/mass_storage.usb0"
+        (base / "lun.0/file").write_text(str(first))
+        self.unbind()
+        with self.assertRaisesRegex(ValueError, "same backing file"):
+            profiles.apply_lun_media_fixture(self.root, {1: str(alias)})
+        self.assertEqual((base / "lun.1/file").read_text(), "")
+
+    def test_absent_medium_is_rejected_before_any_write(self):
+        self.make_dual_luns()
+        first, _ = self.media_files()
+        missing = Path(self.temp.name) / "missing.iso"
+        self.unbind()
+        with self.assertRaisesRegex(ValueError, "absent"):
+            profiles.apply_lun_media_fixture(self.root, {0: str(first), 1: str(missing)})
+        base = self.root / "functions/mass_storage.usb0"
+        self.assertEqual((base / "lun.0/file").read_text(), "")
+        self.assertEqual((base / "lun.1/file").read_text(), "")
+
+    def test_bound_gadget_rejects_media_writes(self):
+        self.make_dual_luns()
+        first, _ = self.media_files()
+        with self.assertRaisesRegex(ValueError, "unbind"):
+            profiles.apply_lun_media_fixture(self.root, {0: str(first)})
+        self.assertEqual((self.root / "functions/mass_storage.usb0/lun.0/file").read_text(), "")
+
+    def test_second_lun_media_blocks_a_hot_profile_change(self):
+        self.make_dual_luns()
+        _, second = self.media_files()
+        base = self.root / "functions/mass_storage.usb0"
+        (base / "lun.1/file").write_text(str(second))
+        before = (self.root / "UDC").read_text()
+        with self.assertRaisesRegex(ValueError, "eject"):
+            profiles.plan(self.root, "netboot")
+        self.assertEqual((self.root / "UDC").read_text(), before)
+        self.assertEqual((base / "lun.1/file").read_text(), str(second))
+
+    def test_dual_lun_requires_read_only_descriptors(self):
+        self.make_dual_luns()
+        first, second = self.media_files()
+        (self.root / "functions/mass_storage.usb0/lun.1/ro").write_text("0")
+        self.unbind()
+        with self.assertRaisesRegex(ValueError, "read-only"):
+            profiles.apply_lun_media_fixture(self.root, {0: str(first), 1: str(second)})
+
 
 
 if __name__ == "__main__":
