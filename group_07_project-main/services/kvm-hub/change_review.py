@@ -53,7 +53,7 @@ OPERATIONS = {
 }
 
 REQUIRED_ENVELOPE_KEYS = ("operation", "actor", "target", "requested",
-                          "evidence", "expires_at", "audit")
+                          "expires_at")
 MAX_EXPIRY_SECONDS = 3600
 
 
@@ -111,6 +111,8 @@ def validate_preview(envelope, now):
     missing = [key for key in REQUIRED_ENVELOPE_KEYS if key not in envelope]
     if missing:
         return _denied("missing_fields:" + ",".join(sorted(missing)))
+    if not isinstance(envelope["operation"], str):
+        return _denied("unknown_operation")
     operation = OPERATIONS.get(envelope["operation"])
     if operation is None:
         return _denied("unknown_operation")
@@ -124,6 +126,8 @@ def validate_preview(envelope, now):
     unknown = sorted(key for key in requested if key not in operation["fields"])
     if unknown:
         reasons.append("unspecified_arguments:" + ",".join(unknown))
+    if operation["write"] and not requested:
+        reasons.append("no_change_specified")
     for key, spec in operation["fields"].items():
         if key in requested and not _field_valid(spec, requested[key]):
             reasons.append("invalid_field:" + key)
@@ -138,14 +142,14 @@ def validate_preview(envelope, now):
         reasons.append("already_expired")
     elif expires - now > MAX_EXPIRY_SECONDS:
         reasons.append("expiry_beyond_bound")
-    evidence = envelope["evidence"]
+    evidence = envelope.get("evidence")
     if not isinstance(evidence, list) or not evidence or \
             any(not isinstance(item, str) or not item for item in evidence):
         reconcile.append("evidence_missing")
     current = envelope.get("current")
     if not isinstance(current, dict) or not current:
         reconcile.append("current_state_unrecorded")
-    if not isinstance(envelope["audit"], str) or not envelope["audit"]:
+    if not isinstance(envelope.get("audit"), str) or not envelope["audit"]:
         reconcile.append("audit_unrecorded")
     if reasons:
         return {"decision": "denied", "reasons": reasons}

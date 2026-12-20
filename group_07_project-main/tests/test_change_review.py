@@ -95,6 +95,24 @@ class PreviewValidationTest(unittest.TestCase):
         env = envelope(current={})
         self.assertEqual(change_review.validate_preview(env, NOW)["decision"], "needs-reconciliation")
 
+    def test_write_with_no_requested_change_is_denied(self):
+        result = change_review.validate_preview(envelope(requested={}), NOW)
+        self.assertEqual(result["decision"], "denied")
+        self.assertIn("no_change_specified", result["reasons"])
+
+    def test_missing_evidence_or_audit_keys_reconcile_like_empty_ones(self):
+        env = envelope()
+        del env["evidence"]
+        del env["audit"]
+        result = change_review.validate_preview(env, NOW)
+        self.assertEqual(result["decision"], "needs-reconciliation")
+        self.assertIn("evidence_missing", result["reasons"])
+        self.assertIn("audit_unrecorded", result["reasons"])
+
+    def test_non_string_operation_is_denied_not_an_exception(self):
+        for bad in (["identify_led"], {"op": "identify_led"}, 7, None):
+            self.assertEqual(change_review.validate_preview(envelope(operation=bad), NOW)["decision"], "denied")
+
 
 class ConfirmationBindingTest(unittest.TestCase):
 
