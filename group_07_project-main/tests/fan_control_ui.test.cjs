@@ -232,6 +232,10 @@ test("operators cannot pick hub control; admins confirm and the change is posted
   const operator = await harness({ role: "operator" });
   assert.equal(operator.buttons[2].disabled, true);
   assert.match(operator.nodes["fan-mode-note"].textContent, /Only an admin/);
+  operator.nodes["fan-profile"].value = "quiet";
+  operator.nodes["fan-profile"].listeners.change();
+  await settle();
+  assert.deepEqual(operator.posts, [{ profile: "quiet" }]);
 
   const admin = await harness();
   await admin.buttons[2].listeners.click();

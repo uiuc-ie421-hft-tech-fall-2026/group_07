@@ -765,6 +765,7 @@
 <a id="fan03"></a>
 
 - [ ] **FAN03 · Resolve quiet-profile permission consistency** · P1 · After [UI01](#ui01)
+  - **Owner decision (2026-12-19)**: [#194](https://github.com/ShadoHax/ie421fa26/issues/194) allows operators and admins to select `quiet` through both APIs. Automatic takeover and above-default temperature targets require an admin.
   - **Implement** — Compare `src/bmc_proxy.cpp`, `services/kvm-bmc/main.py`, `web/fan_control.js` and role documentation. Present the owner the current matrix. After a decision use one authorization rule across fan and thermal-policy changes. Keep automatic takeover admin-only.
   - **Verify** — `make test-bmc-proxy test-bmc-fans test-frontend` with viewer/operator/admin, direct API and indirect policy change. Confirm floors and hardware protection are unaffected.
   - **Write up** — Recorded decision, both routes' results and any remaining mismatch.
