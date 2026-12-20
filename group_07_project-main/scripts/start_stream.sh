@@ -68,6 +68,8 @@ fi
 
 if [[ "${KVM_CAPTURE_MODE:-local}" == "webcam" ]]; then
     echo "Webcam mode: starting the separate hub camera stream"
+    # The rolling microphone history belongs only to the current webcam session.
+    rm -f "${KVM_WEBCAM_AUDIO_HISTORY:-/run/kvm/webcam_audio.json}"
     # A physical webcam may show the room. Retire any old console frames and
     # keep its new frames out of the server-console and agent snapshot APIs.
     rm -f -- "${KVM_FRAME_HEARTBEAT:-/run/kvm/last_frame}" \

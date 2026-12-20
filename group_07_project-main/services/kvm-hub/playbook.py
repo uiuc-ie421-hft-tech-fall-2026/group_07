@@ -10,6 +10,8 @@ import time
 import urllib.error
 import urllib.request
 
+import racks as rack_layout
+
 TRIAGE_PATH = Path(__file__).resolve().parents[2] / "agent" / "triage.py"
 spec = importlib.util.spec_from_file_location("kvm_triage", TRIAGE_PATH)
 triage = importlib.util.module_from_spec(spec)
@@ -264,6 +266,69 @@ class Playbook:
         except Exception:
             observation["bmc_health"] = {"reachable": False, "stale": True}
         return observation
+
+    def _console_mapping(self):
+        """Which machine the hub's own pins physically reach, from the rack layout: the server
+        marked as the console's machine, the bare console entry, or None when the layout says
+        nothing. Returns (machine, layout_version)."""
+        known = [name for name, cfg in (getattr(self.hub, "targets", {}) or {}).items()
+                 if target_allows_read(cfg)]
+        store = rack_layout.RackStore(self.path.parent)
+        view = store.view(known, False)
+        return (view.get("console") or {}).get("machine"), view.get("version")
+
+    def cmos_proposal(self, cookie, actor, server=None, endpoint_revision=None):
+        """An inert, target-bound CMOS-clear proposal: evidence and context, never a token or
+        an actuation path. Everything time-sensitive is re-read on every call, so reloading
+        after a target, mapping or evidence change simply produces a different answer — there
+        is nothing saved that could go stale or be replayed."""
+        target = self._resolve_target(server=server, expected_revision=endpoint_revision)
+        machine, layout_version = self._console_mapping()
+        base = {"server": target["server"], "endpoint_revision": target["endpoint_revision"]}
+        if machine is None or machine == rack_layout.CONSOLE_ID or machine != target["server"]:
+            detail = ("the rack layout does not say which machine the console is assigned to"
+                      if machine is None else
+                      "the console entry is placed but not assigned to a machine"
+                      if machine == rack_layout.CONSOLE_ID else
+                      f"the console is assigned to {machine!r}, not {target['server']!r}")
+            return {"status": "denied", "reason": "unmapped",
+                    "detail": "CMOS clear refused as a proposal: " + detail + ".", **base}
+        sampled_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        try:
+            power = self._selected_power(target, actor)
+        except Exception:
+            return {"status": "denied", "reason": "power_unknown",
+                    "detail": "CMOS clear refused as a proposal: the selected BMC did not report "
+                              "chassis power, so the off state cannot be evidenced.",
+                    **base}
+        if power.get("state") != "off":
+            return {"status": "denied", "reason": "power_not_off",
+                    "detail": f"CMOS clear refused as a proposal: {target['server']!r} reports power "
+                              f"{power.get('state')!r}, not off; clearing CMOS is neither safe nor useful "
+                              "while the machine runs.",
+                    "power_state": power.get("state"), "sampled_at": sampled_at, **base}
+        return {
+            "status": "proposal",
+            "proposal": {
+                "server": target["server"],
+                "controller_machine": machine,
+                "mapping_revision": target["endpoint_revision"],
+                "layout_version": layout_version,
+                "power_state": "off",
+                "sampled_at": sampled_at,
+                "wiring_evidence": "The rack layout assigns the console (its capture and input cabling) "
+                                   "to this machine; whether the CMOS pin harness is wired there is a "
+                                   "physical fact the operator verifies in the attended review.",
+                "reason": "The target is being diagnosed through the supervised playbook and reports "
+                          "power off; a CMOS clear may recover corrupt firmware settings.",
+                "manual_recovery": "After a clear, expect the machine to lose firmware settings: boot "
+                                   "order, clock and network configuration need manual restoration, and "
+                                   "the first power-on may take longer.",
+                "review": "The decision itself stays in the existing admin flow on the console page "
+                          "for this machine; this proposal holds no consent material and actuates nothing.",
+            },
+            **base,
+        }
 
     def preview(self, cookie, actor, server=None):
         target = self._resolve_target(server=server)

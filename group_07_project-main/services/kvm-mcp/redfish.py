@@ -464,7 +464,7 @@ def read_event_log(client, last=50):
                         events.append(_event(client.get(_id(link_))))
             count = collection.get("Members@odata.count")
             return {"entries": count if isinstance(count, int) and not isinstance(count, bool) else len(members),
-                    "percent_used": None,
+                    "percent_used": None, "source": "redfish",
                     "overflow": None,
                     "last_add_time": events[-1]["date"] if events else None, "events": events, "log": link}
     raise IpmiError("Redfish lists no log service with entries", "unsupported")
@@ -498,8 +498,11 @@ def virtual_media_members(client):
     (after one of the trailing-slash redirects old firmware uses) names another spelling, so the
     next read or write asks for the same device the collection linked. A linked member that cannot
     be read stays in the result as an unavailable device rather than disappearing as an empty one."""
-    owners = client.managers() + client.systems()
-    for owner in owners:
+    def owners():
+        yield from client.managers()
+        yield from client.systems()
+
+    for owner in owners():
         link = _id(owner.get("VirtualMedia"))
         if not link:
             continue
@@ -953,7 +956,9 @@ class RedfishDriver:
         return {"power": True, "boot_device": True, "sensors": True, "event_log": True, "inventory": True,
                 "identify": True, "serial_console": False, "bmc_reset": False, "raw": False, "users": False,
                 "lan_config": False, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True,
-                "virtual_media": True}
+                "virtual_media": True, "service_inventory": True, "clock_inventory": True,
+                "threshold_inventory": True, "storage_inventory": True, "power_inventory": True,
+                "identity_policy": True, "post_codes": True}
 
     def sensors(self, kind=None, thresholds=True, max_age=0):
         sensors = read_sensors(self.redfish, max_age)
@@ -981,12 +986,41 @@ class RedfishDriver:
         system = self.redfish.system()
         managers = self.redfish.managers()
         manager = managers[0] if managers else {}
-        return {"bmc": {"firmware": manager.get("FirmwareVersion"), "manufacturer": manager.get("Manufacturer"),
+        return {"source": "redfish",
+                "bmc": {"firmware": manager.get("FirmwareVersion"), "manufacturer": manager.get("Manufacturer"),
                         "product": manager.get("Model")},
                 "fru": {key: value for key, value in (
                     ("Product Manufacturer", system.get("Manufacturer")), ("Product Name", system.get("Model")),
                     ("Product Serial", system.get("SerialNumber")), ("Product Part Number", system.get("PartNumber")),
                     ("Product Version", system.get("BiosVersion"))) if value}}
+
+    def service_inventory(self):
+        import service_inventory
+        return service_inventory.collect_redfish(self.redfish)
+
+    def clock_inventory(self, include_details=False):
+        import clock_inventory
+        return clock_inventory.collect_redfish(self.redfish, include_details=include_details)
+
+    def threshold_inventory(self):
+        import threshold_inventory
+        return threshold_inventory.collect_redfish(self.redfish)
+
+    def storage_inventory(self):
+        import storage_inventory
+        return storage_inventory.collect_redfish(self.redfish)
+
+    def power_inventory(self):
+        import power_inventory
+        return power_inventory.collect_redfish(self.redfish)
+
+    def identity_policy(self):
+        import identity_policy
+        return identity_policy.collect_redfish(self.redfish)
+
+    def post_codes(self):
+        import post_codes
+        return post_codes.collect_redfish(self.redfish)
 
     def board_name(self, inventory=None):
         return (inventory or self.inventory())["fru"].get("Product Name")
@@ -1034,18 +1068,23 @@ class RedfishDriver:
         self.redfish.post(target, {"ResetType": choices[0]})
         return {"action": action, "power_before": before, "bmc_reply": f"ResetType {choices[0]} accepted"}
 
-    def set_boot_device(self, device, persistent=False, efi=False):
+    def set_boot_device(self, device, persistent=False, efi=None):
         if device not in BOOT_TARGETS:
             raise IpmiError(f"boot device must be one of {', '.join(BOOT_TARGETS)}", "invalid")
         boot = {"BootSourceOverrideTarget": BOOT_TARGETS[device],
                 "BootSourceOverrideEnabled": "Disabled" if device == "none" else
                 "Continuous" if persistent else "Once"}
         # A disabled override has no boot mode of its own; do not assert one in this PATCH.
-        if efi and device != "none":
-            boot["BootSourceOverrideMode"] = "UEFI"
+        # Both directions are explicit when the caller chose: without a Legacy PATCH a target
+        # already in UEFI would keep booting UEFI even though the operator asked for legacy.
+        # An absent preference (efi=None) asserts nothing, so an experimental PXE boot keeps
+        # whatever mode the target already has instead of being forced to legacy.
+        if device != "none" and efi is not None:
+            boot["BootSourceOverrideMode"] = "UEFI" if efi else "Legacy"
         self.redfish.patch(_id(self.redfish.system()) or "/redfish/v1/Systems/1", {"Boot": boot})
         active = device != "none"
-        return {"device": device, "persistent": persistent if active else False, "efi": efi if active else False,
+        return {"device": device, "persistent": persistent if active else False,
+                "efi": bool(efi) if active else False,
                 "bmc_reply": "Boot override accepted" if active else "Boot override disabled"}
 
     def identify(self, seconds=15, force=False):
