@@ -1,4 +1,5 @@
 // An operator starts a single read-only test; the hub retains its result across restarts.
+// Every actionable preview and session stays bound to the server whose console is displayed.
 document.addEventListener("DOMContentLoaded", () => {
   const start = document.getElementById("playbook-start");
   const followup = document.getElementById("playbook-continue");
@@ -8,13 +9,52 @@ document.addEventListener("DOMContentLoaded", () => {
   const status = document.getElementById("playbook-status");
   const action = document.getElementById("playbook-action");
   const actionNote = document.getElementById("playbook-action-note");
+  const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
   let current = null;
   let expectedTest = null;
-  start.disabled = true;
-  document.addEventListener("console:status", (event) => {
-    expectedTest = event.detail?.triagePreview?.next_test?.id || null;
-    start.disabled = !expectedTest || ["running", "awaiting_next_test"].includes(current?.state);
-  });
+  let expectedTestDetails = null;
+  let previewTarget = null;
+  let previewRevision = null;
+  let previewScope = [];
+  let previewSeenAt = null;
+  let selectionNotice = "";
+  let actionSerial = 0;
+
+  function consoleTarget() {
+    if (typeof location === "undefined") return null;
+    const match = /^#console=(.*)$/.exec(location.hash || "");
+    if (!match) return null;
+    let name = null;
+    try { name = decodeURIComponent(match[1]); } catch { name = null; }
+    return name && SERVER_NAME.test(name) ? name : null;
+  }
+  let selected = consoleTarget();
+
+  function sessionServer(session) {
+    return session?.target?.server || session?.result?.server || null;
+  }
+  function sessionRevision(session) {
+    return session?.target?.endpoint_revision || session?.result?.endpoint_revision || null;
+  }
+  function targetArguments(server, revision) {
+    const body = {};
+    if (server) body.server = server;
+    if (revision) body.endpoint_revision = revision;
+    return body;
+  }
+  function scopeText(scope) {
+    return Array.isArray(scope) && scope.length ? scope.join(", ") : "selected BMC evidence";
+  }
+  function timeText(value) {
+    if (!value) return "unknown time";
+    try { return new Date(value).toLocaleTimeString(); } catch { return "unknown time"; }
+  }
+  function previewLine() {
+    if (!expectedTest) return "";
+    const manual = expectedTestDetails?.method === "manual" ? " Manual-only step: the hub cannot run it automatically." : "";
+    return `Preview for ${previewTarget || "the default target"}: ${expectedTest}; evidence ${scopeText(previewScope)}; seen ${timeText(previewSeenAt)}.${manual}`;
+  }
+
   async function request(path, method = "GET", body) {
     const response = await fetch("/hub/api/agent/playbook" + path, {
       method, credentials: "same-origin", headers: body ? { "Content-Type": "application/json" } : {},
@@ -24,21 +64,37 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
     return result.session;
   }
+
   function render(session) {
     current = session;
-    start.disabled = !expectedTest || ["running", "awaiting_next_test"].includes(session?.state);
-    followup.hidden = session?.state !== "awaiting_next_test" || !session.next_test?.id;
-    followup.disabled = false;
+    const server = sessionServer(session);
+    const mismatched = Boolean(session && selected && (!server || server !== selected));
+    const busy = ["running", "verifying", "inspecting_image"].includes(session?.state);
+    start.disabled = !expectedTest || ["running", "awaiting_next_test"].includes(session?.state) ||
+      Boolean(selected && previewTarget && previewTarget !== selected);
+    followup.hidden = mismatched || session?.state !== "awaiting_next_test" || !session.next_test?.id;
+    followup.disabled = busy;
     if (!followup.hidden) followup.textContent = `Run ${session.next_test.id}`;
     const firstResult = session?.steps?.[0]?.result || session?.result;
-    verify.hidden = !["observed", "taken_over", "needs_operator"].includes(session?.state) ||
+    verify.hidden = mismatched || !["observed", "taken_over", "needs_operator"].includes(session?.state) ||
       firstResult?.status !== "observed";
-    verify.disabled = false;
-    inspectImage.hidden = !session?.id || ["running", "verifying", "inspecting_image"].includes(session.state);
-    inspectImage.disabled = false;
-    takeover.hidden = !session || session.state === "taken_over";
-    if (action) action.hidden = session?.state !== "taken_over";
-    if (!session) { status.textContent = "No diagnostic session yet."; return; }
+    verify.disabled = busy;
+    inspectImage.hidden = mismatched || !session?.id || ["running", "verifying", "inspecting_image"].includes(session.state);
+    inspectImage.disabled = busy;
+    takeover.hidden = mismatched || !session || session.state === "taken_over";
+    takeover.disabled = busy;
+    if (action) action.hidden = mismatched || session?.state !== "taken_over";
+    if (!session) {
+      status.textContent = selectionNotice || previewLine() || "No diagnostic session yet.";
+      return;
+    }
+    if (mismatched) {
+      const bound = server
+        ? `Diagnostic session is bound to ${server}; select ${server} before acting on it.`
+        : "Diagnostic session has no target binding; it stays read-only here.";
+      status.textContent = previewLine() ? `${previewLine()} ${bound}` : bound;
+      return;
+    }
     const data = session.result?.data;
     const flagged = Array.isArray(data?.sensors) ? data.sensors.filter((item) =>
       item && typeof item.status === "string" && !["ok", "unavailable"].includes(item.status.toLowerCase())) : [];
@@ -51,57 +107,111 @@ document.addEventListener("DOMContentLoaded", () => {
     const outcome = session.outcome ? ` Outcome check: ${session.outcome.status}. ${session.outcome.detail}` : "";
     const image = session.image_inspection ? ` Image inspection: ${session.image_inspection.status}. ` +
       (session.image_inspection.text || session.image_inspection.detail || "") : "";
+    const manualStep = session.test?.method === "manual" ? " Manual-only step: the hub cannot run it automatically." : "";
     const manual = session.manual_actions?.length ?
       ` Operator-reported work (${session.manual_actions.length}): ${session.manual_actions.at(-1).note}. Recheck the first observation to assess the result.` : "";
-    status.textContent = `${session.test.id}: ${session.state}. ${detail}${followupText}${outcome}${image}${manual}`;
+    const target = server ? `Target ${server} · ` : "";
+    status.textContent = `${target}${session.test.id}: ${session.state}. ${detail}${followupText}${outcome}${image}${manualStep}${manual}`;
   }
-  start.addEventListener("click", async () => {
-    start.disabled = true;
-    status.textContent = "Running the read-only test…";
-    try { render(await request("", "POST", { expected_test: expectedTest })); }
-    catch (error) {
-      status.textContent = error.message;
-      start.disabled = false;
-      document.dispatchEvent(new CustomEvent("console:refresh"));
+
+  function notePreview(event) {
+    const preview = event.detail?.triagePreview;
+    const server = preview?.target?.server || null;
+    const id = preview?.next_test?.id || null;
+    if (!id || (selected && server !== selected)) {
+      expectedTest = null;
+      expectedTestDetails = null;
+      previewTarget = null;
+      previewRevision = null;
+      render(current);
+      return;
     }
+    expectedTest = id;
+    expectedTestDetails = preview.next_test;
+    previewTarget = server;
+    previewRevision = preview?.target?.endpoint_revision || null;
+    previewScope = preview?.evidence_scope;
+    previewSeenAt = preview?.observed_at || preview?.generated_at || preview?.observed_at_unix_ms ||
+      event.detail?.observation?.observed_at_unix_ms || event.detail?.updatedAt;
+    selectionNotice = "";
+    render(current);
+  }
+  document.addEventListener("console:status", notePreview);
+
+  function selectionChanged() {
+    const next = consoleTarget();
+    if (next === selected) return;
+    selected = next;
+    actionSerial += 1;
+    expectedTest = null;
+    expectedTestDetails = null;
+    previewTarget = null;
+    previewRevision = null;
+    selectionNotice = next ? `Server changed to ${next}; wait for its fresh preview.` :
+      "Server selection changed; wait for a fresh preview.";
+    render(current);
+  }
+  if (typeof window !== "undefined") window.addEventListener("hashchange", selectionChanged);
+
+  async function run(path, body, pendingText, button) {
+    const serial = ++actionSerial;
+    const targetAtStart = selected;
+    if (button) button.disabled = true;
+    if (pendingText) status.textContent = pendingText;
+    try {
+      const session = await request(path, "POST", body);
+      if (serial !== actionSerial || selected !== targetAtStart) return null;
+      const server = sessionServer(session);
+      if (selected && (!server || server !== selected)) return null;
+      render(session);
+      return session;
+    } catch (error) {
+      if (serial === actionSerial && selected === targetAtStart) {
+        status.textContent = error.message;
+        if (button) button.disabled = false;
+        if (path === "") document.dispatchEvent(new CustomEvent("console:refresh"));
+      }
+      return null;
+    }
+  }
+
+  start.addEventListener("click", async () => {
+    if (!expectedTest) return;
+    await run("", { expected_test: expectedTest, ...targetArguments(previewTarget || selected, previewRevision) },
+        "Running the read-only test…", start);
   });
   followup.addEventListener("click", async () => {
     if (!current?.next_test?.id) return;
-    followup.disabled = true;
-    status.textContent = `Running ${current.next_test.id}…`;
-    try { render(await request("/continue", "POST", {
+    await run("/continue", {
       id: current.id, expected_test: current.next_test.id,
-    })); }
-    catch (error) { status.textContent = error.message; followup.disabled = false; }
+      ...targetArguments(sessionServer(current), sessionRevision(current)),
+    }, `Running ${current.next_test.id}…`, followup);
   });
   verify.addEventListener("click", async () => {
     if (!current?.id) return;
-    verify.disabled = true;
-    status.textContent = "Rechecking the first observation…";
-    try { render(await request("/verify", "POST", { id: current.id })); }
-    catch (error) { status.textContent = error.message; verify.disabled = false; }
+    await run("/verify", { id: current.id, ...targetArguments(sessionServer(current), sessionRevision(current)) },
+        "Rechecking the first observation…", verify);
   });
   inspectImage.addEventListener("click", async () => {
     if (!current?.id) return;
-    inspectImage.disabled = true;
-    status.textContent = "Checking for a fresh frame…";
-    try { render(await request("/inspect-image", "POST", { id: current.id })); }
-    catch (error) { status.textContent = error.message; inspectImage.disabled = false; }
+    await run("/inspect-image", { id: current.id, ...targetArguments(sessionServer(current), sessionRevision(current)) },
+        "Checking for a fresh frame…", inspectImage);
   });
   takeover.addEventListener("click", async () => {
-    try { render(await request("/takeover", "POST", { id: current.id })); }
-    catch (error) { status.textContent = error.message; }
+    if (!current?.id) return;
+    await run("/takeover", { id: current.id }, "Taking over; pending automatic progression is cancelled.", takeover);
   });
   action?.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!current?.id) return;
     const button = action.querySelector("button");
-    button.disabled = true;
-    try {
-      render(await request("/action", "POST", { id: current.id, note: actionNote.value }));
-      actionNote.value = "";
-    } catch (error) { status.textContent = error.message; }
-    finally { button.disabled = false; }
+    const session = await run("/action", { id: current.id, note: actionNote.value }, "", button);
+    if (session) actionNote.value = "";
   });
-  request("").then(render).catch((error) => { status.textContent = error.message; });
+  const initialSerial = actionSerial;
+  request("").then((session) => {
+    if (actionSerial === initialSerial) render(session);
+  }).catch((error) => {
+    if (actionSerial === initialSerial) status.textContent = error.message;
+  });
 });
