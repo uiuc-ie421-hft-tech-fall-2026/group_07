@@ -1344,11 +1344,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!usbProfileStatus || !usbProfileDetails) return;
     try {
       const data = await requestBootJson("/api/usb/profile");
-      const names = { kvm: "KVM + media", netboot: "KVM + NCM", full: "KVM + media + NCM" };
+      const names = { kvm: "KVM + media", netboot: "KVM + NCM", full: "KVM + media + NCM", custom: "Custom composition" };
       usbProfileStatus.textContent = names[data.profile] || "Unavailable";
-      usbProfileDetails.textContent = data.actions_enabled
-        ? "Profile switching is enabled. The target's USB enumeration and network boot still need verification."
-        : "Profile switching is disabled. The target's USB enumeration and network boot still need verification.";
+      if (data.profile === "custom") {
+        const unmanaged = Array.isArray(data.unmanaged_functions) && data.unmanaged_functions.length
+          ? data.unmanaged_functions.join(", ") : "unknown functions";
+        usbProfileDetails.textContent = `Unmanaged USB functions are active (${unmanaged}). Profile switching refuses to mutate this custom composition; use explicit gadget reinitialization after operator review.`;
+      } else {
+        usbProfileDetails.textContent = data.actions_enabled
+          ? "Profile switching is enabled. The target's USB enumeration and network boot still need verification."
+          : "Profile switching is disabled. The target's USB enumeration and network boot still need verification.";
+      }
     } catch (error) {
       usbProfileStatus.textContent = "Unavailable";
       usbProfileDetails.textContent = `Could not read USB profile: ${error.message}`;

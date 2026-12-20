@@ -70,9 +70,11 @@ change to keep or revert. The variance-study evidence is separate: the offline a
 experiment, flattens the identical baseline/batch arms, keeps attempts explicitly excluded, checks
 machine/workload identity, timing and telemetry integrity, and emits deterministic JSON describing
 run-to-run spread, conservative noise-floor margins, throughput repeatability and qualitative
-thermal-settling evidence. `measured` is the only outcome usable as comparison noise-floor evidence;
-`uncertain`, `insufficient_data` and `rejected` say exactly why not. Missing power telemetry is
-normal `no-data`, not a failure.
+thermal-settling evidence. The JSON records which strong machine-identity keys were present but
+redacts the exact serial/GUID values. Missing fan or temperature telemetry makes the study
+`uncertain`; missing power telemetry remains ordinary `no-data`, not a failure. `measured` is
+the only outcome usable as comparison noise-floor evidence; `uncertain`, `insufficient_data` and
+`rejected` say exactly why not.
 
 The analyzer is intentionally offline in this slice: no UI panel or orchestration action consumes
 its output yet, and the analyzer itself never boots, powers or changes a machine. The full study
