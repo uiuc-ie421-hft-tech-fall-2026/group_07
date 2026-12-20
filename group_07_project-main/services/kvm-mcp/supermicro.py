@@ -77,10 +77,11 @@ def shared_console_frame(host, max_age=CONSOLE_FRAME_MAX_AGE, directory=None):
     """(image bytes, mime type, age in seconds) of a recent browser console frame, or None."""
     try:
         path = console_frame_path(host, directory)
-        age = time.time() - path.stat().st_mtime
-        if age > max_age:
-            return None
-        data = path.read_bytes()
+        with path.open("rb") as stream:
+            age = time.time() - os.fstat(stream.fileno()).st_mtime
+            if age > max_age:
+                return None
+            data = stream.read()
     except (OSError, ValueError):
         return None
     kind = _image_type(data)

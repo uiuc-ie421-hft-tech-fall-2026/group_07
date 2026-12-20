@@ -586,11 +586,14 @@ function sharedFrameHarness() {
 
 test("active, asleep for 40 s, awake: the shared frame stops and resumes with the video", async () => {
   const { viewer, posted, share } = sharedFrameHarness();
-  // Active console: every share() tick uploads a frame.
+  // An active decoder can share identical pixels, but a timer alone cannot refresh them.
   viewer.fire("connect");
   viewer.fire("videoframe", { full: true });
   await share();
   assert.equal(posted.length, 1);
+  await share();
+  assert.equal(posted.length, 1);
+  viewer.fire("videoframe", { full: true });
   await share();
   assert.equal(posted.length, 2);
 
@@ -626,4 +629,20 @@ test("an upload encoding when the display fell asleep is dropped, not sent", asy
   viewer.fire("videoframe", { full: true });
   await share();
   assert.equal(posted.length, 1);
+});
+
+test("waking on the same canvas before encoding finishes cannot revive a sleeping generation", async () => {
+  const { viewer, canvas, posted, share } = sharedFrameHarness();
+  viewer.fire("videoframe", { full: true });
+  let finish;
+  canvas.toBlob = (resolve) => { finish = resolve; };
+  const pending = share();
+  viewer.fire("screenoff");
+  viewer.fire("videoframe", { full: true });
+  finish("pre-sleep");
+  await pending;
+  assert.equal(posted.length, 0);
+  canvas.toBlob = (resolve) => resolve("awake");
+  await share();
+  assert.equal(posted[0].body, "awake");
 });
