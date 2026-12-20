@@ -26,6 +26,12 @@ function trendSummary(series, intervalSeconds) {
   return `${Math.min(...values)}–${Math.max(...values)}${unit} over ${minutes} min`;
 }
 
+function isAbsentSensor(sensor) {
+  const state = typeof sensor?.state === "string" ? sensor.state.trim().toLowerCase() : "";
+  const status = typeof sensor?.status === "string" ? sensor.status.trim().toLowerCase() : "";
+  return state === "absent" || status === "absent" || status === "unavailable";
+}
+
 function dimmTemperatureSensors(sensors) {
   if (!Array.isArray(sensors)) return [];
   return sensors.filter((sensor) => {
@@ -34,8 +40,45 @@ function dimmTemperatureSensors(sensors) {
     const unit = typeof sensor?.unit === "string" ? sensor.unit.toLowerCase() : "";
     return /(?:^|[^A-Z0-9])DIMM[_\s-]*(?:[A-Z]+[0-9]+|[0-9]+)\b/i.test(`${name} ${locator}`) &&
       (unit === "c" || unit === "°c" || unit === "cel" || unit === "celsius") &&
-      typeof sensor.value === "number" && Number.isFinite(sensor.value);
+      typeof sensor.value === "number" && Number.isFinite(sensor.value) &&
+      !isAbsentSensor(sensor);
   }).sort((a, b) => b.value - a.value);
+}
+
+function isFanSensor(sensor) {
+  const unit = typeof sensor?.unit === "string" ? sensor.unit.trim().toLowerCase() : "";
+  const name = (typeof sensor?.name === "string" ? sensor.name : "")
+    || (typeof sensor?.id === "string" ? sensor.id : "");
+  return unit === "rpm" || (name.toLowerCase().includes("fan") && (unit === "%" || unit === "percent"));
+}
+
+function fanLabelKey(sensor) {
+  if (typeof sensor?.name === "string" && sensor.name.trim()) return sensor.name.trim();
+  if (typeof sensor?.id === "string" && sensor.id.trim()) return sensor.id.trim();
+  return "";
+}
+
+function matchingFanLabelEntry(labels, sensor) {
+  if (!labels || typeof labels !== "object" || !sensor) return null;
+  const candidates = [sensor.name, sensor.id]
+    .filter((value) => typeof value === "string" && value.trim())
+    .map((value) => value.trim());
+  for (const key of candidates) {
+    if (typeof labels[key] === "string" && labels[key].trim()) return { key, label: labels[key].trim() };
+  }
+  const lowerSet = new Set(candidates.map((value) => value.toLowerCase()));
+  for (const [key, value] of Object.entries(labels)) {
+    if (lowerSet.has(key.toLowerCase()) && typeof value === "string" && value.trim()) {
+      return { key, label: value.trim() };
+    }
+  }
+  return null;
+}
+
+function formatFanSensorName(rawName, customLabel) {
+  const label = typeof customLabel === "string" ? customLabel.trim() : "";
+  if (!label || label === rawName) return rawName;
+  return `${label} (${rawName})`;
 }
 
 if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", async () => {
@@ -136,10 +179,187 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   // Poll only while the BMC tab is on screen, refetch trends no faster than the
   // sidecar records them, and leave lists alone when their data is unchanged.
   const HISTORY_EVERY_MS = 30000;
+  const labelScope = ipmiServer || "@bmc";
   let history = null;
   let historyAt = 0;
+  let labelsAt = 0;
+  let fanLabels = {};
+  let canEditFanLabels = false;
+  let fanLabelMaxLength = 64;
+  let editingFanKey = null;
+  let fanLabelError = "";
+  let savingFanLabel = false;
+  let latestSensors = [];
+  let latestStale = false;
   let rendered = {};
   let busy = false;
+
+  function emitFanLabels() {
+    const detail = { server: labelScope, labels: { ...fanLabels } };
+    const event = typeof CustomEvent === "function"
+      ? new CustomEvent("bmc:fan-labels", { detail })
+      : { type: "bmc:fan-labels", detail };
+    document.dispatchEvent(event);
+  }
+
+  async function saveFanLabel(key, nextLabel) {
+    if (savingFanLabel) return;
+    savingFanLabel = true;
+    fanLabelError = "";
+    renderSensors(true);
+    try {
+      const response = await fetch("/hub/api/fan-labels", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ server: labelScope, fan: key, label: nextLabel }),
+      });
+      let payload = null;
+      try { payload = await response.json(); } catch (error) { payload = null; }
+      if (!response.ok) {
+        fanLabelError = (payload && typeof payload.error === "string" && payload.error)
+          || `Could not save label (HTTP ${response.status})`;
+        return;
+      }
+      fanLabels = payload?.labels && typeof payload.labels === "object" ? payload.labels : {};
+      canEditFanLabels = Boolean(payload?.can_edit);
+      if (typeof payload?.max_length === "number" && Number.isFinite(payload.max_length)) {
+        fanLabelMaxLength = payload.max_length;
+      }
+      labelsAt = Date.now();
+      editingFanKey = null;
+      fanLabelError = "";
+      emitFanLabels();
+    } catch (error) {
+      fanLabelError = `Could not save label: ${error.message}`;
+    } finally {
+      savingFanLabel = false;
+      renderSensors(true);
+    }
+  }
+
+  function buildFanLabelEditor(rawName, key, currentLabel) {
+    const form = document.createElement("form");
+    form.className = "fan-label-editor";
+    const hint = part("fan-label-editor-raw", `Raw fan: ${rawName}`);
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "text-input fan-label-input";
+    input.value = currentLabel;
+    input.maxLength = fanLabelMaxLength;
+    input.disabled = savingFanLabel;
+    input.setAttribute("aria-label", `Label for ${rawName}`);
+    input.setAttribute("placeholder", "Custom label");
+    const saveButton = document.createElement("button");
+    saveButton.type = "submit";
+    saveButton.className = "btn";
+    saveButton.textContent = savingFanLabel ? "Saving…" : "Save";
+    saveButton.disabled = savingFanLabel;
+    form.addEventListener("submit", (event) => {
+      if (event && typeof event.preventDefault === "function") event.preventDefault();
+      saveFanLabel(key, input.value);
+    });
+    form.append(hint, input, saveButton);
+    if (currentLabel) {
+      const clearButton = document.createElement("button");
+      clearButton.type = "button";
+      clearButton.className = "btn";
+      clearButton.textContent = "Clear";
+      clearButton.disabled = savingFanLabel;
+      clearButton.addEventListener("click", () => saveFanLabel(key, ""));
+      form.appendChild(clearButton);
+    }
+    const cancelButton = document.createElement("button");
+    cancelButton.type = "button";
+    cancelButton.className = "btn";
+    cancelButton.textContent = "Cancel";
+    cancelButton.disabled = savingFanLabel;
+    cancelButton.addEventListener("click", () => {
+      editingFanKey = null;
+      fanLabelError = "";
+      renderSensors(true);
+    });
+    form.appendChild(cancelButton);
+    if (fanLabelError) {
+      const errorNode = part("fan-label-error", fanLabelError);
+      errorNode.setAttribute("role", "alert");
+      form.appendChild(errorNode);
+    }
+    return form;
+  }
+
+  function stateNode(stateText) {
+    if (!latestStale) return part("sensor-state", stateText);
+    const node = document.createElement("span");
+    node.className = "sensor-state";
+    const stale = part("sensor-stale", "stale");
+    stale.setAttribute("aria-label", "stale reading");
+    node.append(part("sensor-state-text", stateText), stale);
+    return node;
+  }
+
+  function renderSensors(force = false) {
+    const stateKey = [latestSensors, latestStale, history, fanLabels, canEditFanLabels, editingFanKey, fanLabelError, savingFanLabel];
+    if (!force && !changed("sensors", stateKey)) return;
+    if (force) rendered.sensors = JSON.stringify(stateKey) ?? "";
+    const trends = new Map((Array.isArray(history?.series) ? history.series : [])
+      .filter((series) => series && typeof series.id === "string").map((series) => [series.id, series]));
+    if (dimmList) renderList(dimmList, dimmTemperatureSensors(latestSensors), (item, sensor) => {
+      item.dataset.tone = toneFor(sensor.status);
+      if (latestStale) item.dataset.stale = "true";
+      const label = sensor.locator && sensor.locator !== sensor.name
+        ? `${sensor.locator} · ${sensor.name || "Temperature"}` : sensor.name;
+      item.append(part("sensor-name", label), part("sensor-trend", ""),
+                  part("sensor-value", `${sensor.value} ${sensor.unit}`),
+                  stateNode(sensor.status || "unknown"));
+    }, "No individual DIMM temperature sensors reported by this BMC.");
+    renderList(sensorsList, latestSensors, (item, sensor) => {
+      const name = sensor?.name || sensor?.id || "Unknown sensor";
+      const absent = isAbsentSensor(sensor);
+      const value = absent ? "unavailable"
+        : typeof sensor?.value === "number" ? `${sensor.value} ${sensor.unit || ""}`.trim() : "—";
+      const rawStatus = typeof sensor?.status === "string" && sensor.status ? sensor.status : "unknown";
+      const rawState = typeof sensor?.state === "string" ? sensor.state.trim().toLowerCase() : "";
+      const state = absent && rawStatus.toLowerCase() === "unknown" && rawState === "absent"
+        ? "absent" : rawStatus;
+      item.dataset.tone = toneFor(state);
+      if (latestStale) item.dataset.stale = "true";
+      const fan = isFanSensor(sensor);
+      const match = fan ? matchingFanLabelEntry(fanLabels, sensor) : null;
+      const customLabel = match ? match.label : "";
+      const key = match ? match.key : fanLabelKey(sensor);
+      const displayName = fan ? formatFanSensorName(name, customLabel) : name;
+      let nameCell;
+      if (fan && canEditFanLabels && key) {
+        nameCell = document.createElement("span");
+        nameCell.className = "sensor-name-cell";
+        const labelSpan = part("sensor-name", displayName);
+        if (customLabel) labelSpan.title = `Raw fan: ${name}`;
+        nameCell.appendChild(labelSpan);
+        if (editingFanKey !== key) {
+          const editButton = document.createElement("button");
+          editButton.type = "button";
+          editButton.className = "btn-link fan-label-edit";
+          editButton.textContent = customLabel ? "Edit label" : "Label";
+          editButton.setAttribute("aria-label", `${customLabel ? "Edit" : "Add"} label for ${name}`);
+          editButton.addEventListener("click", () => {
+            editingFanKey = key;
+            fanLabelError = "";
+            renderSensors(true);
+          });
+          nameCell.appendChild(editButton);
+        }
+      } else {
+        nameCell = part("sensor-name", displayName);
+        if (customLabel) nameCell.title = `Raw fan: ${name}`;
+      }
+      item.append(nameCell, trendNode(trends.get(sensor?.id), history?.interval_s),
+                  part("sensor-value", value), stateNode(state));
+      if (fan && canEditFanLabels && key && editingFanKey === key) {
+        item.appendChild(buildFanLabelEditor(name, key, customLabel));
+      }
+    }, "No sensor readings available.");
+  }
 
   function shown() {
     if (poll) return poll.panelShown("monitoring");
@@ -171,7 +391,9 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     busy = true;
     try {
       const wantHistory = !ipmiServer && Date.now() - historyAt >= HISTORY_EVERY_MS;
-      const [health, sensors, events, freshHistory] = ipmiServer ? await Promise.all([
+      const wantLabels = labelsAt === 0 || Date.now() - labelsAt >= HISTORY_EVERY_MS;
+      const labelUrl = `/hub/api/fan-labels?server=${encodeURIComponent(labelScope)}`;
+      const [health, sensors, events, freshHistory, freshLabels] = ipmiServer ? await Promise.all([
         latestFleet().then((fleet) => {
           const server = fleet.servers?.find((entry) => entry.name === ipmiServer);
           return { reachable: Boolean(server && server.state !== "unreachable" && server.state !== "unknown"),
@@ -181,37 +403,35 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
         getJson(`/hub/api/bmc/${encodeURIComponent(ipmiServer)}/sensors`),
         getJson(`/hub/api/bmc/${encodeURIComponent(ipmiServer)}/events`),
         null,
+        wantLabels ? getJson(labelUrl).catch(() => null) : null,
       ]) : await Promise.all([
         getJson("/api/bmc/health"), getJson("/api/bmc/sensors"), getJson("/api/bmc/events"),
         wantHistory ? getJson("/api/bmc/history").catch(() => null) : history,  // trends are optional
+        wantLabels ? getJson(labelUrl).catch(() => null) : null,
       ]);
       if (wantHistory) { history = freshHistory; historyAt = Date.now(); }
-      const trends = new Map((Array.isArray(history?.series) ? history.series : [])
-        .filter((series) => series && typeof series.id === "string").map((series) => [series.id, series]));
+      if (wantLabels) {
+        labelsAt = Date.now();
+        if (freshLabels && typeof freshLabels === "object" && freshLabels.labels
+            && typeof freshLabels.labels === "object" && editingFanKey === null) {
+          const prev = JSON.stringify(fanLabels);
+          fanLabels = freshLabels.labels;
+          canEditFanLabels = Boolean(freshLabels.can_edit);
+          if (typeof freshLabels.max_length === "number" && Number.isFinite(freshLabels.max_length)) {
+            fanLabelMaxLength = freshLabels.max_length;
+          }
+          if (JSON.stringify(fanLabels) !== prev) emitFanLabels();
+        }
+      }
       const freshness = health.stale ? "stale" : "current";
       const observed = typeof health.observed_at === "string" ? health.observed_at : "never";
       const power = typeof health.power?.state === "string" ? health.power.state : "unknown";
       const firmware = typeof health.firmwareVersion === "string" ? ` · firmware ${health.firmwareVersion}` : "";
       healthText.textContent = `BMC ${health.reachable ? "reachable" : "unavailable"} · ${freshness} · observed ${observed} · power ${power}${firmware}`;
       healthText.dataset.tone = health.reachable && !health.stale ? "ok" : health.reachable ? "warn" : "fault";
-      if (changed("sensors", [sensors.sensors, history])) {
-        if (dimmList) renderList(dimmList, dimmTemperatureSensors(sensors.sensors), (item, sensor) => {
-          item.dataset.tone = toneFor(sensor.status);
-          const label = sensor.locator && sensor.locator !== sensor.name
-            ? `${sensor.locator} · ${sensor.name || "Temperature"}` : sensor.name;
-          item.append(part("sensor-name", label), part("sensor-trend", ""),
-                      part("sensor-value", `${sensor.value} ${sensor.unit}`),
-                      part("sensor-state", sensor.status || "unknown"));
-        }, "No individual DIMM temperature sensors reported by this BMC.");
-        renderList(sensorsList, sensors.sensors, (item, sensor) => {
-        const name = sensor?.name || sensor?.id || "Unknown sensor";
-        const value = typeof sensor?.value === "number" ? `${sensor.value} ${sensor.unit || ""}`.trim() : "—";
-        const state = typeof sensor?.status === "string" && sensor.status ? sensor.status : "unknown";
-        item.dataset.tone = toneFor(state);
-        item.append(part("sensor-name", name), trendNode(trends.get(sensor?.id), history?.interval_s),
-                    part("sensor-value", value), part("sensor-state", state));
-      }, "No sensor readings available.");
-      }
+      latestStale = health.stale === true;
+      latestSensors = Array.isArray(sensors?.sensors) ? sensors.sensors : [];
+      if (editingFanKey === null) renderSensors();
       const records = ipmiServer ? (events.events || []).map((event) => ({
         ts: [event.date, event.time].filter(Boolean).join(" "),
         severity: /non-critical|warn/i.test(event.event || "") ? "warning"
@@ -230,12 +450,19 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       sensorsList.replaceChildren();
       if (dimmList) dimmList.replaceChildren();
       eventsList.replaceChildren();
+      latestStale = false;
+      latestSensors = [];
       rendered = {};
     } finally {
       busy = false;
     }
   }
 
+  document.addEventListener("bmc:fan-labels", (event) => {
+    if (event.detail?.server !== labelScope || !event.detail?.labels || typeof event.detail.labels !== "object") return;
+    fanLabels = event.detail.labels;
+    if (editingFanKey === null) renderSensors();
+  });
   document.addEventListener("console:tab", (event) => { if (event.detail === "monitoring") refresh(); });
   document.addEventListener("visibilitychange", refresh);
   refresh();

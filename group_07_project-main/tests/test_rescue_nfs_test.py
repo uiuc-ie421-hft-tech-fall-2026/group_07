@@ -260,7 +260,8 @@ class RescueNfsTestScript(unittest.TestCase):
         self.assertEqual(meta["boot"]["url"], "http://100.69.0.121:8001/rescue/alpine/boot.ipxe")
         self.assertIn("NFS_SERVER=100.69.0.121\n", self.overlay_config())
         self.assertIn("host=100.69.0.121\n", (self.root / "etc/nfs.conf.d/kvm-rescue.conf").read_text())
-        self.assertTrue(any("register the new one in the Boot tab" in line for line in self.warnings()))
+        self.assertTrue(any("register the new one in the Boot tab" in line and "follow later leases" in line
+                            for line in self.warnings()))
 
     def test_undo_restores_everything_and_keeps_the_data(self):
         conf = self.root / "etc/kvm/rescue-inventory.conf"
@@ -280,6 +281,7 @@ class RescueNfsTestScript(unittest.TestCase):
         self.assertEqual((self.bundle / "meta.json").read_text(), self.original_meta)
         self.assertFalse((self.root / (BUNDLE + ".before-nfs-test")).exists())
         self.assertEqual(self.hub.units["kvm-rescue-inventory.timer"], [False, False])
+        self.assertEqual(self.hub.units["kvm-rescue-edac.timer"], [False, False])
         self.assertEqual(self.hub.units["kvm-rescue-clock.timer"], [True, True], "enabled before apply")
         self.assertEqual(self.hub.units["nfs-server"], [False, False])
         self.assertFalse((self.root / "etc/systemd/system/nfs-server.service.d/kvm-rescue.conf").exists())
@@ -326,6 +328,38 @@ class RescueNfsTestScript(unittest.TestCase):
         self.assertIn(["modprobe", "nfsd"], self.hub.commands)
         self.assertFalse((self.root / setup.STATE).exists())
         self.assertFalse((self.root / EXPORT).exists())
+
+    def test_both_features_absent_refuses_without_installing_or_reporting_success(self):
+        # rescue_nfs_test.py gates on modprobe nfsd + /proc/filesystems, not saved kernel configs;
+        # the fixture records the absent CONFIG_NFSD and CONFIG_FHANDLE symbols alongside that probe.
+        (self.root / "boot").mkdir()
+        (self.root / "boot/config-fixture").write_text("# CONFIG_NFSD is not set\n# CONFIG_FHANDLE is not set\n")
+        (self.root / "proc/filesystems").write_text("nodev\tsysfs\n\text4\n")
+        self.hub.installed = False
+        self.assertIn("CONFIG_NFSD", self.main("apply", ok=False))
+        self.assertIn(["modprobe", "nfsd"], self.hub.commands)
+        self.assertFalse(any(cmd[0] == "apt-get" for cmd in self.hub.commands))
+        self.assertFalse((self.root / setup.STATE).exists())
+        self.assertFalse((self.root / EXPORT).exists())
+        self.assertFalse((self.root / "etc/exports.d/kvm-rescue.exports").exists())
+        self.assertNotIn("nfs-server", self.hub.units)
+        self.main("status")
+        self.assertIn("apply has not run (no state file)", self.hub.lines)
+
+    def test_only_fhandle_without_nfsd_is_refused_even_when_package_is_installed(self):
+        # Package presence alone is never successful status when nfsd is unavailable.
+        (self.root / "boot").mkdir()
+        (self.root / "boot/config-fixture").write_text("# CONFIG_NFSD is not set\nCONFIG_FHANDLE=y\n")
+        (self.root / "proc/filesystems").write_text("nodev\tsysfs\n\text4\n")
+        self.hub.installed = True
+        self.assertIn("CONFIG_NFSD", self.main("apply", ok=False))
+        self.assertIn(["modprobe", "nfsd"], self.hub.commands)
+        self.assertFalse((self.root / setup.STATE).exists())
+        self.assertFalse((self.root / EXPORT).exists())
+        self.assertFalse((self.root / "etc/exports.d/kvm-rescue.exports").exists())
+        self.assertNotIn("nfs-server", self.hub.units)
+        self.main("status")
+        self.assertIn("apply has not run (no state file)", self.hub.lines)
 
     def test_the_package_is_installed_when_missing_unless_told_not_to(self):
         self.hub.installed = False

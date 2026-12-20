@@ -76,6 +76,21 @@ class ImageUrlTest(unittest.TestCase):
         with self.assertRaisesRegex(targets.ConfigError, r"\[x9\] vmedia_sources"):
             targets.make_target("x9", {**base, "vmedia_sources": "ftp://h/x/"})
 
+    def test_memtest_image_config_validation(self):
+        base = {"host": "192.168.50.11", "user": "ADMIN", "password": "x"}
+        self.assertEqual(targets.make_target("x9", base)["memtest_image"], "")
+        memtest = SHARE + "memtest86plus.iso"
+        target = targets.make_target("x9", {**base, "vmedia_sources": SHARE, "memtest_image": memtest})
+        self.assertEqual(target["memtest_image"], memtest)
+        with self.assertRaisesRegex(targets.ConfigError, r"\[x9\] memtest_image must lie under vmedia_sources"):
+            targets.make_target("x9", {**base, "memtest_image": memtest})
+        with self.assertRaisesRegex(targets.ConfigError, r"\[x9\] memtest_image must lie under vmedia_sources"):
+            targets.make_target("x9", {**base, "vmedia_sources": SHARE, "memtest_image": "smb://192.168.50.2/other/memtest.iso"})
+        with self.assertRaisesRegex(targets.ConfigError, r"\[x9\] memtest_image:"):
+            targets.make_target("x9", {**base, "vmedia_sources": SHARE, "memtest_image": "smb://u:p@192.168.50.2/vmedia/memtest.iso"})
+        with self.assertRaisesRegex(targets.ConfigError, r"\[x9\] memtest_image:"):
+            targets.make_target("x9", {**base, "vmedia_sources": SHARE, "memtest_image": SHARE + "memtest.efi"})
+
     def test_aten_share_form(self):
         self.assertEqual(vmedia.aten_share(vmedia.parse_image(IMAGE)), ("192.168.50.2", "\\vmedia\\ubuntu-live.iso"))
         self.assertEqual(vmedia.aten_share(vmedia.parse_image("smb://10.1.2.3/isos/deb ian/x_1$.ISO"))[1],
@@ -84,6 +99,26 @@ class ImageUrlTest(unittest.TestCase):
                     "smb://10.1.2.3/isos/a+b.iso", "smb://10.1.2.3/isos/a.img", "smb://10.1.2.3:139/isos/a.iso"):
             with self.subTest(url=url), self.assertRaises(vmedia.ImageError):
                 vmedia.aten_share(vmedia.parse_image(url))
+
+    def test_inserted_state_normalization(self):
+        self.assertEqual(vmedia.insertion_state(True, IMAGE), (True, None, None))
+        self.assertEqual(vmedia.insertion_state(False, None), (False, None, None))
+        inserted, state, reason = vmedia.insertion_state(False, IMAGE)
+        self.assertEqual((inserted, state), (None, "contradictory"))
+        self.assertIn("image", reason)
+        inserted, state, reason = vmedia.insertion_state(None, None, inserted_present=False)
+        self.assertEqual((inserted, state), (None, "uncertain"))
+        self.assertIn("missing", reason)
+        inserted, state, _ = vmedia.insertion_state("yes", None)
+        self.assertEqual((inserted, state), (None, "uncertain"))
+        # Supermicro's OEM CD<n> member is itself evidence of media: it exists only while mounted.
+        # An explicitly empty image field contradicts that evidence instead of proving the drive empty.
+        self.assertEqual(vmedia.insertion_state(None, IMAGE, inserted_present=False,
+                                                presence_implies_inserted=True, image_field_present=True),
+                         (True, None, None))
+        inserted, state, _ = vmedia.insertion_state(None, None, inserted_present=False,
+                                                    presence_implies_inserted=True, image_field_present=True)
+        self.assertEqual((inserted, state), (None, "contradictory"))
 
     def test_aten_replies(self):
         status = '<?xml version="1.0" ?>\n<VM>\n<CODE NO="1"/>\n<DEVICE ID="1" STATUS="255"/>\n' \
@@ -206,7 +241,7 @@ class X9VirtualMediaTest(unittest.TestCase):
     def test_status_with_no_disk(self):
         status = self.driver.virtual_media_status()
         self.assertEqual(status["method"], "aten-smb")
-        self.assertEqual(status["devices"][0], {"id": "cd", "device": 2, "media_types": ["CD"], "inserted": False,
+        self.assertEqual(status["devices"][0], {"id": "2", "device": 2, "media_types": ["CD"], "inserted": False,
                                                 "status_code": 255})
         self.assertIsNone(status["share"]["image"])
         paths = [request[1] for request in self.web.requests]
@@ -255,6 +290,27 @@ class X9VirtualMediaTest(unittest.TestCase):
         self.assertTrue(self.driver.mount_virtual_media(vmedia.parse_image(IMAGE))["inserted"])
         self.assertTrue(self.driver.virtual_media_status()["devices"][0]["inserted"])
         self.assertFalse(self.driver.unmount_virtual_media()["inserted"])
+
+    def test_x9_native_device_numbers_survive_normalization(self):
+        # Firmware 3.17 numbers floppy/CD 1/2; the live 3.19 numbers them 0/1. Build the
+        # same empty and attached states in each numbering and keep the BMC's own slot IDs.
+        for devices, (floppy, cd), attached_code in (({1: 255, 2: 255}, (1, 2), 1),
+                                                     ({0: 255, 1: 255}, (0, 1), 4)):
+            with self.subTest(devices=devices):
+                self.web.devices = dict(devices)
+                self.web.requests.clear()
+                empty = self.driver.virtual_media_status()
+                self.assertEqual(empty["method"], "aten-smb")
+                self.assertEqual([(device["id"], device["device"], device["inserted"])
+                                  for device in empty["devices"]],
+                                 [(str(cd), cd, False), (str(floppy), floppy, False)])
+                self.web.devices[cd] = attached_code
+                attached = self.driver.virtual_media_status()
+                self.assertEqual((attached["devices"][0]["id"], attached["devices"][0]["device"],
+                                  attached["devices"][0]["inserted"], attached["devices"][0]["status_code"]),
+                                 (str(cd), cd, True, attached_code))
+                mutating = {"/cgi/virtual_media_share_img.cgi", "/cgi/uisopin.cgi", "/cgi/uisopout.cgi"}
+                self.assertFalse(mutating & {request[1] for request in self.web.requests})
 
     def test_a_share_the_bmc_cannot_mount_is_reported(self):
         self.web.share_ok = False
@@ -341,6 +397,26 @@ class VirtualMediaSession:
         return 204, {}, b""
 
 
+class RedirectingVirtualMediaSession(VirtualMediaSession):
+    """Firmware whose canonical resource spellings carry a trailing slash."""
+
+    def request(self, path, data=None, headers=None, timeout=None, method=None):
+        if data is None and method in (None, "GET"):
+            if path == "/redfish/v1/":
+                return super().request(path, data, headers=headers, timeout=timeout, method=method)
+            if not path.endswith("/"):
+                return 301, {"Location": "https://10.0.0.9" + path + "/"}, b""
+            return super().request(path[:-1] or "/", data, headers=headers, timeout=timeout, method=method)
+        if method == "PATCH":
+            body = json.loads(data)
+            self.writes.append((method, path, body))
+            if not path.endswith("/"):
+                return 301, {"Location": "https://10.0.0.9" + path + "/"}, b""
+            self.tree[path[:-1]].update(body)
+            return 204, {}, b""
+        return super().request(path, data, headers=headers, timeout=timeout, method=method)
+
+
 def rf_client(session):
     return redfish.RedfishClient({"host": "10.0.0.9", "user": "a", "password": "b"}, session=session,
                                  base="https://10.0.0.9")
@@ -360,12 +436,90 @@ class RedfishVirtualMediaTest(unittest.TestCase):
             redfish.eject_media(client, wait=0)
         self.assertEqual(caught.exception.kind, "failed")
 
+    def test_an_acknowledged_action_without_boolean_final_state_is_not_success(self):
+        class UncertainAfterInsert(VirtualMediaSession):
+            def request(self, path, data=None, headers=None, timeout=None, method=None):
+                if data is not None and path.endswith("/Actions/VirtualMedia.InsertMedia"):
+                    body = json.loads(data)
+                    self.writes.append((method or "POST", path, body))
+                    member = self.tree[path.rsplit("/Actions/", 1)[0]]
+                    member.update(Image=body["Image"])
+                    member.pop("Inserted", None)
+                    return 204, {}, b""
+                return super().request(path, data, headers=headers, timeout=timeout, method=method)
+
+        session = UncertainAfterInsert(tree())
+        with self.assertRaises(IpmiError) as caught:
+            redfish.insert_media(rf_client(session), vmedia.parse_image("https://10.0.0.5/a.iso"), wait=0)
+        self.assertEqual(caught.exception.kind, "unavailable")
+        self.assertIn("uncertain", str(caught.exception))
+        self.assertEqual(len(session.writes), 1, "the accepted write is not retried while its outcome is uncertain")
+
     def test_status_lists_every_device(self):
         status = redfish.virtual_media_status(rf_client(VirtualMediaSession(tree())))
         self.assertEqual(status["method"], "redfish")
         self.assertEqual([device["id"] for device in status["devices"]], ["USB1", "CD1"])
         self.assertEqual(status["devices"][1]["media_types"], ["CD", "DVD"])
         self.assertFalse(status["devices"][1]["inserted"])
+        self.assertEqual([device["resource"] for device in status["devices"]],
+                         ["/redfish/v1/Managers/1/VirtualMedia/USB1",
+                          "/redfish/v1/Managers/1/VirtualMedia/CD1"])
+
+    def test_missing_malformed_or_contradictory_inserted_state_is_unknown(self):
+        cases = []
+        missing = tree()
+        missing["/redfish/v1/Managers/1/VirtualMedia/CD1"].pop("Inserted")
+        cases.append(("missing", missing, "uncertain"))
+        malformed = tree()
+        malformed["/redfish/v1/Managers/1/VirtualMedia/CD1"]["Inserted"] = "yes"
+        cases.append(("malformed", malformed, "uncertain"))
+        contradictory = tree(inserted=IMAGE)
+        contradictory["/redfish/v1/Managers/1/VirtualMedia/CD1"]["Inserted"] = False
+        cases.append(("contradictory", contradictory, "contradictory"))
+        for name, resources, expected in cases:
+            with self.subTest(name=name):
+                session = VirtualMediaSession(resources)
+                client = rf_client(session)
+                status = redfish.virtual_media_status(client)
+                cd = next(device for device in status["devices"] if device["id"] == "CD1")
+                self.assertIsNone(cd["inserted"])
+                self.assertEqual(cd["state"], expected)
+                self.assertTrue(cd["state_reason"])
+                for operation in (lambda: redfish.insert_media(client, vmedia.parse_image(IMAGE), wait=0),
+                                  lambda: redfish.eject_media(client, wait=0)):
+                    with self.assertRaises(IpmiError) as caught:
+                        operation()
+                    self.assertEqual(caught.exception.kind, "unavailable")
+                self.assertEqual(session.writes, [])
+
+    def test_a_linked_member_that_cannot_be_read_is_unavailable_not_empty(self):
+        resources = tree()
+        cd_path = "/redfish/v1/Managers/1/VirtualMedia/CD1"
+        del resources[cd_path]
+        session = VirtualMediaSession(resources)
+        client = rf_client(session)
+        status = redfish.virtual_media_status(client)
+        cd = next(device for device in status["devices"] if device["id"] == "CD1")
+        self.assertEqual((cd["resource"], cd["state"]), (cd_path, "unavailable"))
+        self.assertIsNone(cd["inserted"])
+        self.assertIn(cd_path, cd["state_reason"])
+        for operation in (lambda: redfish.insert_media(client, vmedia.parse_image(IMAGE), wait=0),
+                          lambda: redfish.eject_media(client, wait=0)):
+            with self.assertRaises(IpmiError) as caught:
+                operation()
+            self.assertEqual(caught.exception.kind, "unavailable")
+        self.assertEqual(session.writes, [])
+
+        class ErroringMember(VirtualMediaSession):
+            def request(self, path, data=None, headers=None, timeout=None, method=None):
+                if data is None and path == cd_path:
+                    return 500, {}, json.dumps({"error": {"message": "member backend failed"}}).encode()
+                return super().request(path, data, headers=headers, timeout=timeout, method=method)
+
+        status = redfish.virtual_media_status(rf_client(ErroringMember(tree())))
+        cd = next(device for device in status["devices"] if device["id"] == "CD1")
+        self.assertEqual((cd["inserted"], cd["state"]), (None, "unavailable"))
+        self.assertIn("member backend failed", cd["state_reason"])
 
     def test_insert_and_eject_through_the_actions(self):
         session = VirtualMediaSession(tree())
@@ -405,6 +559,23 @@ class RedfishVirtualMediaTest(unittest.TestCase):
         redfish.eject_media(client)
         self.assertEqual(session.writes[-1], ("PATCH", "/redfish/v1/Managers/1/VirtualMedia/CD1",
                                               {"Image": None, "Inserted": False}))
+
+    def test_patch_uses_the_same_origin_resource_found_through_a_get_redirect(self):
+        session = RedirectingVirtualMediaSession(tree(actions=False))
+        client = rf_client(session)
+        image = "http://10.0.0.5/a.iso"
+        redfish.insert_media(client, vmedia.parse_image(image))
+        original = "/redfish/v1/Managers/1/VirtualMedia/CD1"
+        self.assertEqual(session.writes[-2:], [
+            ("PATCH", original, {"Image": image, "Inserted": True}),
+            ("PATCH", original + "/", {"Image": image, "Inserted": True})])
+        redfish.eject_media(client)
+        self.assertEqual(session.writes[-2:], [
+            ("PATCH", original, {"Image": None, "Inserted": False}),
+            ("PATCH", original + "/", {"Image": None, "Inserted": False})])
+        status = redfish.virtual_media_status(client)
+        cd = next(device for device in status["devices"] if device["id"] == "CD1")
+        self.assertEqual(cd["resource"], "/redfish/v1/Managers/1/VirtualMedia/CD1")
 
     def test_virtual_media_under_the_system(self):
         status = redfish.virtual_media_status(rf_client(VirtualMediaSession(tree(where="system"))))
@@ -458,6 +629,17 @@ def x10_tree(standard=False, actions=True, model="X10DRU-i+", version="1.0.1"):
     return resources
 
 
+def x10_cd(resources, member=None, resource=True):
+    """Link VM1/CD1 in the fake X10's collection, optionally with the member resource itself."""
+    cd = "/redfish/v1/Managers/1/VM1/CD1"
+    link = {"@odata.id": cd}
+    if link not in resources["/redfish/v1/Managers/1/VM1"]["Members"]:
+        resources["/redfish/v1/Managers/1/VM1"]["Members"].append(link)
+    if resource:
+        resources[cd] = {"@odata.id": cd, "Id": "CD1", "Name": "Virtual CD"} if member is None else member
+    return cd
+
+
 class FakeX10Session:
     """A Redfish 1.0 Supermicro BMC's VM1: PATCH stores the share, IsoConfig.Mount adds a VM1/CD1 member
     when the file is on its share, IsoConfig.UnMount removes it. `errors` maps (method, path) to an HTTP
@@ -502,6 +684,23 @@ class FakeX10Session:
             self.tree.pop(cd, None)
             members[:] = [member for member in members if member["@odata.id"] != cd]
         return 204, {}, b""
+
+
+class RedirectingX10Session(FakeX10Session):
+    """X10 firmware that redirects every GET once to its trailing-slash URL."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.reads = []
+
+    def request(self, path, data=None, headers=None, timeout=None, method=None):
+        if data is None and method in (None, "GET"):
+            self.reads.append(path)
+            if path != "/" and not path.endswith("/"):
+                return 301, {"Location": "https://10.0.0.10" + path + "/"}, b""
+            if path.endswith("/"):
+                return super().request(path[:-1] or "/", data, headers=headers, timeout=timeout, method=method)
+        return super().request(path, data, headers=headers, timeout=timeout, method=method)
 
 
 def x10_target(**extra):
@@ -578,6 +777,130 @@ class X10OemVirtualMediaTest(unittest.TestCase):
         status = driver.virtual_media_status()
         self.assertEqual([(device["id"], device["inserted"]) for device in status["devices"]], [("CD1", True)])
         self.assertEqual(status["share"]["image"], IMAGE)
+
+    def test_oem_sparse_member_omits_fields_but_keeps_collection_identity(self):
+        resources = x10_tree()
+        cd = x10_cd(resources, member={"Name": "Virtual CD"})
+        session = FakeX10Session(resources)
+        status = x10_driver(session).virtual_media_status()
+        self.assertEqual(status["method"], "redfish-smc-oem")
+        self.assertEqual(len(status["devices"]), 1)
+        device = status["devices"][0]
+        # VM1/CD<n> exists only while mounted, so its presence is positive inserted evidence even
+        # when this sparse firmware reply omits Id, Inserted and Image. The collection link remains
+        # the identifier a later read or write uses, whether or not the member repeats @odata.id.
+        self.assertEqual((device["id"], device["resource"]), ("CD1", cd))
+        self.assertEqual((device["inserted"], device["image"]), (True, None))
+        self.assertNotIn("state", device)
+        self.assertEqual(session.writes, [])
+
+    def test_oem_inserted_empty_and_contradictory_states_are_distinct(self):
+        resources = x10_tree()
+        cd = x10_cd(resources, member={"@odata.id": "/redfish/v1/Managers/1/VM1/CD1", "Id": "CD1",
+                                       "Inserted": False, "Image": None})
+        session = FakeX10Session(resources)
+        status = x10_driver(session).virtual_media_status()
+        self.assertEqual((status["devices"][0]["inserted"], status["devices"][0].get("state")), (False, None))
+
+        resources = x10_tree()
+        x10_cd(resources, member={"@odata.id": cd, "Id": "CD1", "Inserted": False, "Image": IMAGE})
+        session = FakeX10Session(resources)
+        driver = x10_driver(session)
+        status = driver.virtual_media_status()
+        device = status["devices"][0]
+        self.assertIsNone(device["inserted"])
+        self.assertEqual(device["state"], "contradictory")
+        self.assertTrue(device["state_reason"])
+        for operation in (lambda: driver.mount_virtual_media(vmedia.parse_image(IMAGE)),
+                          driver.unmount_virtual_media):
+            with self.assertRaises(IpmiError) as caught:
+                operation()
+            self.assertEqual(caught.exception.kind, "unavailable")
+        self.assertEqual(session.writes, [])
+
+    def test_oem_mount_acknowledgement_without_a_usable_final_state_is_not_success(self):
+        class ContradictoryAfterMount(FakeX10Session):
+            def request(self, path, data=None, headers=None, timeout=None, method=None):
+                response = super().request(path, data, headers=headers, timeout=timeout, method=method)
+                if data is not None and path == MOUNT and response[0] == 204:
+                    cd = "/redfish/v1/Managers/1/VM1/CD1"
+                    if cd in self.tree:
+                        self.tree[cd].update(Inserted=False, Image=IMAGE)
+                return response
+
+        session = ContradictoryAfterMount(x10_tree())
+        with self.assertRaises(IpmiError) as caught:
+            redfish.smc_insert_media(x10_client(session), vmedia.parse_image(IMAGE), wait=0)
+        self.assertEqual(caught.exception.kind, "unavailable")
+        self.assertIn("contradictory", str(caught.exception))
+        self.assertEqual([write[1] for write in session.writes], [CFGCD, MOUNT],
+                         "the accepted mount is not retried while its outcome is contradictory")
+
+    def test_x10_redirected_oem_reads_keep_the_collection_member_path(self):
+        resources = x10_tree()
+        cd = "/redfish/v1/Managers/1/VM1/CD1"
+        x10_cd(resources, member={"@odata.id": cd + "/", "Id": "CD1", "Inserted": True, "Image": IMAGE})
+        session = RedirectingX10Session(resources)
+        driver = x10_driver(session)
+        status = driver.virtual_media_status()
+        self.assertEqual(status["method"], "redfish-smc-oem")
+        device = status["devices"][0]
+        self.assertEqual((device["id"], device["resource"]), ("CD1", cd))
+        self.assertEqual((device["inserted"], device["image"]), (True, IMAGE))
+        # A later status read starts from the same collection member path rather than the
+        # redirected spelling in the member body, so it necessarily queries the same device.
+        self.assertEqual(driver.virtual_media_status()["devices"][0]["resource"], cd)
+        member_reads = [path for path in session.reads if path.startswith(cd)]
+        self.assertEqual(member_reads, [cd, cd + "/", cd, cd + "/"])
+        self.assertEqual(session.writes, [])
+
+    def test_x10_patch_stays_on_the_collection_path_when_the_bmc_accepts_it(self):
+        session = RedirectingX10Session(x10_tree())
+        driver = x10_driver(session)
+        result = driver.mount_virtual_media(vmedia.parse_image(IMAGE))
+        self.assertTrue(result["inserted"])
+        patch = session.writes[0]
+        self.assertEqual(patch[:3], ("PATCH", CFGCD, {"Host": "192.168.50.2", "Path": "\\vmedia\\ubuntu-live.iso",
+                                                      "Username": "", "Password": ""}))
+        self.assertNotIn(CFGCD + "/", [write[1] for write in session.writes])
+
+    def test_x10_redirect_without_a_final_member_state_is_unavailable_not_empty(self):
+        resources = x10_tree()
+        cd = x10_cd(resources, resource=False)
+        session = RedirectingX10Session(resources)
+        driver = x10_driver(session)
+        status = driver.virtual_media_status()
+        self.assertEqual(status["method"], "redfish-smc-oem")
+        device = status["devices"][0]
+        self.assertEqual((device["id"], device["resource"]), ("CD1", cd))
+        self.assertIsNone(device["inserted"])
+        self.assertEqual(device["state"], "unavailable")
+        self.assertIn("CD1", device["state_reason"])
+        self.assertIn(cd + "/", session.reads)
+        for operation in (lambda: driver.mount_virtual_media(vmedia.parse_image(IMAGE)),
+                          driver.unmount_virtual_media):
+            with self.assertRaises(IpmiError) as caught:
+                operation()
+            self.assertEqual(caught.exception.kind, "unavailable")
+        self.assertEqual(session.writes, [])
+
+    def test_absent_oem_device_inventory_is_unavailable_not_empty(self):
+        resources = x10_tree()
+        del resources["/redfish/v1/Managers/1/VM1"]
+        session = FakeX10Session(resources)
+        driver = x10_driver(session)
+        status = driver.virtual_media_status()
+        self.assertEqual(status["method"], "redfish-smc-oem")
+        device = status["devices"][0]
+        self.assertIsNone(device["inserted"])
+        self.assertEqual(device["state"], "unavailable")
+        self.assertIn("VM1", device["state_reason"])
+        for operation in (lambda: driver.mount_virtual_media(vmedia.parse_image(IMAGE)),
+                          driver.unmount_virtual_media):
+            with self.assertRaises(IpmiError) as caught:
+                operation()
+            self.assertEqual(caught.exception.kind, "unavailable")
+        self.assertEqual(session.writes, [])
 
     def test_wrong_path_or_share_is_refused(self):
         session = FakeX10Session(x10_tree())
@@ -732,11 +1055,13 @@ class FakeDriver:
 
     def __init__(self):
         self.mounted = []
+        self.status_calls = 0
 
     def capabilities(self):
         return {"virtual_media": True}
 
     def virtual_media_status(self):
+        self.status_calls += 1
         return {"method": "fake", "devices": []}
 
     def mount_virtual_media(self, image):
@@ -804,6 +1129,8 @@ class VirtualMediaToolTest(unittest.TestCase):
                 self.assertEqual(result["structuredContent"]["kind"], kind)
         self.assertEqual(self.drivers["x9"].mounted, [])
         self.assertEqual(self.drivers["closed"].mounted, [])
+        self.assertEqual(sum(driver.status_calls for driver in self.drivers.values()), 0,
+                         "an unapproved image source must be refused before any media read or fetch")
         self.assertTrue(all(not entry["ok"] for entry in self.audit_entries()))
 
     def test_access_levels(self):

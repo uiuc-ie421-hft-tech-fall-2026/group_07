@@ -11,6 +11,7 @@
 #include "vendor/cJSON.h"
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <atomic>
 #include <array>
 #include <cerrno>
@@ -77,6 +78,11 @@ static bool g_initialized = false;
 // Set when startup could not load an existing catalog file. Until it is repaired and kvm-web
 // restarts, neither that file nor the boot menu is rewritten, and catalog changes are refused.
 static std::string g_catalog_error;
+
+// Catalog entries for scripts the hub itself serves use this single-label authority. It is a
+// stable alias in the catalog only; build_menu substitutes the current boot host:port, so a
+// rescue entry does not freeze the lease it was registered with. This mirrors iscsi:hub.
+static constexpr char kHubScriptPrefix[] = "http://hub/";
 
 struct UploadSession {
     int fd = -1;
@@ -414,6 +420,39 @@ static std::string effective_http_host(std::string *error) {
     return host;
 }
 
+static bool is_hub_script_url(const std::string &url) {
+    return url.compare(0, sizeof(kHubScriptPrefix) - 1, kHubScriptPrefix) == 0;
+}
+
+// The URL as the menu uses it. http://hub/ is catalog shorthand for the hub's current boot
+// listener; the iPXE variable carries host and port together.
+static std::string menu_script_url(const std::string &url) {
+    if (!is_hub_script_url(url)) return url;
+    return "http://${boot-server}/" + url.substr(sizeof(kHubScriptPrefix) - 1);
+}
+
+// With ADDR=auto a copied URL whose authority is the currently published boot listener refers to
+// the hub itself, not to that lease. Store the hub alias so later menu generations can substitute
+// the then-current lease. Other HTTP(S) URLs stay literal.
+static std::string catalog_script_url(const std::string &url) {
+    if (!g_http_host_auto || is_hub_script_url(url)) return url;
+    std::string host = effective_http_host(nullptr);
+    if (host.empty()) return url;
+    const std::string prefix = "http://" + host + "/";
+    if (url.compare(0, prefix.size(), prefix) == 0)
+        return std::string(kHubScriptPrefix) + url.substr(prefix.size());
+    // Operators normally copy the rescue URL as it is printed: unlike the publication file,
+    // that form omits the default port. Accept exactly that spelling too, never a different port.
+    constexpr char default_port[] = ":80";
+    constexpr size_t default_port_size = sizeof(default_port) - 1;
+    if (host.size() > default_port_size && host.compare(host.size() - default_port_size, default_port_size, default_port) == 0) {
+        const std::string default_prefix = "http://" + host.substr(0, host.size() - default_port_size) + "/";
+        if (url.compare(0, default_prefix.size(), default_prefix) == 0)
+            return std::string(kHubScriptPrefix) + url.substr(default_prefix.size());
+    }
+    return url;
+}
+
 // Identity stops at this generation step: the authenticated API actor chooses the default here,
 // while the menu and image bytes are later fetched by firmware with no session. Such a fetch can
 // show at most the network peer in the boot asset server's access log; it neither inherits the
@@ -454,7 +493,7 @@ static std::string build_menu(const std::string &host) {
                     out << "sanboot " << image.iscsi_target << " || goto failed\n";
                 }
             } else if (image.source == "ipxe") {
-                out << "chain " << image.source_url << " || goto failed\n";
+                out << "chain " << menu_script_url(image.source_url) << " || goto failed\n";
             } else {
                 out << "sanboot http://${boot-server}/boot-images/" << url_encode_path(image.filename) << " || goto failed\n";
             }
@@ -682,7 +721,9 @@ enum class CatalogLoad { missing, loaded, damaged };
 // Parse into temporary state and publish it only when every record is usable. A missing
 // file is a first start. Any other failure leaves the file and the in-memory catalog alone.
 // A selection whose image is unknown or unavailable is dropped, and *selection_dropped says so.
-static CatalogLoad read_catalog(std::string *error, bool *selection_dropped) {
+// A legacy ipxe URL that exactly names the currently published hub is normalized in memory, with
+// *hub_aliases asking startup to save that one-time migration.
+static CatalogLoad read_catalog(std::string *error, bool *selection_dropped, bool *hub_aliases) {
     int fd = open(g_catalog_path.c_str(), O_RDONLY | O_CLOEXEC);
     int read_errno = fd < 0 ? errno : 0;
     if (read_errno == ENOENT) return CatalogLoad::missing;
@@ -737,6 +778,13 @@ static CatalogLoad read_catalog(std::string *error, bool *selection_dropped) {
             cJSON_Delete(root);
             *error = "image record " + std::to_string(index) + (valid ? " repeats an earlier id" : " is not a valid boot image");
             return CatalogLoad::damaged;
+        }
+        if (image.source == "ipxe") {
+            std::string catalog_url = catalog_script_url(image.source_url);
+            if (catalog_url != image.source_url) {
+                image.source_url = catalog_url;
+                *hub_aliases = true;
+            }
         }
         images.push_back(image);
     }
@@ -1168,7 +1216,7 @@ static bool route_import(struct mg_connection *c, struct mg_http_message *hm) {
         image.iscsi_target = target;
     } else if (source == "ipxe") {
         if (!valid_ipxe_script_url(url)) { reply_error(c, 400, "iPXE script URL must be a plain HTTP(S) .ipxe URL without credentials or command characters"); return true; }
-        image.source_url = url;
+        image.source_url = catalog_script_url(url);
     } else {
         reply_error(c, 400, "source must be url, local, iscsi, or ipxe");
         return true;
@@ -1338,60 +1386,182 @@ static bool regular_nonempty(const fs::path &path) {
     return lstat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
 }
 
-// Legacy bundles predate the backend selector and use NFS. Never infer a
-// backend from the hub's enabled services when the manifest is unreadable.
-static std::string rescue_backend(const fs::path &root) {
+struct RescueBundle {
+    std::string backend = "unknown";
+    std::string metadata = "invalid";
+    std::string package = "unknown";
+    std::string iqn, client, target, server;
+};
+
+static bool unique_fields(const cJSON *object) {
+    if (!cJSON_IsObject(object)) return false;
+    std::set<std::string> keys;
+    const cJSON *item = nullptr;
+    cJSON_ArrayForEach(item, object) {
+        if (!item->string || !keys.insert(item->string).second) return false;
+    }
+    return true;
+}
+
+// Evidence that the builder listed open-iscsi and the APK is still present.
+// This does not verify a package signature or that iscsistart ran on a target.
+static std::string initiator_package(const fs::path &root, const cJSON *meta) {
+    const cJSON *sources = cJSON_GetObjectItemCaseSensitive(meta, "sources");
+    const cJSON *packages = cJSON_GetObjectItemCaseSensitive(sources, "packages");
+    const cJSON *files = cJSON_GetObjectItemCaseSensitive(packages, "files");
+    if (!unique_fields(sources) || !unique_fields(packages) || !unique_fields(files)) return "unknown";
+    const std::string prefix = "x86_64/open-iscsi-";
+    const cJSON *file = nullptr;
+    cJSON_ArrayForEach(file, files) {
+        std::string name = file->string;
+        if (name.compare(0, prefix.size(), prefix) != 0 || name.size() <= prefix.size() + 4 ||
+            !std::isdigit(static_cast<unsigned char>(name[prefix.size()])) ||
+            name.compare(name.size() - 4, 4, ".apk") || name.find('/', prefix.size()) != std::string::npos) continue;
+        if (!cJSON_IsString(file) || std::strlen(file->valuestring) != 64 ||
+            std::strspn(file->valuestring, "0123456789abcdef") != 64) return "unknown";
+        if (regular_nonempty(root / "repository" / name)) return "present";
+    }
+    return "missing";
+}
+
+static RescueBundle rescue_bundle(const fs::path &root, bool bundle) {
+    RescueBundle result;
     const fs::path path = root / "meta.json";
     struct stat st{};
-    if (lstat(path.c_str(), &st) != 0) return errno == ENOENT ? "nfs" : "unknown";
-    if (!S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 256 * 1024) return "unknown";
+    if (lstat(path.c_str(), &st) != 0) {
+        if (errno == ENOENT) {
+            result.backend = "nfs";
+            result.metadata = bundle ? "legacy" : "missing";
+        }
+        return result;
+    }
+    if (!S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 256 * 1024) return result;
     std::ifstream input(path, std::ios::binary);
     std::string data(static_cast<size_t>(st.st_size), '\0');
-    if (!input.read(data.data(), st.st_size) || data.find('\0') != std::string::npos) return "unknown";
+    if (!input.read(data.data(), st.st_size) || input.peek() != EOF ||
+        data.find('\0') != std::string::npos || data.find("\\u0000") != std::string::npos) return result;
     cJSON *meta = cJSON_ParseWithOpts(data.c_str(), nullptr, true);
-    if (!meta) return "unknown";
-    const std::string persistence = json_string(meta, "persistence");
+    const cJSON *config = cJSON_GetObjectItemCaseSensitive(meta, "config");
+    const cJSON *schema = cJSON_GetObjectItemCaseSensitive(meta, "schema_version");
+    // Older manifests omit these fields. A supplied identity must agree with the builder.
+    auto compatible = [meta](const char *key, const char *expected) {
+        return !cJSON_GetObjectItemCaseSensitive(meta, key) || json_string(meta, key) == expected;
+    };
+    if (unique_fields(meta) && (!config || unique_fields(config)) &&
+        (!schema || (cJSON_IsNumber(schema) && schema->valuedouble == 1)) &&
+        compatible("id", "alpine-rescue") && compatible("arch", "x86_64") && compatible("mode", "ram")) {
+        const std::string kind = json_string(meta, "persistence");
+        if (kind == "nfs-work" && !cJSON_GetObjectItemCaseSensitive(config, "iscsi_iqn")) {
+            result.backend = "nfs";
+            result.metadata = "valid";
+        } else if (kind == "iscsi-work") {
+            result.iqn = json_string(config, "iscsi_iqn");
+            result.client = json_string(config, "target_ip");
+            result.target = json_string(config, "target_id");
+            result.server = json_string(config, "boot_server");
+            in_addr address{};
+            if (result.iqn.rfind("iqn.", 0) == 0 && result.iqn.size() <= 223 && !result.target.empty() &&
+                inet_pton(AF_INET, result.client.c_str(), &address) == 1 &&
+                inet_pton(AF_INET, result.server.c_str(), &address) == 1 && result.server != result.client) {
+                result.backend = "iscsi";
+                result.metadata = "valid";
+                result.package = initiator_package(root, meta);
+            }
+        }
+    }
     cJSON_Delete(meta);
-    if (persistence == "iscsi-work") return "iscsi";
-    if (persistence == "nfs-work") return "nfs";
-    return "unknown";
+    return result;
+}
+
+// The boot menu supplies the current IPv4 address, overriding a stale build-time
+// address. As in rescue-work, a hostname cannot override the bundle's IPv4 default.
+static std::string rescue_portal(const RescueBundle &bundle) {
+    const std::string host = effective_http_host(nullptr);
+    if (host.empty()) return "";
+    const std::string address = host.substr(0, host.rfind(':'));
+    in_addr ip{};
+    return (inet_pton(AF_INET, address.c_str(), &ip) == 1 ? address : bundle.server) + ":3260";
+}
+
+static std::string iscsi_prerequisite(cJSON *rescue, const RescueBundle &bundle, const cJSON *listing) {
+    if (!listing) return "inventory";
+    if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(listing, "configurationValid"))) return "configuration";
+    if (!cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(listing, "backingProblem"))) return "backing";
+    const bool daemon = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(listing, "daemonRunning"));
+    cJSON_AddBoolToObject(rescue, "daemonRunning", daemon);
+    if (!daemon) return "service";
+    const cJSON *portals = cJSON_GetObjectItemCaseSensitive(listing, "actualPortals");
+    const std::string portal = json_string(listing, "portal");
+    const bool matched = !portal.empty() && portal == rescue_portal(bundle) && cJSON_IsArray(portals) &&
+                         cJSON_GetArraySize(portals) == 1 && cJSON_IsString(portals->child) &&
+                         portal == portals->child->valuestring;
+    cJSON_AddBoolToObject(rescue, "portalMatched", matched);
+    if (!matched) return "portal";
+    const cJSON *exports = cJSON_GetObjectItemCaseSensitive(listing, "exports");
+    if (!cJSON_IsArray(exports)) return "inventory";
+    const cJSON *lun = nullptr, *item = nullptr;
+    cJSON_ArrayForEach(item, exports) {
+        if (json_string(item, "iqn") == bundle.iqn) {
+            if (lun) return "lun";
+            lun = item;
+        }
+    }
+    cJSON_AddBoolToObject(rescue, "lunExported", lun != nullptr);
+    if (!lun) return "lun";
+    const bool client = json_string(lun, "initiator") == bundle.client;
+    const bool session = client && json_string(lun, "sessionTarget") == bundle.target;
+    cJSON_AddBoolToObject(rescue, "initiatorMatched", client);
+    cJSON_AddBoolToObject(rescue, "sessionConfirmed", session);
+    if (!client) return "initiator";
+    return session ? "target_mount" : "session";
 }
 
 static bool route_netdisk_status(struct mg_connection *c) {
     fs::path root = env_or("NETBOOT_RESCUE_ROOT", "/var/lib/kvm/rescue/alpine");
     fs::path exports = env_or("NETBOOT_NFS_EXPORTS_FILE", "/etc/exports.d/kvm-rescue.exports");
-    bool bundle = regular_nonempty(root / "boot.ipxe") && regular_nonempty(root / "vmlinuz-lts") &&
-                  regular_nonempty(root / "initramfs-lts") && regular_nonempty(root / "modloop-lts") &&
-                  regular_nonempty(root / "repository/x86_64/APKINDEX.tar.gz");
-    bool export_config = regular_nonempty(exports);
-    cJSON *body = cJSON_CreateObject();
-    cJSON *nfs = cJSON_CreateObject();
-    cJSON *iscsi = cJSON_CreateObject();
-    const std::string backend = rescue_backend(root);
-    const bool iscsi_enabled = iscsi_configured();
-    const bool nfs_bundle = bundle && backend == "nfs";
-    cJSON_AddBoolToObject(nfs, "bundlePresent", nfs_bundle);
-    cJSON_AddBoolToObject(nfs, "exportConfigured", export_config);
-    cJSON_AddBoolToObject(nfs, "targetMountVerified", false);
-    cJSON_AddBoolToObject(nfs, "persistenceVerified", false);
-    add_string(nfs, "status", nfs_bundle && export_config ? "ready_for_validation" :
-                             nfs_bundle || export_config ? "incomplete" : "not_configured");
-    // Configured means the settings and tools are in place; a target booting from a LUN is not checked.
-    add_string(iscsi, "status", iscsi_enabled ? "ready_for_validation" : "not_configured");
-    cJSON *rescue = cJSON_AddObjectToObject(body, "rescue");
-    const bool configured = backend == "iscsi" ? iscsi_enabled : backend == "nfs" && export_config;
+    const bool bundle = regular_nonempty(root / "boot.ipxe") && regular_nonempty(root / "vmlinuz-lts") &&
+                        regular_nonempty(root / "initramfs-lts") && regular_nonempty(root / "modloop-lts") &&
+                        regular_nonempty(root / "repository/x86_64/APKINDEX.tar.gz");
     const bool complete = bundle && regular_nonempty(root / "rescue.apkovl.tar.gz");
-    add_string(rescue, "backend", backend);
-    cJSON_AddBoolToObject(rescue, "bundlePresent", complete);
-    cJSON_AddBoolToObject(rescue, "storageConfigured", configured);
-    cJSON_AddBoolToObject(rescue, "targetMountVerified", false);
-    cJSON_AddBoolToObject(rescue, "persistenceVerified", false);
-    add_string(rescue, "status", backend == "unknown" ? "unknown" :
-               complete && configured ? "ready_for_validation" :
-               bundle || configured || backend == "iscsi" ? "incomplete" : "not_configured");
-    cJSON_AddItemToObject(body, "nfs", nfs);
-    cJSON_AddItemToObject(body, "iscsi", iscsi);
-    reply_json(c, 200, print_json(body));
+    const bool export_config = regular_nonempty(exports);
+    const RescueBundle info = rescue_bundle(root, bundle);
+    const bool enabled = iscsi_configured();
+    const bool block = info.backend == "iscsi";
+    const bool configured = block ? enabled : info.backend == "nfs" && export_config;
+    auto finish = [=](struct mg_connection *conn, const cJSON *listing) {
+        cJSON *body = cJSON_CreateObject();
+        cJSON *nfs = cJSON_AddObjectToObject(body, "nfs");
+        const bool nfs_bundle = bundle && info.backend == "nfs";
+        cJSON_AddBoolToObject(nfs, "bundlePresent", nfs_bundle);
+        cJSON_AddBoolToObject(nfs, "exportConfigured", export_config);
+        cJSON_AddBoolToObject(nfs, "targetMountVerified", false);
+        cJSON_AddBoolToObject(nfs, "persistenceVerified", false);
+        add_string(nfs, "status", nfs_bundle && export_config ? "ready_for_validation" :
+                                 nfs_bundle || export_config ? "incomplete" : "not_configured");
+        cJSON *iscsi = cJSON_AddObjectToObject(body, "iscsi");
+        add_string(iscsi, "status", enabled ? "configured" : "not_configured");
+        cJSON *rescue = cJSON_AddObjectToObject(body, "rescue");
+        add_string(rescue, "backend", info.backend);
+        add_string(rescue, "metadata", info.metadata);
+        add_string(rescue, "initiatorPackage", info.package);
+        cJSON_AddBoolToObject(rescue, "bundlePresent", complete);
+        cJSON_AddBoolToObject(rescue, "storageConfigured", configured);
+        cJSON_AddBoolToObject(rescue, "targetMountVerified", false);
+        cJSON_AddBoolToObject(rescue, "persistenceVerified", false);
+        std::string next;
+        if (info.backend == "unknown") next = "metadata";
+        else if (!complete) next = "bundle";
+        else if (block && info.package != "present") next = "initiator_package";
+        else if (!configured) next = block ? "configuration" : "nfs_export";
+        else next = block ? iscsi_prerequisite(rescue, info, listing) : "target_mount";
+        add_string(rescue, "prerequisite", next);
+        add_string(rescue, "status", next == "metadata" ? "unknown" :
+                   next == "target_mount" ? "ready_for_validation" :
+                   bundle || configured || block ? "incomplete" : "not_configured");
+        reply_json(conn, 200, print_json(body));
+    };
+    if (block && complete && info.package == "present" && enabled) iscsi_rescue_status(c, finish);
+    else finish(c, nullptr);
     return true;
 }
 
@@ -1463,10 +1633,12 @@ bool netboot_init() {
     g_catalog_error.clear();
     std::string catalog_error;
     bool selection_dropped = false;
-    CatalogLoad load = read_catalog(&catalog_error, &selection_dropped);
-    // Startup writes the catalog only to create it, or to save that it dropped a selection whose
-    // image is gone. A catalog it loaded is otherwise left exactly as it was.
-    if ((load == CatalogLoad::missing || selection_dropped) && !persist_catalog())
+    bool hub_aliases = false;
+    CatalogLoad load = read_catalog(&catalog_error, &selection_dropped, &hub_aliases);
+    // Startup writes the catalog only to create it, to save that it dropped a selection whose
+    // image is gone, or to save a legacy hub URL once while that URL still identifies the current
+    // listener. A catalog it loaded is otherwise left exactly as it was.
+    if ((load == CatalogLoad::missing || selection_dropped || hub_aliases) && !persist_catalog())
         std::fprintf(stderr, "Netboot: warning: could not persist initial catalog\n");
     // A catalog that did not load keeps the menu it last produced, so PXE clients still get the
     // previous menu and default while an operator repairs it. Only a missing or empty menu is

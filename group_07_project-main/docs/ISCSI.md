@@ -8,7 +8,8 @@ The hub can keep disks as files and serve them to the targets over iSCSI. A targ
 - Each LUN is a sparse file, `ISCSI_ROOT/<name>.img`. The files are the record of which LUNs exist. tgt keeps its targets in memory only, so `kvm-iscsi.service` runs `scripts/iscsi_luns.py restore` each time tgt starts. That exports every file again, applies the current address list, and removes targets of ours whose file is gone.
 - Each LUN is its own target, `ISCSI_IQN_BASE:<name>`, with the disk at LUN 1 (tgt's LUN 0 is its controller). Its iPXE URI is `iscsi:<ADDR>:::1:<iqn>`.
 - tgt starts listening on every address. `restore` (and each create) removes those portals and listens on `ADDR` port 3260 only. If `ADDR` is not on the boot interface yet, tgt is left with no portal at all, and `kvm-iscsi` fails until netboot is up and tgt restarts.
-- With `ADDR=auto` (proxy netboot on a hub without a reserved lease, see `NETBOOT-CONTROL.md`), the helper uses the address kvm-netboot published in `/run/kvm-netboot/http-host`, so start netboot before creating or restoring LUNs. A LUN's boot entry then names the hub (`iscsi:hub:::1:<iqn>`), and kvm-web's menu fills in the address kvm-netboot last published (`${boot-host}`), so the entry keeps working after the hub's lease changes. `kvm-iscsi` is part of `kvm-netboot` as well as `tgt`: restarting kvm-netboot after a new lease runs `restore` again, which waits up to 30 s (`ISCSI_LUNS_ADDRESS_WAIT`) for the new address and moves tgt's portal to it. Entries made before this change, or with a fixed `ADDR`, hold a literal address: delete and re-add them after the address changes.
+- With `ADDR=auto` (proxy netboot on a hub without a reserved lease, see `NETBOOT-CONTROL.md`), the helper uses the address kvm-netboot published in `/run/kvm-netboot/http-host`, so start netboot before creating or restoring LUNs. A LUN's boot entry then names the hub (`iscsi:hub:::1:<iqn>`), and kvm-web's menu fills in the address kvm-netboot last published (`${boot-host}`), so the entry keeps working after the hub's lease changes. `kvm-iscsi` is part of `kvm-netboot` as well as `tgt`: restarting kvm-netboot after a new lease runs `restore` again, which waits up to 30 s (`ISCSI_LUNS_ADDRESS_WAIT`) for the new address and moves tgt's portal to it. Once enabled it is also wanted by `kvm-netboot`, so `netboot_control enable` starts it again after a disable. Entries made before this change, or with a fixed `ADDR`, hold a literal address: delete and re-add them after the address changes.
+- The list command reads tgt's live portals as well as the configured one. During the short window after kvm-netboot publishes a new address and before `restore` finishes, `portal` is the new configured endpoint but `actualPortals` still shows the old one and the LUN list is not configured/healthy. Once they match exactly, the portal is healthy again; an extra wildcard portal is also reported rather than silently trusted.
 - Only the addresses in `ISCSI_ALLOWED_INITIATORS` may log in. There is no CHAP: iPXE would need the secret in the boot menu, which any host on the boot network can download. Keep iSCSI on the isolated boot network.
 - kvm-web runs the helper as root (kvm-web runs as root) on a worker thread. Creating and deleting a LUN need an admin; deleting also needs a confirm token, and is refused while a target has a session open.
 
@@ -42,11 +43,102 @@ In that failure state the LUN list is reported as not configured with the reason
 
 To recover, reattach the originally approved volume and mount the same filesystem at the same mountpoint, then restart `kvm-iscsi` or run the documented `restore` command. Once the exact identity is visible again, startup proceeds normally and the existing LUN files are exported. If the disk was intentionally replaced, first review what happened to the old files, then update the UUID in `ISCSI_EXPECTED_MOUNT`; the helper does not copy or migrate data. If a covering mount caused the refusal, unmount the covering filesystem only through the operator's normal storage procedure. Do not clear the setting as a shortcut around a missing production disk.
 
+## Rescue preflight
+
+Before the [R06 single-writer trial](../../plans/REMOTE-ACCEPTANCE-2026-12-19.md#r06),
+complete [W05](../../plans/MANUAL-CHECKLIST-2026-12-19.md#w05) and
+[W06](../../plans/MANUAL-CHECKLIST-2026-12-19.md#w06). Use the
+[iSCSI work-disk variant](../images/alpine-rescue/README.md#optional-iscsi-work-disk).
+Run the [checker](../scripts/rescue_preflight.py) from the reviewed release on the hub
+with permission to read the configuration, mount identities, bundle and tgt inventory.
+It only asks tgt for target and portal listings. It never opens the backing image,
+logs in, exports, formats, mounts, changes boot settings or writes a marker.
+
+Keep a private plan outside the served directory and repository. This fictional example
+uses a placeholder digest and cannot pass unchanged. Take the SHA-256 of the approved
+build's `meta.json` from an independent build record. Compare it to the installed
+bundle. Use the UUID of the hub's dedicated backing volume for `backing_uuid`.
+The owner must separately identify the disposable **guest** filesystem on the named
+LUN and confirm sole use, network isolation, working BMC or local console recovery
+(`bmc` or `local_console`) and an exit to normal boot. Leave unknown facts unset.
+
+```json
+{
+  "target_id": "trial",
+  "target_ip": "192.168.66.20",
+  "portal": "192.168.66.1:3260",
+  "iqn": "iqn.2026-12.lan.example:rescue",
+  "lun": 1,
+  "backing_uuid": "11111111-2222-4333-8444-555555555555",
+  "bundle_sha256": "<approved manifest SHA-256 in lowercase hex>",
+  "owner": {
+    "iqn": "iqn.2026-12.lan.example:rescue",
+    "lun": 1,
+    "filesystem": "ext4",
+    "whole_device": true,
+    "preprovisioned": true,
+    "disposable": true,
+    "exclusive": true,
+    "isolated": true,
+    "recovery": "bmc",
+    "normal_boot": true
+  }
+}
+```
+
+```sh
+python3 -B scripts/rescue_preflight.py --plan "$PRIVATE_PLAN" --bundle "$NETBOOT_RESCUE_ROOT"
+```
+
+A successful synthetic run prints the following.
+
+```text
+OBSERVED against plan
+PASS bundle
+PASS backing
+PASS inventory
+PASS portal
+PASS lun
+PASS initiator
+PASS idle
+OWNER acknowledgements
+PASS filesystem
+PASS isolation
+PASS recovery
+MANUAL R06 requires approval, target mount, two-boot marker check and restoration.
+PASS preflight only
+```
+
+Stop on any block or nonzero exit. An unreadable prerequisite also blocks dependent
+checks. For `bundle`, compare the manifest, boot artifacts, repository, overlay and
+target tuple. This preflight requires the built-in address to agree with the current
+portal even if the boot menu can override it. For `backing`, check the required
+`ISCSI_EXPECTED_MOUNT` guard. For `inventory`, check the daemon and readable, unambiguous
+exports. Check that the only listener is the intended portal, only one disk is
+exported under the intended IQN at LUN 1, the backing file has no second export,
+and the configured and effective ACLs name just the intended client. The LUN must
+be idle **before** boot. A later matching session is expected during R06.
+Recheck immediately before the approved window and after any change. This snapshot
+does not reserve the disk, test network reachability or prove persistence.
+
+### R06 capture sheet
+
+Keep the completed sheet private. Publish only a redacted outcome and release reference.
+
+| Stage | Operator record |
+|---|---|
+| Approval | UTC window, operator, change approval, release, approved manifest digest and target identity |
+| Recovery | W05 normal boot and independent console check, W06 isolated link and dedicated volume identity, initial boot and export policy |
+| Preflight | Timestamp, intended tuple, owner evidence, check output and exit code, stop reason if blocked |
+| Boot 1 | RAM boot duration, one matching session, mount source and status, unique marker reference, retained diagnostic names and byte counts, sync and clean unmount |
+| Boot 2 | Same target and bundle, boot duration, mount status, matching marker result, wrong token refused, retained diagnostics and byte counts |
+| Restore | Clean unmount, session teardown, original export policy and normal boot confirmed, time and outstanding exceptions |
+
 ## API
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/iscsi/luns` | `{configured, reason?, daemonRunning, portal, allowedInitiators, maxLunBytes, freeBytes, luns:[{name, iqn, target, size, allocated, exported, sessions, initiators}]}`. Any signed-in user. |
+| GET | `/api/iscsi/luns` | `{configured, reason?, daemonRunning, portal, actualPortals, allowedInitiators, maxLunBytes, freeBytes, luns:[{name, iqn, target, size, allocated, exported, sessions, initiators}]}`. Any signed-in user. `portal` is the configured current endpoint; `actualPortals` is what tgt is listening on, and a mismatch makes the list unusable until restore catches up. |
 | POST | `/api/iscsi/luns` | `{name, sizeMiB, bootEntry?, bootName?}` → 201 `{lun, image?, bootEntryError?}`. Admin. `bootEntry: true` adds a boot catalog entry for the LUN. |
 | DELETE | `/api/iscsi/luns/<name>` | `{confirm_token}` from `POST /api/auth/confirm {"action":"iscsi_lun_delete"}` → `{deleted, iqn, target, removedImages}`. Admin. 409 while a session is open. The LUN's boot entries are removed with it. |
 

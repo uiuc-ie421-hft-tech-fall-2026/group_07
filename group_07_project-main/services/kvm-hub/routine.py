@@ -25,6 +25,14 @@ hub looks again, archives the whole log once more, clears it, reads it back to c
 run for evaluation/score.py. A declined, expired or blocked proposal is not repeated while the log stays
 full (an operator can ask again).
 
+The approval is for exactly what the admin was shown: the approval is bound to the sweep archive's
+digest, the server's identity in bmc-targets.ini and the generation of the log the archive came from
+(log_fingerprint/target_fingerprint). At the decision boundary the hub rechecks all three against the
+current evidence: a replaced or missing archive, a target whose connection settings changed, or a log
+that gained or lost entries since the archive voids the approval — nothing is cleared, and the changed
+log is still archived whole so no evidence is lost. Only when every recheck matches does the one clear
+go out, and a decide for the same conversation can never run twice.
+
 Settings live in /etc/kvm/routine.conf (KVM_ROUTINE_CONF), edited by admins on the Servers page:
 ENABLED, SEL_FULL_PERCENT, SEL_CLEAR (propose or off), ROUTINE_CLEAR_GRANT and KEEP_REPORTS.
 """
@@ -144,6 +152,30 @@ def read_json(path, default=None):
 
 def file_sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def log_fingerprint(events, entries):
+    """Names one generation of the log: how many entries the BMC reported, and which entries in which
+    order. An entry that arrived, left or moved since makes another generation, so an approval bound
+    to one generation never clears another."""
+    keys = [event_key(event) for event in events]
+    text = json.dumps({"entries": entries, "events": keys}, separators=(",", ":"), default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+# What makes a target the same machine for an approved clear: where the BMC is reached, how and as whom.
+# Not the password — rotating one does not make another server, and even hashed it has no place in a
+# state file — and not settings the clear never uses (fan floor, virtual media, the rescue inventory).
+TARGET_IDENTITY = ("host", "ipmi_port", "user", "driver", "access", "interface", "cipher_suite",
+                   "redfish", "verify_tls")
+
+
+def target_fingerprint(target):
+    """Names the exact target a clear would go to. Editing bmc-targets.ini so the name points at
+    another BMC, another login or another transport voids approvals based on the old one."""
+    identity = {key: target.get(key) for key in TARGET_IDENTITY}
+    text = json.dumps(identity, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 # Settings -----------------------------------------------------------------------------------
@@ -323,7 +355,11 @@ class Sweep:
                     candidates.append({"id": f"sel-{slug(name)}-{stamp(started)}", "kind": "sel_clear",
                                        "server": name, "detected_at": started, "percent_used": sel.get("percent"),
                                        "entries": sel.get("entries"), "overflow": sel.get("overflow"),
-                                       "archive": archive, "finding": full["id"]})
+                                       "archive": archive, "finding": full["id"],
+                                       # The exact target this archive came from, as it is configured now:
+                                       # an approval is for this machine, not for whatever the name means
+                                       # after a later edit of bmc-targets.ini.
+                                       "target": target_fingerprint(self.hub.targets[name])})
             servers[name] = {"read_at": started, "power": entry.get("power"), "error": entry.get("error")}
             if sel is not None:
                 servers[name].update(sel_seen=[event_key(event) for event in sel["events"]],
@@ -474,7 +510,8 @@ class Sweep:
                               "percent_used": sel.get("percent"), "overflow": sel.get("overflow"),
                               "complete": complete, "events": events})
             self._prune_archives(name)
-            return {"path": str(path), "sha256": file_sha256(path), "events": len(events), "complete": complete}
+            return {"path": str(path), "sha256": file_sha256(path), "events": len(events),
+                    "complete": complete, "log_fingerprint": log_fingerprint(events, entries)}
         except Exception as error:  # a failed read or write: no archive, so no clear either
             return {"error": short(error), "events": 0, "complete": False}
 
@@ -713,13 +750,17 @@ class RoutineActions:
         now = self._after(candidate.get("detected_at"))
         how = "has overflowed" if candidate.get("overflow") else f"is {candidate.get('percent_used')}% full"
         title = f"Clear the BMC event log of {name}"
+        target = self.hub.targets.get(name)
         session = {
             "id": f"c{time.time_ns():x}", "server": name, "fault": FAULT, "candidate": candidate["id"],
             "episode": candidate.get("episode"), "state": "awaiting_approval",
             "detected_at": candidate.get("detected_at") or now, "proposed_at": now,
             "agent_first_test": FIRST_TEST,
             "evidence": {"percent_used": candidate.get("percent_used"), "entries": candidate.get("entries"),
-                         "overflow": candidate.get("overflow"), "archive": archive},
+                         "overflow": candidate.get("overflow"), "archive": archive,
+                         # The archive's target, recorded by the sweep; the current one's only for a
+                         # candidate from before the sweep recorded it.
+                         "target": candidate.get("target") or (target_fingerprint(target) if target else None)},
             "proposal": {"tool": "clear_event_log", "arguments": {"server": name}, "title": title, "level": "full"},
             "recovery_criterion": "event log below SEL_FULL_PERCENT after the clear",
             "plan": None, "conversation": None, "approval": None, "action": None, "verify": None,
@@ -805,6 +846,24 @@ class RoutineActions:
         blocked = self._blocked(name) if name in self.hub.targets else f"{name} is no longer configured"
         if blocked:
             return stop("not_run", f"Not cleared: {blocked}.")
+        # The approval is for exactly what the admin was shown: this server as it is configured, the
+        # sweep's archive as it was written, and the generation of the log the archive came from.
+        # Recheck all three against current evidence; a drifted one voids the approval.
+        evidence = session.get("evidence") or {}
+        bound_target = evidence.get("target")
+        if bound_target and target_fingerprint(self.hub.targets[name]) != bound_target:
+            return stop("not_run", f"Not cleared: {name}'s settings in bmc-targets.ini changed since the "
+                                   "log was archived, so the name may no longer be the machine the approval "
+                                   "was for; nothing was done.")
+        sweep_archive = evidence.get("archive") or {}
+        try:
+            digest = file_sha256(sweep_archive["path"])
+        except (KeyError, OSError, TypeError) as error:
+            return stop("not_run", f"Not cleared: the archive the approval was based on is missing "
+                                   f"({short(error, 100)}); nothing was done.")
+        if digest != sweep_archive.get("sha256"):
+            return stop("not_run", "Not cleared: the archive the approval was based on has changed on disk "
+                                   "since it was written; nothing was done.")
         threshold = int(values["SEL_FULL_PERCENT"])
         # Look again: the log may have been cleared meanwhile, or have grown. Archive it whole once more.
         try:
@@ -825,6 +884,12 @@ class RoutineActions:
         if archive.get("error") or not archive["complete"]:
             why = archive.get("error") or f"only {archive['events']} of {sel['entries'] or '?'} entries could be read"
             return stop("not_run", f"The log could not be archived whole before the clear ({why}); nothing was done.")
+        bound_log = sweep_archive.get("log_fingerprint")
+        if bound_log and archive.get("log_fingerprint") != bound_log:
+            return stop("not_run", f"Not cleared: {name}'s event log changed since the archive the approval "
+                                   f"was based on, so the approval no longer matches this log; nothing was "
+                                   f"done. The changed log is archived whole at {archive['path']}; run the "
+                                   "check again to review it fresh.")
         self._update(session_id, state="acting", approval=approval, pre_clear_archive=archive)
         self.agents.note(conversation, f"Approved by {user}. Archived all {archive['events']} entries again "
                          f"({archive['path']}); clearing {name}'s event log through its BMC.")

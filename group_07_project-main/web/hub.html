@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <title>Hub · Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <script src="ui_prefs.js?v=wake1"></script>
+    <script src="ui_prefs.js?v=temp1"></script>
     <link rel="stylesheet" href="styles.css?v=wake1" />
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <script src="ai_banner.js?v=psu1" defer></script>
@@ -81,6 +81,14 @@
 
     <main class="hub-main">
       <div id="hub-error" class="hub-bad" role="alert" hidden></div>
+
+      <section class="hub-section" aria-labelledby="camera-title">
+        <h2 id="camera-title">Camera</h2>
+        <div class="hub-row">
+          <a class="btn btn-primary" id="hub-camera-view" href="/whep/webcam/" target="_blank" rel="noopener">View camera</a>
+          <span class="hub-note">Opens the hub webcam in a new tab when configured.</span>
+        </div>
+      </section>
 
       <!-- Connect a PC -->
       <section class="hub-section" aria-labelledby="connect-title">

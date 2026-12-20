@@ -46,3 +46,18 @@ before using health status as evidence.
 Set `CAPTURE_NODE=1` in `/etc/kvm/monitor.conf` and enable `kvm-monitor` to
 receive a capture-node alert when the incoming frames go stale, regardless of
 target power state. Configure a webhook or email channel there for delivery.
+
+## USB webcam attached to the hub
+
+For an ordinary USB camera, set `KVM_CAPTURE_MODE=webcam` in
+`/etc/kvm/capture-hub.env` and select its capture device with `KVM_VIDEO_DEVICE`
+(prefer a stable `/dev/v4l/by-id/` path). During an authorized change window,
+restart `kvm-stream` to apply the configuration. Webcam mode uses the separate
+`webcam` stream and runtime frame files under `/run/kvm/webcam_frame*`.
+
+Open **Hub → View camera** in a signed-in browser. The server console's `hdmi`
+stream is unavailable in this mode. The separate webcam frame files keep room
+imagery out of server screen observations, and signed HDMI player URLs cannot
+authorize the webcam reader. Restore the previous capture configuration before
+returning to a server HDMI capture device or rolling back to a release without
+webcam mode.

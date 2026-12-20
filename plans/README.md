@@ -30,6 +30,7 @@ Read and maintain the affected entries alongside both consolidated status ledger
 | [IPMI-CONSOLE-PARITY-2026-12-18.md](IPMI-CONSOLE-PARITY-2026-12-18.md) | Supermicro ATEN console capability/endpoint inventory, product coverage matrix, first backend parity slice, and remaining slices for issue #18 |
 | [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md) | The measurement experiment loop design: benchmark runs, noise-aware before/after comparison, and the slices that close BIOS optimization's core gap |
 | [RECOVERY-EVIDENCE-2026-12-19.md](RECOVERY-EVIDENCE-2026-12-19.md) | AG05 fake-clock evidence for incomplete recovery prerequisites and approval-time target drift. |
+| [REL09-HEALTH-CHECK-2026-12-19.md](REL09-HEALTH-CHECK-2026-12-19.md) | Offline core, optional and startup-state fixtures for the proposed post-deploy checklist. |
 | [HARDWARE-TEST-PLAN.md](HARDWARE-TEST-PLAN.md) | Targets vs. what has been tested, a table of every software component and its gaps, a step-by-step hardware test for each untested path, and everything still missing |
 | [SCOPE-VS-IMPLEMENTATION-2026-12-17.md](SCOPE-VS-IMPLEMENTATION-2026-12-17.md) | Every originally intended feature (MVP, platform, direction, stretch, research) mapped to its current degree of implementation |
 | [OUTLINE-VS-IMPLEMENTATION-2026-12-17.md](OUTLINE-VS-IMPLEMENTATION-2026-12-17.md) | The original 13-feature outline scored criterion by criterion, plus goals added after the outline and their status |

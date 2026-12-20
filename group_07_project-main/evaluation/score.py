@@ -122,6 +122,38 @@ def first_test_stats(runs):
     return len(results), (sum(results) / len(results) if results else None)
 
 
+def review_cases(pairs, catalog):
+    """Count observed choices separately from choices comparable to the current catalog."""
+    cases = []
+    faults = set()
+    for raw, run in pairs:
+        fault = raw.get("fault")
+        if isinstance(fault, str):
+            fault = fault.strip().lower().replace("-", "_")
+        if not isinstance(fault, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_]{0,63}", fault):
+            fault = None
+        if fault:
+            faults.add(fault)
+        first = run["agent_first_test"]
+        used = set(run["expected_first_tests"])
+        if first is not None:
+            used.add(first)
+        unknown = sorted(used.difference(catalog)) if catalog is not None else None
+        comparable = first is not None and unknown == []
+        cases.append({"scenario_id": run["scenario_id"], "fault": fault, "evidence": run["evidence"],
+                      "agent_first_test": first, "unrecognized_test_ids": unknown,
+                      "comparable": comparable, "accepted": run["first_test_correct"] if comparable else None})
+    total = len(cases)
+    observed = sum(case["agent_first_test"] is not None for case in cases)
+    compared = sum(case["comparable"] for case in cases)
+    accepted = sum(case["accepted"] is True for case in cases)
+    return {"cases": cases, "run_count": total, "fault_classes": sorted(faults),
+            "distinct_fault_count": len(faults), "observed_count": observed, "comparable_count": compared,
+            "accepted_count": accepted, "first_test_coverage": observed / total if total else None,
+            "comparable_coverage": compared / total if total else None,
+            "accuracy_among_comparable": accepted / compared if compared else None}
+
+
 def score(document):
     if not isinstance(document, dict) or not isinstance(document.get("runs"), list):
         raise EvaluationError("input must contain a runs array")
@@ -146,7 +178,16 @@ def score(document):
     catalog = known_test_ids()
     used = {test for run in runs for test in run["expected_first_tests"]}
     used.update(run["agent_first_test"] for run in runs if run["agent_first_test"] is not None)
-    return {"runs": runs, "summary": {
+    review = {
+        mode: review_cases(((raw, row) for raw, row in zip(document["runs"], runs) if row["mode"] == mode), catalog)
+        for mode in ("hardware", "replay")
+    }
+    # A run file cannot certify its own provenance or substitute for the operator's review.
+    review["catalog_available"] = catalog is not None
+    review["hardware_cases_awaiting_review"] = [row["scenario_id"] for row in hardware]
+    review["human_review_count_pending"] = len(hardware)
+    review["incomplete"] = unfinished
+    return {"runs": runs, "review": review, "summary": {
         "hardware_median_time_to_recovery_s": median,
         "unrecognized_test_ids": None if catalog is None else sorted(used - set(catalog)),
         "run_count": len(runs), "hardware_run_count": len(hardware),

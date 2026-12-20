@@ -510,9 +510,24 @@ class FanController:
         self.engaged = False        # the hub owns, or is about to take, the BMC's full mode
         self.saved_mode = None      # the BMC's mode before the hub engaged
         self.owner = None           # identity of the BMC named by an engaged recovery record
+        self.target_owner = None    # current-sidecar identity evidence, when ownership had to be established
+        self.target_owner_at = None
         self.ownership_blocked = False  # a recovered record names another BMC: never write here
+        self.owner_evidence_invalid = False  # explicit damaged owner evidence must survive saves
         self.restore_pending = False    # a hand-back was attempted but has no confirming readback
         self.restore_fault = None       # the unresolved-restore fault currently shown in fault
+        self.restore_target = None      # the mode hand-back most recently requested, while evidence is relevant
+        self.restore_requested_at = None
+        self.restore_confirmed_at = None
+        # Mode evidence is deliberately separate from duty writes. observed_mode is the
+        # latest successful readback, even when it disproves the request; the confirmed
+        # fields change only when a requested takeover or hand-back reads back exactly.
+        self.observed_mode = None
+        self.observed_mode_at = None
+        self.last_confirmed_mode = None
+        self.last_confirmed_at = None
+        self.last_confirmed_owner = None
+        self.sample_fresh = False       # the last tick ran on fresh telemetry
         self.fault = None
         self.last_tick = None
         self.stale_ticks = 0
@@ -562,6 +577,88 @@ class FanController:
         return {key: value for key, value in owner.items() if value}
 
     @staticmethod
+    def _identity_record(value):
+        """A small JSON-safe ownership record restricted to non-secret identity evidence."""
+        if not isinstance(value, dict):
+            return None
+        clean = {}
+        for key in ("host", "backend", "driver", "guid", "serial", "board", "manufacturer"):
+            found = identity_text(value.get(key))
+            if found:
+                clean[key] = found
+        return clean or None
+
+    @staticmethod
+    def _evidence_time(value):
+        """A plausible Unix timestamp from recovery evidence, or None."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return None
+        return int(value) if 0 <= value < 4_102_444_800 else None  # before 2100-01-01
+
+    def _current_ownership(self):
+        """Read and remember the ownership evidence for the sidecar's current target."""
+        owner = self._ownership()
+        self.target_owner = owner
+        self.target_owner_at = int(self.wall())
+        return owner
+
+    def _target_reference(self):
+        """Best current-target evidence available without provoking a fresh hardware probe."""
+        if isinstance(self.target_owner, dict) and self.target_owner:
+            return self.target_owner
+        reference = {"host": identity_text(self.config.get("host")),
+                     "backend": identity_text(getattr(self.backend, "name", None))}
+        describe = getattr(self.backend, "describe", None)
+        if callable(describe):
+            reference["driver"] = identity_text(describe())
+        return {key: value for key, value in reference.items() if value}
+
+    def _target_matches(self, owner):
+        """Whether recorded ownership evidence may describe this sidecar's current target.
+
+        Empty evidence is not a match: it is simply silent. Host-only evidence remains
+        conservative, while a richer target record (captured when ownership was established)
+        can still match the same hardware across a management-address change.
+        """
+        clean = self._identity_record(owner)
+        if not clean:
+            return False
+        target = self._identity_record(self.target_owner)
+        if target and clean == target:
+            # Equality with evidence captured when this process established ownership is a
+            # valid in-process binding even in hostless test harnesses. Do not persist that
+            # shortcut across a restart: a backend name alone is not a BMC identity.
+            return True
+        if not any(clean.get(key) for key in ("host", "guid", "serial", "board")):
+            return False
+        return self._same_owner(clean, self._target_reference())
+
+    def _read_mode(self):
+        """Read the BMC fan mode and retain when that observation was made."""
+        mode = self.backend.read_mode()
+        self.observed_mode = mode
+        self.observed_mode_at = int(self.wall())
+        return mode
+
+    def _confirm_mode(self, mode, owner):
+        """Mark a requested mode as confirmed by the readback just made."""
+        self.last_confirmed_mode = mode
+        self.last_confirmed_at = self.observed_mode_at or int(self.wall())
+        self.last_confirmed_owner = self._identity_record(owner)
+
+    def _control_view(self):
+        """(controller owner, suppression reason), derived only from mode/ownership evidence."""
+        if self.ownership_blocked:
+            return "unknown", self.fault or "fan ownership evidence does not match the selected sidecar target"
+        if self.restore_pending:
+            return "unknown", "a fan hand-back has not been confirmed by matching mode readback"
+        if self.engaged:
+            if self.last_confirmed_mode == "full" and self._target_matches(self.last_confirmed_owner):
+                return "hub", None
+            return "unknown", "hub fan ownership has not been confirmed by matching mode readback"
+        return "bmc", None
+
+    @staticmethod
     def _same_owner(saved, current):
         """Whether ownership evidence admits that two records are the same BMC.
 
@@ -599,6 +696,7 @@ class FanController:
 
     def _ownership_invalid(self):
         self.ownership_blocked = True
+        self.owner_evidence_invalid = True
         self.restore_pending = True
         self.fault = ("The fan recovery ownership evidence is damaged; not touching this BMC; "
                       "check the original BMC directly")
@@ -625,9 +723,23 @@ class FanController:
             self.profile = saved["profile"]
         if saved.get("saved_mode") in SupermicroIpmiBackend.MODES:
             self.saved_mode = saved["saved_mode"]
-        owner_invalid = "owner" in saved and not isinstance(saved.get("owner"), dict)
-        if isinstance(saved.get("owner"), dict):
-            self.owner = saved["owner"]
+        if saved.get("observed_mode") in SupermicroIpmiBackend.MODES:
+            self.observed_mode = saved["observed_mode"]
+            self.observed_mode_at = self._evidence_time(saved.get("observed_mode_at"))
+        if saved.get("last_confirmed_mode") in SupermicroIpmiBackend.MODES:
+            self.last_confirmed_mode = saved["last_confirmed_mode"]
+            self.last_confirmed_at = self._evidence_time(saved.get("last_confirmed_at"))
+            self.last_confirmed_owner = self._identity_record(saved.get("last_confirmed_owner"))
+        if saved.get("restore_target") in SupermicroIpmiBackend.MODES:
+            self.restore_target = saved["restore_target"]
+            self.restore_requested_at = self._evidence_time(saved.get("restore_requested_at"))
+            self.restore_confirmed_at = self._evidence_time(saved.get("restore_confirmed_at"))
+        raw_owner = saved.get("owner")
+        owner_invalid = "owner" in saved and not isinstance(raw_owner, dict)
+        if isinstance(raw_owner, dict):
+            self.owner = self._identity_record(raw_owner)
+            if raw_owner and not self.owner:
+                owner_invalid = True
         # A saved target outside today's bounds is dropped, not clamped.
         targets = saved.get("targets")
         if isinstance(targets, dict):
@@ -638,9 +750,13 @@ class FanController:
                         self.targets[name] = value
         if saved.get("engaged"):
             self.engaged = True
+            if self.restore_target is None and self.saved_mode in SupermicroIpmiBackend.MODES:
+                # Legacy recovery records predate explicit restore evidence; the saved mode is
+                # still the only mode hand-back may request.
+                self.restore_target = self.saved_mode
             if owner_invalid:
                 self._ownership_invalid()
-            elif self.owner and not self._same_owner(self.owner, self._ownership()):
+            elif self.owner and not self._same_owner(self.owner, self._current_ownership()):
                 self._ownership_mismatch()
             else:
                 self.release("the sidecar restarted with the fans recorded under hub control")
@@ -652,11 +768,29 @@ class FanController:
         try:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
             temporary = self.state_path.with_suffix(".tmp")
+            record = {"mode": self.mode, "profile": self.profile,
+                      "engaged": self.engaged, "saved_mode": self.saved_mode,
+                      "targets": self.targets}
+            owner = self._identity_record(self.owner) if self.engaged else None
+            if owner:
+                record["owner"] = owner
+            elif not self.engaged or self.owner_evidence_invalid:
+                # Missing owner evidence means a legacy record, while an explicit null means
+                # the recovery evidence itself was damaged. Preserve that distinction.
+                record["owner"] = None
+            if self.observed_mode in SupermicroIpmiBackend.MODES:
+                record["observed_mode"] = self.observed_mode
+                record["observed_mode_at"] = self.observed_mode_at
+            if self.last_confirmed_mode in SupermicroIpmiBackend.MODES:
+                record["last_confirmed_mode"] = self.last_confirmed_mode
+                record["last_confirmed_at"] = self.last_confirmed_at
+                record["last_confirmed_owner"] = self._identity_record(self.last_confirmed_owner)
+            if self.restore_target in SupermicroIpmiBackend.MODES:
+                record["restore_target"] = self.restore_target
+                record["restore_requested_at"] = self.restore_requested_at
+                record["restore_confirmed_at"] = self.restore_confirmed_at
             with open(temporary, "w") as stream:
-                stream.write(json.dumps({"mode": self.mode, "profile": self.profile,
-                                         "engaged": self.engaged, "saved_mode": self.saved_mode,
-                                         "owner": self.owner if self.engaged else None,
-                                         "targets": self.targets}))
+                stream.write(json.dumps(record))
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, self.state_path)
@@ -698,6 +832,12 @@ class FanController:
                 raise FanError("invalid_profile")
             if mode == "auto" and not self.config.get("fan_control"):
                 raise FanError("fan_control_disabled")
+            if mode == "auto" and self.ownership_blocked:
+                raise FanError("fan_ownership_uncertain",
+                               "the fan ownership record does not match this sidecar target")
+            if mode == "auto" and self.restore_pending:
+                raise FanError("fan_restore_unconfirmed",
+                               "the previous fan hand-back has not been confirmed by matching readback")
             if mode == "auto" and self.mode != "auto":
                 self.check_control()
             if profile is not None and profile != self.profile:
@@ -809,14 +949,20 @@ class FanController:
 
     def engage(self):
         if self.restore_pending:
-            raise FanError("the previous fan hand-back has not been confirmed")
+            raise FanError("fan_restore_unconfirmed",
+                           "the previous fan hand-back has not been confirmed by matching readback")
         if self.engaged:
             return
-        self.saved_mode = self.backend.read_mode()
-        owner = self._ownership()
+        self.saved_mode = self._read_mode()
+        owner = self._current_ownership()
         self.engaged = True
         self.owner = owner
         self._forget_writes()
+        # A new takeover supersedes any older completed hand-back evidence. The initial
+        # mode read above is an observation, not confirmation of a requested write.
+        self.restore_target = None
+        self.restore_requested_at = None
+        self.restore_confirmed_at = None
         # The state file is the ownership record. Write the intent before touching the BMC:
         # a crash after this point can always be handed back, while a crash before the mode
         # write only causes a harmless extra hand-back. A full reading is evidence, not
@@ -828,12 +974,18 @@ class FanController:
             raise FanError(STATE_SAVE_FAILED)
         self.backend.set_mode("full")
         try:
-            confirmed = self.backend.read_mode()
+            confirmed = self._read_mode()
         except FanError as error:
             raise FanError(f"the fan takeover could not be confirmed ({error})") from error
         if confirmed != "full":
             raise FanError(f"the fan takeover could not be confirmed (the BMC reads {confirmed}, not full)")
+        self._confirm_mode("full", owner)
         self.restore_pending = False
+        # The first save protected recovery intent before the write. This second one records
+        # the evidence that the write was confirmed, so an interrupted process does not restart
+        # with only the older pre-takeover observation. The hand-back record remains the safe
+        # part even if this evidence update cannot be written.
+        self._save()
         self._record("engage", f"Took over the fans (BMC mode was {self.saved_mode})")
 
     def release(self, reason):
@@ -847,6 +999,13 @@ class FanController:
                 return False
             self.restore_pending = True
             target = self.saved_mode
+            if target in SupermicroIpmiBackend.MODES:
+                self.restore_target = target
+                self.restore_requested_at = int(self.wall())
+            else:
+                self.restore_target = None
+                self.restore_requested_at = None
+            self.restore_confirmed_at = None
             if target not in SupermicroIpmiBackend.MODES:
                 # Damaged or partial recovery evidence is not permission to guess. In particular,
                 # never rewrite an operator's deliberate full mode to a lower automatic mode.
@@ -868,7 +1027,7 @@ class FanController:
                 self._incident("hand_back_failed", self.fault)
                 return False
             try:
-                confirmed = self.backend.read_mode()
+                confirmed = self._read_mode()
             except FanError:
                 self.fault = "The fan hand-back could not be confirmed; check the BMC directly"
                 self.restore_fault = self.fault
@@ -882,6 +1041,9 @@ class FanController:
                 self._record("fault", self.fault)
                 self._incident("hand_back_unconfirmed", self.fault)
                 return False
+            confirmation_owner = self._identity_record(self.owner) or self._target_reference()
+            self._confirm_mode(target, confirmation_owner)
+            self.restore_confirmed_at = self.observed_mode_at
             self.engaged = False
             self.owner = None
             self.restore_pending = False
@@ -907,6 +1069,7 @@ class FanController:
             dt = 0 if self.last_tick is None else min(max(now - self.last_tick, 0), 30)
             self.last_tick = now
             if not snapshot.get("reachable") or snapshot.get("stale"):
+                self.sample_fresh = False
                 self.stale_ticks += 1
                 if self.engaged and self.stale_ticks >= STALE_TICKS and \
                         self.release("BMC telemetry is stale"):
@@ -914,6 +1077,7 @@ class FanController:
                     self._incident("stale", self.fault)
                 return
             self.stale_ticks = 0
+            self.sample_fresh = True
             self.observed_at = snapshot.get("observed_at")
             sensors = [item for item in snapshot.get("sensors") or [] if isinstance(item, dict)]
             self._watch_fans(sensors, now)
@@ -1198,16 +1362,47 @@ class FanController:
             duties = [zone["duty"] for zone in zones if zone["duty"] is not None]
             # Fan power rises roughly with the cube of speed.
             power = round(100 * sum((duty / 100) ** 3 for duty in duties) / len(duties)) if duties else None
+            controller_owner, suppression = self._control_view()
+            confirmed_current = bool(self.last_confirmed_mode) and self._target_matches(self.last_confirmed_owner)
+            closed_loop = (controller_owner == "hub" and self.mode == "auto" and
+                           bool(self.config.get("fan_control")) and self.sample_fresh)
+            describe = getattr(self.backend, "describe", None)
+            driver = describe() if callable(describe) else None
+            owner = self._identity_record(self.owner)
+            confirmed_owner = self._identity_record(self.last_confirmed_owner)
             return {
                 "mode": self.mode, "profile": self.profile, "profiles": list(PROFILES),
                 "control_enabled": bool(self.config.get("fan_control")),
-                "backend": getattr(self.backend, "name", None),
+                "backend": getattr(self.backend, "name", None), "driver": driver,
                 "engaged": self.engaged, "bmc_mode": self.saved_mode if self.engaged else None,
                 "fault": self.fault, "override": self.override, "observed_at": self.observed_at,
+                "sample_fresh": self.sample_fresh,
                 "min_duty": max(self.config.get("fan_min_duty", 20), PROFILES[self.profile]["floor"]),
                 "zones": zones, "fan_power_pct": power,
                 "warnings": self.fan_warnings(),
                 "decisions": list(self.decisions)[:20],
+                # Ownership and restoration evidence. A duty number in zones[].written is only
+                # the last command sent; these fields say whether mode readback supports the
+                # conclusion that the closed loop (or a completed hand-back) is in control.
+                "controller_owner": controller_owner,
+                "closed_loop_active": closed_loop,
+                "control_suppressed": suppression is not None,
+                "control_suppressed_reason": suppression,
+                "owner": owner,
+                "owner_matches_target": self._target_matches(owner) if owner else None,
+                "ownership_blocked": self.ownership_blocked,
+                "target_identity": self._identity_record(self._target_reference()),
+                "target_identity_at": self.target_owner_at,
+                "restore_pending": self.restore_pending,
+                "restore_target": self.restore_target,
+                "restore_requested_at": self.restore_requested_at,
+                "restore_confirmed_at": self.restore_confirmed_at,
+                "observed_mode": self.observed_mode,
+                "observed_mode_at": self.observed_mode_at,
+                "last_confirmed_mode": self.last_confirmed_mode,
+                "last_confirmed_at": self.last_confirmed_at,
+                "last_confirmed_owner": confirmed_owner,
+                "last_confirmed_current": confirmed_current if self.last_confirmed_mode else None,
             }
 
 

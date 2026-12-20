@@ -129,13 +129,13 @@ BMC virtual media is separate from the hub's USB routes: the BMC itself presents
 | GET | `/api/netboot` | — → `{enabled,status,controlStatus,controlError?,host,menuUrl,imageRoot,imageCount,catalogStatus,catalogError?,current}`. `controlStatus` is `idle`, `applying`, `succeeded`, or `failed`. `catalogStatus` is `ok`, or `degraded` when kvm-web found the catalog file damaged at startup and did not load it; `catalogError` says why. |
 | PATCH | `/api/netboot` | `{enabled: bool}` | Returns 202 while the isolated systemd service change runs; poll GET until completion. A concurrent change returns 409. Replaces old split `status`/`enable`. |
 | GET | `/api/boot-images` | Netboot/PXE catalog (not USB uploads) → `{images[],localFiles[],maxImageBytes,catalogStatus,catalogError?}` |
-| POST | `/api/boot-images/import` | `{source:"local"|"url"|"iscsi"|"ipxe", name, filename?|url?|target?}`. `ipxe` registers a plain HTTP(S) `.ipxe` URL and chains it at boot; reachability is unverified. |
+| POST | `/api/boot-images/import` | `{source:"local"|"url"|"iscsi"|"ipxe", name, filename?|url?|target?}`. `ipxe` registers a plain HTTP(S) `.ipxe` URL and chains it at boot; reachability is unverified. With `NETBOOT_HTTP_HOST=auto`, a URL on the currently published boot listener is stored as `http://hub/...` and expanded to the menu's current boot server. |
 | DELETE | `/api/boot-images/:id` | |
 | GET | `/api/boot/current` | |
 | POST | `/api/boot/select` | `{id}` |
 | POST | `/api/boot/clear` | `{}` — empties the selection: the menu falls back to local-disk boot. Same catalog-change discipline as select. |
-| GET | `/api/netdisk/status` | `{nfs:{status:"not_configured"|"incomplete"|"ready_for_validation",bundlePresent,exportConfigured,targetMountVerified:false,persistenceVerified:false},iscsi:{status:"not_configured"|"ready_for_validation"}}`. The additional `rescue` object reports `backend` (nfs, iscsi or unknown), `status`, `bundlePresent` including the overlay, `storageConfigured`, and both verification flags as false. File presence and service configuration do not prove a live export, a usable LUN or target persistence. iSCSI is `ready_for_validation` when `/api/capabilities` reports `iscsi`. |
-| GET | `/api/iscsi/luns` | `{configured, reason?, daemonRunning, portal, allowedInitiators, maxLunBytes, freeBytes, luns:[{name,iqn,target,size,allocated,exported,sessions,initiators}]}`. Any signed-in user. See `docs/ISCSI.md`. |
+| GET | `/api/netdisk/status` | Legacy `nfs` checks remain. `iscsi.status` reports `configured` or `not_configured` for settings and tools. Use `rescue.status` for readiness. `rescue` includes `backend`, `metadata` (valid, legacy, missing or invalid), `bundlePresent`, `initiatorPackage` (present, missing or unknown), `storageConfigured` and the first `prerequisite`. Optional `daemonRunning`, `portalMatched`, `lunExported`, `initiatorMatched` and `sessionConfirmed` are absent if unchecked. `targetMountVerified` and `persistenceVerified` remain false. [Readiness examples](../group_07_project-main/images/alpine-rescue/README.md#reading-the-rescue-storage-checks). |
+| GET | `/api/iscsi/luns` | `{configured, reason?, daemonRunning, portal, actualPortals, allowedInitiators, maxLunBytes, freeBytes, luns:[{name,iqn,target,size,allocated,exported,sessions,initiators}]}`. Any signed-in user. See `docs/ISCSI.md`. |
 | POST | `/api/iscsi/luns` | `{name, sizeMiB, bootEntry?, bootName?}` → 201 `{lun, image?, bootEntryError?}`. Admin. A sparse file served by tgt as `ISCSI_IQN_BASE:name`, LUN 1. `bootEntry` adds a catalog entry that sanboots it. |
 | DELETE | `/api/iscsi/luns/:name` | `{confirm_token}` for action `iscsi_lun_delete`. Admin. 409 while a session is open. Removes the LUN's boot entries. |
 
@@ -169,8 +169,8 @@ Browser calls under `/api/bmc` go to kvm-web (auth), which proxies to `kvm-bmc` 
 | GET | `/api/bmc/sensors` | `{reachable,stale,observed_at,sensors[]}`; values may be null. |
 | GET | `/api/bmc/events` | `{reachable,stale,observed_at,events[]}`; optional `?since=YYYY-MM-DDTHH:MM:SSZ`. |
 | GET | `/api/alerts` | Hub monitor state: `{running, updated_at_unix_ms, poll_s, channels[], active[{id,severity,title,detail,since}], recent[events], last_delivery}`, or `{running:false}`. (**exists**) |
-| GET | `/api/bmc/fans` | Fan controller state: mode, profile, per-zone duty and reason, warnings, recent decisions; see `docs/FANS.md`. (**exists**) |
-| POST | `/api/bmc/fans` | `{mode?: "bmc"|"advise"|"auto", profile?: "quiet"|"balanced"|"cool"}`; `auto` needs admin and `FAN_CONTROL=1`; audited `fan_control`. (**exists**) |
+| GET | `/api/bmc/fans` | Fan controller state: mode, profile, per-zone duty and reason, warnings, recent decisions, plus sidecar/sample identity and ownership/restore/mode-readback evidence; see `docs/FANS.md`. (**exists**) |
+| POST | `/api/bmc/fans` | `{mode?: "bmc"|"advise"|"auto", profile?: "quiet"|"balanced"|"cool"}`; `auto` needs admin and `FAN_CONTROL=1`, and is refused while ownership or restore evidence is uncertain; audited `fan_control`. (**exists**) |
 | GET | `/api/bmc/history` | `{reachable,stale,observed_at,interval_s,times[],series[{id,name,unit,values[]}]}`; numeric sensor readings for the last hour. (**exists**) |
 | POST | `/api/bmc/dump` | Operator or admin. Bounded diagnostic dump as **JSON** (`format:"kvm-bmc-dump/1"`): cached health plus fresh `power`, `chassis`, `inventory` (BMC info, FRU), `sensors` (with thresholds) and `sel` sections, `errors`/`skipped` per section, under 180 000 bytes; 409 while one runs, 429 within 30 s of the last. Audited `bmc_dump`. (**exists**; deviation: JSON, not a zip of a Redfish crawl, since the X9 is IPMI-only and the reply is one document for the agent; nothing is stored on disk. See `services/kvm-bmc/README.md`.) |
 | GET/POST | `/api/bmc/thermal-policy` | Fan controller policy: GET `{mode,profile,classes[{class,default_target,target,effective_target,limit,min_target,max_target}],zones,safety,...}`; POST `{mode?, profile?, targets?:{class: °C\|null}\|null}`. Admin for `mode:"auto"` and for any target above its built-in value; operator may lower targets, reset them and pick a profile; limits and full-speed protections never change. Needs `KVM_BMC_VERIFIED=1` to POST. Audited `thermal_policy`. (**exists**; deviation: the planned `max`/`balanced`/`quiet` profiles are the existing controller's modes `bmc`/`advise`/`auto` and profiles `quiet`/`balanced`/`cool`, see `docs/FANS.md`.) |
@@ -228,15 +228,17 @@ Renamed from `/api/thermal/*` (2026-12-15): "thermal" already names the fan-tuni
 
 The live read-only playbook is served by the hub at `/hub/api/agent/playbook` (`GET` current session, `POST` start), with `/preview` (`GET`) and `/continue`, `/verify`, `/inspect-image`, `/takeover`, `/action` (`POST`). The web service separately serves `GET /api/agent/observation` and `GET /api/agent/snapshot`. The routes in the table below are proposed future API routes, not the live playbook API.
 
-**Proposed AG01 addition to the live playbook routes:** [one-server target
+**AG01/AG02 one-server target binding on the live playbook routes:** [one-server target
 contract](AG01-PLAYBOOK-TARGET-CONTRACT-2026-12-19.md) and its
 [request/response cases](AG01-PLAYBOOK-TARGET-CASES-2026-12-19.json). Preview
 accepts an optional `server`; start echoes that server, an opaque
 `endpoint_revision` and `expected_test`. A one-target legacy request may omit
 the new fields, but zero or multiple eligible targets cannot silently select
-a BMC. Continue and verify stay bound to the session's original target. Hub
-power/LED observations remain unlinked until a physical mapping is verified.
-These fields and error states are a design for AG02, not current handler behavior.
+a BMC. Continue, image inspection and verify stay bound to the session's original target. Hub
+power/LED observations remain unlinked until a physical mapping is verified; automated
+power evidence comes only from the selected BMC. A memory finding is used only when its
+machine ID matches the target's linked inventory ID.
+Implemented in `services/kvm-hub/playbook.py` and `services/kvm-hub/hub.py` with offline tests ([#77](https://github.com/ShadoHax/ie421fa26/issues/77)); UI wiring (AG03) and live acceptance (R10) remain open.
 
 | Method | Path | Notes |
 |---|---|---|
@@ -333,11 +335,11 @@ Not a kvm-web JSON API, but part of the contract:
 
 | Path | Upstream | Auth |
 |---|---|---|
-| `/whep/*` (via Caddy) | MediaMTX on localhost | Cookie via `forward_auth` → `/api/auth/verify` **or** short-lived query token from `GET /api/video/token` |
+| `/whep/*` (via Caddy) | MediaMTX on localhost | Cookie via `forward_auth` → `/api/auth/verify`. The HDMI offer and session resource also accept a short-lived query token from `GET /api/video/token`. |
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/video/token` | `{url, token, expires_in}` for players that struggle with cookies. Any signed-in role. 60 s, reusable for WHEP requests only (the offer and its session resource, `?token=` appended); `/api/auth/verify` accepts it only when Caddy's `X-Forwarded-Uri` is a plain `/whep/` path, never as a session. Bound to the issuing session (ends at sign-out or role change); ≤ 8 per session. (**exists**; see `docs/AUTH.md`) |
+| GET | `/api/video/token` | `{url, token, expires_in}` for players that struggle with cookies. Any signed-in role. 60 s, reusable for the HDMI WHEP offer and its session resource (`?token=` appended); `/api/auth/verify` accepts it only for those paths in Caddy's `X-Forwarded-Uri`. The separate webcam viewer requires a signed-in browser session. Bound to the issuing session (ends at sign-out or role change); ≤ 8 per session. (**exists**; see `docs/AUTH.md`) |
 | GET | `/api/video/health` | `{ok, last_frame_age_s}` based on tee mtime |
 | GET | `/api/agent/snapshot` | Authenticated JPEG still from the existing capture process; 503 if missing or older than 3 seconds. |
 | GET | `/api/agent/observation` | Authenticated read-only power LED state and video heartbeat with observation time, input status, `action_in_progress` and the latest memory finding; no BMC inference. |

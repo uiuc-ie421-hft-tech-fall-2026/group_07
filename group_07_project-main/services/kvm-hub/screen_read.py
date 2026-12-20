@@ -413,9 +413,12 @@ def unknown(summary, **extra):
 def screen_settings(values):
     """The screen reader's own settings from agent.conf values (agent.py DEFAULTS)."""
     def number(key, default):
+        raw = values.get(key)
+        if raw in (None, "") or isinstance(raw, bool):
+            return default
         try:
-            return int(values.get(key) or default)
-        except ValueError:
+            return int(raw)
+        except (TypeError, ValueError):
             return default
     return {"max_per_hour": number("SCREEN_MAX_PER_HOUR", 30), "min_interval_s": number("SCREEN_MIN_INTERVAL_S", 20)}
 

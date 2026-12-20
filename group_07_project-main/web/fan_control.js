@@ -8,34 +8,235 @@ const FAN_MODES = {
   auto: { label: "Hub controls", note: "The hub sets each zone's duty. Stale telemetry, a failed write or the sidecar stopping hands the fans back to the BMC." },
 };
 
-function fanSummary(state) {
+function unixTime(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "unknown time";
+  return new Date(value * 1000).toLocaleString();
+}
+
+function sampleAge(seconds) {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) return "age unknown";
+  if (seconds < 1) return "just read";
+  if (seconds < 90) return `${Math.round(seconds)} s old`;
+  return `${Math.round(seconds / 60)} min old`;
+}
+
+function identityText(identity) {
+  if (!identity || typeof identity !== "object") return "unknown identity";
+  const facts = [
+    [identity.manufacturer, identity.board].filter(Boolean).join(" "),
+    identity.guid ? `GUID ${identity.guid}` : identity.serial ? `serial ${identity.serial}` : "",
+    identity.host ? `BMC ${identity.host}` : "",
+    identity.driver || identity.backend || "",
+  ].filter(Boolean);
+  return facts.length ? facts.join(", ") : "unknown identity";
+}
+
+// Evidence behind the control display. The important distinction is evidence,
+// not optimism: a requested restore, the latest mode readback, and a confirmed
+// matching readback are separate facts, each bound to the sidecar target.
+function fanEvidenceRows(state) {
+  if (!state || typeof state !== "object") return [];
+  const rows = [];
+  const sidecar = state.sidecar && typeof state.sidecar === "object" ? state.sidecar : {};
+  const target = [
+    sidecar.host ? `BMC ${sidecar.host}` : "",
+    sidecar.protocol ? `${sidecar.protocol} telemetry` : "",
+    sidecar.backend ? `${sidecar.backend} fan backend` : "",
+    sidecar.driver && sidecar.driver !== sidecar.backend ? `${sidecar.driver} driver` : "",
+  ].filter(Boolean).join(" · ");
+  const sampleAt = sidecar.last_good_sample_at || sidecar.observed_at || state.observed_at;
+  const sampleBits = [];
+  if (sampleAt) sampleBits.push(`last good sample ${sampleAt} (${sampleAge(sidecar.sample_age_s)})`);
+  else sampleBits.push("no good telemetry sample yet");
+  if (sidecar.stale) sampleBits.push("stale");
+  if (sidecar.error) sampleBits.push(sidecar.error);
+  rows.push({
+    label: "Selected sidecar",
+    value: target || "unknown target",
+    detail: sampleBits.join(" · "),
+    tone: target && !sidecar.stale ? "ok" : "warn",
+  });
+
+  const owner = state.controller_owner;
+  let ownerValue = "Unknown";
+  let ownerDetail = "Automatic fan writes are suppressed until matching evidence arrives.";
+  let ownerTone = "warn";
+  if (owner === "hub") {
+    if (state.closed_loop_active === true) {
+      ownerValue = "Hub — closed loop active";
+      ownerDetail = "Full mode was confirmed at takeover and the last control step used fresh telemetry. Fan mode is not re-read every poll; duty numbers are acknowledged commands, not measured fan duty.";
+      ownerTone = "ok";
+    } else {
+      ownerValue = "Hub — control input stale";
+      ownerDetail = "Hub ownership is evidenced, but fresh telemetry is missing, so no new closed-loop duty is being written.";
+      ownerTone = "warn";
+    }
+  } else if (owner === "bmc") {
+    if (state.last_confirmed_current === true && state.last_confirmed_mode) {
+      ownerValue = "BMC — hand-back confirmed";
+      ownerDetail = `${state.last_confirmed_mode} mode was confirmed at ${unixTime(state.last_confirmed_at)}. The hub is not writing duties.`;
+      ownerTone = "ok";
+    } else {
+      ownerValue = "BMC / not the hub";
+      ownerDetail = "The hub is not writing duties. No current matching mode confirmation is available, so external ownership remains unverified.";
+      ownerTone = "unknown";
+    }
+  } else if (state.control_suppressed_reason) {
+    const end = /[.!?]$/.test(state.control_suppressed_reason) ? "" : ".";
+    ownerDetail = `${state.control_suppressed_reason}${end} Automatic fan writes are suppressed.`;
+  }
+  rows.push({ label: "Controller owner", value: ownerValue, detail: ownerDetail, tone: ownerTone });
+
+  if (state.owner && typeof state.owner === "object") {
+    const mismatch = state.owner_matches_target === false || state.ownership_blocked === true;
+    const boundAt = typeof state.target_identity_at === "number"
+      ? ` Target identity evidence was read at ${unixTime(state.target_identity_at)}.`
+      : " No fresh hardware identity read is available; the host/backend binding is shown.";
+    rows.push({
+      label: "Ownership record",
+      value: identityText(state.owner),
+      detail: (mismatch
+        ? "This record does not match the selected sidecar target; control is suppressed and the original BMC must be checked directly."
+        : "Hub ownership or recovery evidence for the selected sidecar target.") + boundAt,
+      tone: mismatch ? "fault" : "ok",
+    });
+  } else {
+    rows.push({
+      label: "Ownership record",
+      value: state.ownership_blocked ? "damaged or uncertain" : "no hub ownership record",
+      detail: state.ownership_blocked
+        ? "The recovery record cannot be trusted for this target; automatic control is suppressed."
+        : "The hub is not holding a fan takeover or unresolved recovery record.",
+      tone: state.ownership_blocked ? "fault" : "unknown",
+    });
+  }
+
+  if (state.restore_pending) {
+    rows.push({
+      label: "Restore",
+      value: state.restore_target ? `pending — ${state.restore_target}` : "pending — target unknown",
+      detail: `Requested at ${unixTime(state.restore_requested_at)}. A mode write or write attempt is not confirmation; automatic control stays suppressed until fresh readback matches.`,
+      tone: "warn",
+    });
+  } else if (state.restore_target && state.restore_confirmed_at) {
+    rows.push({
+      label: "Restore",
+      value: `confirmed — ${state.restore_target}`,
+      detail: `Matching mode readback at ${unixTime(state.restore_confirmed_at)}.`,
+      tone: "ok",
+    });
+  } else {
+    rows.push({ label: "Restore", value: "no hand-back pending", detail: "No restoration request is active.", tone: "unknown" });
+  }
+
+  const observed = state.observed_mode
+    ? `${state.observed_mode} at ${unixTime(state.observed_mode_at)}`
+    : "never read";
+  let confirmedDetail = "No requested takeover or hand-back has been confirmed.";
+  let modeTone = state.observed_mode ? "unknown" : "warn";
+  const confirmedIdentity = identityText(state.last_confirmed_owner);
+  if (state.last_confirmed_mode && state.last_confirmed_current === true) {
+    confirmedDetail = `Last confirmed requested mode: ${state.last_confirmed_mode} at ${unixTime(state.last_confirmed_at)}, bound to this target (${confirmedIdentity}).`;
+    modeTone = "ok";
+    if (state.restore_pending) {
+      confirmedDetail += " It does not confirm the pending hand-back.";
+      modeTone = "warn";
+    }
+  } else if (state.last_confirmed_mode) {
+    confirmedDetail = `Last confirmed requested mode: ${state.last_confirmed_mode} at ${unixTime(state.last_confirmed_at)}, but that evidence belongs to a former or unbound target (${confirmedIdentity}), not this sidecar.`;
+    modeTone = "warn";
+  }
+  rows.push({ label: "Mode readback", value: observed, detail: confirmedDetail, tone: modeTone });
+  return rows;
+}
+
+function matchingFanLabelEntry(labels, fanId, fanName) {
+  if (!labels || typeof labels !== "object") return null;
+  const candidates = [fanName, fanId]
+    .filter((value) => typeof value === "string" && value.trim())
+    .map((value) => value.trim());
+  for (const key of candidates) {
+    if (typeof labels[key] === "string" && labels[key].trim()) return { key, label: labels[key].trim() };
+  }
+  const lowerSet = new Set(candidates.map((value) => value.toLowerCase()));
+  for (const [key, value] of Object.entries(labels)) {
+    if (lowerSet.has(key.toLowerCase()) && typeof value === "string" && value.trim()) {
+      return { key, label: value.trim() };
+    }
+  }
+  return null;
+}
+
+function formatFanWarningText(warning, labels) {
+  const base = warning?.text || "Fan speed is unstable";
+  const match = matchingFanLabelEntry(labels, warning?.fan, warning?.name);
+  const raw = (typeof warning?.name === "string" && warning.name.trim())
+    || match?.key
+    || (typeof warning?.fan === "string" && warning.fan.trim())
+    || "";
+  if (!match || !raw || match.label === raw) return base;
+  return `${match.label} (${raw}) — ${base}`;
+}
+
+function fanSummary(state, labels) {
   if (!state || typeof state !== "object") return { text: "Fan control unavailable", tone: "unknown" };
   if (state.fault) return { text: state.fault, tone: "fault" };
   const mode = FAN_MODES[state.mode] ? FAN_MODES[state.mode].label : "Unknown mode";
   const parts = [mode, `${state.profile || "balanced"} profile`];
-  if (state.engaged && state.bmc_mode) parts.push(`BMC was in ${state.bmc_mode} mode`);
+  if (state.engaged && state.bmc_mode) parts.push(`pre-takeover mode ${state.bmc_mode}`);
+  if (state.controller_owner === "hub") {
+    parts.push(state.closed_loop_active ? "hub closed-loop active" : "hub ownership evidenced; control input stale");
+  } else if (state.controller_owner === "unknown") {
+    parts.push("control owner unknown");
+  } else if (state.controller_owner === "bmc") {
+    parts.push(state.last_confirmed_current === true && state.last_confirmed_mode
+      ? `hand-back confirmed (${state.last_confirmed_mode})` : "hub not controlling");
+  }
+  if (state.restore_pending) {
+    parts.push(`restore ${state.restore_target ? `to ${state.restore_target} ` : ""}pending`);
+  }
+  if (state.sidecar?.stale) parts.push("telemetry stale");
   if (typeof state.fan_power_pct === "number" && state.mode !== "bmc") {
     parts.push(`fan power about ${state.fan_power_pct} % of full speed`);
   }
-  if (state.override) return { text: `${parts.join(" · ")} · full speed: ${state.override}`, tone: "warn" };
-  return { text: parts.join(" · "), tone: state.mode === "auto" && state.engaged ? "ok" : "unknown" };
+  if (state.override) {
+    const rawToken = typeof state.override === "string" ? state.override.split(/\s+/)[0] : "";
+    const match = matchingFanLabelEntry(labels, rawToken, rawToken);
+    const detail = match && rawToken && match.label !== rawToken
+      ? `${match.label} (${rawToken}) — ${state.override}` : state.override;
+    parts.push(`full speed: ${detail}`);
+  }
+  const uncertain = state.restore_pending || state.controller_owner === "unknown"
+    || state.control_suppressed === true;
+  const tone = state.override || uncertain || state.sidecar?.stale ? "warn"
+    : (state.controller_owner === "hub" && state.closed_loop_active)
+      || (state.controller_owner === "bmc" && state.last_confirmed_current === true) ? "ok" : "unknown";
+  return { text: parts.join(" · "), tone };
 }
 
-// One row per zone: what the hub set (auto) or would set (otherwise), and why.
+// One row per zone: the controller's computed target, never a claim that the
+// raw duty command is a measured fan speed or proof that the loop is active.
 function fanZoneRows(state) {
   if (!Array.isArray(state?.zones)) return [];
-  const verb = state.mode === "auto" && state.engaged ? "" : state.mode === "bmc" ? "Suggests " : "Would set ";
+  const closedLoop = state.controller_owner === "hub" && state.closed_loop_active === true;
+  const verb = closedLoop ? "Loop target " : state.mode === "bmc" ? "Suggests " : "Would set ";
   return state.zones.map((zone) => {
     const duty = typeof zone?.duty === "number" ? zone.duty : null;
     const hottest = zone?.hottest;
     const over = hottest && typeof hottest.value === "number" && typeof hottest.limit === "number"
       && hottest.value >= hottest.limit;
+    let detail = typeof zone?.reason === "string" ? zone.reason : "No reading yet";
+    if (typeof zone?.written === "number") {
+      detail += ` Last duty command sent: ${zone.written} % (acknowledged write, not measured duty`
+        + `${closedLoop ? "" : "; closed-loop control is not currently evidenced"}).`;
+    }
     return {
       label: typeof zone?.label === "string" ? zone.label : `Zone ${zone?.zone}`,
       value: duty === null ? "—" : `${verb}${duty} %`,
       duty,
-      detail: typeof zone?.reason === "string" ? zone.reason : "No reading yet",
-      tone: duty === null ? "unknown" : over || duty === 100 ? "warn" : "ok",
+      detail,
+      tone: duty === null ? "unknown" : over || duty === 100 ? "warn"
+        : state.mode === "auto" && !closedLoop ? "unknown" : "ok",
     };
   });
 }
@@ -49,8 +250,17 @@ function fanModeAvailability(state, role) {
     for (const mode of Object.keys(FAN_MODES)) {
       result[mode] = { enabled: false, reason: "Only an operator or admin can change the fan settings." };
     }
-  } else if (!state?.control_enabled) {
+    return result;
+  }
+  if (!state?.control_enabled) {
     result.auto = { enabled: false, reason: "Set FAN_CONTROL=1 in /etc/kvm/bmc.conf on the hub to allow this." };
+  } else if (state?.control_suppressed === true || state?.restore_pending === true || state?.ownership_blocked === true) {
+    const cause = state.control_suppressed_reason || "Fan ownership is uncertain";
+    result.auto = {
+      enabled: false,
+      reason: cause + (/[.!?]$/.test(cause) ? "" : ";")
+        + " Automatic control is suppressed until matching evidence arrives.",
+    };
   } else if (role !== "admin") {
     result.auto = { enabled: false, reason: "Only an admin can hand the fans to the hub." };
   }
@@ -68,6 +278,12 @@ function describeFanError(status, payload) {
   if (code === "fan_duty_unsupported") {
     return "This BMC does not take the hub's fan duty writes, so the hub can only advise"
       + (payload.detail ? `: ${payload.detail}` : ".");
+  }
+  if (code === "fan_restore_unconfirmed") {
+    return "The previous fan hand-back has not been confirmed. The hub will not take control until a matching mode readback arrives.";
+  }
+  if (code === "fan_ownership_uncertain") {
+    return "The fan ownership record does not match this sidecar target. Automatic control is suppressed; check the original BMC directly.";
   }
   return known[code] || (payload && payload.message) || `Request failed (HTTP ${status}).`;
 }
@@ -103,6 +319,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   const summary = document.getElementById("fan-summary");
   const note = document.getElementById("fan-mode-note");
   const zonesList = document.getElementById("fan-zones");
+  const evidenceList = document.getElementById("fan-evidence");
   const warningsList = document.getElementById("fan-warnings");
   const decisionsList = document.getElementById("fan-decisions");
   const profile = document.getElementById("fan-profile");
@@ -113,6 +330,8 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   let role = null;
   let busy = false;
   let message = null;
+  let fanLabels = {};
+  let labelsLoaded = false;
   // Bumped by every change the operator sends, so a poll that started earlier cannot land
   // after the change and show the old mode again.
   let generation = 0;
@@ -195,7 +414,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   function render() {
     if (!state) return;
     container.hidden = false;
-    const headline = message || fanSummary(state);
+    const headline = message || fanSummary(state, fanLabels);
     summary.textContent = headline.text;
     summary.dataset.tone = headline.tone;
     const available = fanModeAvailability(state, role);
@@ -212,6 +431,19 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     if (note) {
       const reason = state.mode !== "auto" && available.auto.reason ? ` ${available.auto.reason}` : "";
       note.textContent = `${FAN_MODES[state.mode]?.note || ""}${reason} Lowest duty: ${state.min_duty ?? "?"} %.`;
+    }
+    if (evidenceList) {
+      evidenceList.replaceChildren();
+      for (const row of fanEvidenceRows(state)) {
+        const node = item(evidenceList, "fan-evidence-label", row.label, row.tone);
+        const value = document.createElement("span");
+        value.className = "fan-evidence-value";
+        value.textContent = row.value;
+        const detail = document.createElement("span");
+        detail.className = "fan-evidence-detail";
+        detail.textContent = row.detail;
+        node.append(value, detail);
+      }
     }
     zonesList.replaceChildren();
     for (const row of fanZoneRows(state)) {
@@ -233,7 +465,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     if (warningsList) {
       warningsList.replaceChildren();
       for (const warning of Array.isArray(state.warnings) ? state.warnings : []) {
-        const node = item(warningsList, "record-title", warning.text || "Fan speed is unstable", "warn");
+        const node = item(warningsList, "record-title", formatFanWarningText(warning, fanLabels), "warn");
         if (warning.command) {
           const code = document.createElement("code");
           code.className = "record-meta";
@@ -269,6 +501,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       container.hidden = false;
       summary.textContent = `Fan control unavailable: ${error.message}`;
       summary.dataset.tone = "unknown";
+      if (evidenceList) evidenceList.replaceChildren();
       zonesList.replaceChildren();
       return;
     }
@@ -373,7 +606,29 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     });
   }
 
+  async function loadFanLabels() {
+    if (labelsLoaded) return;
+    labelsLoaded = true;
+    try {
+      const payload = await getJson("/hub/api/fan-labels?server=%40bmc");
+      if (payload && typeof payload === "object" && payload.labels && typeof payload.labels === "object") {
+        fanLabels = payload.labels;
+        render();
+      }
+    } catch (error) {
+      // Labels are optional display metadata; keep fan control working without them.
+    }
+  }
+
+  document.addEventListener("bmc:fan-labels", (event) => {
+    if (event.detail?.server !== "@bmc" || !event.detail?.labels || typeof event.detail.labels !== "object") return;
+    fanLabels = event.detail.labels;
+    labelsLoaded = true;
+    render();
+  });
+
   refresh();
+  loadFanLabels();
   // The fan block sits in the BMC tab: poll only while that tab is on screen, and refresh at once
   // when it is opened again.
   if (poll) {

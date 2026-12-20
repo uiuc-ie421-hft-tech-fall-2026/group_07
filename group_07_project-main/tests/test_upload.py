@@ -870,6 +870,196 @@ class UploadTests(unittest.TestCase):
         self.assert_no_files()
         self.assert_success(self.server.upload("after-cleanup.iso", b"x"), "after-cleanup.iso", 1)
 
+    def wait_for_writers(self, io_events, count, timeout=4):
+        def enough_writers():
+            if not io_events.exists():
+                return False
+            return len({line.split()[1] for line in io_events.read_text().splitlines()
+                        if len(line.split()) == 2 and line.startswith("write ")}) >= count
+        self.assertTrue(wait_for(enough_writers, timeout=timeout),
+                        f"Expected {count} concurrent upload writers in {io_events}")
+
+    def poll_health_and_control(self, control, done, timeout=10, interval=0.025):
+        max_health_ms = 0.0
+        max_control_ms = 0.0
+        polls = 0
+        peak = rss_kib(self.server.process.pid)
+        deadline = time.monotonic() + timeout
+        while True:
+            start = time.monotonic()
+            status, _, body = self.server.request(
+                b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            max_health_ms = max(max_health_ms, (time.monotonic() - start) * 1000)
+            self.assertEqual((status, body), (200, b"ok\n"))
+
+            start = time.monotonic()
+            self.assertEqual(control.echo(), b"control-latency-probe")
+            max_control_ms = max(max_control_ms, (time.monotonic() - start) * 1000)
+
+            polls += 1
+            peak = max(peak, rss_kib(self.server.process.pid))
+            if done():
+                break
+            self.assertLess(time.monotonic(), deadline,
+                            "Timed out waiting for upload cleanup while polling")
+            time.sleep(interval)
+        return max_health_ms, max_control_ms, polls, peak
+
+    def test_disconnect_during_concurrent_upload_keeps_polling_and_audits(self):
+        io_events = self.root / "io-events"
+        self.restart(auth=True, audit_path=self.audit_path,
+                     write_delay_ms=750, io_events=io_events)
+        auth_header = ["Cookie: test_session=allowed"]
+        payload_b = BLOCK[:4096]
+        expected_b = hashlib.sha256(payload_b).hexdigest()
+        baseline = rss_kib(self.server.process.pid)
+        control = ControlSocket(self.server)
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                connection_a = self.server.connect()
+                try:
+                    connection_a.sendall(self.server.start(
+                        "aborted-a.iso", len(BLOCK), extra=auth_header) + BLOCK[:1024])
+                    self.wait_for_writers(io_events, 1)
+                    self.assertFalse((self.directory / "aborted-a.iso").exists())
+                    self.assertTrue(all(p.name.startswith(".upload-")
+                                        for p in self.directory.iterdir()))
+                    future_b = pool.submit(self.server.upload, "queued-b.iso",
+                                           payload_b, auth_header)
+                    self.wait_for_writers(io_events, 2)
+                finally:
+                    connection_a.close()
+                max_health_ms, max_control_ms, polls, peak = self.poll_health_and_control(
+                    control,
+                    lambda: (future_b.done() and
+                             not any(p.name.startswith(".upload-")
+                                     for p in self.directory.iterdir())))
+                self.assert_success(future_b.result(timeout=5),
+                                    "queued-b.iso", len(payload_b))
+        finally:
+            control.close()
+        self.assertGreaterEqual(polls, 2)
+        self.assertLess(max_health_ms, 500)
+        self.assertLess(max_control_ms, 500)
+        self.assertFalse((self.directory / "aborted-a.iso").exists())
+        self.assertEqual(list(self.directory.iterdir()), [self.directory / "queued-b.iso"])
+        self.assertEqual(file_sha256(self.directory / "queued-b.iso"), expected_b)
+        self.assertTrue(wait_for(lambda: len(self.audit_events()) == 2))
+        self.assertEqual(sorted(self.audit_events(), key=lambda e: e["filename"]), [
+            {"user": "test-user", "filename": "aborted-a.iso",
+             "result": "error", "published": False},
+            {"user": "test-user", "filename": "queued-b.iso",
+             "result": "ok", "published": True},
+        ])
+        print(f"\n  Concurrent disconnect cleanup ({polls} polls): "
+              f"max HTTP {max_health_ms:.1f} ms, max WebSocket {max_control_ms:.1f} ms, "
+              f"RSS baseline {baseline / 1024:.1f} MiB, peak {peak / 1024:.1f} MiB",
+              flush=True)
+
+    def test_queued_upload_after_disconnect_retries_and_audits_each_attempt(self):
+        io_events = self.root / "io-events"
+        self.restart(auth=True, audit_path=self.audit_path,
+                     write_delay_ms=750, io_events=io_events)
+        auth_header = ["Cookie: test_session=allowed"]
+        payload_b = BLOCK[:4096]
+        expected_b = hashlib.sha256(payload_b).hexdigest()
+        baseline = rss_kib(self.server.process.pid)
+        control = ControlSocket(self.server)
+        connections = []
+        try:
+            try:
+                for index in range(4):
+                    connection = self.server.connect()
+                    connections.append(connection)
+                    connection.sendall(self.server.start(
+                        f"aborted-{index}.iso", 2048, extra=auth_header) + BLOCK[:1024])
+                self.wait_for_writers(io_events, 4)
+            finally:
+                for connection in connections:
+                    connection.close()
+            # While all four cancelled workers are still retiring, a queued upload B gets 503.
+            self.assert_error(self.server.upload("queued-b.iso", payload_b, auth_header), 503)
+            max_health_ms, max_control_ms, polls, peak = self.poll_health_and_control(
+                control, lambda: not list(self.directory.iterdir()))
+            self.assertTrue(wait_for(lambda: len(self.audit_events()) == 5))
+            self.assert_success(self.server.upload("queued-b.iso", payload_b, auth_header),
+                                "queued-b.iso", len(payload_b))
+            peak = max(peak, rss_kib(self.server.process.pid))
+        finally:
+            control.close()
+        self.assertGreaterEqual(polls, 2)
+        self.assertLess(max_health_ms, 500)
+        self.assertLess(max_control_ms, 500)
+        for index in range(4):
+            self.assertFalse((self.directory / f"aborted-{index}.iso").exists())
+        self.assertEqual(list(self.directory.iterdir()), [self.directory / "queued-b.iso"])
+        self.assertEqual(file_sha256(self.directory / "queued-b.iso"), expected_b)
+        self.assertTrue(wait_for(lambda: len(self.audit_events()) == 6))
+        expected_audit = [
+            {"user": "test-user", "filename": "",
+             "result": "error", "published": False},
+            *[
+                {"user": "test-user", "filename": f"aborted-{index}.iso",
+                 "result": "error", "published": False}
+                for index in range(4)
+            ],
+            {"user": "test-user", "filename": "queued-b.iso",
+             "result": "ok", "published": True},
+        ]
+        self.assertEqual(sorted(self.audit_events(), key=lambda e: e["filename"]),
+                         expected_audit)
+        print(f"\n  Queued retry after 4 disconnects ({polls} polls): "
+              f"max HTTP {max_health_ms:.1f} ms, max WebSocket {max_control_ms:.1f} ms, "
+              f"RSS baseline {baseline / 1024:.1f} MiB, peak {peak / 1024:.1f} MiB",
+              flush=True)
+
+    def test_simulated_storage_full_cleans_up_with_concurrent_upload_and_audit(self):
+        io_events = self.root / "io-events"
+        # Simulate full storage via RLIMIT_FSIZE (EFBIG -> HTTP 507), never by filling disk.
+        self.restart(auth=True, audit_path=self.audit_path, file_limit=4096,
+                     write_delay_ms=500, io_events=io_events)
+        auth_header = ["Cookie: test_session=allowed"]
+        payload_b = BLOCK[:4096]
+        expected_b = hashlib.sha256(payload_b).hexdigest()
+        baseline = rss_kib(self.server.process.pid)
+        control = ControlSocket(self.server)
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                future_a = pool.submit(self.server.upload, "disk-full-a.iso",
+                                       BLOCK, auth_header)
+                self.wait_for_writers(io_events, 1)
+                future_b = pool.submit(self.server.upload, "within-limit-b.iso",
+                                       payload_b, auth_header)
+                self.wait_for_writers(io_events, 2)
+                max_health_ms, max_control_ms, polls, peak = self.poll_health_and_control(
+                    control,
+                    lambda: (future_a.done() and future_b.done() and
+                             not any(p.name.startswith(".upload-")
+                                     for p in self.directory.iterdir())))
+                self.assert_error(future_a.result(timeout=5), 507)
+                self.assert_success(future_b.result(timeout=5),
+                                    "within-limit-b.iso", len(payload_b))
+        finally:
+            control.close()
+        self.assertGreaterEqual(polls, 2)
+        self.assertLess(max_health_ms, 450)
+        self.assertLess(max_control_ms, 450)
+        self.assertFalse((self.directory / "disk-full-a.iso").exists())
+        self.assertEqual(list(self.directory.iterdir()),
+                         [self.directory / "within-limit-b.iso"])
+        self.assertEqual(file_sha256(self.directory / "within-limit-b.iso"), expected_b)
+        self.assertTrue(wait_for(lambda: len(self.audit_events()) == 2))
+        self.assertEqual(sorted(self.audit_events(), key=lambda e: e["filename"]), [
+            {"user": "test-user", "filename": "disk-full-a.iso",
+             "result": "error", "published": False},
+            {"user": "test-user", "filename": "within-limit-b.iso",
+             "result": "ok", "published": True},
+        ])
+        print(f"\n  Simulated storage-full cleanup ({polls} polls): "
+              f"max HTTP {max_health_ms:.1f} ms, max WebSocket {max_control_ms:.1f} ms, "
+              f"RSS baseline {baseline / 1024:.1f} MiB, peak {peak / 1024:.1f} MiB",
+              flush=True)
+
     def test_shutdown_during_slow_io_cleans_unpublished_upload(self):
         for syncing in (False, True):
             with self.subTest(operation="fsync" if syncing else "write"):

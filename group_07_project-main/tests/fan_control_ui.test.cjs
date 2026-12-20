@@ -16,6 +16,18 @@ function pure() {
 const advising = {
   mode: "advise", profile: "balanced", control_enabled: true, engaged: false, bmc_mode: null,
   fault: null, override: null, min_duty: 30, fan_power_pct: 9,
+  controller_owner: "bmc", closed_loop_active: false, control_suppressed: false,
+  owner: null, owner_matches_target: null, ownership_blocked: false,
+  target_identity: { host: "bmc-one", backend: "dry-run" }, target_identity_at: null,
+  restore_pending: false, restore_target: null, restore_requested_at: null, restore_confirmed_at: null,
+  observed_mode: null, observed_mode_at: null,
+  last_confirmed_mode: null, last_confirmed_at: null, last_confirmed_owner: null, last_confirmed_current: null,
+  sample_fresh: true,
+  sidecar: {
+    host: "bmc-one", protocol: "redfish", backend: "dry-run", driver: null,
+    reachable: true, stale: false, observed_at: "2026-11-17T12:00:00+00:00",
+    last_good_sample_at: "2026-11-17T12:00:00+00:00", sample_age_s: 2, error: null,
+  },
   zones: [
     { zone: 0, label: "CPU zone", duty: 45, reason: "CPU1 Temp 74 °C is 4 °C over its 70 °C target",
       hottest: { name: "CPU1 Temp", value: 74, target: 70, limit: 85 } },
@@ -30,9 +42,17 @@ const advising = {
 test("summary, zone rows and mode availability describe the controller", () => {
   const { fanSummary, fanZoneRows, fanModeAvailability, describeFanError } = pure();
   assert.deepEqual({ ...fanSummary(advising) },
-                   { text: "Advise only · balanced profile · fan power about 9 % of full speed", tone: "unknown" });
-  const engaged = { ...advising, mode: "auto", engaged: true, bmc_mode: "optimal" };
-  assert.match(fanSummary(engaged).text, /^Hub controls · balanced profile · BMC was in optimal mode/);
+                   { text: "Advise only · balanced profile · hub not controlling · fan power about 9 % of full speed",
+                     tone: "unknown" });
+  const engaged = {
+    ...advising, mode: "auto", engaged: true, bmc_mode: "optimal",
+    controller_owner: "hub", closed_loop_active: true,
+    observed_mode: "full", observed_mode_at: 1800000000,
+    last_confirmed_mode: "full", last_confirmed_at: 1800000000, last_confirmed_current: true,
+    zones: advising.zones.map((zone) => ({ ...zone, written: zone.duty })),
+  };
+  assert.match(fanSummary(engaged).text,
+               /^Hub controls · balanced profile · pre-takeover mode optimal · hub closed-loop active/);
   assert.equal(fanSummary(engaged).tone, "ok");
   assert.equal(fanSummary({ ...advising, fault: "A fan command failed" }).tone, "fault");
   assert.match(fanSummary({ ...advising, override: "FAN4 failed" }).text, /full speed: FAN4 failed$/);
@@ -41,12 +61,21 @@ test("summary, zone rows and mode availability describe the controller", () => {
   const rows = fanZoneRows(advising);
   assert.deepEqual(rows.map((row) => [row.label, row.value, row.tone]),
                    [["CPU zone", "Would set 45 %", "ok"], ["Peripheral zone", "Would set 100 %", "warn"]]);
-  assert.equal(fanZoneRows(engaged)[0].value, "45 %");
+  assert.equal(fanZoneRows(engaged)[0].value, "Loop target 45 %");
+  assert.match(fanZoneRows(engaged)[0].detail, /acknowledged write, not measured duty/);
+  const inactive = fanZoneRows({ ...engaged, closed_loop_active: false })[0];
+  assert.equal(inactive.value, "Would set 45 %");
+  assert.equal(inactive.tone, "unknown");
+  assert.match(inactive.detail, /closed-loop control is not currently evidenced/);
   assert.equal(fanZoneRows({ ...advising, mode: "bmc" })[0].value, "Suggests 45 %");
 
   assert.equal(fanModeAvailability(advising, "admin").auto.enabled, true);
   assert.match(fanModeAvailability(advising, "operator").auto.reason, /admin/);
   assert.match(fanModeAvailability({ ...advising, control_enabled: false }, "admin").auto.reason, /FAN_CONTROL=1/);
+  const uncertain = { ...advising, restore_pending: true, control_suppressed: true,
+    control_suppressed_reason: "a fan hand-back has not been confirmed by matching mode readback" };
+  assert.equal(fanModeAvailability(uncertain, "admin").auto.enabled, false);
+  assert.match(fanModeAvailability(uncertain, "admin").auto.reason, /suppressed until matching evidence/);
   assert.equal(fanModeAvailability(advising, "operator").advise.enabled, true);
   // kvm-web refuses a viewer's fan settings, so a viewer is offered none.
   const viewer = fanModeAvailability(advising, "viewer");
@@ -56,6 +85,76 @@ test("summary, zone rows and mode availability describe the controller", () => {
   assert.equal(describeFanError(500, null), "Request failed (HTTP 500).");
   assert.match(describeFanError(409, { error: "fan_duty_unsupported", detail: "this X9 BMC does not accept manual fan duty" }),
                /can only advise: this X9 BMC/);
+  assert.match(describeFanError(409, { error: "fan_restore_unconfirmed" }), /hand-back has not been confirmed/);
+  assert.match(describeFanError(409, { error: "fan_ownership_uncertain" }), /ownership record does not match/);
+});
+
+test("evidence rows separate pending restore, fresh confirmation, stale samples and target swap", () => {
+  const { fanEvidenceRows, fanModeAvailability } = pure();
+  const confirmed = {
+    ...advising,
+    restore_target: "optimal", restore_requested_at: 1800000090, restore_confirmed_at: 1800000100,
+    observed_mode: "optimal", observed_mode_at: 1800000100,
+    last_confirmed_mode: "optimal", last_confirmed_at: 1800000100,
+    last_confirmed_owner: { host: "bmc-one" }, last_confirmed_current: true,
+  };
+  let rows = fanEvidenceRows(confirmed);
+  const byLabel = Object.fromEntries(rows.map((row) => [row.label, row]));
+  assert.equal(rows.length, 5);
+  assert.match(byLabel["Selected sidecar"].value, /BMC bmc-one/);
+  assert.match(byLabel["Selected sidecar"].value, /redfish telemetry/);
+  assert.match(byLabel["Selected sidecar"].detail, /last good sample 2026-11-17T12:00:00\+00:00 \(2 s old\)/);
+  assert.equal(byLabel["Controller owner"].value, "BMC — hand-back confirmed");
+  assert.equal(byLabel["Controller owner"].tone, "ok");
+  assert.equal(byLabel.Restore.value, "confirmed — optimal");
+  assert.equal(byLabel.Restore.tone, "ok");
+  assert.match(byLabel["Mode readback"].value, /^optimal at /);
+  assert.match(byLabel["Mode readback"].detail, /bound to this target \(BMC bmc-one\)/);
+  assert.equal(byLabel["Mode readback"].tone, "ok");
+
+  const pending = {
+    ...confirmed, mode: "auto", engaged: true, bmc_mode: "optimal",
+    controller_owner: "unknown", control_suppressed: true,
+    control_suppressed_reason: "a fan hand-back has not been confirmed by matching mode readback",
+    restore_pending: true, restore_confirmed_at: null,
+    observed_mode: "full", observed_mode_at: 1800000110,
+    last_confirmed_mode: "full", last_confirmed_at: 1800000000,
+    owner: { host: "bmc-one", guid: "guid-one" }, owner_matches_target: true,
+  };
+  rows = fanEvidenceRows(pending);
+  const pendingRows = Object.fromEntries(rows.map((row) => [row.label, row]));
+  assert.equal(pendingRows["Controller owner"].value, "Unknown");
+  assert.match(pendingRows["Controller owner"].detail, /suppressed/);
+  assert.equal(pendingRows.Restore.value, "pending — optimal");
+  assert.equal(pendingRows.Restore.tone, "warn");
+  assert.match(pendingRows.Restore.detail, /write attempt is not confirmation/);
+  assert.match(pendingRows["Mode readback"].value, /^full at /);
+  assert.equal(pendingRows["Mode readback"].tone, "warn");
+  assert.match(pendingRows["Mode readback"].detail, /does not confirm the pending hand-back/);
+  assert.match(pendingRows["Ownership record"].value, /GUID guid-one/);
+  assert.equal(fanModeAvailability(pending, "admin").auto.enabled, false);
+
+  const stale = {
+    ...confirmed,
+    sidecar: { ...confirmed.sidecar, stale: true, sample_age_s: 9, error: "BMC telemetry unavailable" },
+  };
+  rows = fanEvidenceRows(stale);
+  const sample = rows.find((row) => row.label === "Selected sidecar");
+  assert.equal(sample.tone, "warn");
+  assert.match(sample.detail, /last good sample .* \(9 s old\).*stale.*BMC telemetry unavailable/);
+
+  const swapped = {
+    ...confirmed,
+    last_confirmed_current: false,
+    sidecar: { ...confirmed.sidecar, host: "bmc-two" },
+    target_identity: { host: "bmc-two", backend: "dry-run" },
+  };
+  rows = fanEvidenceRows(swapped);
+  const swappedRows = Object.fromEntries(rows.map((row) => [row.label, row]));
+  assert.match(swappedRows["Selected sidecar"].value, /BMC bmc-two/);
+  assert.notEqual(swappedRows["Controller owner"].value, "BMC — hand-back confirmed");
+  assert.equal(swappedRows["Mode readback"].tone, "warn");
+  assert.match(swappedRows["Mode readback"].detail, /former or unbound target \(BMC bmc-one\), not this sidecar/);
 });
 
 test("the tuning view lists the reasons and says who may propose", () => {
@@ -83,7 +182,7 @@ test("the tuning view lists the reasons and says who may propose", () => {
 });
 
 async function harness({ bmc = true, role = "admin", state = advising, postReply } = {}) {
-  const ids = ["fan-control", "fan-summary", "fan-mode-note", "fan-zones", "fan-warnings", "fan-decisions", "fan-profile"];
+  const ids = ["fan-control", "fan-summary", "fan-mode-note", "fan-evidence", "fan-zones", "fan-warnings", "fan-decisions", "fan-profile"];
   const nodes = Object.fromEntries(ids.map((id) => [id, element()]));
   nodes["fan-control"].hidden = true;
   const buttons = ["bmc", "advise", "auto"].map((mode) => Object.assign(element("button"), { dataset: { fanMode: mode } }));
@@ -116,6 +215,10 @@ test("fan control renders zones, warnings and decisions as text", async () => {
   const h = await harness();
   assert.equal(h.nodes["fan-control"].hidden, false);
   assert.match(h.nodes["fan-summary"].textContent, /Advise only/);
+  assert.equal(h.nodes["fan-evidence"].children.length, 5);
+  assert.match(text(h.nodes["fan-evidence"].children[0]), /Selected sidecar .*BMC bmc-one .*last good sample/);
+  assert.match(text(h.nodes["fan-evidence"].children[1]), /Controller owner .*BMC \/ not the hub/);
+  assert.match(text(h.nodes["fan-evidence"].children[3]), /Restore .*no hand-back pending/);
   assert.match(text(h.nodes["fan-zones"].children[0]), /CPU zone .*Would set 45 %.*4 °C over/);
   assert.equal(h.nodes["fan-zones"].children[1].dataset.tone, "warn");
   assert.match(text(h.nodes["fan-warnings"].children[0]), /FAN3 jumped.*sensor thresh FAN3/);
@@ -147,10 +250,15 @@ test("a refused change is explained", async () => {
   await settle();
   assert.match(h.nodes["fan-summary"].textContent, /switched off in the hub's BMC configuration/);
   assert.equal(h.nodes["fan-summary"].dataset.tone, "fault");
+
+  const pending = await harness({ postReply: { status: 409, body: { error: "fan_restore_unconfirmed" } } });
+  await pending.buttons[0].listeners.click();
+  await settle();
+  assert.match(pending.nodes["fan-summary"].textContent, /previous fan hand-back has not been confirmed/);
 });
 
 test("fan control appears once the console learns of the BMC after a failed first check", async () => {
-  const nodes = Object.fromEntries(["fan-control", "fan-summary", "fan-mode-note", "fan-zones", "fan-warnings",
+  const nodes = Object.fromEntries(["fan-control", "fan-summary", "fan-mode-note", "fan-evidence", "fan-zones", "fan-warnings",
     "fan-decisions", "fan-profile"].map((id) => [id, element()]));
   nodes["fan-control"].hidden = true;
   const buttons = ["bmc", "advise", "auto"].map((mode) => Object.assign(element("button"), { dataset: { fanMode: mode } }));
@@ -178,7 +286,7 @@ test("fan control appears once the console learns of the BMC after a failed firs
 });
 
 test("a poll that started before a mode change cannot bring the old mode back", async () => {
-  const nodes = Object.fromEntries(["fan-control", "fan-summary", "fan-mode-note", "fan-zones", "fan-warnings",
+  const nodes = Object.fromEntries(["fan-control", "fan-summary", "fan-mode-note", "fan-evidence", "fan-zones", "fan-warnings",
     "fan-decisions", "fan-profile"].map((id) => [id, element()]));
   const buttons = ["bmc", "advise", "auto"].map((mode) => Object.assign(element("button"), { dataset: { fanMode: mode } }));
   const document = documentDouble(nodes, { querySelectorAll: () => buttons });
@@ -220,4 +328,44 @@ test("a poll that started before a mode change cannot bring the old mode back", 
   await buttons[0].listeners.click();
   await settle();
   assert.equal(posts.length, 1);
+});
+
+test("fan labels annotate warnings and override summary while keeping raw identifiers and commands", async () => {
+  const { formatFanWarningText, fanSummary } = pure();
+  const warning = advising.warnings[0];
+  assert.equal(formatFanWarningText(warning, {}), warning.text);
+  assert.equal(
+    formatFanWarningText(warning, { FAN3: "Rear exhaust" }),
+    "Rear exhaust (FAN3) — FAN3 jumped between low and full speed 6 times",
+  );
+  assert.match(
+    fanSummary({ ...advising, override: "FAN4 failed" }, { fan4: "Drive bay" }).text,
+    /full speed: Drive bay \(FAN4\) — FAN4 failed$/,
+  );
+
+  // Live update through bmc:fan-labels keeps warning command verbatim and renders text safely.
+  const nodes = Object.fromEntries(["fan-control", "fan-summary", "fan-mode-note", "fan-evidence", "fan-zones",
+    "fan-warnings", "fan-decisions", "fan-profile"].map((id) => [id, element()]));
+  const buttons = ["bmc", "advise", "auto"].map((mode) => Object.assign(element("button"), { dataset: { fanMode: mode } }));
+  const document = documentDouble(nodes, { querySelectorAll: () => buttons });
+  const replies = {
+    "/api/capabilities": { bmc: true },
+    "/api/auth/me": { role: "viewer" },
+    "/api/bmc/fans": advising,
+    "/hub/api/fan-labels?server=%40bmc": { server: "@bmc", labels: { FAN3: "<script>alert(1)</script>" } },
+  };
+  vm.runInNewContext(script, {
+    document, setInterval() {}, setTimeout() {}, confirm: () => true,
+    fetch: async (url) => ({ ok: replies[url] !== undefined, status: 200, json: async () => replies[url] }),
+  });
+  await document.ready();
+  await settle();
+  await settle();
+  assert.match(text(nodes["fan-warnings"].children[0]), /<script>alert\(1\)<\/script> \(FAN3\) — FAN3 jumped/);
+  assert.match(text(nodes["fan-warnings"].children[0]), /sensor thresh FAN3 lower 100 200 300/);
+
+  document.dispatchEvent({ type: "bmc:fan-labels", detail: { server: "@bmc", labels: { FAN3: "Rear exhaust" } } });
+  assert.match(text(nodes["fan-warnings"].children[0]), /Rear exhaust \(FAN3\) — FAN3 jumped/);
+  document.dispatchEvent({ type: "bmc:fan-labels", detail: { server: "@bmc", labels: {} } });
+  assert.match(text(nodes["fan-warnings"].children[0]), /^FAN3 jumped/);
 });
