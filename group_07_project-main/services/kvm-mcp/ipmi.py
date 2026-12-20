@@ -586,7 +586,9 @@ class IpmiDriver:
                 "identify": True, "serial_console": True, "bmc_reset": True, "raw": True, "users": True,
                 "lan_config": True, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True,
                 # IPMI has no standard virtual media; it goes over Redfish when the BMC has it.
-                "virtual_media": self.redfish is not None}
+                "virtual_media": self.redfish is not None, "threshold_inventory": self.redfish is not None,
+                "storage_inventory": self.redfish is not None, "power_inventory": self.redfish is not None,
+                "identity_policy": self.redfish is not None, "post_codes": self.redfish is not None}
 
     # IPMI failures after which the same read is worth trying over Redfish. A timeout is not in
     # FALLBACK_CONTROL: the command may still have reached the BMC.
@@ -759,6 +761,36 @@ class IpmiDriver:
             result["sources"].append("ipmi-lan6-print")
         return result
 
+    def threshold_inventory(self):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard threshold inventory read", "unsupported")
+        import threshold_inventory
+        return threshold_inventory.collect_redfish(self.redfish)
+
+    def storage_inventory(self):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard storage inventory read", "unsupported")
+        import storage_inventory
+        return storage_inventory.collect_redfish(self.redfish)
+
+    def power_inventory(self):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard power inventory read", "unsupported")
+        import power_inventory
+        return power_inventory.collect_redfish(self.redfish)
+
+    def identity_policy(self):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard external identity read", "unsupported")
+        import identity_policy
+        return identity_policy.collect_redfish(self.redfish)
+
+    def post_codes(self):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard POST code read", "unsupported")
+        import post_codes
+        return post_codes.collect_redfish(self.redfish)
+
     def users(self, channel=1):
         return parse_user_list(self.ipmi.run("user", "list", str(channel), timeout=20))
 
@@ -796,7 +828,10 @@ class IpmiDriver:
         if options:
             arguments.append("options=" + ",".join(options))
         output = self.ipmi.run(*arguments, timeout=15)
-        return {"device": device, "persistent": persistent, "efi": efi, "bmc_reply": output.strip()}
+        # An absent preference (None) is a legacy-mode command on this wire either way — ipmitool
+        # cannot express "no mode preference" — but the reply must report the boolean that was
+        # actually requested, never the caller's None.
+        return {"device": device, "persistent": persistent, "efi": bool(efi), "bmc_reply": output.strip()}
 
     def identify(self, seconds=15, force=False):
         arguments = ["chassis", "identify", "force" if force else str(int(seconds))]

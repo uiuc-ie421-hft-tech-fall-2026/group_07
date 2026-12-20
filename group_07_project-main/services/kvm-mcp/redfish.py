@@ -956,7 +956,8 @@ class RedfishDriver:
         return {"power": True, "boot_device": True, "sensors": True, "event_log": True, "inventory": True,
                 "identify": True, "serial_console": False, "bmc_reset": False, "raw": False, "users": False,
                 "lan_config": False, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True,
-                "virtual_media": True}
+                "virtual_media": True, "threshold_inventory": True, "storage_inventory": True,
+                "power_inventory": True, "identity_policy": True, "post_codes": True}
 
     def sensors(self, kind=None, thresholds=True, max_age=0):
         sensors = read_sensors(self.redfish, max_age)
@@ -991,6 +992,26 @@ class RedfishDriver:
                     ("Product Manufacturer", system.get("Manufacturer")), ("Product Name", system.get("Model")),
                     ("Product Serial", system.get("SerialNumber")), ("Product Part Number", system.get("PartNumber")),
                     ("Product Version", system.get("BiosVersion"))) if value}}
+
+    def threshold_inventory(self):
+        import threshold_inventory
+        return threshold_inventory.collect_redfish(self.redfish)
+
+    def storage_inventory(self):
+        import storage_inventory
+        return storage_inventory.collect_redfish(self.redfish)
+
+    def power_inventory(self):
+        import power_inventory
+        return power_inventory.collect_redfish(self.redfish)
+
+    def identity_policy(self):
+        import identity_policy
+        return identity_policy.collect_redfish(self.redfish)
+
+    def post_codes(self):
+        import post_codes
+        return post_codes.collect_redfish(self.redfish)
 
     def board_name(self, inventory=None):
         return (inventory or self.inventory())["fru"].get("Product Name")
@@ -1038,18 +1059,23 @@ class RedfishDriver:
         self.redfish.post(target, {"ResetType": choices[0]})
         return {"action": action, "power_before": before, "bmc_reply": f"ResetType {choices[0]} accepted"}
 
-    def set_boot_device(self, device, persistent=False, efi=False):
+    def set_boot_device(self, device, persistent=False, efi=None):
         if device not in BOOT_TARGETS:
             raise IpmiError(f"boot device must be one of {', '.join(BOOT_TARGETS)}", "invalid")
         boot = {"BootSourceOverrideTarget": BOOT_TARGETS[device],
                 "BootSourceOverrideEnabled": "Disabled" if device == "none" else
                 "Continuous" if persistent else "Once"}
         # A disabled override has no boot mode of its own; do not assert one in this PATCH.
-        if efi and device != "none":
-            boot["BootSourceOverrideMode"] = "UEFI"
+        # Both directions are explicit when the caller chose: without a Legacy PATCH a target
+        # already in UEFI would keep booting UEFI even though the operator asked for legacy.
+        # An absent preference (efi=None) asserts nothing, so an experimental PXE boot keeps
+        # whatever mode the target already has instead of being forced to legacy.
+        if device != "none" and efi is not None:
+            boot["BootSourceOverrideMode"] = "UEFI" if efi else "Legacy"
         self.redfish.patch(_id(self.redfish.system()) or "/redfish/v1/Systems/1", {"Boot": boot})
         active = device != "none"
-        return {"device": device, "persistent": persistent if active else False, "efi": efi if active else False,
+        return {"device": device, "persistent": persistent if active else False,
+                "efi": bool(efi) if active else False,
                 "bmc_reply": "Boot override accepted" if active else "Boot override disabled"}
 
     def identify(self, seconds=15, force=False):

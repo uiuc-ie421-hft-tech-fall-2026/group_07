@@ -1,0 +1,43 @@
+{
+  "description": "Synthetic scrubbed X10 external identity policy; no real host, credential, secret or address.",
+  "operation": "identity_policy",
+  "server": "x10-lab",
+  "driver": "supermicro",
+  "source": "driver.identity_policy",
+  "raw": {
+    "provider_count": 2,
+    "providers": [
+      {"provider": "LDAP", "understood": true, "enabled": true, "server_count": 2,
+       "source": "/redfish/v1/AccountService", "bind_password": "fixture-secret"},
+      {"provider": "ExampleVendorSSO", "understood": false, "enabled": null,
+       "source": "/redfish/v1/AccountService"}
+    ],
+    "rule_count": 2,
+    "rules": [
+      {"order": 1, "action": "allow", "address_family": "IPv4", "source": "/redfish/v1/AccountService"},
+      {"order": 2, "action": "deny", "address_family": "IPv4", "source": "/redfish/v1/AccountService"}
+    ],
+    "snmp_enabled": false,
+    "snmp_known": true,
+    "dynamic_dns_enabled": null,
+    "dynamic_dns_known": false
+  },
+  "expected_fields": {
+    "provider_count": 2,
+    "providers": [
+      {"provider": "LDAP", "understood": true, "enabled": true, "server_count": 2,
+       "source": "/redfish/v1/AccountService"},
+      {"provider": "ExampleVendorSSO", "understood": false, "enabled": null,
+       "source": "/redfish/v1/AccountService"}
+    ],
+    "rule_count": 2,
+    "rules": [
+      {"order": 1, "action": "allow", "address_family": "IPv4", "source": "/redfish/v1/AccountService"},
+      {"order": 2, "action": "deny", "address_family": "IPv4", "source": "/redfish/v1/AccountService"}
+    ],
+    "snmp_enabled": false,
+    "snmp_known": true,
+    "dynamic_dns_enabled": null,
+    "dynamic_dns_known": false
+  }
+}
