@@ -1225,7 +1225,8 @@
 
 <a id="ag08"></a>
 
-- [ ] **AG08 · Implement verification and stop states for repair** · P2 · After [AG07](#ag07)
+- [x] **AG08 · Implement verification and stop states for repair** · P2 · After [AG07](#ag07)
+  - **2026-12-20** [AG08 #236](https://github.com/ShadoHax/ie421fa26/issues/236) · Offline on `codex/236-repair-stop`. The repair journal blocks replay and requires independent boot evidence after a supervised reset. R04/R07 live proof remains open.
   - **Open** — [`services/kvm-hub/hub.py`](../group_07_project-main/services/kvm-hub/hub.py) → `rollback_boot` · [`services/kvm-hub/playbook.py`](../group_07_project-main/services/kvm-hub/playbook.py) → `verify_outcome` · [`tests/test_playbook.py`](../group_07_project-main/tests/test_playbook.py) → `PlaybookTest` · [Short card](AGENT-TASKS-2026-12-19.md#ag08)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_playbook.PlaybookTest`
   - **Implement** — In the AG07 module connect approved steps to the existing gateway using an injected executor. Store the plan ID, evidence, phase and terminal status. Require an observed boot result, handle timeout as unknown, expose takeover and no automatic replay.
@@ -1325,7 +1326,8 @@
 
 <a id="del02"></a>
 
-- [ ] **DEL02 · Persist and preview a grant with no device calls** · P2 · After [DEL01](#del01)
+- [x] **DEL02 · Persist and preview a grant with no device calls** · P2 · After [DEL01](#del01)
+  - **2026-12-20** [DEL02 #232](https://github.com/ShadoHax/ie421fa26/issues/232) · Offline on `codex/232-grant-preview`. Owner grants persist with revision checks, diagnostic previews and takeover pause. Scheduling and execution remain out of scope.
   - **Open** — [`services/kvm-hub/agent.py`](../group_07_project-main/services/kvm-hub/agent.py) → `AgentConfig` · [`tests/test_hosted_agent_approvals.py`](../group_07_project-main/tests/test_hosted_agent_approvals.py) → `ScopesTest` · [Short card](AGENT-TASKS-2026-12-19.md#del02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hosted_agent_approvals.ScopesTest`
   - **Implement** — Add a versioned store and preview handler in `services/kvm-hub/` separate from chat configuration. Require current admin role for widening and revision checks on replacement. Expose denial reasons in `web/hub.js` with owner-visible pause.

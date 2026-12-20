@@ -932,7 +932,8 @@
 
 <a id="ag08"></a>
 
-- [ ] **AG08 · Implement verification and stop states for repair** · P2 · After [AG07](#ag07)
+- [x] **AG08 · Implement verification and stop states for repair** · P2 · After [AG07](#ag07)
+  - **2026-12-20** [AG08 #236](https://github.com/ShadoHax/ie421fa26/issues/236) · Offline on `codex/236-repair-stop`. The repair journal blocks replay and requires independent boot evidence after a supervised reset. R04/R07 live proof remains open.
   - **Implement** — In the AG07 module connect approved steps to the existing gateway using an injected executor. Store the plan ID, evidence, phase and terminal status. Require an observed boot result, handle timeout as unknown, expose takeover and no automatic replay.
   - **Verify** — Test fake success, rejected approval, takeover during wait, lost reply, restart after dispatch and wrong screen. `make test-playbook test-hub-gateway`. Assert rollback occurs only at known-safe phases.
   - **Write up** — Trace and live-proof checklist for the second original F5 playbook.
@@ -1008,7 +1009,8 @@
 
 <a id="del02"></a>
 
-- [ ] **DEL02 · Persist and preview a grant with no device calls** · P2 · After [DEL01](#del01)
+- [x] **DEL02 · Persist and preview a grant with no device calls** · P2 · After [DEL01](#del01)
+  - **2026-12-20** [DEL02 #232](https://github.com/ShadoHax/ie421fa26/issues/232) · Offline on `codex/232-grant-preview`. Owner grants persist with revision checks, diagnostic previews and takeover pause. Scheduling and execution remain out of scope.
   - **Implement** — Add a versioned store and preview handler in `services/kvm-hub/` separate from chat configuration. Require current admin role for widening and revision checks on replacement. Expose denial reasons in `web/hub.js` with owner-visible pause.
   - **Verify** — `make test-hub-gateway test-frontend`. Test stale saves, expiry, manual takeover, target rename and background chat with broad permissions. Use a spy that fails on any device call.
   - **Write up** — Preview payload, actor restrictions and revocation semantics.
