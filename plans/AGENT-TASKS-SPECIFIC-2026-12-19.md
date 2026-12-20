@@ -726,7 +726,7 @@
 
 <a id="usb05"></a>
 
-- [ ] **USB05 · Exercise rollback of every gadget transition** · P1 · After [USB01](#usb01)
+- [x] **USB05 · Exercise rollback of every gadget transition** · P1 · After [USB01](#usb01)
   - **Open** — [`scripts/usb_gadget_apply.py`](../group_07_project-main/scripts/usb_gadget_apply.py) → `apply` · [`tests/test_usb_gadget_apply.py`](../group_07_project-main/tests/test_usb_gadget_apply.py) → `UsbProfilesTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_usb_gadget_apply.UsbProfilesTest`
   - **Implement** — In `scripts/usb_gadget_apply.py`, `usb_gadget_boot_profile.py` and `tests/test_usb_gadget_apply.py` cover kvm/netboot/full pairs. Verify active media refusal, descriptor reopen and rollback on bind or web failure. Define the operator warning for an active network dependency.

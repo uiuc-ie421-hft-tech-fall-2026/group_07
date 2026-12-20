@@ -13,8 +13,31 @@ The default command only prints the plan. For example, run
 the current UDC and function links without changing them. `--apply` is a live
 operator experiment: it unbinds the USB gadget, changes function links,
 rebinds the same UDC, and restarts `kvm-web` so its HID descriptors reopen.
-It refuses a mounted mass-storage image when switching to `netboot`. A bind
+It refuses a mounted mass-storage image before any real profile switch
+because the transition unbinds the whole gadget. A bind
 or web restart failure restores the previous function links and UDC binding.
+If rollback itself cannot complete, `ProfileApplyError.recovery_needed` is
+true and the message says manual USB gadget recovery is needed rather than
+claiming a clean restoration.
+
+## Transition matrix and safe-to-switch constraints
+
+Every ordered `kvm`/`netboot`/`full` pair is covered by the offline ConfigFS
+fixture. A same-profile transition is a no-op: it does not write the UDC,
+unlink functions, restart `kvm-web`, or reopen HID descriptors. A real
+transition reports `previous_profile`, `transition`, `changed`, and whether
+HID reopening happened through `web_restart` or remains `caller_required`.
+Failure injection after creation, unbind, unlink, link, bind, and HID reopen
+must restore the source links and UDC or surface `recovery_needed`.
+
+| Constraint | Required behavior |
+|---|---|
+| Mass-storage image attached | Refuse every real profile switch before unbinding; the operator must eject it deliberately. |
+| No-op profile | No disconnect, no restart, no descriptor reopen. |
+| NCM removal (`netboot`/`full` to `kvm`) | Show the warning that the target network device will disappear and netboot/rescue/operator use must be ruled out. |
+| Bind or HID reopen failure | Restore original function links and UDC, then reopen HID again. |
+| Rollback failure | Return an explicit recovery-needed error; never claim clean rollback. |
+| Network/DHCP configuration | Always unchanged here; target enumeration remains unverified. |
 
 For a persistent profile, place exactly one line, `PROFILE=netboot` or
 `PROFILE=full`, in a regular root-owned `/etc/kvm/usb-profile.conf` with mode

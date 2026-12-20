@@ -73,7 +73,7 @@ This maps the reviewed `1e451cf` code and the `a19176d14592` deployment. Task li
 
 | Target | Disposition | Assignments | Manual |
 |---|---|---|---|
-| S1 · NCM | Profiles and the offline redacted evidence intake are built. Neither board has a compatibility evidence row. | [USB04](AGENT-TASKS-2026-12-19.md#usb04) [USB05](AGENT-TASKS-2026-12-19.md#usb05) [RUN07](AGENT-TASKS-2026-12-19.md#run07) | W07 R08 |
+| S1 · NCM | Profiles, the offline redacted evidence intake and offline rollback coverage for every kvm/netboot/full transition are built. Neither board has a compatibility evidence row. | [USB04](AGENT-TASKS-2026-12-19.md#usb04) [USB05](AGENT-TASKS-2026-12-19.md#usb05) [RUN07](AGENT-TASKS-2026-12-19.md#run07) | W07 R08 |
 | S2 · Redfish and fan policy | Dump, compare and test guarded control independently. | [FAN04](AGENT-TASKS-2026-12-19.md#fan04) [FAN05](AGENT-TASKS-2026-12-19.md#fan05) | R12 |
 | S3 · reviewed SVG | Needs the physical label-to-map link and a real finding. | [INV02](AGENT-TASKS-2026-12-19.md#inv02) [INV03](AGENT-TASKS-2026-12-19.md#inv03) [INV04](AGENT-TASKS-2026-12-19.md#inv04) | W09 R09 |
 | S4 · thermal image | Shelved. Simulated software remains on main. | [OPT01](AGENT-TASKS-2026-12-19.md#opt01) [OPT02](AGENT-TASKS-2026-12-19.md#opt02) | Later |
