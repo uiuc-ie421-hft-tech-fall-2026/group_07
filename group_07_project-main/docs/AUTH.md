@@ -140,6 +140,31 @@ against the real auth module and a loopback forward_auth fixture standing in for
   operator acceptance rows; this proves the signed-auth boundary, not media flow.
 - The console's Activity history view reads `/api/audit`.
 
+## Network drive lifetime (USB03, #201)
+
+Caddy authenticates the native client through the hub. The web service also checks the
+forwarded bearer against the same token store at admission, before mounting and on
+client readiness. Both services must use the same local file (default
+`/etc/kvm/hub-tokens`, override `KVM_HUB_TOKENS`). The service keeps only the token
+digest for each connection and separately for the drive that is actually serving.
+
+- A control socket loss drops its drive list and unanswered request. An already attached
+  drive continues serving while its credential remains valid. A reconnect gets a new
+  client number and must provide its own inventory.
+- During an active session the web service rechecks authorization every second.
+  Removal, replacement under the same name, loss of disk permission or a missing or
+  unreadable store starts teardown. The timer specifies detection cadence, not a
+  completion deadline. A replacement client cannot inherit the old drive.
+- The hub first ejects the current network medium so outstanding writes can flush.
+  It then disconnects NBD. A failed eject leaves the backing connection open for a
+  safe retry. Check the actual drive state before assuming removal is complete.
+  Disconnecting the control socket alone does not prove the data connection ended.
+
+`make test-kvm-api test-usb-client` exercises isolated fixtures. The simulated device
+reads one sector from a disposable read-only image and records the order of eject and
+disconnect. Physical gadget behavior and Windows volume handling still require operator
+acceptance. A fake hub that only denies reconnects cannot test the web service timer.
+
 ## Deferred
 
 - Roles beyond admin, operator and viewer

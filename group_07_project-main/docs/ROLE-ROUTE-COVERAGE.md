@@ -67,8 +67,9 @@ construction; there is no separate read-only HID mode.
 only WebSocket route that does. Caddy forwards auth to the hub's `/hub/nbd-auth` instead, which
 requires a `khub_` bearer token with nbd, control or full access. Caddy then proxies to
 loopback-only kvm-web adding `X-KVM-NBD-Authorized: yes` plus the client and hub addresses;
-kvm-web trusts that header only when the peer is loopback, so the header cannot be forged from
-outside. No session cookie is involved anywhere in this chain.
+kvm-web requires a loopback peer and verifies the forwarded token against the shared hub
+token store. The control and mounted drive credentials are tracked separately through
+[revocation and teardown](AUTH.md#network-drive-lifetime-usb03-201). No session cookie is needed.
 
 ## Auth boundaries, one example each
 
@@ -88,7 +89,7 @@ outside. No session cookie is involved anywhere in this chain.
   on loopback kvm-web requires the internal token, no forwarding headers, a bounded body.
 - **Hub bearer token** — `POST /mcp`: `khub_` tokens with per-token access caps; an nbd-only
   token is explicitly refused even though nbd is a valid capability elsewhere.
-- **NBD bearer** — `/ws/client` as traced above: the hub, not kvm-web, is the credential checker.
+- **NBD bearer** — `/ws/client` as traced above: the hub checks admission and kvm-web rechecks continuing access.
 - **BMC video bridge** — `/bmc-vnc`: the edge session gate passes it, and the bridge *again*
   re-checks the cookie against kvm-web's `/api/auth/me`, closing the socket if the session ends
   or the role stops being a control role. BMC credentials never reach the browser.

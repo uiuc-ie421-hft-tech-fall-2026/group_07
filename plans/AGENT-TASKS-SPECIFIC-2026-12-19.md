@@ -707,8 +707,8 @@
 <a id="usb03"></a>
 
 - [ ] **USB03 · Verify the drive workflow with actual downloadable clients** · P1 · After [REL04](#rel04)
-  - **Open** — [`client/clientside_usb.cpp`](../group_07_project-main/client/clientside_usb.cpp) · [`tests/test_kvm_api.py`](../group_07_project-main/tests/test_kvm_api.py) → `NetworkDriveSessionTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb03)
-  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_kvm_api.NetworkDriveSessionTest`
+  - **Open** — [`client/clientside_usb.cpp`](../group_07_project-main/client/clientside_usb.cpp) · [`tests/test_kvm_api.py`](../group_07_project-main/tests/test_kvm_api.py) → `NetworkDriveSessionTest`, `RevokedDriveTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb03)
+  - **Baseline** — `make build/kvm-web-test && PYTHONPATH=tests python3 -m unittest -v test_kvm_api.NetworkDriveSessionTest test_kvm_api.RevokedDriveTest`. The [#201](https://github.com/ShadoHax/ie421fa26/issues/201) fixture reads one sector from a disposable image. Confirm control loss alone preserves the mount, revoking its token ejects before disconnect, and a replacement keeps its own inventory. See [drive lifetime](../group_07_project-main/docs/AUTH.md#network-drive-lifetime-usb03-201).
   - **Implement** — Extend the disposable lab with the WSS auth path through `config/Caddyfile` and a temporary image via the Linux and Windows clients. Test token revocation and alternate IPv6 callback address. Do not offer real host disks.
   - **First step** — Start with the downloaded client from REL04 and a new throwaway image containing known blocks. Record the session identifier and offered path. Revoke the fake session mid-read, then let a second client offer a different image.
   - **Check the result** — The old connection must lose access, old drive metadata must disappear and a stale selection must never read B. Repeat the fixture on loopback IPv6 where available. Report checksums and disconnect timing separately per platform.

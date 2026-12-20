@@ -17,6 +17,8 @@
 #include <unistd.h>
 #include <algorithm>
 #include <atomic>
+#include <fstream>
+#include <mutex>
 #include <cerrno>
 
 #include <cstdio>
@@ -48,7 +50,52 @@ static std::string g_client_ip;
 static std::string g_hub_source_ip;
 // Numbers each adopted disk client, so that a mount can name the client
 // whose drive list it was picked from.
-static unsigned long g_client_number = 0;
+static unsigned long g_client_number = 0, g_serving_client = 0;
+
+// Event loop only. A replacement control client need not own the mounted
+// drive. Keep only the TokenStore digest, never the bearer or a reusable name.
+static std::string g_client_digest, g_serving_digest;
+
+static std::string disk_digest(struct mg_http_message *hm) {
+  const auto *header = mg_http_get_header(hm, "Authorization");
+  if (!header || header->len <= 7 || mg_strcasecmp(mg_str_n(header->buf, 7), mg_str("Bearer ")) != 0) return {};
+  auto token = mg_str_n(header->buf + 7, header->len - 7);
+  while (token.len && (token.buf[0] == ' ' || token.buf[0] == '\t')) {
+    ++token.buf;
+    --token.len;
+  }
+  while (token.len && (token.buf[token.len - 1] == ' ' || token.buf[token.len - 1] == '\t')) --token.len;
+  if (token.len <= 5 || std::memcmp(token.buf, "khub_", 5) != 0) return {};
+  unsigned char digest[32];
+  mg_sha256(digest, reinterpret_cast<uint8_t *>(token.buf), token.len);
+  static const char hex[] = "0123456789abcdef";
+  std::string result;
+  result.reserve(64);
+  for (auto byte : digest) {
+    result.push_back(hex[byte >> 4]);
+    result.push_back(hex[byte & 15]);
+  }
+  return result;
+}
+
+// services/kvm-hub/tokens.py atomically publishes name:hash:access:created.
+// An unreadable store cannot confirm continued access.
+static bool disk_authorized(const std::string &digest) {
+  if (digest.empty()) return false;
+  const char *path = std::getenv("KVM_HUB_TOKENS");
+  std::ifstream file(path && *path ? path : "/etc/kvm/hub-tokens");
+  std::string line;
+  while (std::getline(file, line)) {
+    line.erase(line.find_last_not_of(" \r\t") + 1);
+    const auto start = line.find(':');
+    if (start == std::string::npos || line.empty() || line[0] == '#') continue;
+    const auto end = line.find(':', start + 1);
+    if (end == std::string::npos || line.compare(start + 1, end - start - 1, digest) != 0) continue;
+    const auto access = line.substr(end + 1, line.find(':', end + 1) - end - 1);
+    return access == "nbd" || access == "control" || access == "full";
+  }
+  return false;
+}
 
 static bool nbd_device_available() {
   struct stat st{};
@@ -66,6 +113,9 @@ static pthread_mutex_t g_nbd_mutex = PTHREAD_MUTEX_INITIALIZER;
 // client said "ready"; an NBD thread runs) -> Idle (that thread has cleaned up).
 enum NbdSession : int { kNbdIdle, kNbdRequested, kNbdServing };
 static std::atomic<int> g_nbd_session{kNbdIdle};
+// A detached eject worker must finish before another mount can claim the device.
+static std::atomic<bool> g_ejecting{false};
+static std::mutex g_attach_lock;
 
 // Counts unmount requests. A session started before the latest one must not
 // go on to attach its drive: the unmount found nothing to disconnect yet.
@@ -182,6 +232,7 @@ static void* delayed_mount_func(void* arg) {
         return nullptr;
     }
 
+    std::lock_guard<std::mutex> guard(g_attach_lock);
     if (nbd_unmounted_since_ready()) {
         MG_INFO(("Delayed Mount: unmounted meanwhile; not attaching gadget"));
         return nullptr;
@@ -342,7 +393,7 @@ static void *nbd_thread_func(void *arg) {
   }
 
   bool connected = false;
-  for (int i = 0; i < 50; i++) {
+  for (int i = 0; i < 50 && !nbd_unmounted_since_ready(); i++) {
     if (::connect(sock, reinterpret_cast<struct sockaddr *>(&addr), addr_len) == 0) {
         connected = true;
         break;
@@ -365,7 +416,12 @@ static void *nbd_thread_func(void *arg) {
   setsockopt(sock, SOL_SOCKET, SO_SNDBUF, &buf, sizeof(buf));
 
   char tmp[152];
+  // A silent peer must not pin a revoked drive in the handshake forever.
+  timeval timeout{5, 0};
+  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
   ssize_t received = recv(sock, tmp, sizeof(tmp), MSG_WAITALL);
+  timeout = {};
+  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
   if (received < static_cast<ssize_t>(sizeof(tmp))) {
     MG_ERROR(("NBD Thread: Short read during handshake. Got %ld bytes, expected %lu. Err: %s", received, sizeof(tmp), strerror(errno)));
     close(sock); free(ip); return nullptr;
@@ -380,6 +436,7 @@ static void *nbd_thread_func(void *arg) {
 
   MG_INFO(("NBD Thread: Handshake complete. Drive Size: %llu bytes", (unsigned long long)size_bytes));
 
+  std::unique_lock<std::mutex> setup(g_attach_lock);
   if (nbd_unmounted_since_ready()) {
       MG_INFO(("NBD Thread: Unmounted while connecting; not starting the drive"));
       close(sock); free(ip); return nullptr;
@@ -399,6 +456,7 @@ static void *nbd_thread_func(void *arg) {
   if (ioctl(nbd, NBD_SET_SIZE_BLOCKS, size_bytes / 512) < 0) MG_ERROR(("IOCTL SET_SIZE_BLOCKS failed: %s", strerror(errno)));
   if (ioctl(nbd, BLKRASET, 256) < 0) MG_INFO(("IOCTL BLKRASET failed (non-critical): %s", strerror(errno)));
 
+  setup.unlock();
   MG_INFO(("NBD Thread: Spawning delayed mount thread..."));
   pthread_t m_tid;
   const bool mount_started = pthread_create(&m_tid, nullptr, delayed_mount_func, nullptr) == 0;
@@ -491,15 +549,50 @@ static void nbd_disconnect_device() {
 // file and so flushes the target's last writes through the still-open NBD
 // connection; only then disconnect, which sends the client NBD_CMD_DISC.
 static void *nbd_unmount_func(void *) {
+    struct EjectEnd {
+        ~EjectEnd() { g_ejecting = false; }
+    } done;
+    std::lock_guard<std::mutex> guard(g_attach_lock);
     pthread_mutex_lock(&g_nbd_mutex);
     const bool mounted = g_nbd_is_mounted;
     pthread_mutex_unlock(&g_nbd_mutex);
     if (mounted) {
         MG_INFO(("Unmount: Ejecting the network drive from the USB gadget..."));
-        if (!eject_usb_image_if_current(NBD_DEV)) MG_ERROR(("Unmount: Failed to eject USB image"));
+        if (!eject_usb_image_if_current(NBD_DEV)) {
+            MG_ERROR(("Unmount: Eject failed; retaining the backing connection for a safe retry"));
+            return nullptr;
+        }
     }
     nbd_disconnect_device();
     return nullptr;
+}
+
+static void start_disk_eject() {
+  if (g_ejecting.exchange(true)) return;
+  ++g_nbd_unmounts;
+  pthread_t tid;
+  if (pthread_create(&tid, nullptr, nbd_unmount_func, nullptr) == 0) {
+    pthread_detach(tid);
+  } else {
+    nbd_unmount_func(nullptr);
+  }
+}
+
+void kvm_recheck_disk(void *) {
+  if (!g_client_digest.empty() && !disk_authorized(g_client_digest)) {
+    auto *client = g_client_ws;
+    mg_ws_send(client, "{\"cmd\": \"stop\"}", 15, WEBSOCKET_OP_TEXT);
+    client->is_draining = 1;
+    kvm_on_close(client);  // forget inventory and any unanswered request now
+    audit_log("system", "disk_revoke", "", "nbd", "control_closed");
+  }
+  if (g_nbd_session.load() != kNbdServing) {
+    g_serving_digest.clear();
+  } else if (!g_serving_digest.empty() && !disk_authorized(g_serving_digest)) {
+    // Keep checking until the worker actually retires the session. A failed
+    // eject is not a successful disconnect. Never send stop to a replacement.
+    start_disk_eject();
+  }
 }
 
 // Mounting and unmounting change what the target sees, so a GET (a link, a
@@ -512,7 +605,7 @@ static bool require_post(struct mg_connection *c, struct mg_http_message *hm) {
 }
 
 bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
-                         const char *audit_user) {
+                         const char *audit_user, bool proxy_disk_client) {
   const char *auser = (audit_user && audit_user[0]) ? audit_user : "anonymous";
 
   if (mg_match(hm->uri, mg_str("/ws/client"), nullptr) || 
@@ -521,6 +614,11 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
   }
 
   if (mg_match(hm->uri, mg_str("/ws/client"), nullptr)) {
+    const auto digest = proxy_disk_client ? disk_digest(hm) : std::string{};
+    if (proxy_disk_client && !disk_authorized(digest)) {
+      mg_http_reply(c, 401, "Content-Type: application/json\r\n", "{\"error\":\"unauthorized\"}\n");
+      return true;
+    }
     mg_ws_upgrade(c, hm, nullptr);
     // A request without a WebSocket handshake has just been refused with
     // 426 and will close: it must not displace the connected disk client.
@@ -545,6 +643,7 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
       g_hub_source_ip = normalized_client_address(std::string(hub_ip->buf, hub_ip->len));
     }
     if (!client_ip && !hub_ip) g_hub_source_ip = local_address(c);
+    g_client_digest = digest;
     g_client_ws = c;
     ++g_client_number;
     nbd_forget_request();  // the client that was asked to serve has been replaced
@@ -557,6 +656,7 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
     return true;
   }
   else if (mg_match(hm->uri, mg_str("/api/drives"), nullptr)) {
+    kvm_recheck_disk(nullptr);
     if (g_client_ws) mg_ws_send(g_client_ws, "{\"cmd\": \"list\"}", 15, WEBSOCKET_OP_TEXT);
     pthread_mutex_lock(&g_nbd_mutex);
     const bool mounted = g_nbd_is_mounted;
@@ -574,6 +674,7 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
   }
   else if (mg_match(hm->uri, mg_str("/api/mount"), nullptr)) {
     if (!require_post(c, hm)) return true;
+    kvm_recheck_disk(nullptr);
     char *requested_path = mg_json_get_str(hm->body, "$.path");
     const std::string target = requested_path ? requested_path : "";
     if (requested_path) mg_free(requested_path);
@@ -623,7 +724,7 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
       nbd_forget_request();
     }
     int idle = kNbdIdle;
-    if (!g_nbd_session.compare_exchange_strong(idle, kNbdRequested)) {
+    if (g_ejecting || !g_nbd_session.compare_exchange_strong(idle, kNbdRequested)) {
       audit_log(auser, "mount", target, "nbd", "busy");
       mg_http_reply(c, 409, "Content-Type: application/json\r\n",
                     "{\"error\": \"busy\", \"message\": \"A network drive is already mounted or "
@@ -643,27 +744,13 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
     MG_INFO(("API Unmount received"));
     // A mount the client has not started yet ends here; a running one ends
     // when its NBD thread has cleaned up.
+    const bool serving = g_nbd_session.load() == kNbdServing;
     nbd_forget_request();
-    
-    ++g_nbd_unmounts;
-
-    // The client ends a session that has not connected yet at once; one that
-    // is serving it ends when the disconnect below reaches it.
-    if (g_client_ws) {
-        MG_INFO(("Unmount: Sending stop command to client..."));
+    if (g_client_ws && (!serving || g_client_number == g_serving_client)) {
         mg_ws_send(g_client_ws, "{\"cmd\": \"stop\"}", 15, WEBSOCKET_OP_TEXT);
     }
+    if (serving) start_disk_eject();
 
-    // Eject, then disconnect (which makes NBD_DO_IT exit and nbd_thread_func
-    // clean up), on a thread of its own.
-    pthread_t unmount_tid;
-    if (pthread_create(&unmount_tid, nullptr, nbd_unmount_func, nullptr) == 0) {
-        pthread_detach(unmount_tid);
-    } else {
-        MG_ERROR(("Unmount: Failed to start the unmount thread: %s", strerror(errno)));
-        nbd_unmount_func(nullptr);
-    }
-    
     audit_log(auser, "unmount", "", "nbd", "ok");
     mg_http_reply(c, 200, "", "{\"status\": \"ok\"}");
     return true;
@@ -692,6 +779,8 @@ bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data) {
       nbd_forget_request();
       return true;
     } else if (mg_strcmp(type, mg_str("ready")) == 0) {
+      kvm_recheck_disk(nullptr);
+      if (c != g_client_ws) return true;
       std::string target = g_client_ip;
       MG_INFO(("WS: Client ready signal from IP: %s", target.c_str()));
       // Only a mount this server asked for starts serving, and only one NBD
@@ -702,6 +791,8 @@ bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data) {
           MG_ERROR(("WS: Ignoring ready signal; no mount is waiting for one"));
           return true;
       }
+      g_serving_digest = g_client_digest;
+      g_serving_client = g_client_number;
       g_nbd_session_unmounts = g_nbd_unmounts.load();
       pthread_t tid;
       const std::string dial = g_hub_source_ip.empty() ? target : target + "\n" + g_hub_source_ip;
@@ -726,6 +817,7 @@ void kvm_on_close(struct mg_connection *c) {
       g_drive_cache.clear();
       g_client_ip.clear();
       g_hub_source_ip.clear();
+      g_client_digest.clear();
       g_client_ws = nullptr;
   }
 }

@@ -104,6 +104,7 @@ class ServerTests(unittest.TestCase):
             "PATH": str(self.root / "bin") + os.pathsep + env.get("PATH", ""),
             "LISTEN_ADDR": "127.0.0.1",
             "KVM_AUTH_DISABLED": "0",
+            "KVM_HUB_TOKENS": str(self.root / "hub-tokens"),
             "KVM_COOKIE_SECURE": "0",
             "KVM_AUTH_CONF": str(self.root / "config/auth.conf"),
             "KVM_SESSION_DIR": str(self.root / "sessions"),
@@ -353,9 +354,14 @@ class ServerTests(unittest.TestCase):
 
     def test_websocket_upgrades_require_the_same_session(self):
         cookie = self.login()
+        token = "khub_" + os.urandom(32).hex()
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        (self.root / "hub-tokens").write_text(f"disk:{digest}:nbd:0\n")
+        proxy = "X-KVM-NBD-Authorized: yes\r\n"
         for path in ("/control", "/ws/client"):
             for session, proxy_header, expected in ((None, "", 401), (cookie, "", 101),
-                                                    (None, "X-KVM-NBD-Authorized: yes\r\n",
+                                                    (None, proxy, 401),
+                                                    (None, proxy + f"Authorization: Bearer {token}\r\n",
                                                      101 if path == "/ws/client" else 401)):
                 with socket.create_connection(("127.0.0.1", self.port), timeout=2) as sock:
                     cookie_header = f"Cookie: {session}\r\n" if session else ""

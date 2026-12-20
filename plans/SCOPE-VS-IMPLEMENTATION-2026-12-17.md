@@ -36,7 +36,9 @@ all still work and are tested: HDMI→WHEP video, HID over `/control`, USB media
 client drives, GPIO power pulse — with the caveat that HDMI capture has no hardware on the
 current platform (P2 below), so that path is dark until capture exists. REL05
 ([#113](https://github.com/ShadoHax/ie421fa26/issues/113)) adds offline compiler-independent
-integrity verification for the two NBD client downloads; physical drive acceptance remains open. The two baseline
+integrity verification for the two NBD client downloads. USB03 [#201](https://github.com/ShadoHax/ie421fa26/issues/201)
+verified offline on `codex/201-disk-revocation` that a simulated drive survives control loss
+and ejects before disconnect on token revocation. Windows volume and physical drive acceptance remain open. The two baseline
 rows the original outline listed as missing — auth/TLS/audit and the netboot catalog — are
 both **Live** today.
 
