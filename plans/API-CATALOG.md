@@ -133,7 +133,7 @@ BMC virtual media is separate from the hub's USB routes: the BMC itself presents
 | DELETE | `/api/boot-images/:id` | |
 | GET | `/api/boot/current` | |
 | POST | `/api/boot/select` | `{id}` |
-| GET | `/api/netdisk/status` | `{nfs:{status:"not_configured"|"incomplete"|"ready_for_validation",bundlePresent,exportConfigured,targetMountVerified:false,persistenceVerified:false},iscsi:{status:"not_configured"|"ready_for_validation"}}`. The additional `rescue` object reports `backend` (nfs, iscsi or unknown), `status`, `bundlePresent` including the overlay, `storageConfigured`, and both verification flags as false. File presence and service configuration do not prove a live export, a usable LUN or target persistence. iSCSI is `ready_for_validation` when `/api/capabilities` reports `iscsi`. |
+| GET | `/api/netdisk/status` | Legacy `nfs` checks remain. `iscsi.status` reports `configured` or `not_configured` for settings and tools. Use `rescue.status` for readiness. `rescue` includes `backend`, `metadata` (valid, legacy, missing or invalid), `bundlePresent`, `initiatorPackage` (present, missing or unknown), `storageConfigured` and the first `prerequisite`. Optional `daemonRunning`, `portalMatched`, `lunExported`, `initiatorMatched` and `sessionConfirmed` are absent if unchecked. `targetMountVerified` and `persistenceVerified` remain false. [Readiness examples](../group_07_project-main/images/alpine-rescue/README.md#reading-the-rescue-storage-checks). |
 | GET | `/api/iscsi/luns` | `{configured, reason?, daemonRunning, portal, actualPortals, allowedInitiators, maxLunBytes, freeBytes, luns:[{name,iqn,target,size,allocated,exported,sessions,initiators}]}`. Any signed-in user. See `docs/ISCSI.md`. |
 | POST | `/api/iscsi/luns` | `{name, sizeMiB, bootEntry?, bootName?}` → 201 `{lun, image?, bootEntryError?}`. Admin. A sparse file served by tgt as `ISCSI_IQN_BASE:name`, LUN 1. `bootEntry` adds a catalog entry that sanboots it. |
 | DELETE | `/api/iscsi/luns/:name` | `{confirm_token}` for action `iscsi_lun_delete`. Admin. 409 while a session is open. Removes the LUN's boot entries. |
@@ -227,15 +227,17 @@ Renamed from `/api/thermal/*` (2026-12-15): "thermal" already names the fan-tuni
 
 The live read-only playbook is served by the hub at `/hub/api/agent/playbook` (`GET` current session, `POST` start), with `/preview` (`GET`) and `/continue`, `/verify`, `/inspect-image`, `/takeover`, `/action` (`POST`). The web service separately serves `GET /api/agent/observation` and `GET /api/agent/snapshot`. The routes in the table below are proposed future API routes, not the live playbook API.
 
-**Proposed AG01 addition to the live playbook routes:** [one-server target
+**AG01/AG02 one-server target binding on the live playbook routes:** [one-server target
 contract](AG01-PLAYBOOK-TARGET-CONTRACT-2026-12-19.md) and its
 [request/response cases](AG01-PLAYBOOK-TARGET-CASES-2026-12-19.json). Preview
 accepts an optional `server`; start echoes that server, an opaque
 `endpoint_revision` and `expected_test`. A one-target legacy request may omit
 the new fields, but zero or multiple eligible targets cannot silently select
-a BMC. Continue and verify stay bound to the session's original target. Hub
-power/LED observations remain unlinked until a physical mapping is verified.
-These fields and error states are a design for AG02, not current handler behavior.
+a BMC. Continue, image inspection and verify stay bound to the session's original target. Hub
+power/LED observations remain unlinked until a physical mapping is verified; automated
+power evidence comes only from the selected BMC. A memory finding is used only when its
+machine ID matches the target's linked inventory ID.
+Implemented in `services/kvm-hub/playbook.py` and `services/kvm-hub/hub.py` with offline tests ([#77](https://github.com/ShadoHax/ie421fa26/issues/77)); UI wiring (AG03) and live acceptance (R10) remain open.
 
 | Method | Path | Notes |
 |---|---|---|
@@ -333,6 +335,7 @@ Not a kvm-web JSON API, but part of the contract:
 | Path | Upstream | Auth |
 |---|---|---|
 | `/whep/*` (via Caddy) | MediaMTX on localhost | Cookie via `forward_auth` → `/api/auth/verify`. The HDMI offer and session resource also accept a short-lived query token from `GET /api/video/token`. |
+| `/webcam_audio.json` | Volatile webcam level and spectrum history (previous five minutes) | Session cookie via `forward_auth`; no raw PCM and no video token. |
 
 | Method | Path | Notes |
 |---|---|---|

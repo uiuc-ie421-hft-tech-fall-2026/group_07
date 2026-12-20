@@ -165,7 +165,7 @@ test-bmc-video:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_video
 
 test-hub-gateway:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_serial_api test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_serial_api test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings test_fan_labels
 
 # Role/route coverage: the static matrix diff and its negative controls are platform-independent;
 # the runtime probes reuse the hub gateway fixture and need the test binary for kvm-web.
@@ -208,7 +208,7 @@ test-video-snapshot: $(BUILD_DIR)/kvm-web-test
 .PHONY: test-capture-receiver
 test: test-capture-receiver
 test-capture-receiver:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_capture_receiver
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_capture_receiver test_webcam_audio
 
 test-agent-observation: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_agent_observation
@@ -260,6 +260,12 @@ endif
 FRONTEND_TESTS := $(wildcard tests/*.test.cjs tests/frontend/*.test.cjs)
 test-frontend:
 	"$(NODE)" --test $(FRONTEND_TESTS)
+
+# The download client's sidecar manifest verifies copied inputs and artifacts without compilers.
+.PHONY: test-usb-client-manifest
+test: test-usb-client-manifest
+test-usb-client-manifest:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_usb_client_manifest
 
 # The native disk client's NBD handling, against temporary image files only.
 .PHONY: test-usb-client

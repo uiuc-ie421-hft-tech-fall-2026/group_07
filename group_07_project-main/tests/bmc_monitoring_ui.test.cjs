@@ -94,6 +94,151 @@ test("DIMM temperatures show only named slot readings, hottest first", async () 
   assert.equal(h.sensors.children.length, 7);
 });
 
+test("DIMM attribution keeps similar slots distinct under reordering and hides absent or chassis sensors", async () => {
+  const dimmA1 = { id: "dimm-a1", name: "Memory Temperature", locator: "CPU0_DIMM_A1",
+                   value: 47, unit: "Cel", status: "ok" };
+  const dimmA10 = { id: "dimm-a10", name: "Memory Temperature", locator: "CPU0_DIMM_A10",
+                    value: 53, unit: "Cel", status: "warning" };
+  const absentB1 = { id: "dimm-b1", name: "Memory Temperature", locator: "CPU0_DIMM_B1",
+                     value: null, unit: "Cel", status: "unknown" };
+  const boardTemp = { id: "chassis-temp", name: "System Board Temp", locator: "Chassis",
+                      value: 38, unit: "Cel", status: "ok" };
+  for (const sensors of [[dimmA1, dimmA10, absentB1, boardTemp], [boardTemp, absentB1, dimmA10, dimmA1]]) {
+    const h = await harness(true, { "/api/bmc/sensors": { sensors } });
+    assert.match(h.health.textContent, /current.*observed 2026-11-15T12:00:00Z/);
+    assert.equal(h.dimms.children.length, 2);
+    assert.match(text(h.dimms.children[0]), /CPU0_DIMM_A10 · Memory Temperature.*53 Cel.*warning/);
+    assert.equal(h.dimms.children[0].dataset.tone, "warn");
+    assert.match(text(h.dimms.children[1]), /CPU0_DIMM_A1 · Memory Temperature.*47 Cel.*ok/);
+    assert.equal(h.dimms.children[1].dataset.tone, "ok");
+    assert.equal(h.sensors.children.length, 4);
+    const absentRow = h.sensors.children.find((row) => text(row).includes("—"));
+    assert.ok(absentRow);
+    assert.doesNotMatch(text(absentRow), /null|undefined/);
+  }
+
+  // Chassis-only readings never create DIMM entries.
+  const chassisOnly = await harness(true, { "/api/bmc/sensors": { sensors: [
+    boardTemp, { id: "inlet", name: "Inlet Temp", locator: "Chassis", value: 24, unit: "Cel", status: "ok" },
+  ] } });
+  assert.equal(chassisOnly.dimms.children.length, 1);
+  assert.match(text(chassisOnly.dimms), /No individual DIMM temperature sensors/);
+});
+
+test("DIMM attribution drops guesswork when locator mapping is removed", async () => {
+  const h = await harness(true, { "/api/bmc/sensors": { sensors: [
+    { id: "dimm-a1", name: "Memory Temperature", locator: "Memory", value: 47, unit: "Cel", status: "ok" },
+    { id: "dimm-a10", name: "Memory Temperature", locator: null, value: 53, unit: "Cel", status: "warning" },
+    { id: "chassis-temp", name: "System Board Temp", locator: "Chassis", value: 38, unit: "Cel", status: "ok" },
+  ] } });
+  assert.equal(h.dimms.children.length, 1);
+  assert.match(text(h.dimms), /No individual DIMM temperature sensors/);
+  assert.equal(h.sensors.children.length, 3);
+});
+
+test("DIMM view surfaces stale health and tolerates duplicate and unparseable sensors", async () => {
+  const h = await harness(true, {
+    "/api/bmc/health": { reachable: true, stale: true, observed_at: "2026-11-15T12:00:00Z", power: { state: "on" } },
+    "/api/bmc/sensors": { sensors: [
+      { id: "dimm-a1-a", name: "Memory Temperature", locator: "CPU0_DIMM_A1", value: 47, unit: "Cel", status: "ok" },
+      { id: "dimm-a1-b", name: "Memory Temperature", locator: "CPU0_DIMM_A1", value: 52, unit: "Cel", status: "warning" },
+      { id: "bad-str", name: "Memory Temperature", locator: "CPU0_DIMM_A2", value: "46 C", unit: "Cel", status: "ok" },
+      { id: "bad-nan", name: "Memory Temperature", locator: "CPU0_DIMM_A3", value: Number.NaN, unit: "Cel", status: "ok" },
+      { id: "bad-inf", name: "Memory Temperature", locator: "CPU0_DIMM_A4", value: Number.POSITIVE_INFINITY, unit: "Cel", status: "ok" },
+      { id: "bad-bool", name: "Memory Temperature", locator: "CPU0_DIMM_A5", value: true, unit: "Cel", status: "ok" },
+      { id: "bad-unit", name: "Memory Temperature", locator: "CPU0_DIMM_A6", value: 49, unit: "F", status: "ok" },
+      null,
+    ] },
+  });
+  assert.match(h.health.textContent, /reachable.*stale.*observed 2026-11-15T12:00:00Z/);
+  assert.equal(h.health.dataset.tone, "warn");
+  assert.equal(h.dimms.children.length, 2);
+  assert.match(text(h.dimms.children[0]), /CPU0_DIMM_A1 · Memory Temperature.*52 Cel.*warning.*stale/);
+  assert.match(text(h.dimms.children[1]), /CPU0_DIMM_A1 · Memory Temperature.*47 Cel.*ok.*stale/);
+  assert.equal(h.dimms.children[0].dataset.stale, "true");
+  assert.equal(h.sensors.children[0].dataset.stale, "true");
+  assert.equal(h.sensors.children.length, 8);
+});
+
+test("absent sensors render unavailable and exclude bogus DIMM readings", async () => {
+  const h = await harness(true, { "/api/bmc/sensors": { sensors: [
+    { id: "dimm-a1", name: "Memory Temperature", locator: "CPU0_DIMM_A1", value: 47, unit: "Cel", status: "ok" },
+    { id: "dimm-b1", name: "Memory Temperature", locator: "CPU0_DIMM_B1", value: null, unit: "Cel", status: "unknown", state: "absent" },
+    { id: "dimm-b2", name: "Memory Temperature", locator: "CPU0_DIMM_B2", value: 99, unit: "Cel", status: "unknown", state: "absent" },
+    { id: "exhaust", name: "Exhaust", value: 30, unit: "Cel", status: "unavailable" },
+    { name: "PS1 Status", value: null, status: "ok" },
+  ] } });
+  assert.equal(h.dimms.children.length, 1);
+  assert.match(text(h.dimms.children[0]), /CPU0_DIMM_A1 · Memory Temperature.*47 Cel.*ok/);
+  assert.equal(text(h.sensors.children[1]), "Memory Temperature | unavailable | absent");
+  assert.equal(h.sensors.children[1].dataset.tone, "unknown");
+  assert.equal(text(h.sensors.children[2]), "Memory Temperature | unavailable | absent");
+  assert.equal(text(h.sensors.children[3]), "Exhaust | unavailable | unavailable");
+  assert.equal(text(h.sensors.children[4]), "PS1 Status | — | ok");
+});
+
+test("per-row stale badge turns on when health.stale is true and clears when false", async () => {
+  const tab = { hidden: false };
+  const panel = { hidden: false };
+  const nodes = { "bmc-health": element(), "bmc-sensors": element("ul"),
+                  "bmc-dimm-temps": element("ul"), "bmc-events": element("ul") };
+  const document = documentDouble(nodes, {
+    querySelector: (selector) => selector.includes("data-panel-tab") ? panel : tab,
+  });
+  let tick;
+  const healthReply = { reachable: true, stale: false, observed_at: "2026-11-15T12:00:00Z", power: { state: "on" } };
+  const sensorsReply = { sensors: [
+    { id: "dimm-a1", name: "Memory Temperature", locator: "CPU0_DIMM_A1", value: 47, unit: "Cel", status: "ok" },
+    { id: "fan1", name: "FAN1", value: 1800, unit: "RPM", status: "ok" },
+  ] };
+  vm.runInNewContext(script, {
+    document, CustomEvent: CustomEventDouble,
+    setInterval: (handler) => { tick = handler; },
+    fetch: async (url) => {
+      const values = {
+        "/api/capabilities": { bmc: true },
+        "/api/bmc/health": healthReply,
+        "/api/bmc/sensors": sensorsReply,
+        "/api/bmc/events": { events: [] },
+        "/api/bmc/history": { interval_s: 30, series: [] },
+        "/hub/api/fan-labels?server=%40bmc": { server: "@bmc", labels: { FAN1: "Front intake" }, can_edit: false },
+      };
+      return { ok: true, json: async () => values[url] };
+    },
+  });
+  await document.ready();
+  await settle();
+
+  assert.equal(nodes["bmc-dimm-temps"].children[0].dataset.stale, undefined);
+  assert.equal(nodes["bmc-sensors"].children[1].dataset.stale, undefined);
+  assert.doesNotMatch(text(nodes["bmc-dimm-temps"].children[0]), /stale/i);
+  assert.equal(text(nodes["bmc-sensors"].children[1]), "Front intake (FAN1) | 1800 RPM | ok");
+
+  // Same sensors become stale: both lists mark every row stale while keeping #108 fan labels.
+  healthReply.stale = true;
+  tick();
+  await settle();
+  assert.equal(nodes["bmc-dimm-temps"].children[0].dataset.stale, "true");
+  assert.equal(nodes["bmc-sensors"].children[0].dataset.stale, "true");
+  assert.equal(nodes["bmc-sensors"].children[1].dataset.stale, "true");
+  assert.match(text(nodes["bmc-dimm-temps"].children[0]), /CPU0_DIMM_A1.*47 Cel.*ok.*stale/);
+  assert.equal(text(nodes["bmc-sensors"].children[1]), "Front intake (FAN1) | 1800 RPM | ok | stale");
+  const staleBadge = nodes["bmc-sensors"].children[1].children[3].children[1];
+  assert.equal(staleBadge.className, "sensor-stale");
+  assert.equal(staleBadge.getAttribute("aria-label"), "stale reading");
+
+  // Fresh poll with identical sensors clears the per-row stale marker.
+  healthReply.stale = false;
+  tick();
+  await settle();
+  assert.equal(nodes["bmc-dimm-temps"].children[0].dataset.stale, undefined);
+  assert.equal(nodes["bmc-sensors"].children[0].dataset.stale, undefined);
+  assert.equal(nodes["bmc-sensors"].children[1].dataset.stale, undefined);
+  assert.doesNotMatch(text(nodes["bmc-dimm-temps"].children[0]), /stale/i);
+  assert.equal(text(nodes["bmc-sensors"].children[1]), "Front intake (FAN1) | 1800 RPM | ok");
+  assert.equal(nodes["bmc-sensors"].children[1].children[3].children.length, 0);
+});
+
 test("sensor trends draw from history, skip gaps and tolerate missing history", async () => {
   const context = vm.createContext({ Number, Math, Array });
   vm.runInContext(script, context);
@@ -166,7 +311,7 @@ test("BMC view polls only while its tab is shown and leaves unchanged lists alon
   document.dispatchEvent(new CustomEventDouble("console:tab", { detail: "monitoring" }));
   await settle();
   assert.deepEqual(calls.slice(1).sort(),
-    ["/api/bmc/events", "/api/bmc/health", "/api/bmc/history", "/api/bmc/sensors"]);
+    ["/api/bmc/events", "/api/bmc/health", "/api/bmc/history", "/api/bmc/sensors", "/hub/api/fan-labels?server=%40bmc"]);
   const firstRow = nodes["bmc-sensors"].children[0];
 
   // Same data five seconds later: rows are kept, history is not refetched.
@@ -184,8 +329,143 @@ test("BMC view polls only while its tab is shown and leaves unchanged lists alon
   tick();
   await settle();
   assert.ok(calls.includes("/api/bmc/history"));
+  assert.ok(calls.includes("/hub/api/fan-labels?server=%40bmc"));
   assert.notEqual(nodes["bmc-sensors"].children[0], firstRow);
   assert.match(text(nodes["bmc-sensors"].children[0]), /31 C/);
+});
+
+test("fan labels show alongside raw fan names, stay read-only for viewers, and render as text", async () => {
+  const xss = "<img src=x onerror=alert(1)>";
+  const h = await harness(true, {
+    "/hub/api/fan-labels?server=%40bmc": {
+      server: "@bmc", labels: { FAN4: xss }, can_edit: false, max_length: 64,
+    },
+  });
+  const fanRow = h.sensors.children[1];
+  assert.match(text(fanRow), /<img src=x onerror=alert\(1\)> \(FAN4\)/);
+  assert.equal(fanRow.children[0].children.length, 0);   // viewer: no edit button
+  assert.equal(text(h.sensors.children[0]), "Inlet | 24.1 C | ok");
+});
+
+test("operators can label, update, clear, and cancel fan labels without losing an open editor", async () => {
+  const tab = { hidden: false };
+  const panel = { hidden: false };
+  const nodes = { "bmc-health": element(), "bmc-sensors": element("ul"),
+                  "bmc-dimm-temps": element("ul"), "bmc-events": element("ul") };
+  const document = documentDouble(nodes, {
+    querySelector: (selector) => selector.includes("data-panel-tab") ? panel : tab,
+  });
+  const puts = [];
+  let serverLabels = {};
+  let nextPut = null;
+  let tick;
+  const sensorsReply = { sensors: [
+    { name: "Inlet", value: 24, unit: "C", status: "ok" },
+    { id: "fan1", name: "FAN1", value: 1800, unit: "RPM", status: "ok" },
+  ] };
+  vm.runInNewContext(script, {
+    document, CustomEvent: CustomEventDouble,
+    setInterval: (handler) => { tick = handler; },
+    fetch: async (url, options = {}) => {
+      if (options.method === "PUT" && url === "/hub/api/fan-labels") {
+        const body = JSON.parse(options.body);
+        puts.push(body);
+        if (nextPut) {
+          const reply = nextPut;
+          nextPut = null;
+          return { ok: false, status: reply.status, json: async () => reply.body };
+        }
+        if (body.label && body.label.trim()) serverLabels = { ...serverLabels, [body.fan]: body.label.trim() };
+        else { const copy = { ...serverLabels }; delete copy[body.fan]; serverLabels = copy; }
+        return { ok: true, status: 200, json: async () => ({
+          server: body.server, labels: serverLabels, can_edit: true, max_length: 64,
+        }) };
+      }
+      const values = {
+        "/api/capabilities": { bmc: true },
+        "/api/bmc/health": { reachable: true, stale: false, observed_at: "2026-11-15T12:00:00Z" },
+        "/api/bmc/sensors": sensorsReply,
+        "/api/bmc/events": { events: [] },
+        "/api/bmc/history": { interval_s: 30, series: [] },
+        "/hub/api/fan-labels?server=%40bmc": { server: "@bmc", labels: serverLabels, can_edit: true, max_length: 64 },
+      };
+      return { ok: true, json: async () => values[url] };
+    },
+  });
+  await document.ready();
+  await settle();
+
+  // Non-fan row has no edit button; fan row offers Label.
+  assert.equal(nodes["bmc-sensors"].children[0].children[0].tag, "span");
+  assert.equal(nodes["bmc-sensors"].children[0].children[0].children.length, 0);
+  const labelBtn = nodes["bmc-sensors"].children[1].children[0].children[1];
+  assert.equal(labelBtn.textContent, "Label");
+
+  // Open editor; a background poll with changed RPM must not wipe the open editor.
+  labelBtn.listeners.click();
+  let form = nodes["bmc-sensors"].children[1].children[4];
+  assert.equal(form.className, "fan-label-editor");
+  assert.match(text(form), /Raw fan: FAN1/);
+  const input = form.children[1];
+  input.value = "Front intake";
+  sensorsReply.sensors[1].value = 2100;
+  tick();
+  await settle();
+  assert.equal(nodes["bmc-sensors"].children[1].children[4], form);
+  assert.equal(input.value, "Front intake");
+
+  // Server refusal keeps the editor open and displays the error.
+  nextPut = { status: 400, body: { error: "label must be at most 64 characters" } };
+  form.listeners.submit({ preventDefault() {} });
+  await settle();
+  await settle();
+  assert.match(text(nodes["bmc-sensors"].children[1].children[4]), /at most 64 characters/);
+
+  // Saving updates the row with raw FAN1 preserved and emits bmc:fan-labels.
+  form = nodes["bmc-sensors"].children[1].children[4];
+  form.children[1].value = "Front intake";
+  form.listeners.submit({ preventDefault() {} });
+  await settle();
+  await settle();
+  assert.deepEqual(puts[1], { server: "@bmc", fan: "FAN1", label: "Front intake" });
+  assert.match(text(nodes["bmc-sensors"].children[1]), /Front intake \(FAN1\)/);
+  assert.match(text(nodes["bmc-sensors"].children[1]), /2100 RPM/);
+  const emitted = document.events.filter((event) => event.type === "bmc:fan-labels");
+  assert.deepEqual(JSON.parse(JSON.stringify(emitted[emitted.length - 1].detail)),
+                   { server: "@bmc", labels: { FAN1: "Front intake" } });
+
+  // Clearing reverts to raw FAN1.
+  nodes["bmc-sensors"].children[1].children[0].children[1].listeners.click();
+  form = nodes["bmc-sensors"].children[1].children[4];
+  const clearBtn = form.children.find((child) => child.textContent === "Clear");
+  clearBtn.listeners.click();
+  await settle();
+  await settle();
+  assert.deepEqual(puts[2], { server: "@bmc", fan: "FAN1", label: "" });
+  assert.match(text(nodes["bmc-sensors"].children[1]), /FAN1 \| Label/);
+  assert.doesNotMatch(text(nodes["bmc-sensors"].children[1]), /Front intake/);
+
+  // Cancel closes the editor and applies readings arrived while editing.
+  nodes["bmc-sensors"].children[1].children[0].children[1].listeners.click();
+  sensorsReply.sensors[1].value = 2400;
+  tick();
+  await settle();
+  form = nodes["bmc-sensors"].children[1].children[4];
+  form.children.find((child) => child.textContent === "Cancel").listeners.click();
+  assert.match(text(nodes["bmc-sensors"].children[1]), /2400 RPM/);
+});
+
+test("IPMI target requests and renders fan labels scoped to that server", async () => {
+  const now = Date.now() / 1000;
+  const h = await harness(false, {
+    "/hub/api/fleet": { servers: [{ name: "x9-lab", state: "ok", power: "on",
+      checked_epoch: now, checked: "2026-12-06T17:00:00-0600" }] },
+    "/hub/api/bmc/x9-lab/sensors": { sensors: [{ name: "FANA", value: 900, unit: "RPM", status: "ok" }] },
+    "/hub/api/bmc/x9-lab/events": { events: [] },
+    "/hub/api/fan-labels?server=x9-lab": { server: "x9-lab", labels: { FANA: "PCIe bay" }, can_edit: false },
+  });
+  assert.ok(h.calls.some(([url]) => url === "/hub/api/fan-labels?server=x9-lab"));
+  assert.match(text(h.sensors.children[0]), /PCIe bay \(FANA\)/);
 });
 
 // The page script waits for a console status after a failed check, so start it without awaiting it.

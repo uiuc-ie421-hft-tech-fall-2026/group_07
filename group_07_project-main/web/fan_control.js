@@ -150,7 +150,35 @@ function fanEvidenceRows(state) {
   return rows;
 }
 
-function fanSummary(state) {
+function matchingFanLabelEntry(labels, fanId, fanName) {
+  if (!labels || typeof labels !== "object") return null;
+  const candidates = [fanName, fanId]
+    .filter((value) => typeof value === "string" && value.trim())
+    .map((value) => value.trim());
+  for (const key of candidates) {
+    if (typeof labels[key] === "string" && labels[key].trim()) return { key, label: labels[key].trim() };
+  }
+  const lowerSet = new Set(candidates.map((value) => value.toLowerCase()));
+  for (const [key, value] of Object.entries(labels)) {
+    if (lowerSet.has(key.toLowerCase()) && typeof value === "string" && value.trim()) {
+      return { key, label: value.trim() };
+    }
+  }
+  return null;
+}
+
+function formatFanWarningText(warning, labels) {
+  const base = warning?.text || "Fan speed is unstable";
+  const match = matchingFanLabelEntry(labels, warning?.fan, warning?.name);
+  const raw = (typeof warning?.name === "string" && warning.name.trim())
+    || match?.key
+    || (typeof warning?.fan === "string" && warning.fan.trim())
+    || "";
+  if (!match || !raw || match.label === raw) return base;
+  return `${match.label} (${raw}) — ${base}`;
+}
+
+function fanSummary(state, labels) {
   if (!state || typeof state !== "object") return { text: "Fan control unavailable", tone: "unknown" };
   if (state.fault) return { text: state.fault, tone: "fault" };
   const mode = FAN_MODES[state.mode] ? FAN_MODES[state.mode].label : "Unknown mode";
@@ -171,7 +199,13 @@ function fanSummary(state) {
   if (typeof state.fan_power_pct === "number" && state.mode !== "bmc") {
     parts.push(`fan power about ${state.fan_power_pct} % of full speed`);
   }
-  if (state.override) parts.push(`full speed: ${state.override}`);
+  if (state.override) {
+    const rawToken = typeof state.override === "string" ? state.override.split(/\s+/)[0] : "";
+    const match = matchingFanLabelEntry(labels, rawToken, rawToken);
+    const detail = match && rawToken && match.label !== rawToken
+      ? `${match.label} (${rawToken}) — ${state.override}` : state.override;
+    parts.push(`full speed: ${detail}`);
+  }
   const uncertain = state.restore_pending || state.controller_owner === "unknown"
     || state.control_suppressed === true;
   const tone = state.override || uncertain || state.sidecar?.stale ? "warn"
@@ -296,6 +330,8 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   let role = null;
   let busy = false;
   let message = null;
+  let fanLabels = {};
+  let labelsLoaded = false;
   // Bumped by every change the operator sends, so a poll that started earlier cannot land
   // after the change and show the old mode again.
   let generation = 0;
@@ -378,19 +414,24 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   function render() {
     if (!state) return;
     container.hidden = false;
-    const headline = message || fanSummary(state);
+    const headline = message || fanSummary(state, fanLabels);
     summary.textContent = headline.text;
     summary.dataset.tone = headline.tone;
     const available = fanModeAvailability(state, role);
+    // A verification flip after startup means the server would reject every write here:
+    // the controls must look as dead as they are, not only fail after confirmation.
+    const verificationGone = typeof window !== "undefined" && window.kvmBmcVerified === false;
+    const staleReason = "Machine verification changed since this page loaded — reload for the current machine.";
     for (const button of buttons) {
       const mode = button.dataset.fanMode;
       button.setAttribute("aria-pressed", String(state.mode === mode));
-      button.disabled = busy || !available[mode]?.enabled;
-      button.title = available[mode]?.reason || "";
+      button.disabled = busy || verificationGone || !available[mode]?.enabled;
+      button.title = verificationGone ? staleReason : available[mode]?.reason || "";
     }
     if (profile) {
       profile.value = state.profile || "balanced";
-      profile.disabled = busy || role === "viewer";
+      profile.disabled = busy || verificationGone || role === "viewer";
+      if (verificationGone) profile.title = staleReason;
     }
     if (note) {
       const reason = state.mode !== "auto" && available.auto.reason ? ` ${available.auto.reason}` : "";
@@ -429,7 +470,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     if (warningsList) {
       warningsList.replaceChildren();
       for (const warning of Array.isArray(state.warnings) ? state.warnings : []) {
-        const node = item(warningsList, "record-title", warning.text || "Fan speed is unstable", "warn");
+        const node = item(warningsList, "record-title", formatFanWarningText(warning, fanLabels), "warn");
         if (warning.command) {
           const code = document.createElement("code");
           code.className = "record-meta";
@@ -479,6 +520,16 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     busy = true;
     message = null;
     render();
+    // Startup capabilities can be stale when verification flips while this panel is open:
+    // console_status republishes the live flag, and a false here means the server would
+    // reject the write — refuse honestly instead of offering it.
+    if (typeof window !== "undefined" && window.kvmBmcVerified === false) {
+      busy = false;
+      message = { text: "Machine verification changed since this page loaded — the BMC would reject this. Reload the page for the current machine.", tone: "fault" };
+      render();
+      setTimeout(() => { message = null; render(); }, 8000);
+      return;
+    }
     try {
       const response = await fetch("/api/bmc/fans", {
         method: "POST", credentials: "same-origin",
@@ -570,7 +621,29 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     });
   }
 
+  async function loadFanLabels() {
+    if (labelsLoaded) return;
+    labelsLoaded = true;
+    try {
+      const payload = await getJson("/hub/api/fan-labels?server=%40bmc");
+      if (payload && typeof payload === "object" && payload.labels && typeof payload.labels === "object") {
+        fanLabels = payload.labels;
+        render();
+      }
+    } catch (error) {
+      // Labels are optional display metadata; keep fan control working without them.
+    }
+  }
+
+  document.addEventListener("bmc:fan-labels", (event) => {
+    if (event.detail?.server !== "@bmc" || !event.detail?.labels || typeof event.detail.labels !== "object") return;
+    fanLabels = event.detail.labels;
+    labelsLoaded = true;
+    render();
+  });
+
   refresh();
+  loadFanLabels();
   // The fan block sits in the BMC tab: poll only while that tab is on screen, and refresh at once
   // when it is opened again.
   if (poll) {

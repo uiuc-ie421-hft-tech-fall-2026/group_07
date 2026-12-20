@@ -151,8 +151,9 @@ class ReaderCase(unittest.TestCase):
             return FakeVision(self, values)
 
         self.agents = types.SimpleNamespace(config=self.config, provider_factory=factory)
-        self.hub = types.SimpleNamespace(targets={"x9": {"capture": False}, "cap": {"capture": True},
-                                                  "both": {"capture": True}})
+        self.hub = types.SimpleNamespace(targets={"x9": {"capture": False, "host": "192.0.2.9"},
+                                                  "cap": {"capture": True, "host": "192.0.2.10"},
+                                                  "both": {"capture": True, "host": "192.0.2.11"}})
         self.reader = screen_read.ScreenReader(self.hub, self.agents, self.dir / "agent", clock=lambda: self.now,
                                                snapshot_path=self.dir / "last_frame.jpg")
 
@@ -161,6 +162,79 @@ class ReaderCase(unittest.TestCase):
 
 
 # --- local checks -------------------------------------------------------------------------------------
+
+class ConsentAndSourceTest(ReaderCase):
+    """VID06: consent, source selection and host binding — none may reuse another target's reading."""
+
+    def test_unlinked_capture_is_refused_before_any_provider_call(self):
+        with self.assertRaises(screen_read.ScreenError) as raised:
+            self.reader.read("x9", source="capture", driver=FakeDriver(bios_frame()))
+        self.assertEqual(raised.exception.kind, "unsupported")
+        self.assertEqual(self.requests, [])                     # zero provider calls
+
+    def test_an_unmapped_server_has_no_screen_at_all(self):
+        with self.assertRaises(Exception):
+            self.reader.read("ghost", driver=FakeDriver(bios_frame()))
+        self.assertEqual(self.requests, [])
+
+    def test_revoked_consent_blocks_even_a_cached_answer(self):
+        first = self.read(bios_frame())
+        self.assertEqual(first["method"], "model")
+        self.config.update({"PROVIDER": "off"})                 # consent to send screens out is revoked
+        reading = self.read(bios_frame())
+        self.assertEqual((reading["method"], reading["cached"]), ("none", False))
+        self.assertIn("No model is set up", reading["summary"])
+        self.assertEqual(len(self.requests), 1)                 # nothing new asked, nothing reused
+
+    def test_blank_and_uniform_frames_make_zero_provider_calls(self):
+        reading = self.read(black())
+        self.assertEqual(reading["method"], "local")
+        self.assertEqual(reading["state"], "blank_or_asleep")
+        self.assertEqual(self.requests, [])
+
+    def test_a_stale_capture_generation_is_not_a_frame(self):
+        frame = self.dir / "last_frame.jpg"
+        frame.write_bytes(bios_frame())
+        stale = time.time() - screen_read.SNAPSHOT_MAX_AGE_S - 5
+        os.utime(frame, (stale, stale))
+        with self.assertRaises(screen_read.ScreenError) as raised:
+            self.reader.read("cap", source="capture", driver=FakeDriver(None))
+        self.assertEqual(raised.exception.kind, "unavailable")
+        self.assertEqual(self.requests, [])
+
+    def test_a_changed_target_reuses_neither_cache_nor_stale_reading(self):
+        first = self.read(bios_frame())
+        self.assertEqual(first["host"], "192.0.2.9")
+        # The name is re-pointed at another BMC: the byte-identical frame no longer hits the cache.
+        self.hub.targets["x9"] = {"capture": False, "host": "192.0.2.99"}
+        second = self.read(bios_frame())
+        self.assertEqual(len(self.requests), 2)
+        self.assertFalse(second["cached"])
+        self.assertEqual(second["host"], "192.0.2.99")
+        # And rate-limited on a third host, the fallback may only be that host's own previous
+        # reading — never the earlier machines'.
+        self.config.update({"SCREEN_MIN_INTERVAL_S": "30"})
+        self.hub.targets["x9"] = {"capture": False, "host": "192.0.2.100"}
+        limited = self.read(panic_frame())
+        self.assertEqual(limited["state"], "unknown")
+        self.assertNotEqual(limited.get("stale"), True)
+        self.assertEqual(len(self.requests), 2)
+
+    def test_a_repeated_identical_frame_on_the_same_host_hits_the_cache(self):
+        self.read(bios_frame())
+        self.now += 5
+        repeat = self.read(bios_frame())
+        self.assertEqual((repeat["cached"], repeat["method"]), (True, "model"))
+        self.assertEqual(len(self.requests), 1)
+
+    def test_the_audit_records_the_outcome_never_the_image(self):
+        # The tool-level audit path is covered in ToolTest; the reading itself must carry no image
+        # bytes either — only the frame metadata (digest, size, mime) that the Servers page needs.
+        reading = self.read(bios_frame())
+        self.assertNotIn("image", json.dumps({k: v for k, v in reading.items() if k != "frame"}))
+        self.assertLess(len(json.dumps(reading.get("text_lines", []))), 4000)
+        encoded = base64.b64encode(bios_frame()).decode()[:64]
+        self.assertNotIn(encoded, json.dumps(reading))
 
 class LocalCheckTest(unittest.TestCase):
     def test_png_decoder_undoes_every_filter(self):
@@ -291,12 +365,15 @@ class ReaderTest(ReaderCase):
     def test_a_frame_read_before_comes_from_the_cache(self):
         first = self.read(bios_frame())
         self.now += 5
-        second = self.read(bios_frame(), server="both")
+        same = self.read(bios_frame())
         self.assertEqual(len(self.requests), 1)
-        self.assertEqual((second["cached"], second["state"]), (True, first["state"]))
+        self.assertEqual((same["cached"], same["state"]), (True, first["state"]))
         self.assertEqual(self.reader.stats["cache_hits"], 1)
-        self.read(panic_frame())                      # another frame: another call
+        second = self.read(bios_frame(), server="both")     # another host: never this reading's cache
         self.assertEqual(len(self.requests), 2)
+        self.assertFalse(second["cached"])
+        self.read(panic_frame())                      # another frame: another call
+        self.assertEqual(len(self.requests), 3)
         self.config.update({"SCREEN_MODEL": "claude-haiku-5"})
         self.assertFalse(self.read(bios_frame())["cached"])   # the cache is per model
         self.assertEqual(self.requests[-1]["model"], "claude-haiku-5")
@@ -691,6 +768,31 @@ class HubScreenTest(gateway.GatewayCase):
         self.assertEqual(self.json_request("DELETE", f"/hub/api/agent/keys/{screens['id']}", headers=admin)[0], 200)
         self.assertEqual(self.service.agents.config.load()["SCREEN_KEY"], "")
         self.assertEqual(self.json_request("PUT", "/hub/api/agent", {"SCREEN_MODEL": ""}, admin)[0], 200)
+
+    def test_screen_rate_limit_validation_and_roles(self):
+        admin = {"Cookie": "session=admin"}
+        for headers in (self.VIEWER, self.OPERATOR):
+            self.assertEqual(self.json_request("PUT", "/hub/api/agent", {"SCREEN_MAX_PER_HOUR": "10"}, headers)[0], 403)
+        for bad in ("-1", "601", "1.5", True, False, "²", "٣٠", ""):
+            status, body = self.json_request("PUT", "/hub/api/agent", {"SCREEN_MAX_PER_HOUR": bad}, admin)
+            self.assertEqual(status, 400, repr(bad))
+            self.assertIn("SCREEN_MAX_PER_HOUR", body["error"])
+        for bad in ("-1", "3601", "2.5", True, False, "²", "٣٠", ""):
+            status, body = self.json_request("PUT", "/hub/api/agent", {"SCREEN_MIN_INTERVAL_S": bad}, admin)
+            self.assertEqual(status, 400, repr(bad))
+            self.assertIn("SCREEN_MIN_INTERVAL_S", body["error"])
+        status, body = self.json_request("PUT", "/hub/api/agent",
+                                         {"SCREEN_MAX_PER_HOUR": "0", "SCREEN_MIN_INTERVAL_S": "0"}, admin)
+        self.assertEqual(status, 200)
+        listing = self.json_request("GET", "/hub/api/screen", headers=self.VIEWER)[1]["settings"]
+        self.assertEqual((listing["max_per_hour"], listing["min_interval_s"]), (0, 0))
+        self.assertEqual(screen_read.screen_settings({"SCREEN_MAX_PER_HOUR": 0, "SCREEN_MIN_INTERVAL_S": 0}),
+                         {"max_per_hour": 0, "min_interval_s": 0})
+        self.assertEqual(screen_read.screen_settings({"SCREEN_MAX_PER_HOUR": "0", "SCREEN_MIN_INTERVAL_S": "0"}),
+                         {"max_per_hour": 0, "min_interval_s": 0})
+        for raw in ("", None, False, True, "bad"):
+            self.assertEqual(screen_read.screen_settings({"SCREEN_MAX_PER_HOUR": raw, "SCREEN_MIN_INTERVAL_S": raw}),
+                             {"max_per_hour": 30, "min_interval_s": 20})
 
     def test_the_agent_asks_before_changing_the_screen_provider_or_key(self):
         agents = self.service.agents

@@ -713,7 +713,31 @@ test("overview renders rows as text and opens the matching section", async () =>
   assert.match(text(table), /iSCSI service/);
   assert.match(text(nodes["rescue-checks"]), /iSCSI service/);
   assert.doesNotMatch(text(nodes["rescue-checks"]), /NFS/);
+  assert.equal(nodes["rescue-status"].textContent, "Incomplete");
+  assert.match(text(table), /Session unconfirmed/);
+
+  function showRescue(change) {
+    document.dispatchEvent(new CustomEventDouble("console:status", { detail: { ...state,
+      netdisk: { rescue: { ...rescue, metadata: "valid", status: "incomplete", ...change } } } }));
+    return text(nodes["rescue-checks"]);
+  }
+  assert.match(showRescue({ prerequisite: "service", daemonRunning: false }), /service did not answer/);
+  assert.match(text(table), /service did not answer/);
+  assert.match(showRescue({ prerequisite: "portal", portalMatched: false }), /only portal/);
+  assert.match(showRescue({ prerequisite: "initiator_package", initiatorPackage: "unknown" }), /No open-iscsi package evidence/);
+  assert.match(showRescue({ prerequisite: "session", lunExported: true, sessionConfirmed: false }),
+    /Waiting for one matching rescue session/);
+  const connected = showRescue({ prerequisite: "target_mount", status: "ready_for_validation",
+    initiatorPackage: "present", daemonRunning: true, portalMatched: true, lunExported: true,
+    initiatorMatched: true, sessionConfirmed: true, targetMountVerified: false, persistenceVerified: false });
   assert.equal(nodes["rescue-status"].textContent, "Ready to validate");
+  assert.match(connected, /Confirm the work mount/);
+  assert.match(connected, /No marker verified after a reboot/);
+  assert.match(showRescue({ backend: "unknown", metadata: "invalid", status: "unknown", prerequisite: "metadata" }),
+    /Invalid manifest/);
+  assert.equal(nodes["rescue-status"].textContent, "Unavailable");
+  assert.match(showRescue({ backend: "nfs", metadata: "legacy", prerequisite: "nfs_export" }), /Legacy NFS/);
+  assert.doesNotMatch(text(nodes["rescue-checks"]), /iSCSI/);
 
   document.dispatchEvent(new CustomEventDouble("console:status", { detail: { ...state,
     bmcSensors: { sensors: [{ name: "FAN4", value: 0, unit: "RPM", status: "critical" }] },
@@ -1115,10 +1139,135 @@ test("a failed capabilities check is retried, and BMC health is polled once it a
   const latest = document.events.filter((event) => event.type === "console:status").at(-1);
   assert.equal(latest.detail.capabilities.bmc, true);
 
-  // Once known, capabilities are not asked for again.
+  // Known capabilities are still re-read every slow cycle (UI04): settings and profile
+  // changes must reach the panels without a page reload.
   await intervals.find((entry) => entry.delay === 15000).handler();
   for (let i = 0; i < 5; i++) await settle();
-  assert.equal(calls.filter((url) => url === "/api/capabilities").length, 3);
+  assert.equal(calls.filter((url) => url === "/api/capabilities").length, 4);
+});
+
+test("a flipped-off capability clears its evidence in the same tab, and a stale reply cannot re-enable it", async () => {
+  const document = documentDouble({});
+  const intervals = [];
+  let bmcFlag = true;
+  const pending = [];
+  let holdFirst = false;
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble, location: { replace() {} },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    setTimeout: (handler) => handler(),
+    window: { addEventListener() {} },
+    fetch: async (url) => {
+      if (url === "/api/capabilities") {
+        if (holdFirst) {
+          return new Promise((resolve) => pending.push(resolve));
+        }
+        return { ok: true, status: 200, json: async () => ({ bmc: bmcFlag, gpio: false }) };
+      }
+      if (url === "/api/bmc/health") return { ok: true, status: 200, json: async () => ({ reachable: true, stale: false, power: { state: "on" } }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 5; i++) await settle();
+  let latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.capabilities.bmc, true);
+  assert.ok(latest.detail.bmc && latest.detail.bmc.reachable === true);
+
+  // The flag flips off: BMC health evidence from the earlier configuration clears immediately,
+  // and the health endpoints are no longer polled.
+  bmcFlag = false;
+  const healthCallsBefore = 0;
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.capabilities.bmc, false);
+  assert.equal(latest.detail.bmc, undefined);
+
+  // A slow older reply (feature still enabled) resolving after the newer disabled answer
+  // must leave the newer state unchanged.
+  bmcFlag = false;
+  holdFirst = true;
+  const slow = intervals.find((entry) => entry.delay === 15000).handler();  // starts the held A reply
+  for (let i = 0; i < 3; i++) await settle();
+  holdFirst = false;
+  await intervals.find((entry) => entry.delay === 15000).handler();  // B completes with bmc false
+  for (let i = 0; i < 5; i++) await settle();
+  // now resolve the held older reply with bmc TRUE — it is stale and must be dropped
+  for (const resolve of pending.splice(0)) resolve({ ok: true, status: 200, json: async () => ({ bmc: true, gpio: false }) });
+  await slow;
+  for (let i = 0; i < 5; i++) await settle();
+  latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.capabilities.bmc, false);
+  assert.equal(latest.detail.bmc, undefined);
+});
+
+test("a committed capability flip banners instead of reloading and publishes the live flag", async () => {
+  const document = documentDouble({}, { body: element("body") });
+  const intervals = [];
+  let bmcFlag = true;
+  let reloads = 0;
+  const window = { addEventListener() {} };
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble,
+    location: { replace() {}, reload() { reloads += 1; } },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    window,
+    fetch: async (url) => {
+      if (url === "/api/capabilities") return { ok: true, status: 200, json: async () => ({ bmc: bmcFlag, gpio: false }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(reloads, 0);  // never a forced reload: unsaved-edit protection must not be fought
+  assert.equal(window.kvmBmcVerified, true);
+  bmcFlag = false;
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(reloads, 0);
+  assert.equal(window.kvmBmcVerified, false);  // write paths read this and refuse dead writes
+  const banner = document.body.children.find((child) => child.id === "capability-flip-banner");
+  assert.ok(banner, "the flip surfaces as a banner offering an explicit reload");
+  assert.ok(banner.children.some((child) => child.tag === "button" && typeof child.listeners.click === "function"));
+  // dismissing acknowledges this flip: later polls must not recreate the banner unchanged
+  const dismiss = banner.children.filter((child) => child.tag === "button").pop();
+  dismiss.listeners.click();
+  const before = document.body.children.length;
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(document.body.children.length, before);
+  assert.ok(!document.body.children.some((child) => child.id === "capability-flip-banner" && !child.hidden));
+});
+
+test("a failed capability refresh keeps the setup-reachable unknown state instead of stale truth", async () => {
+  const document = documentDouble({});
+  const intervals = [];
+  let fail = false;
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble, location: { replace() {} },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    window: { addEventListener() {} },
+    fetch: async (url) => {
+      if (url === "/api/capabilities") {
+        if (fail) return { ok: false, status: 503, json: async () => ({}) };
+        return { ok: true, status: 200, json: async () => ({ bmc: true, gpio: false }) };
+      }
+      if (url === "/api/bmc/health") return { ok: true, status: 200, json: async () => ({ reachable: true, stale: false }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(document.events.filter((event) => event.type === "console:status").at(-1).detail.capabilities.bmc, true);
+  fail = true;
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  const latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  // the failed read is unknown, not last-known-true: no panel may act as if BMC were verified
+  assert.equal(latest.detail.capabilities, null);
+  assert.equal(latest.detail.failed.capabilities, true);
+  assert.equal(latest.detail.bmc, undefined);
 });
 
 test("power controls wait for the hub to say what it can do", async () => {
@@ -1133,4 +1282,93 @@ test("power controls wait for the hub to say what it can do", async () => {
   assert.equal(h.nodes["cmos-clear-btn"].disabled, true);
   h.setPower("on", { capabilities: { bmc: false, gpio: true } });
   assert.equal(h.button("off").disabled, false);
+});
+
+test("overview vitals strip separates Hub storage from target storage, avoids redundant rows, and updates C/F live", async () => {
+  const nowMs = 1_800_000_000_000;
+  const nowS = nowMs / 1000;
+  const storageData = new Map();
+  const localStorage = {
+    getItem: (key) => (storageData.has(key) ? storageData.get(key) : null),
+    setItem: (key, value) => storageData.set(key, String(value)),
+    removeItem: (key) => storageData.delete(key),
+  };
+  const nodes = {
+    "overview-vitals-section": element("section"),
+    "overview-vitals": element("dl"),
+    "overview-status": element("dl"),
+    "overview-updated": element(),
+    "triage-card": element(),
+    "triage-hypothesis": element(),
+    "triage-test": element(),
+    "triage-uncertainty": element(),
+    "rescue-status": element(),
+    "rescue-checks": element("dl"),
+    "attention-list": element("ul"),
+    "attention-meta": element(),
+  };
+  const document = documentDouble(nodes, { querySelector: () => null });
+  const FakeDate = Object.assign(function () { return new Date(nowMs); }, { now: () => nowMs, parse: Date.parse });
+  const context = vm.createContext({
+    document, localStorage, Number, Array, Math, JSON, Date: FakeDate, String,
+    fetch: async () => ({ ok: false, status: 503 }), setInterval() {}, addEventListener() {},
+    CustomEvent: CustomEventDouble, location: { hash: "", replace() {} },
+  });
+  context.window = context;
+  for (const name of ["ui_prefs.js", "triage_rules.js", "console_status.js", "server_vitals.js", "overview.js"]) {
+    vm.runInContext(web(name), context);
+  }
+  await document.ready();
+  const state = {
+    ...healthy,
+    updatedAt: nowMs,
+    bmc: { reachable: true, stale: false, observed_at: new Date((nowS - 20) * 1000).toISOString(), power: { state: "on" } },
+    bmcSensors: {
+      sensors: [
+        { name: "FakeF", value: 190, unit: "F", status: "ok" },
+        { name: "<img src=x> Board", value: 47, unit: "Cel", status: "ok" },
+      ],
+    },
+    hubStorage: {
+      ok: true,
+      collected_at_unix: nowS - 10,
+      max_age_seconds: 300,
+      capacity: { state: "ok", used_bytes: 16 * 1024 ** 3, total_bytes: 64 * 1024 ** 3 },
+    },
+    recovery: { monitor: {} },
+  };
+  document.dispatchEvent(new CustomEventDouble("console:status", { detail: state }));
+  assert.equal(nodes["overview-vitals-section"].hidden, false);
+  const byId = () => Object.fromEntries(nodes["overview-vitals"].children.map((row) => [row.dataset.vital, row]));
+  let rows = byId();
+  assert.deepEqual(Object.keys(rows), ["cpu", "memory", "storage", "hottest", "os", "uptime", "hub-storage"]);
+  // Target storage stays Not reported; Hub storage is strictly separate and labeled Hub.
+  assert.match(text(rows.storage), /Not reported.*No OS agent/);
+  assert.match(text(rows["hub-storage"]), /Hub storage.*Hub.*16\.0 \/ 64\.0 GiB \(25%\)/);
+  // No power dot or BMC reachability row duplicated in the vitals strip.
+  assert.equal(rows.power, undefined);
+  assert.equal(rows.bmc, undefined);
+  assert.equal(nodes["overview-status"].children.length, 11);
+  // Board hottest ignores FakeF (190 F) and safely renders XSS sentinel as text.
+  assert.match(text(rows.hottest), /47 °C.*<img src=x> Board/);
+  assert.doesNotMatch(text(rows.hottest), /FakeF/);
+
+  // Live toggle to Fahrenheit via uiPrefs updates Overview immediately.
+  context.uiPrefs.set("tempUnit", "F");
+  rows = byId();
+  assert.match(text(rows.hottest), /116\.6 °F/);
+  assert.doesNotMatch(text(rows.hottest), /47 °C/);
+
+  // Stale Hub storage and multiple un-selected fleet servers hide target tiles while keeping Hub storage labeled Hub · stale.
+  document.dispatchEvent(new CustomEventDouble("console:status", {
+    detail: {
+      capabilities: { bmc: false },
+      fleet: { servers: [{ name: "x9", state: "ok" }, { name: "x10", state: "ok" }] },
+      hubStorage: { ...state.hubStorage, collected_at_unix: nowS - 900 },
+      updatedAt: nowMs,
+    },
+  }));
+  rows = byId();
+  assert.deepEqual(Object.keys(rows), ["hub-storage"]);
+  assert.match(text(rows["hub-storage"]), /Hub · stale/);
 });

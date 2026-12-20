@@ -6,7 +6,7 @@
 //   23              line 23: the BCM number with pinctrl, or line 23 of GPIO_CHIP with chardev
 //   gpiochip1:12    line 12 of /dev/gpiochip1 (chardev only)
 //   PH9             the line the kernel names PH9, on whichever chip has it (chardev only)
-//   -1 or nothing   not wired
+//   -1 or omitted   not wired
 struct GpioPin {
   std::string chip;  // "/dev/gpiochipN"; empty means GPIO_CHIP (chardev) or none (pinctrl)
   int line = -1;     // offset on the chip, or the BCM number for pinctrl; -1 until resolved
@@ -43,12 +43,18 @@ struct PowerStateResult {
 
 const char *gpio_backend_name(GpioBackend backend);
 
-// Parse config/gpio_pinout.conf (or path). Keeps power-only configs working.
+// Parse config/gpio_pinout.conf (or path). Keeps power-only configs working by
+// treating omitted keys as disabled. The whole file must be valid: unknown,
+// duplicate or malformed keys reject it. On rejection *out stays at the
+// disabled defaults and returns false; callers must not initialize outputs.
 // GPIO_BACKEND=auto (the default) picks pinctrl when that tool is on PATH, else chardev.
 bool gpio_load_config(const char *path, GpioConfig *out);
 
-// Resolve named pins, then drive outputs high (released) and make the LED an input.
-// With chardev the lines stay requested, and so held released, until kvm-web exits.
+// Validate the resolved mapping, then drive outputs high (released) and make
+// the LED an input. A line name that is missing or ambiguous, a duplicate
+// electrical line, or a pin incompatible with the selected backend disables
+// every control before any output is requested. With chardev the lines stay
+// requested, and so held released, until kvm-web exits.
 void gpio_init_pins(GpioConfig &cfg);
 
 // Active-low pulse: always attempt idle-high after setup/low/wait failures.

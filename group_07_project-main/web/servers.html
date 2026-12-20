@@ -4,19 +4,20 @@
     <meta charset="utf-8" />
     <title>Servers · Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <script src="ui_prefs.js?v=wake1"></script>
-    <link rel="stylesheet" href="styles.css?v=wake1" />
+    <script src="ui_prefs.js?v=temp1"></script>
+    <link rel="stylesheet" href="styles.css?v=vitals1" />
     <script src="poll.js?v=snap2" defer></script>
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <script src="ai_banner.js?v=psu1" defer></script>
     <script src="hardware_ui.js?v=smbios1" defer></script>
     <script src="page_controls.js?v=layout1" defer></script>
-    <script src="servers.js?v=power-dots1" defer></script>
+    <script src="server_vitals.js?v=vitals1" defer></script>
+    <script src="servers.js?v=vitals1" defer></script>
     <script src="serial.js?v=2" defer></script>
     <script src="routine.js?v=layout1" defer></script>
     <script src="vmedia_boot_evidence.js?v=boot2" defer></script>
     <script src="vmedia.js?v=boot2" defer></script>
-    <script src="screen_read.js?v=raw2" defer></script>
+    <script src="screen_read.js?v=screen1" defer></script>
     <style>
       body.servers-page { overflow: auto; height: auto; min-height: 100vh; }
       .fleet-main { max-width: 1200px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-4); }
@@ -59,6 +60,9 @@
       .fleet-address { color: var(--text); font: 13px var(--font-mono); overflow-wrap: anywhere; }
       .fleet-power { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
       .fleet-power .fleet-power-note, .fleet-power .fleet-power-result { flex-basis: 100%; }
+      .fleet-memtest { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+      .fleet-memtest .fleet-memtest-note, .fleet-memtest .fleet-memtest-result { flex-basis: 100%; }
+      .btn.is-unavailable { opacity: .55; cursor: not-allowed; color: var(--text-dim); }
       .fleet-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-faint); flex: none; }
       .fleet-dot[data-power="on"] { background: var(--ok); }
       .fleet-dot[data-power="unknown"] { background: var(--warn); }
@@ -165,6 +169,7 @@
           <h1 id="selected-heading" tabindex="-1">Selected server</h1>
           <a id="show-all-servers" href="/servers.html" class="fleet-topbar-link">Show all servers</a>
         </div>
+        <dl id="selected-vitals" class="vitals-strip" aria-label="Selected server vitals" aria-live="polite" hidden></dl>
         <div id="selected-card" aria-live="polite"></div>
         <details id="serial-panel" class="summary-card">
           <summary>Serial over LAN</summary>

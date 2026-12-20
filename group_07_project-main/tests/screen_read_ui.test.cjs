@@ -5,7 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { stateLabel, stateTone, headline, ago, metaLine, fieldLines, frameUrl, modelName, settingsLine, readHint, rawJson,
   consoleLink } = require("../web/screen_read.js");
-const { element, documentDouble, settle } = require("./dom_double.cjs");
+const { element, text, documentDouble, settle } = require("./dom_double.cjs");
 
 const NOW = Date.parse("2026-12-15T12:00:00Z");
 const BIOS = {
@@ -49,7 +49,7 @@ test("fields, frame links, settings and the read hint", () => {
   assert.match(settingsLine({ provider: "local", vision: false }), /cannot read images: set SCREEN_MODEL/);
   assert.equal(settingsLine({ provider: "anthropic", model: "claude-opus-5-5", vision: true, max_per_hour: 30,
     min_interval_s: 20, model_calls_last_hour: 3 }),
-    "Screen model: claude-opus-5-5 (anthropic), at most 30 reads an hour (3 used) and one per server every 20 s. Blank screens and frames read before cost nothing.");
+    "Screen model: claude-opus-5-5 (anthropic), at most 30 reads an hour (3 used) and one per server every 20 s. Blank screens and frames read before cost nothing. Edit limits in Settings or on the Hub page.");
   assert.match(readHint(false), /Only operators and admins/);
   assert.equal(readHint(true), "");
 });
@@ -128,12 +128,16 @@ test("operators read a screen and see the reading next to its frame", async () =
   assert.equal(nodes["screen-read"].hidden, false);
   assert.equal(nodes["screen-text-box"].hidden, true);
 
-  assert.match(nodes["screen-settings"].textContent, /\(0 used\)/);
+  assert.match(text(nodes["screen-settings"]), /\(0 used\)/);
+  const link = nodes["screen-settings"].children.find((child) => child.tag === "a");
+  assert.ok(link);
+  assert.equal(link.attributes.href, "/hub.html");
+  assert.equal(link.textContent, "Hub page");
   await nodes["screen-read"].listeners.click();
   assert.deepEqual(requests.at(-2), ["/hub/api/screen/x9", "POST", "{}"]);
   // The read may have called the model, so the calls used are read again.
   assert.deepEqual(requests.at(-1), ["/hub/api/screen", "GET", undefined]);
-  assert.match(nodes["screen-settings"].textContent, /\(1 used\)/);
+  assert.match(text(nodes["screen-settings"]), /\(1 used\)/);
   assert.equal(nodes["screen-state"].textContent, "BIOS setup: Aptio Setup Utility on the Boot tab.");
   assert.equal(nodes["screen-card"].dataset.state, "ok");
   assert.equal(nodes["screen-text"].textContent, "Aptio Setup Utility\nMain  Advanced  Boot");
@@ -238,4 +242,33 @@ test("viewers get a view-only console link, and the panel follows the page's foc
   assert.equal(nodes["screen-console"].attributes.href, "/#console=x10");
   document.dispatchEvent({ type: "servers:focus", detail: { server: "nope" } });  // not one of these: no change
   assert.equal(nodes["screen-server"].value, "x10");
+});
+
+test("saving screen limits from Settings updates the footer immediately and refreshes usage", async () => {
+  const ids = ["screen-card", "screen-server", "screen-read", "screen-state", "screen-meta", "screen-fields",
+    "screen-text", "screen-text-box", "screen-frame", "screen-settings", "screen-hint", "screen-error",
+    "screen-raw-toggle", "screen-raw-box", "screen-raw", "screen-raw-copy", "screen-raw-copied", "screen-console"];
+  const nodes = Object.fromEntries(ids.map((id) => [id, element()]));
+  nodes["screen-card"].hidden = true;
+  const document = documentDouble(nodes);
+  let settings = { provider: "openai", model: "", effective_model: "gpt-6-luna", vision: true,
+    max_per_hour: 30, min_interval_s: 20, model_calls_last_hour: 2 };
+  const fetches = [];
+  const context = vm.createContext({
+    document,
+    fetch: async (url) => {
+      fetches.push(url);
+      return { ok: true, status: 200, json: async () => ({ can_read: true,
+        servers: [{ server: "x9", reading: BIOS, has_frame: true }], settings: { ...settings } }) };
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../web/screen_read.js"), "utf8"), context);
+  await document.ready();
+  await settle();
+  assert.match(text(nodes["screen-settings"]), /at most 30 reads an hour \(2 used\) and one per server every 20 s/);
+  settings = { ...settings, max_per_hour: 12, min_interval_s: 5, model_calls_last_hour: 3 };
+  document.dispatchEvent({ type: "kvm-screen-settings", detail: { max_per_hour: 12, min_interval_s: 5 } });
+  await settle();
+  assert.equal(fetches.length, 2);
+  assert.match(text(nodes["screen-settings"]), /at most 12 reads an hour \(3 used\) and one per server every 5 s/);
 });
