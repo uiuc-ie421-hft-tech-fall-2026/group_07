@@ -278,6 +278,7 @@
 <a id="ui05"></a>
 
 - [x] **UI05 · Exercise signed WHEP from the browser path** · P1 · After [UI01](#ui01)
+  - **Offline evidence** — [#189](https://github.com/ShadoHax/ie421fa26/issues/189) · `codex/189-whep-proxy`. Loopback Caddy with the production auth module and a test-only clock returned 200 on issuance, 201 on cookie-free HDMI and 401 on missing, wrong-path or expired tokens with no offer delivered. A live cookie still worked after expiry. Install Caddy to run this fixture. Actual streaming remains R03.
   - **Open** — [`src/auth.cpp`](../group_07_project-main/src/auth.cpp) → `video_token_allows` · [`tests/test_kvm_api.py`](../group_07_project-main/tests/test_kvm_api.py) → `KvmApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#ui05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_kvm_api.KvmApiTest`
   - **Implement** — Use `config/Caddyfile`, `src/auth.cpp` and `tests/test_kvm_api.py` to build an isolated proxy-to-fixture test with a real generated token. Handle query forwarding, short expiry and cookie precedence without recording token text.
@@ -340,7 +341,8 @@
 
 <a id="con03"></a>
 
-- [ ] **CON03 · Exercise frame invalidation through every reader** · P1 · After [CON01](#con01)
+- [x] **CON03 · Exercise frame invalidation through every reader** · P1 · After [CON01](#con01)
+  - **Offline evidence** — [#186](https://github.com/ShadoHax/ie421fa26/issues/186) · `codex/186-frame-invalidation`. A1 and B1 stay separate across reversed writes. After 40 s both agent frames expire and previews retain their age. B2 alone resumes at age zero. Browser fixtures cover sleep during encoding, disconnect and takeover. R04 remains open.
   - **Open** — [`services/kvm-hub/hub.py`](../group_07_project-main/services/kvm-hub/hub.py) → `store_console_frame` · [`tests/test_snapshots.py`](../group_07_project-main/tests/test_snapshots.py) → `HubSnapshotTest` · [Short card](AGENT-TASKS-2026-12-19.md#con03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_snapshots.HubSnapshotTest`
   - **Implement** — Extend `tests/test_hub_gateway.py` and `tests/test_snapshots.py` with interleaved named frames, target switch during encoding, sleep for 40 seconds, disconnect, takeover and wake. Compare frame share, dashboard preview and agent freshness.
@@ -449,6 +451,7 @@
 <a id="vid06"></a>
 
 - [x] **VID06 · Validate consent and source selection for screen reads** · P1 · After [CON03](#con03), [VID05](#vid05)
+  - **Offline evidence** — [#188](https://github.com/ShadoHax/ie421fa26/issues/188) · `codex/188-screen-consent`. Source and permission checks precede cache lookup. Synthetic identical screens stay isolated by target, mapping, actual source and settings. Local checks make zero provider calls. See docs/SCREEN-READING.md for the pending R10 sampling procedure.
   - **Open** — [`services/kvm-hub/screen_read.py`](../group_07_project-main/services/kvm-hub/screen_read.py) → `grab` · [`web/screen_read.js`](../group_07_project-main/web/screen_read.js) → `readNow` · [Short card](AGENT-TASKS-2026-12-19.md#vid06)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_screen_read`
   - **Implement** — In `services/kvm-hub/screen_read.py` and `web/screen_read.js` trace the selected server, browser frame, preview and capture fallback. Add fixtures for unlinked capture, stale generation, provider off, blank screen and cached result.

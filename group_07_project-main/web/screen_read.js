@@ -243,20 +243,23 @@
 
   async function readNow() {
     const server = selected();
-    if (!server || state.busy) return;
+    if (!server || state.busy || !state.canRead) return;
     state.busy = true;
     render();
     $("screen-meta").textContent = "Reading " + server.server + "'s screen (the BMC can take a few seconds)…";
     try {
       const result = await api("screen/" + encodeURIComponent(server.server), { method: "POST", body: "{}" });
+      if (result.server !== server.server || (result.reading?.server && result.reading.server !== server.server)) {
+        throw new Error("Screen result belongs to another server.");
+      }
       server.reading = result.reading;
-      server.has_frame = server.has_frame || !!(result.reading && result.reading.frame);
+      if (!result.reading?.rate_limited) server.has_frame = !!result.reading?.frame;
       showError(null);
       // The read may have called the model: show the calls used now, not those from the page load.
       const fresh = await api("screen").catch(() => null);
       if (fresh && fresh.settings) state.settings = fresh.settings;
     } catch (error) {
-      showError(error);
+      if (selected() === server) showError(error);
     }
     state.busy = false;
     render();
@@ -295,13 +298,14 @@
   function follow(event) {
     const name = event && event.detail && event.detail.server;
     if (!name || !state.servers.some((server) => server.server === name)) return;
+    showError(null);
     $("screen-server").value = name;
     render();
   }
 
   document.addEventListener("DOMContentLoaded", () => {
     if (!$("screen-card")) return;
-    $("screen-server").addEventListener("change", render);
+    $("screen-server").addEventListener("change", () => { showError(null); render(); });
     $("screen-read").addEventListener("click", readNow);
     $("screen-raw-box").addEventListener("toggle", () => { $("screen-raw-copied").textContent = ""; });
     $("screen-raw-copy").addEventListener("click", copyRaw);

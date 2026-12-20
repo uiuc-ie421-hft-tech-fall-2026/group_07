@@ -380,6 +380,49 @@ class ReaderTest(ReaderCase):
         self.now += screen_read.CACHE_TTL_S + 1
         self.assertFalse(self.read(bios_frame())["cached"])
 
+    def test_identical_pixels_are_scoped_to_the_actual_target_source_and_settings(self):
+        self.hub.targets["x9"]["host"] = "alpha"
+        self.read(bios_frame())
+        self.assertTrue(self.read(bios_frame())["cached"])
+        self.assertFalse(self.read(bios_frame(), server="both")["cached"])
+        self.hub.targets["x9"]["host"] = "beta"
+        self.assertFalse(self.read(bios_frame())["cached"])
+        browser = FakeDriver()
+        browser.screenshot_source = {"source": "hub browser console", "age_seconds": 1}
+        browser.screenshot = lambda: (bios_frame(), "image/png")
+        self.assertFalse(self.reader.read("x9", driver=browser)["cached"])
+        self.assertEqual(len(self.requests), 4)
+        self.config.update({"SCREEN_PROVIDER": "off"})
+        self.assertEqual(self.reader.read("x9", driver=browser)["method"], "none")
+        self.assertEqual(self.read(black())["method"], "local")
+        with self.assertRaises(screen_read.ScreenError):
+            self.reader.read("x9", source="capture", driver=browser)
+        self.assertEqual(len(self.requests), 4)
+
+    def test_role_or_mapping_change_cannot_recover_a_stale_answer(self):
+        self.config.update({"SCREEN_MIN_INTERVAL_S": "30"})
+        self.read(bios_frame())
+        self.hub.targets["x9"]["host"] = "other"
+        self.assertEqual(self.read(panic_frame())["state"], "unknown")
+        self.config.update({"SCREEN_MODEL": "claude-haiku-5"})
+        self.assertFalse(self.read(bios_frame())["cached"])
+        self.assertEqual(len(self.requests), 1)
+
+    def test_target_switch_during_grab_and_sleep_stop_before_provider(self):
+        driver = FakeDriver()
+        def switch():
+            self.hub.targets["x9"]["host"] = "replacement"
+            return bios_frame(), "image/png"
+        driver.screenshot = switch
+        with self.assertRaisesRegex(screen_read.ScreenError, "target changed"):
+            self.reader.read("x9", driver=driver)
+        self.assertEqual(self.requests, [])
+        self.read(bios_frame())
+        asleep = IpmiError("the BMC did not produce a console preview", "unsupported")
+        self.assertEqual(self.reader.read("x9", driver=FakeDriver(error=asleep))["method"], "local")
+        self.assertIsNone(self.reader.frame("x9"))
+        self.assertEqual(len(self.requests), 1)
+
     def test_rate_limits_bound_the_model_calls(self):
         self.config.update({"SCREEN_MIN_INTERVAL_S": "30", "SCREEN_MAX_PER_HOUR": "2"})
         first = self.read(bios_frame())
@@ -388,6 +431,7 @@ class ReaderTest(ReaderCase):
         self.assertEqual(len(self.requests), 1)
         self.assertEqual((stale["state"], stale["stale"], stale["rate_limited"]), ("bios_setup", True, True))
         self.assertEqual(stale["stale_since"], first["read_at"])
+        self.assertNotIn("frame", stale)  # never pair old text with the new image
         self.assertIn("SCREEN_MIN_INTERVAL_S", stale["note"])
         self.assertEqual(self.reader.frame("x9")[0], bios_frame())   # the kept frame is the one read
         self.read(panic_frame(), server="both")       # another server: allowed (2 of 2 this hour)
@@ -397,7 +441,8 @@ class ReaderTest(ReaderCase):
         self.assertIn("SCREEN_MAX_PER_HOUR=2", limited["summary"])
         self.assertEqual(len(self.requests), 2)
         self.assertEqual(self.read(black(), server="cap")["method"], "local")   # local checks are free
-        self.assertTrue(self.read(bios_frame(), server="cap")["cached"])        # and so is the cache
+        self.assertFalse(self.read(bios_frame(), server="cap")["cached"])  # another server cannot use x9's hit
+        self.assertTrue(self.read(bios_frame(), server="x9")["cached"])
         self.now += 3600
         self.assertEqual(self.read(panic_frame(), server="cap")["method"], "model")
         self.assertEqual(self.reader.settings()["model_calls_last_hour"], 1)
@@ -664,6 +709,9 @@ class ToolTest(ReaderCase):
         self.assertEqual(entry["arguments"], {"server": "x9-lab", "source": "auto"})
         self.assertEqual(entry["result"], {"state": "bios_setup", "confidence": 0.9, "method": "model",
                                            "cached": False, "source": "bmc preview", "model": "claude-opus-5-5"})
+        reader.call_tool("read_screen", {"server": "x9-lab"})
+        self.assertEqual(len(self.requests), 1)
+        self.assertNotIn(base64.b64encode(bios_frame()).decode(), self.work.audit.read_text())
         self.assertNotIn("Aptio", self.work.audit.read_text())   # screen text stays out of the audit log
         self.assertEqual(self.driver.keys, [])                      # read-only: nothing typed
 

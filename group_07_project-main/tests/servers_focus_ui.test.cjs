@@ -519,7 +519,7 @@ test("the identify request is timed, target-bound and single-submission", async 
   await sent;
   await settle();
   assert.deepEqual(requests, [["/hub/api/bmc/x10/identify",
-    { seconds: 15, confirm: { seconds: 15, server: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" } } }]]);
+    { seconds: 15, confirm: { seconds: 15, server: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443", driver: "supermicro-x9" } } }]]);
   assert.match(text(selected), /Identify request accepted/);
   // the physical observation stays a separate, unfilled field — the page cannot see the LED
   assert.match(text(selected), /LED seen blinking: not observed/);

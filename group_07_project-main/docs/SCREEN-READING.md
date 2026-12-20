@@ -48,8 +48,9 @@ plus the screen tests in `make test-recovery`, `make test-diagnostic-run`, and `
    On the X9, when the BMC produces no preview at all, the reading is `blank_or_asleep` with confidence 0.5. That
    is how a host display that has gone to sleep looks: it is not a fault, and one key press through the console
    wakes it (the console page's Wake button).
-3. **Cache.** Readings are kept by the frame's SHA-256 and the model, for an hour (64 entries). An unchanged screen
-   costs nothing.
+3. **Cache.** For an hour (64 entries), a hit requires identical bytes, server and endpoint, capture mapping,
+   actual source, model, provider key selection and configuration revision. Local checks and provider permission
+   precede lookup. A rate-limited fallback requires the same context as the previous reading.
 4. **Rate limit.** At most `SCREEN_MAX_PER_HOUR` model calls an hour across all servers, and one per server every
    `SCREEN_MIN_INTERVAL_S`. Past either, the server's last reading comes back with `stale: true`, or `unknown` when
    there is none. Failed calls count too.
@@ -204,3 +205,12 @@ digests fail the run. Local blank detection still takes precedence.
 - `frames` shows expected and predicted states and the prediction source.
   Scores from fabricated test replies only validate the replay code.
   Hardware acceptance still needs real, independently labeled frames.
+
+### R10 sampling after VID06
+
+Use a named, approved test target and a non-sensitive test pattern. Check the capture mapping and
+provider choice before reading. With the provider off, verify zero calls on a blank and a patterned
+screen. With separate permission for image transfer, repeat the pattern twice and verify one call
+and one cache hit. Switch targets, check the displayed source and verify a fresh decision. Record
+only the target alias, source, age, state, call count and cache flag. Exclude screenshots and OCR
+text from evidence. Stop on ambiguous wiring, changed identity or withdrawn permission.

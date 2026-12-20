@@ -104,7 +104,7 @@ INTEGRATION_TEST_HEADERS := $(UPLOAD_TEST_HEADERS) src/upload_access.hpp src/aut
 
 $(INTEGRATION_TEST_BIN): $(INTEGRATION_TEST_SOURCES) $(INTEGRATION_TEST_HEADERS) $(BUILD_DIR)/src/vendor/mongoose.o $(BUILD_DIR)/src/vendor/cJSON.o Makefile
 	@mkdir -p $(dir $@)
-	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INTEGRATION_TEST_SOURCES) $(BUILD_DIR)/src/vendor/mongoose.o $(BUILD_DIR)/src/vendor/cJSON.o -o $@ $(LDFLAGS) $(LDLIBS)
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wl,--wrap=time $(INTEGRATION_TEST_SOURCES) $(BUILD_DIR)/src/vendor/mongoose.o $(BUILD_DIR)/src/vendor/cJSON.o -o $@ $(LDFLAGS) $(LDLIBS)
 
 test-integration: $(INTEGRATION_TEST_BIN)
 	$(PYTHON) tests/integration_auth/test_integration.py --server $(INTEGRATION_TEST_BIN)
@@ -165,7 +165,7 @@ test-bmc-video:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_video
 
 test-hub-gateway:
-PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_serial_api test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings test_fan_labels test_delegation_policy test_node_metrics
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_serial_api test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings test_fan_labels test_delegation_policy test_node_metrics
 
 # Role/route coverage: the static matrix diff and its negative controls are platform-independent;
 # the runtime probes reuse the hub gateway fixture and need the test binary for kvm-web.

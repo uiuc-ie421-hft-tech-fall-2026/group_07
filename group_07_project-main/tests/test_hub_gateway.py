@@ -1139,7 +1139,45 @@ class HubApiTest(GatewayCase):
         # The first upload finished last. Its older bytes must not replace the later frame,
         # and both same-directory temporary files must be gone.
         self.assertEqual((frames / "127.0.0.1.jpg").read_bytes(), newer)
+        self.assertEqual(self.service.snapshots.image("x9-lab")[0], newer)
+        self.assertEqual(hub.supermicro.shared_console_frame("127.0.0.1")[0], newer)
         self.assertEqual([path.name for path in frames.iterdir()], ["127.0.0.1.jpg"])
+
+    def test_named_frames_age_out_independently_and_only_a_new_frame_wakes_the_agent(self):
+        frames = self.temp / "named-frames"
+        targets = self.service.hub.targets
+        for name in ("alpha", "beta"):
+            targets[name] = dict(targets["x9-lab"], host=name, web="auto")
+            self.addCleanup(targets.pop, name)
+        snaps = self.service.snapshots
+        now = 1800000000
+        snaps.clock = lambda: now
+        first, second, wake = [b"\xff\xd8\xff\xe0" + bytes([n]) * 128 for n in range(3)]
+
+        def publish(name, data):
+            self.service.store_console_frame(data, server=name)
+            os.utime(frames / (name + ".jpg"), (now, now))
+
+        with mock.patch.dict(os.environ, KVM_CONSOLE_FRAMES=str(frames)), \
+                mock.patch.object(hub.supermicro.time, "time", side_effect=lambda: now):
+            publish("alpha", first)
+            now += 2
+            publish("beta", second)
+            for name, image, age in (("alpha", first, 2), ("beta", second, 0)):
+                self.assertEqual(hub.supermicro.shared_console_frame(name), (image, "image/jpeg", age))
+                self.assertEqual(snaps.image(name)[0], image)
+                self.assertEqual(snaps.meta(name)["source"], "hub browser console")
+            now += 40
+            for name, age in (("alpha", 42), ("beta", 40)):
+                self.assertIsNone(hub.supermicro.shared_console_frame(name))
+                self.assertEqual(snaps.meta(name)["age_s"], age)
+            publish("beta", wake)
+            self.assertIsNone(hub.supermicro.shared_console_frame("alpha"))
+            self.assertEqual(snaps.image("alpha")[0], first)
+            self.assertEqual(snaps.image("beta")[0], wake)
+            self.assertEqual(hub.supermicro.shared_console_frame("beta"), (wake, "image/jpeg", 0))
+            self.assertEqual(self.service.console_frame_committed, {"alpha": 1, "beta": 2})
+            self.assertFalse(list(frames.glob("*.tmp")))
 
     def test_console_frame_replace_failure_cleans_its_temporary_file(self):
         frames = self.temp / "frames-failure"

@@ -272,3 +272,18 @@ test("saving screen limits from Settings updates the footer immediately and refr
   assert.equal(fetches.length, 2);
   assert.match(text(nodes["screen-settings"]), /at most 12 reads an hour \(3 used\) and one per server every 5 s/);
 });
+
+test("a delayed screen failure cannot follow focus and a mismatched success is rejected", async () => {
+  const { nodes, context, document } = page(true, [{ server: "b" }, { server: "x9" }]);
+  await document.ready();
+  await settle();
+  const pending = nodes["screen-read"].listeners.click();
+  document.dispatchEvent({ type: "servers:focus", detail: { server: "x9" } });
+  await pending;
+  assert.equal(nodes["screen-error"].hidden, true);
+  context.fetch = async () => ({ ok: true, json: async () => ({ server: "b", reading: BIOS }) });
+  await nodes["screen-read"].listeners.click();
+  assert.match(nodes["screen-error"].textContent, /another server/);
+  assert.equal(nodes["screen-frame"].hidden, true);
+  assert.doesNotMatch(nodes["screen-raw"].textContent, /Aptio/);
+});
