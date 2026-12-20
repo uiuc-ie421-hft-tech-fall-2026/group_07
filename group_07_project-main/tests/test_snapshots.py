@@ -194,7 +194,10 @@ class SnapshotTest(SnapshotCase):
         self.driver.error = IpmiError("the BMC did not produce a console preview", "unsupported")
         meta = self.snaps.snapshot("x9")
         self.assertFalse(meta["has_frame"])
-        self.assertIn("no preview image", meta["error"])
+        # Short and factual: the dashboard composes the power-aware explanation for this kind.
+        self.assertEqual(meta["error"], "the BMC made no preview image")
+        self.assertEqual(meta["error_kind"], "no_preview")
+        self.assertNotIn("sleeping display", meta["error"])
 
     def test_the_overview_asks_no_bmc(self):
         listing = self.snaps.overview()

@@ -45,9 +45,10 @@ plus the screen tests in `make test-recovery`, `make test-diagnostic-run`, and `
 2. **Local checks, before any model.** A PNG is decoded on the hub (standard library only). If every row except a
    few (a cursor) stays within 12 grey levels and all rows have the same colour, the frame is `blank_or_asleep`
    with no model call. A JPEG is checked the same way when Pillow is installed; otherwise it goes to the model.
-   On the X9, when the BMC produces no preview at all, the reading is `blank_or_asleep` with confidence 0.5. That
-   is how a host display that has gone to sleep looks: it is not a fault, and one key press through the console
-   wakes it (the console page's Wake button).
+   On the X9, when the BMC produces no preview at all, the reading is `blank_or_asleep` with confidence 0.5. Most
+   often that is a host display that has gone to sleep: not a fault, and one key press through the console wakes
+   it (the console page's Wake button). It can also mean the host is powered off or has no video output, or
+   another iKVM session holds the console; the reading's summary says so.
 3. **Cache.** For an hour (64 entries), a hit requires identical bytes, server and endpoint, capture mapping,
    actual source, model, provider key selection and configuration revision. Local checks and provider permission
    precede lookup. A rate-limited fallback requires the same context as the previous reading.

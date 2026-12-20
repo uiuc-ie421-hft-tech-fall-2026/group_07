@@ -297,6 +297,7 @@
   - **Check the result** — Hold A's response, switch focus to B and release A's response. B must retain its own image, event list and target label. Repeat at phone width by keyboard. An empty fleet needs a reachable setup action.
   - **Verify** — Repeat narrow and wide, keyboard only, slow response and empty fleet. Verify no legacy drawer dependency, stale selected server or cross-machine history. Run `make test-frontend`.
   - **Write up** — Screen-by-screen failures, viewport and redacted evidence.
+  - **Partial result (December 19)**. [#190](https://github.com/ShadoHax/ie421fa26/issues/190) records the [Chromium walkthrough](../group_07_project-main/lab/RECOVERY-WALKTHROUGH.md) at 1366 x 900 and keyboard-only 390 x 844. Media, events, Activity and sign-out passed with synthetic data. A delayed diagnostic for A remained visible after selecting B, and empty fleet only showed configuration instructions. The Compose-backed repeat and R03 remain open.
 
 <a id="ui07"></a>
 
@@ -716,8 +717,8 @@
 <a id="usb03"></a>
 
 - [ ] **USB03 · Verify the drive workflow with actual downloadable clients** · P1 · After [REL04](#rel04)
-  - **Open** — [`client/clientside_usb.cpp`](../group_07_project-main/client/clientside_usb.cpp) · [`tests/test_kvm_api.py`](../group_07_project-main/tests/test_kvm_api.py) → `NetworkDriveSessionTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb03)
-  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_kvm_api.NetworkDriveSessionTest`
+  - **Open** — [`client/clientside_usb.cpp`](../group_07_project-main/client/clientside_usb.cpp) · [`tests/test_kvm_api.py`](../group_07_project-main/tests/test_kvm_api.py) → `NetworkDriveSessionTest`, `RevokedDriveTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb03)
+  - **Baseline** — `make build/kvm-web-test && PYTHONPATH=tests python3 -m unittest -v test_kvm_api.NetworkDriveSessionTest test_kvm_api.RevokedDriveTest`. The [#201](https://github.com/ShadoHax/ie421fa26/issues/201) fixture reads one sector from a disposable image. Confirm control loss alone preserves the mount, revoking its token ejects before disconnect, and a replacement keeps its own inventory. See [drive lifetime](../group_07_project-main/docs/AUTH.md#network-drive-lifetime-usb03-201).
   - **Implement** — Extend the disposable lab with the WSS auth path through `config/Caddyfile` and a temporary image via the Linux and Windows clients. Test token revocation and alternate IPv6 callback address. Do not offer real host disks.
   - **First step** — Start with the downloaded client from REL04 and a new throwaway image containing known blocks. Record the session identifier and offered path. Revoke the fake session mid-read, then let a second client offer a different image.
   - **Check the result** — The old connection must lose access, old drive metadata must disappear and a stale selection must never read B. Repeat the fixture on loopback IPv6 where available. Report checksums and disconnect timing separately per platform.
@@ -863,7 +864,7 @@
 
 <a id="inv05"></a>
 
-- [ ] **INV05 · Reconcile time and error observation history** · P1 · After [DISK06](#disk06)
+- [x] **INV05 · Reconcile time and error observation history** · P1 · After [DISK06](#disk06)
   - **Open** — [`web/clock_observations_ui.js`](../group_07_project-main/web/clock_observations_ui.js) · [`web/edac_finding.js`](../group_07_project-main/web/edac_finding.js) · [`tests/test_clock_api.py`](../group_07_project-main/tests/test_clock_api.py) · [Short card](AGENT-TASKS-2026-12-19.md#inv05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_clock_api`
   - **Implement** — Use `web/clock_observations_ui.js`, `web/edac_finding.js`, `tests/test_clock_api.py` and `tests/test_edac_api.py`. Keep unavailable PTP distinct from a measured offset and historical errors distinct from a new count increase. Prevent silent source switching.
@@ -1103,14 +1104,14 @@
 
 <a id="exp05"></a>
 
-- [ ] **EXP05 · Thermal tuning integration** · P2 · After [EXP04](#exp04)
+- [x] **EXP05 · Thermal tuning integration** · P2 · After [EXP04](#exp04)
   - **Open** — [`services/kvm-hub/thermal_tuning.py`](../group_07_project-main/services/kvm-hub/thermal_tuning.py) · [`tests/test_thermal_tuning.py`](../group_07_project-main/tests/test_thermal_tuning.py) · [Short card](AGENT-TASKS-2026-12-19.md#exp05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_thermal_tuning`
-  - **Implement** — Tuning suggestions validated by measurement; the tuning plan becomes the experiment's change-set.
-  - **First step** — One rule-based suggestion end to end as an experiment proposal in fakes.
-  - **Check the result** — A suggestion measurement-refuted is withdrawn with the evidence attached, never applied.
-  - **Verify** — `make test-experiment` plus thermal tuning tests, offline.
-  - **Write up** — Which rule-based suggestions measurement replaced, and which it did not.
+  - **Implement** — Done: `validate()` stores the suggestion as a preview plan and creates the experiment with the plan as its change-set; the reconciliation opens the plan's application approval only at the experiment's change gate and ends the validation from the recorded decision, evidence attached.
+  - **First step** — Done: `test_a_rule_based_suggestion_becomes_an_experiment_end_to_end` drives one rule-based suggestion end to end as an experiment proposal in fakes.
+  - **Check the result** — Done: `test_measurement_refuted_validation_is_withdrawn_with_evidence_and_never_stands` — refuted carries the comparison as evidence, the rollback is proposed (approval-gated), and the pre-experiment policy is what stands. Never-retained is the honest reading of never-applied: the batch arm necessarily measured the change in effect.
+  - **Verify** — Done offline: `tests/test_thermal_experiment.py` (10 tests) wired into `make test-thermal-tuning`; `test_thermal_tuning` and the experiment suites green.
+  - **Write up** — Done in [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md): measurement replaced the loosening bets (undo, quieter), not the safety corrections.
 
 <a id="exp06"></a>
 

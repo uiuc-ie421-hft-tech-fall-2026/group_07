@@ -4,6 +4,8 @@
 
 #include "netboot.hpp"
 
+#include "auth.hpp"
+
 #include "iscsi.hpp"
 
 #include "vendor/cJSON.h"
@@ -1285,6 +1287,25 @@ static bool route_select(struct mg_connection *c, struct mg_http_message *hm) {
     return true;
 }
 
+static bool route_clear(struct mg_connection *c) {
+    // Empty the selection: the menu falls back to local-disk boot. The same write/persist
+    // rollback discipline as route_select -- a failed write restores the previous selection.
+    std::string previous = g_selected_id;
+    g_selected_id.clear();
+    if (!write_menu() || !persist_catalog()) {
+        g_selected_id = previous;
+        write_menu();
+        persist_catalog();
+        reply_error(c, 500, "Could not update the current boot target");
+        return true;
+    }
+    cJSON *response = cJSON_CreateObject();
+    cJSON_AddStringToObject(response, "status", "ok");
+    add_string(response, "currentId", g_selected_id);
+    reply_json(c, 200, print_json(response));
+    return true;
+}
+
 static bool route_netboot(struct mg_connection *c) {
     cJSON *body = cJSON_CreateObject();
     cJSON_AddBoolToObject(body, "enabled", g_enabled.load());
@@ -1702,6 +1723,7 @@ bool netboot_try_handle_http(struct mg_connection *c, struct mg_http_message *hm
     if (!g_initialized) netboot_init();
     std::string uri = uri_string(hm);
     bool changes_catalog = (method_is(hm, "POST") && (uri == "/api/boot-images/import" || uri == "/api/boot/select" ||
+                                                      uri == "/api/boot/clear" ||
                                                       starts_with(uri, "/api/boot-images/upload/"))) ||
                            (method_is(hm, "DELETE") && starts_with(uri, "/api/boot-images/"));
     if (changes_catalog && !g_catalog_error.empty()) {
@@ -1764,6 +1786,11 @@ bool netboot_try_handle_http(struct mg_connection *c, struct mg_http_message *hm
         reply_error(c, 405, "Method not allowed");
         return true;
     }
+    if (uri == "/api/boot/clear") {
+        if (method_is(hm, "POST")) return route_clear(c);
+        reply_error(c, 405, "Method not allowed");
+        return true;
+    }
     if (uri == "/api/boot/current") {
         if (!method_is(hm, "GET")) { reply_error(c, 405, "Method not allowed"); return true; }
         reply_json(c, 200, current_image_json());
@@ -1818,4 +1845,27 @@ bool netboot_handle_http_headers(struct mg_connection *c, struct mg_http_message
         }
     }
     return false;
+}
+
+// The netboot service credential's exact scope: POST /api/boot/select and POST /api/boot/clear,
+// nothing else, and only from a service on this machine talking to kvm-web directly -- the same
+// discipline as the internal audit token, because a session-bypassing write credential must not
+// work through anything Caddy forwards. 0 — no X-KVM-Netboot-Token header, or the header on any
+// other request: the token is meaningless there and the normal session flow decides. 1 — a valid
+// service write. -1 — the header is present on one of the two writes but the request is forwarded
+// or off-loopback or the token is wrong: reject rather than fall through to session auth, because
+// an explicit bad credential must surface, not silently degrade.
+int netboot_service_auth(struct mg_connection *c, const struct mg_http_message *hm) {
+  struct mg_str *token = mg_http_get_header((struct mg_http_message *)hm, "X-KVM-Netboot-Token");
+  if (!token) return 0;
+  const bool scoped = mg_match(hm->uri, mg_str("/api/boot/select"), NULL) ||
+                      mg_match(hm->uri, mg_str("/api/boot/clear"), NULL);
+  if (!scoped || mg_strcasecmp(hm->method, mg_str("POST")) != 0) return 0;
+  char peer[64];
+  mg_snprintf(peer, sizeof(peer), "%M", mg_print_ip, &c->rem);
+  if (!auth_is_loopback_address(peer) ||
+      mg_http_get_header((struct mg_http_message *)hm, "X-Forwarded-For") ||
+      mg_http_get_header((struct mg_http_message *)hm, "X-Forwarded-Host") ||
+      mg_http_get_header((struct mg_http_message *)hm, "Forwarded")) return -1;
+  return auth_netboot_token_valid(hm) ? 1 : -1;
 }

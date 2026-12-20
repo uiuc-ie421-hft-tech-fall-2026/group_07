@@ -128,6 +128,12 @@ class FakeNetboot:
         self.selected = image_id
         self.writes.append(image_id)
 
+    def clear(self):
+        if self.refuse_writes:
+            raise orchestration.ExperimentError("kvm-web refused the netboot POST (403: forbidden)")
+        self.selected = None
+        self.writes.append(None)
+
 
 def iso(epoch):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
@@ -377,6 +383,24 @@ class LifecycleTest(OrchestratorCase):
         for expected in ("experiment_create", "experiment_booted", "experiment_run",
                          "experiment_change", "experiment_compare", "experiment_decision"):
             self.assertIn(expected, tools, expected)
+
+    def test_restore_clears_to_local_boot_when_there_was_no_previous_selection(self):
+        """The restore-to-local gap closed (#76): when nothing was selected before arming,
+        restoring is the clear operation, not a reselection and not the recorded failure it
+        was before POST /api/boot/clear existed."""
+        self.netboot.selected = None
+        experiment = self.create()
+        experiment_id = experiment["id"]
+        self.boot_and_report(experiment_id)
+        experiment = self.experiment(experiment_id)
+        self.assertEqual(experiment["state"], "awaiting-change")
+        # The write sequence: arm the bench image, then the clear, nothing else.
+        self.assertEqual(self.netboot.writes, ["alpine-bench", None])
+        self.assertIsNone(self.netboot.selected)
+        # The record is honest about what happened: restored, by clearing.
+        record = experiment["netboot"]
+        self.assertFalse(record["active"])
+        self.assertEqual(record["restored"], {"ok": True, "selection": None, "cleared": True})
 
     def test_noop_change_passes_without_a_proposal(self):
         experiment = self.create(change={"kind": "none"})

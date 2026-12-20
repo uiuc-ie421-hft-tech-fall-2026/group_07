@@ -58,6 +58,33 @@ class EdacApiTest(unittest.TestCase):
             self.assertEqual(json.loads(server.request("/api/diagnostics/edac/history")[2]),
                              {"observations": []})
 
+    def test_reordered_edac_imports_keep_history_and_exact_repeats_dedup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "export" / "target-01"
+            target.mkdir(parents=True)
+            store = root / "edac.jsonl"
+            base = {"machine_id": "target-01", "source": "linux_edac", "status": "observed",
+                    "controllers": [{"id": "mc0", "corrected": 2, "uncorrected": 0,
+                                     "dimms": [{"id": "dimm0", "label": "A2", "corrected": 2, "uncorrected": 0}]}]}
+            newer = dict(base, observed_at="2026-12-12T12:00:00Z")
+            older = dict(base, observed_at="2026-12-11T12:00:00Z",
+                         controllers=[{"id": "mc0", "corrected": 1, "uncorrected": 0,
+                                       "dimms": [{"id": "dimm0", "label": "A2", "corrected": 1, "uncorrected": 0}]}])
+            (target / "edac.json").write_text(json.dumps(newer))
+            self.assertEqual(importer.import_snapshots(root / "export", store), 1)
+            (target / "edac.json").write_text(json.dumps(older))
+            self.assertEqual(importer.import_snapshots(root / "export", store), 1)
+            self.assertEqual(importer.import_snapshots(root / "export", store), 0)
+            server = ServerFixture(extra_env={"KVM_EDAC_PATH": str(store)}).start()
+            self.addCleanup(server.stop)
+            observations = json.loads(server.request("/api/diagnostics/edac/history")[2])["observations"]
+            self.assertEqual(len(observations), 2)
+            # Capture-time ordered even though the newer one was imported first.
+            self.assertEqual(observations[0]["observed_at"], "2026-12-11T12:00:00Z")
+            self.assertEqual(json.loads(server.request("/api/diagnostics/edac/latest")[2])["observed_at"],
+                             "2026-12-12T12:00:00Z")
+
 
 if __name__ == "__main__":
     unittest.main()

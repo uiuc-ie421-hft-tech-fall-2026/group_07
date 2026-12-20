@@ -1069,6 +1069,7 @@ class FakeNbdServer:
         self.listener.listen(4)
         self.listener.settimeout(0.1)
         self.connections = []
+        self.image = None
         # The local address each connection was dialled at, and where it came from.
         self.dialled = []
         self.callers = []
@@ -1094,6 +1095,12 @@ class FakeNbdServer:
 
     def watch(self, connection):
         try:
+            if self.image is not None:
+                request = connection.recv(28, socket.MSG_WAITALL)
+                if request != struct.pack("!IIQQI", 0x25609513, 0, 1, 0, 512):
+                    connection.close()
+                    return
+                connection.sendall(struct.pack("!IIQ", 0x67446698, 0, 1) + self.image.read_bytes())
             while connection.recv(4096):
                 pass
         except OSError:
@@ -1131,9 +1138,12 @@ class NetworkDriveFixture(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         device = Path(directory.name) / "nbd0"
         device.write_bytes(bytes(512))
+        self.device = device
+        self.tokens = device.with_name("hub-tokens")
         self.nbd = FakeNbdServer()
         self.addCleanup(self.nbd.close)
         self.server = ServerFixture(extra_env={"KVM_TEST_NBD_DEVICE": str(device),
+                                               "KVM_HUB_TOKENS": str(self.tokens),
                                                "KVM_TEST_NBD_PORT": str(self.nbd.port), **self.extra_env}).start()
         self.addCleanup(self.server.stop)
         self.client = WebSocket(self.server.port, "/ws/client")
@@ -1171,6 +1181,115 @@ class NetworkDriveFixture(unittest.TestCase):
         if not self.server.command_log.exists():
             return []
         return [line for line in self.server.command_log.read_text().splitlines() if "lun.0/file" in line]
+
+
+class RevokedDriveTest(NetworkDriveFixture):
+    """Token lifetime with a simulated kernel and disposable read-only image."""
+
+    extra_env = {"KVM_TEST_NBD_READ_SECTOR": "1"}
+
+    def issue(self, access="nbd"):
+        token = "khub_" + os.urandom(32).hex()
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        temporary = self.tokens.with_suffix(".tmp")
+        temporary.write_text(f"test:{digest}:{access}:0\n")
+        temporary.replace(self.tokens)
+        return token
+
+    def connect(self, token):
+        ws = WebSocket(self.server.port, "/ws/client",
+                       ["X-KVM-NBD-Authorized: yes", "Authorization: Bearer " + token])
+        self.addCleanup(ws.close)
+        self.assertEqual(ws.receive(), {"cmd": "list"})
+        self.client = ws
+        self.list_drives([{"path": str(self.image)}])
+        return self.json_request("/api/drives")[1]["client"]
+
+    def setUp(self):
+        super().setUp()
+        self.image = self.tokens.with_name("read-only.img")
+        self.contents = os.urandom(512)
+        self.image.write_bytes(self.contents)
+        self.image.chmod(0o400)
+        self.nbd.image = self.image
+        self.token = self.issue()
+        self.number = self.connect(self.token)
+        self.disconnects = []
+        self.nbd.on_disconnect = lambda: self.disconnects.append(self.lun_writes())
+
+    def request_drive(self):
+        self.assertEqual(self.json_request("/api/mount", "POST", {"client": self.number,
+                                                                   "path": str(self.image)})[0], 200)
+        self.assertEqual(self.command()["cmd"], "serve")
+
+    def mount_drive(self):
+        self.request_drive()
+        self.client.send({"type": "ready"})
+        self.wait_for(self.mounted)
+        self.wait_for(lambda: self.device.read_bytes() == self.contents)
+
+    def expect_ejected(self):
+        self.wait_for(lambda: self.disconnects, timeout=5)
+        self.assertTrue(self.disconnects[0][-1].startswith("echo > "), self.disconnects)
+        self.assertFalse(self.mounted())
+        self.assertEqual(self.image.read_bytes(), self.contents)
+
+    def test_timer_retires_mounted_drive_and_inventory(self):
+        self.mount_drive()
+        self.tokens.write_text("")
+        self.expect_ejected()  # no polling the API to trigger the timer
+        listing = self.json_request("/api/drives")[1]
+        self.assertEqual((listing["client"], listing["connected"], listing["drives"]), (0, False, []))
+        audit = Path(self.server.env["KVM_AUDIT_PATH"]).read_text()
+        self.assertFalse(self.token in audit or hashlib.sha256(self.token.encode()).hexdigest() in audit,
+                         "disk credential material in audit")
+
+    def test_control_loss_preserves_data_but_rotation_retires_only_its_owner(self):
+        self.mount_drive()
+        self.client.close()
+        self.wait_for(lambda: not self.json_request("/api/drives")[1]["connected"])
+        time.sleep(1.2)  # past a recheck with the original token still allowed
+        self.assertTrue(self.mounted())
+        self.assertFalse(self.disconnects)
+        new_number = self.connect(self.issue("control"))
+        self.expect_ejected()
+        self.assertNotEqual(new_number, self.number)
+        self.assertEqual(self.json_request("/api/drives")[1]["client"], new_number)
+        stale = {"path": str(self.image), "client": self.number}
+        self.assertEqual(self.json_request("/api/mount", "POST", stale)[0], 409)
+        self.wait_for(lambda: self.json_request("/api/mount", "POST", dict(stale, client=new_number))[0] == 200)
+        self.assertEqual(self.command()["cmd"], "serve")  # no stop sent to the replacement
+        self.assertEqual(self.json_request("/api/unmount", "POST")[0], 200)
+
+    def test_losing_the_store_after_control_loss_still_ejects_the_detached_drive(self):
+        self.mount_drive()
+        self.client.close()
+        self.wait_for(lambda: not self.json_request("/api/drives")[1]["connected"])
+        self.tokens.unlink()
+        self.expect_ejected()
+
+    def test_revoking_a_replacement_does_not_eject_the_previous_clients_drive(self):
+        self.mount_drive()
+        original = self.tokens.read_text()
+        other = "khub_" + os.urandom(32).hex()
+        self.tokens.write_text(original + "other:" + hashlib.sha256(other.encode()).hexdigest() + ":full:0\n")
+        self.connect(other)
+        self.tokens.write_text(original)
+        self.wait_for(lambda: not self.json_request("/api/drives")[1]["connected"])
+        self.assertTrue(self.mounted())
+        self.assertEqual(self.disconnects, [])
+        self.tokens.write_text("")
+        self.expect_ejected()
+
+    def test_downgraded_pending_request_cannot_start_on_late_ready(self):
+        self.request_drive()
+        self.tokens.write_text(self.tokens.read_text().replace(":nbd:", ":read:"))
+        self.client.send({"type": "ready"})
+        self.wait_for(lambda: not self.json_request("/api/drives")[1]["connected"])
+        self.assertEqual(self.nbd.connections, [])
+        self.assertEqual(self.lun_writes(), [])
+        with self.assertRaisesRegex(AssertionError, "401"):
+            self.connect(self.token)
 
 
 class NetworkDriveSessionTest(NetworkDriveFixture):

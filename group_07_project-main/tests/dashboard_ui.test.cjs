@@ -48,6 +48,18 @@ test("the snapshot line says how old the picture is, where it came from and why 
     "Taken 2 min ago · browser console · the BMC preview is off while its console is open, so this is the newest frame kept");
   assert.equal(dash.dashSnapshotLine({ server: "x9-lab", has_frame: false, ...busy }),
     "No snapshot: the BMC preview is off while its console is open");
+  // No preview at all: the reason is short and power-aware, not the hub's long parenthetical.
+  const noPreview = { error: "the BMC made no preview image", error_kind: "no_preview" };
+  assert.equal(dash.dashSnapshotLine({ server: "x9-lab", has_frame: false, ...noPreview }, 0, false, "off"),
+    "No snapshot: the host is powered off");
+  assert.equal(dash.dashSnapshotLine({ server: "x9-lab", has_frame: false, ...noPreview }, 0, false, "on"),
+    "No snapshot: no video signal, usually a sleeping display");
+  assert.equal(dash.dashSnapshotLine({ server: "x9-lab", has_frame: false, ...noPreview }),
+    "No snapshot: no video signal, usually a sleeping display");
+  assert.equal(dash.dashSnapshotLine({ ...fresh, ...noPreview, age_s: 18000, stored: true }, 0, false, "on"),
+    "Taken 5 h ago · BMC preview · new snapshot failed: no video signal, usually a sleeping display");
+  assert.equal(dash.dashSnapshotLine({ ...fresh, ...noPreview, age_s: 18000, stored: true }, 0, false, "off"),
+    "Taken 5 h ago · BMC preview · new snapshot failed: the host is powered off");
   // While a new snapshot is asked for.
   assert.equal(dash.dashSnapshotLine(fresh, 0, true), "Taken just now · BMC preview · taking a new one…");
   assert.equal(dash.dashSnapshotLine({ server: "x10", has_frame: false }, 0, true), "Taking a snapshot…");

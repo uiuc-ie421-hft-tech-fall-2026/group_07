@@ -56,9 +56,29 @@ whether trying again even makes sense.
 
 ## What is not built yet
 
-- In production the netboot write is refused by kvm-web (the monitor token is read-only by design
-  and there is no service-write grant for it). The refusal aborts the boot attempt with the exact
-  reason recorded — experiments cannot actually boot anything until that grant exists.
+- The netboot write now has its service grant: kvm-web writes a scoped service token for exactly
+  the menu writes and the orchestrator carries it — but until that code is deployed, production
+  still refuses the write and the refusal aborts the boot attempt with the exact reason recorded.
 - Experiments bind to the single fan-controlled server. Multi-server experiments need per-server
   telemetry first.
-- Thermal tuning integration (suggestions validated by measurement) is EXP05, after this UI.
+- The validation outcome of a measured tuning suggestion is readable in the plan through the API;
+  a surfaced validation panel is a UI slice nobody has claimed.
+
+## Validating a fan tuning suggestion by measurement
+
+When the fan tuning rules suggest a change — most importantly the loosening bets, a target raised
+back or a quieter profile — you can have the measurement loop test the suggestion instead of
+trusting the rules: `POST /hub/api/thermal/validate` with the workload, the bench image and the
+runs per arm (or the `validate_thermal_tuning` tool), with fan tuning mode on and a current
+suggestion in place.
+
+The suggestion becomes the experiment's change-set and the experiment is proposed at once. The
+baseline measures the pre-change policy first; the tuning plan's own application approval surfaces
+on the Hub page only when the experiment reaches its change gate — never before. You apply the
+change through that approval, confirm at the gate, and the batch arm measures it. When you record
+the experiment's decision, the validation ends with the evidence attached to the plan: validated
+on keep, refuted on revert (the rollback is proposed, and restoring the pre-experiment policy is
+its own approval — the refuted suggestion never stands), inconclusive on inconclusive. If the
+measurement never happens, the validation ends incomplete with the reason and the suggestion is
+never applied at all. Which suggestions measurement replaces and which it does not is written up
+in the design document (plans/EXPERIMENT-LOOP-2026-12-19.md).

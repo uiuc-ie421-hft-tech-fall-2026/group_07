@@ -195,15 +195,103 @@ Within each arm the same run cycle repeats `runs_per_arm` times:
 
 ### Integration gaps, honestly
 
-- **The netboot write is refused in production today.** kvm-web's monitor token is read-only by
-  design and there is no service-write grant for `/api/boot/select`; the refusal aborts the boot
-  attempt with the exact reason recorded. Closing it is a small authz addition (the service-token
-  mechanism already exists) and an EXP06 prerequisite.
-- **The selection cannot be cleared back to local-disk boot through the API.** When the menu had
-  no selection before arming, restore can only reselect another image; the alert says so plainly.
+- **The netboot-write service grant now exists in code (#76).** kvm-web writes a scoped service
+  token (`/run/kvm/netboot.token`, following the monitor/audit-token pattern) authorizing exactly
+  `POST /api/boot/select` and the new `POST /api/boot/clear`; a bad token never falls through to
+  session auth, sessions keep full access, and the audit names the credential. The orchestrator
+  carries it for the menu writes. Until deployed, production still refuses as before.
+- **The selection can now be cleared back to local-disk boot.** `POST /api/boot/clear` empties
+  the selection with the same write/persist/rollback discipline as a selection; restore after a
+  run with no prior selection is one POST instead of the recorded failure it was.
 - **Experiments bind to the one server the hub's fan controller watches** (the telemetry source),
   identified by BMC-reported board/serial/GUID — the same binding as fan tuning. Multi-server
   experiments need per-server telemetry first.
 - The approval, deadline, staleness, assembly and comparison machinery is exercised end to end
   against fakes in `tests/test_experiment_orchestrator.py` (20 tests); the state machine itself
   has never driven real hardware.
+
+## As implemented — EXP05 validation of tuning suggestions, 19 December 2026
+
+The tuning integration is built and offline-verified: a rule-based fan-tuning suggestion can be
+validated by measurement instead of trusted on the rules' say-so. Nothing here has run on
+hardware; the same EXP06 prerequisites gate it.
+
+### The choreography as implemented
+
+`POST /hub/api/thermal/validate` (or the `validate_thermal_tuning` MCP tool) stores the current
+suggestion as a tuning plan in preview and creates the measurement experiment in one step: the
+plan is the experiment's change-set (`thermal-plan`, by id), linked both ways, one validation at
+a time. Then:
+
+1. The experiment starts measuring at once — its boot proposals wait on the person's approvals
+   exactly as any experiment's do. The tuning plan does **not** ask for application approval yet:
+   the baseline must measure the pre-change policy first.
+2. When the baseline arm completes and the experiment reaches its change gate, the hub's
+   reconciliation opens the plan's own approval — the same approval any tuning application needs,
+   nothing bypassed. The person applies the change there, then confirms at the experiment's gate.
+3. The batch arm measures the changed policy; the person records keep/revert/inconclusive as
+   always.
+4. The validation ends with the evidence attached (the full comparison, verdicts and decision):
+   **validated** on keep, **refuted** on revert, **inconclusive** on inconclusive — each an
+   outcome, none a failure. A refuted validation proposes the rollback, which waits for its own
+   approval like every thermal change; approving it restores the pre-experiment policy, so the
+   refuted suggestion never stands. If the measurement never happens — the application is
+   declined, the experiment is abandoned, the plan expires waiting — the validation ends
+   **incomplete** with the reason, and the suggestion is never applied at all.
+
+Two honesty properties are tested directly. The application approval can never surface before the
+baseline is measured, however the poller interleaves. And a confirmation approved at the gate
+without ever applying the plan measures nothing — the validation ends incomplete saying exactly
+that, because keep/revert on a measurement that never included the change would be a lie.
+
+On the card's "never applied" wording: measuring a change requires the change to be in effect
+during the batch arm — that is what measuring means. The honest reading is **never retained**: a
+measurement-refuted suggestion ends with the machine's policy where it started (through the
+approval-gated rollback), never as the validated policy, and a suggestion whose measurement never
+happens is never applied at all.
+
+### Which rule-based suggestions measurement replaced, and which it did not
+
+The sidecar's rules make three kinds of suggestion (services/kvm-bmc/tuning.py):
+
+- **cooler** — a sensor class reached its limit, or sat over target near it, so its target steps
+  down. This is a *safety correction*, not a trade-off hypothesis: the hardware is already
+  running where it should not, and the direction of the fix is not in doubt. Measurement does
+  **not** replace this rule. Validating it is not wrong — the batch arm quantifies what the
+  correction costs in fan work — but gating a safety response behind a multi-hour measurement
+  cycle would itself be the risk, and the rule's own warning ("already at the lowest target:
+  check the airflow or the load") covers the case the measurement would reveal, fans saturated
+  and correction impossible. Propose and apply these directly; validate only if the cost
+  question genuinely matters.
+- **undo** — a target lowered earlier steps back up when the class keeps its margin yet the fans
+  keep working. This is a *trade-off hypothesis*: the bet is that temperatures stay acceptable
+  while fan work drops. The rules cannot verify the bet — they only re-read the same history
+  they already trusted. **This is what measurement replaces.** The verdicts show the actual
+  temperature cost against the actual fan-duty and power benefit, per metric, against noise
+  floors; inconclusive is an outcome rather than the rule's silent assumption.
+- **quieter** — everything sits far below target with the fans at their floor, so the next
+  quieter profile lowers the floor. The same trade-off hypothesis in profile form, and equally
+  **replaced by measurement** — the more so because it is the loosest change and the existing
+  machinery already treats loosening as the dangerous direction (the settling-window check
+  auto-reverts a loosening plan that lets a sensor reach its limit; that check still runs as the
+  safety net underneath every validation).
+
+The implementation does not enforce this division — `validate` accepts whatever the current
+suggestion is, and the plan records `loosens` either way — because the person choosing validation
+is already making the deliberate choice, and even a safety correction's measurement is evidence
+rather than harm. But the write-up is the guidance: measurement exists for the loosening bets;
+the safety corrections never needed it.
+
+### What this integration does not do
+
+- It does not apply anything itself — every boot, power action and policy change rides the
+  existing approvals (experiment boot proposals, the plan's own application approval, the
+  experiment's decision).
+- It has no UI of its own: the experiment is proposed and watched on the experiments page, the
+  plan's approval surfaces on the Hub page when the gate opens, and the validation outcome is
+  readable in the plan through the API. A surfaced validation panel is a UI slice nobody has
+  claimed.
+- Multi-server validation waits on multi-server telemetry, same as experiments themselves.
+- It is exercised end to end against fakes in `tests/test_thermal_experiment.py` (10 tests: the
+  full choreography, the refuted-with-rollback end state, noise-driven inconclusive, the
+  never-applied honesty cases, the route) — and has never driven real hardware.

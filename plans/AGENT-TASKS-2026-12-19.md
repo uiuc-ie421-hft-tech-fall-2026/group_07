@@ -222,6 +222,7 @@
   - **Implement** — Use `lab/README.md` and a browser against the disposable lab. Add a reproducible fixture walkthrough under `lab/` for login, two-server focus, boot selection, diagnosis, Activity and logout. Disable external providers and physical side effects.
   - **Verify** — Repeat narrow and wide, keyboard only, slow response and empty fleet. Verify no legacy drawer dependency, stale selected server or cross-machine history. Run `make test-frontend`.
   - **Write up** — Screen-by-screen failures, viewport and redacted evidence.
+  - **Partial result (December 19)**. [#190](https://github.com/ShadoHax/ie421fa26/issues/190) records the [Chromium walkthrough](../group_07_project-main/lab/RECOVERY-WALKTHROUGH.md) at 1366 x 900 and keyboard-only 390 x 844. Media, events, Activity and sign-out passed with synthetic data. A delayed diagnostic for A remained visible after selecting B, and empty fleet only showed configuration instructions. The Compose-backed repeat and R03 remain open.
   - [Specific instructions for UI06](AGENT-TASKS-SPECIFIC-2026-12-19.md#ui06)
 
 <a id="ui07"></a>
@@ -654,7 +655,7 @@
 
 <a id="inv05"></a>
 
-- [ ] **INV05 · Reconcile time and error observation history** · P1 · After [DISK06](#disk06)
+- [x] **INV05 · Reconcile time and error observation history** · P1 · After [DISK06](#disk06)
   - **Implement** — Use `web/clock_observations_ui.js`, `web/edac_finding.js`, `tests/test_clock_api.py` and `tests/test_edac_api.py`. Keep unavailable PTP distinct from a measured offset and historical errors distinct from a new count increase. Prevent silent source switching.
   - **Verify** — `make test-memory-findings test-frontend`. Replay counter reset, unavailable device, future timestamp, reordered imports and another target with the same locator.
   - **Write up** — What is measured, what is derived and what cannot be concluded.
@@ -839,10 +840,10 @@
 
 <a id="exp05"></a>
 
-- [ ] **EXP05 · Thermal tuning integration** · P2 · After [EXP04](#exp04)
-  - **Implement** — `services/kvm-hub/thermal_tuning.py` suggestions validated by measurement through the experiment loop instead of rules alone; the tuning plan becomes the experiment's change-set.
-  - **Verify** — `make test-experiment` plus thermal tuning tests, offline.
-  - **Write up** — Which rule-based suggestions measurement replaced, and which it did not.
+- [x] **EXP05 · Thermal tuning integration** · P2 · After [EXP04](#exp04)
+  - **Implement** — `services/kvm-hub/thermal_tuning.py` `validate()` plus the poll-loop reconciliation: the suggestion is stored as a preview plan and becomes the experiment's change-set (`thermal-plan`, linked both ways); the plan's application approval surfaces only when the baseline is measured, never before; the decision ends the validation validated/refuted/inconclusive/incomplete with the comparison attached as evidence. `POST /hub/api/thermal/validate` and the `validate_thermal_tuning` MCP tool are the entry points.
+  - **Verify** — 10 integration tests in `tests/test_thermal_experiment.py` (one fake world: real sidecar handler, controller, clock and approval machinery feeding both the tuner and the orchestrator): the end-to-end proposal, the refuted end state with the approval-gated rollback restoring the pre-experiment policy, noise-driven inconclusive, and the never-applied honesty cases; `test_thermal_tuning` and the experiment suites green offline.
+  - **Write up** — [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md): which rule-based suggestions measurement replaced (the loosening bets — undo and quieter) and which it did not (the safety corrections), plus the honest reading of "never applied" as never-retained.
   - [Specific instructions for EXP05](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp05)
 
 <a id="exp06"></a>

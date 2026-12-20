@@ -144,6 +144,43 @@ QUESTIONS = [
 ]
 QUESTIONS_BY_ID = {question["id"]: question for question in QUESTIONS}
 
+
+def _question_skip_entry(question):
+    fields = list(question["fields"])
+    if question["id"] == "psu_expected" and fields != ["psu_expected"]:
+        return {"id": question["id"], "fields": fields}
+    return question["id"]
+
+
+def _skip_entry_id(entry):
+    return entry.get("id") if isinstance(entry, dict) else entry
+
+
+def _question_is_skipped(record, question):
+    question_id = question["id"]
+    fields = list(question["fields"])
+    for entry in record.get("skipped", []):
+        if isinstance(entry, dict):
+            if entry.get("id") == question_id and entry.get("fields") == fields:
+                return True
+        elif entry == question_id:
+            # A pre-split state file stores only the string "psu_expected". That
+            # skip answered the old bay-count question; it must not silence the
+            # newly added intended-count half of the expanded question.
+            if question_id != "psu_expected" or fields == ["psu_expected"]:
+                return True
+    return False
+
+
+def _remove_question_skips(record, question_id):
+    skipped = record.get("skipped", [])
+    remaining = [entry for entry in skipped if _skip_entry_id(entry) != question_id]
+    changed = len(remaining) != len(skipped)
+    if changed:
+        record["skipped"] = remaining
+    return changed
+
+
 LOOKUP_SYSTEM = """\
 You fill in a server-management hub's hardware profile from a server's model numbers. Answer from your own
 knowledge of the vendor's published specifications; you have no web access. Reply with exactly one JSON
@@ -518,7 +555,7 @@ class HardwareProfiles:
                 if hint:
                     entry["hint"] = hint["text"]
                     entry["suggested"] = hint["suggested"]
-            (skipped if question["id"] in record.get("skipped", []) else open_).append(entry)
+            (skipped if _question_is_skipped(record, question) else open_).append(entry)
         return open_, skipped
 
     def _notes(self, server, fields):
@@ -745,10 +782,8 @@ class HardwareProfiles:
                 for field, value in values.items():
                     if self._set_manual(record, field, value, actor):
                         names.append(field)
-                if question_id in record["skipped"]:
-                    record["skipped"].remove(question_id)
-                    return True
-                return bool(names)
+                removed_skip = _remove_question_skips(record, question_id)
+                return removed_skip or bool(names)
 
             view, _ = self._change(server, version, actor, apply)
         elif action in ("skip", "reopen"):
@@ -756,12 +791,11 @@ class HardwareProfiles:
 
             def apply(record):
                 skipped = record["skipped"]
-                if action == "skip" and question_id not in skipped:
-                    skipped.append(question_id)
+                if action == "skip" and not _question_is_skipped(record, question):
+                    skipped.append(_question_skip_entry(question))
                     return True
-                if action == "reopen" and question_id in skipped:
-                    skipped.remove(question_id)
-                    return True
+                if action == "reopen":
+                    return _remove_question_skips(record, question_id)
                 return False
 
             view, _ = self._change(server, version, actor, apply)

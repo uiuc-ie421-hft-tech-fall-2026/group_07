@@ -1139,6 +1139,21 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(inventory["fru"]["Product Name"], "PowerEdge R730xd")
         self.assertEqual(rf.session.gets, [])
 
+    def test_unsupported_ipmi_fru_preserves_partial_inventory(self):
+        tool = FakeIpmitool({
+            "mc info": "Firmware Revision     : 2.86.86.86\n"
+                       "Manufacturer Name    : Dell Inc.\n"})
+        bare = ipmi.IpmiDriver(TARGET, runner=tool).inventory()
+        self.assertNotIn("source", bare)
+        self.assertEqual(bare["bmc"]["manufacturer"], "Dell Inc.")
+        self.assertEqual(bare["fru"], {})
+
+        degraded = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client(status=503)).inventory()
+        self.assertNotIn("source", degraded)
+        self.assertEqual(degraded["bmc"]["manufacturer"], "Dell Inc.")
+        self.assertEqual(degraded["bmc"]["firmware"], "2.86.86.86")
+        self.assertEqual(degraded["fru"], {})
+
     def test_a_down_ipmi_is_skipped_for_reads_until_the_retry_time(self):
         tool = FakeIpmitool(stderr=UNREACHABLE)
         driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())

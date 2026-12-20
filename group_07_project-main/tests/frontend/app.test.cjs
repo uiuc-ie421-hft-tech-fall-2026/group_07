@@ -136,7 +136,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
     "video", "bmc-video", "bmc-video-note", "video-source", "capture-area", "capture-status", "scroll-sensitivity-slider", "scroll-sensitivity-value",
     "invert-scroll", "toggle-panel", "close-panel", "control-panel", "panel-overlay", "fileInput",
     "upload-btn", "uploadStatus", "fileList", "eject-btn", "boot-image-list", "boot-source-status",
-    "refresh-boot-images", "boot-current-image", "netboot-service-status", "netboot-service-details", "netboot-toggle",
+    "refresh-boot-images", "boot-current-image", "boot-clear-selection", "netboot-service-status", "netboot-service-details", "netboot-toggle",
     "boot-upload-form", "boot-url-form", "boot-iscsi-form", "boot-ipxe-form", "boot-local-form", "boot-local-filename",
     "ip-display", "connection-status", "refresh-drives", "mount-drive", "unmount-drive",
     "drive-select", "drive-status", "drive-availability", "client-cmd-win", "client-cmd-linux", "copy-cmd-win", "copy-cmd-linux",
@@ -251,6 +251,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
     if (normalizedUrl === "/api/boot/current") return response({ image: null });
     if (normalizedUrl === "/api/netboot") return response({ enabled: true, host: "192.0.2.10", imageCount: 1, imageRoot: "/srv/boot" });
     if (normalizedUrl === "/api/boot/select") return response({ current: { id: "rescue", name: "Rescue", source: "upload" } });
+    if (normalizedUrl === "/api/boot/clear") return response({ status: "ok", currentId: "" });
     if (normalizedUrl === "/api/boot-images/upload/start") return response({ uploadId: "upload/one", chunkSize: 4 });
     if (normalizedUrl.startsWith("/api/boot-images/upload/chunk?")) {
       const chunk = options.body;
@@ -1334,6 +1335,15 @@ test("boot catalog marks unavailable images, selects an available image, and sho
   assert.deepEqual(JSON.parse(requestCalls(h, "/api/boot/select")[0].options.body), { id: "rescue" });
   assert.match(h.byId("boot-current-image").textContent, /Rescue · Uploaded/);
   assert.equal(h.byId("boot-image-list").children[0].classList.contains("boot-image-selected"), true);
+
+  // The local-disk restore affordance appears only while a selection exists, and using it
+  // posts the clear and hides it again.
+  const clearButton = h.byId("boot-clear-selection");
+  assert.equal(clearButton.hidden, false);
+  await clearButton.fire("click");
+  assert.equal(requestCalls(h, "/api/boot/clear").length, 1);
+  assert.equal(clearButton.hidden, true);
+  assert.match(h.byId("boot-current-image").textContent, /No image selected/);
 });
 
 test("a boot catalog kvm-web could not load is named rather than shown as empty", async () => {

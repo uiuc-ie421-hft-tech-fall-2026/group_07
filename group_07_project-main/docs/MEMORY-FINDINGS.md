@@ -25,3 +25,28 @@ This API stores evidence; it does not verify a DIMM fault, map addresses to slot
    source locator and slot label allow a draft with provisional confidence 0.5.
 5. Check the physical labels and evidence before using Record finding. The map reloads
    for the draft target to show the recorded slot. Resolve the finding after verification.
+
+## What is measured, what is derived, and what cannot be concluded (INV05)
+
+Imported clock and EDAC observations are snapshots, each tied to the machine,
+source and capture time it was recorded under:
+
+- **Measured**: the counters and device lists inside one snapshot — nothing
+  more. EDAC counts are since boot. PTP discovery is the presence of devices,
+  never synchronization, offset or drift; an observation without devices is
+  *unavailable*, which is not a measured zero of anything.
+- **Derived**: count changes between two consecutive observations of the *same
+  machine from the same source*, computed only when both counters are readable.
+  A lower count is a reset boundary (reboot or counter restart), never a
+  negative number of errors, and the post-reset count becomes the new baseline.
+  An unavailable gap breaks comparability too: the machine may have rebooted
+  inside it, so nothing is derived across it. No delta ever crosses machines —
+  another target reporting the same locator starts its own sequence. Derived
+  lines are labelled as derived wherever they are shown.
+- **Not concluded**: reordering tolerance is not evidence. Snapshots arriving
+  out of order are kept (imports deduplicate on the exact machine plus capture
+  time, not on "newer than stored") and the API serves them in capture-time
+  order, but a missing sample is indistinguishable from one never taken, and a
+  timestamp more than a day in the future is refused at import as a clock the
+  target cannot be trusted on. Gaps in history are absence of evidence, and
+  only that.

@@ -140,7 +140,7 @@ async function openPage(hash, summary, canControl = false, power = "on") {
   await document.ready();
   await settle();
   assert.equal(nodes["fleet-error"].textContent, "", "the page rendered without an error");
-  return { nodes, document, location, events, pushed, context };
+  return { nodes, document, location, events, pushed, context, fleet };
 }
 
 function expectFleetWide(nodes) {
@@ -519,7 +519,7 @@ test("the identify request is timed, target-bound and single-submission", async 
   await sent;
   await settle();
   assert.deepEqual(requests, [["/hub/api/bmc/x10/identify",
-    { seconds: 15, confirm: { seconds: 15, server: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443", driver: "supermicro-x9" } } }]]);
+    { seconds: 15, confirm: { seconds: 15, server: "x10", host: "192.0.2.10", endpoint: { driver: "supermicro-x9", ipmi_port: 6623, redfish: "https://bmc:8443" } } }]]);
   assert.match(text(selected), /Identify request accepted/);
   // the physical observation stays a separate, unfilled field — the page cannot see the LED
   assert.match(text(selected), /LED seen blinking: not observed/);
@@ -565,7 +565,7 @@ async function openMemtestPage({ power = "on", memtestImage = MEMTEST_ISO, canCo
   const location = { hash, search: "", pathname: "/servers.html" };
   const requests = [];
   const fleet = { can_control: canControl, total: 2, counts: { attention: 2 }, poll_seconds: 120, agent: { provider: "anthropic" },
-    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" },
+    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { driver: "supermicro-x9", ipmi_port: 6623, redfish: "https://bmc:8443" },
       access, state: "off", power, attention: [], memtest_image: memtestImage, checked_epoch: checkedEpoch },
     { name: "x9-lab", host: "192.0.2.9", access: "read", state: "off", power: "off", attention: [] }],
     summary: SUMMARY };
@@ -908,4 +908,25 @@ test("vitals strip reflects node_exporter pending CPU, stale badge, and scrape e
   assert.equal(s.memory.value, "Not reported");
   assert.equal(s.memory.detail, "timed out");
   assert.equal(s.memory.tone, "warn");
+});
+
+test("a filtered fleet never offers setup and removing the last server restores the link", async () => {
+  const { nodes, document, location, fleet } = await openPage("");
+  location.search = "?filter=attention";
+  for (const server of fleet.servers) server.state = "ok";
+  document.dispatchEvent({ type: "visibilitychange" });
+  await settle();
+  assert.equal(nodes["fleet-empty"].hidden, false);
+  assert.equal(nodes["fleet-filter-empty"].hidden, false);
+  assert.equal(nodes["fleet-unconfigured"].hidden, true);
+  fleet.total = 0;
+  fleet.servers = [];
+  document.dispatchEvent({ type: "visibilitychange" });
+  await settle();
+  assert.equal(nodes["fleet-filter-empty"].hidden, true);
+  assert.equal(nodes["fleet-unconfigured"].hidden, false);
+  assert.match(HTML, /<a id="fleet-setup-link"[^>]+href="#fleet-setup"/);
+  assert.match(HTML, /<section id="fleet-setup"[^>]+tabindex="-1"/);
+  assert.match(HTML, /\/etc\/kvm\/bmc-targets\.ini/);
+  assert.match(HTML, /operator role alone cannot change/);
 });
