@@ -549,7 +549,7 @@
 
 <a id="usb05"></a>
 
-- [ ] **USB05 · Exercise rollback of every gadget transition** · P1 · After [USB01](#usb01)
+- [x] **USB05 · Exercise rollback of every gadget transition** · P1 · After [USB01](#usb01)
   - **Implement** — In `scripts/usb_gadget_apply.py`, `usb_gadget_boot_profile.py` and `tests/test_usb_gadget_apply.py` cover kvm/netboot/full pairs. Verify active media refusal, descriptor reopen and rollback on bind or web failure. Define the operator warning for an active network dependency.
   - **Verify** — `make test-usb-ncm test-kvm-api`. Inject failure after each phase. Original functions, UDC and usable HID return, or a specific fault remains visible.
   - **Write up** — Transition matrix and safe-to-switch constraints.

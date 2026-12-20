@@ -101,7 +101,7 @@ rest of this document measures.
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
 | Research note: which boards enumerate USB-net in firmware | **Not built** | Read-only probe tooling, a redacted intake template and a dated evidence-empty compatibility matrix exist; no board has been probed, so there are no evidence rows. |
-| iPXE over CDC-NCM without target RJ45 | **Not built** | Profile-switch software exists but is off; no target has ever enumerated the NCM function. |
+| iPXE over CDC-NCM without target RJ45 | **Not built** | Profile-switch software exists but is off; no target has ever enumerated the NCM function. Offline fixtures now cover every kvm/netboot/full rollback transition, without target acceptance evidence. |
 | Composite descriptor/bandwidth limits documented | **Done** | A dated endpoint budget is documented from upstream Linux 6.6 driver assumptions; the vendor kernel and descriptors still need verification. |
 | Clear fallback to physical NIC | **Done** | Physical NIC is and remains the primary path. |
 
