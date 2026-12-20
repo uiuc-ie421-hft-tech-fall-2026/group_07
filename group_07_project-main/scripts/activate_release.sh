@@ -62,6 +62,8 @@ MAY_EXIT=(kvm-hub-net kvm-hub-lan kvm-monitor)
 # /etc/kvm/routine.conf, turns it off.
 ENABLE_ON_FIRST_INSTALL=(kvm-storage.timer kvm-routine.timer)
 UNITS_CHANGED=()   # filled by install_units: a running service with a new unit file restarts too
+UNITS_FIRST=()     # filled by install_units: unit filenames this call installed where none existed
+UNIT_STATE_BEFORE= # snapshots of same-named units as they were before this activation
 WAS_ACTIVE=()      # filled by note_active before the switch
 WEB_ANSWERED=0     # set by note_active: kvm-web answered on loopback before the switch
 RESTARTED=()       # filled by restart_services
@@ -191,14 +193,22 @@ exited_cleanly() {
 # Every unit in the tree's system/, as install.sh and uninstall.sh have it. UNITS_CHANGED names a
 # service without .service, as SERVICES does.
 install_units() {
-    local dir=$1 file name first=()
+    local dir=$1 file name first=() is_first
     UNITS_CHANGED=()
+    UNITS_FIRST=()
     for file in "$dir"/system/*.service "$dir"/system/*.timer; do
         [[ -f $file ]] || continue
         name=${file##*/}
         if ! cmp -s "$file" "$UNIT_DIR/$name"; then
-            [[ -e "$UNIT_DIR/$name" ]] || first+=("$name")
+            is_first=0
+            [[ -e "$UNIT_DIR/$name" ]] || is_first=1
             install -m 644 "$file" "$UNIT_DIR/$name"
+            if (( is_first )); then
+                first+=("$name")
+                # Record each successful first install at once: even a later install_units
+                # failure still rolls back only what this activation added.
+                UNITS_FIRST+=("$name")
+            fi
             echo "Updated $name"
             UNITS_CHANGED+=("${name%.service}")
         fi
@@ -224,14 +234,67 @@ install_units() {
     done
 }
 
+# The activation may overwrite a same-named unit that already existed. Keep a copy
+# before touching UNIT_DIR, so an automatic rollback can restore that prior state
+# instead of mistaking the new copy for an administrator's own later edit.
+snapshot_unit_state() {
+    local dir=$1 file name
+    UNIT_STATE_BEFORE=$(mktemp -d "${TMPDIR:-/tmp}/kvm-unit-state.XXXXXXXX") || return 1
+    for file in "$dir"/system/kvm-*.timer "$dir"/system/kvm-*.service; do
+        [[ -f $file && ! -L $file ]] || continue
+        name=${file##*/}
+        if [[ -e "$UNIT_DIR/$name" || -L "$UNIT_DIR/$name" ]]; then
+            cp -a -- "$UNIT_DIR/$name" "$UNIT_STATE_BEFORE/$name" || return 1
+        fi
+    done
+}
+
+# Restore same-named pre-existing units only while the installed file still exactly
+# matches the failed release. A mismatch means someone changed it after activation,
+# so the exact-match preservation rule leaves that administrator state alone.
+restore_preexisting_units_missing_from() {
+    local outgoing=$1 target=$2 file name restored=0 temporary
+    [[ -n $UNIT_STATE_BEFORE && -d $UNIT_STATE_BEFORE ]] || return 0
+    for file in "$outgoing"/system/kvm-*.timer "$outgoing"/system/kvm-*.service; do
+        [[ -f $file && ! -L $file ]] || continue
+        name=${file##*/}
+        [[ -e "$target/system/$name" || -L "$target/system/$name" ]] && continue
+        [[ -e "$UNIT_STATE_BEFORE/$name" || -L "$UNIT_STATE_BEFORE/$name" ]] || continue
+        # A matching preinstalled unit was never overwritten; leave it completely alone.
+        cmp -s -- "$file" "$UNIT_STATE_BEFORE/$name" && continue
+        cmp -s -- "$file" "$UNIT_DIR/$name" || continue
+        echo "Restoring $name (pre-existing before failed activation)"
+        temporary="$UNIT_STATE_BEFORE/.restore-$name.$$"
+        rm -f -- "$temporary"
+        if cp -a -- "$UNIT_STATE_BEFORE/$name" "$temporary" &&
+           mv -Tf -- "$temporary" "$UNIT_DIR/$name"; then
+            restored=1
+        else
+            echo "Warning: could not restore $name" >&2
+        fi
+        rm -f -- "$temporary"
+    done
+    if (( restored )); then "$SYSTEMCTL" daemon-reload; fi
+}
+
 # A rollback may return to a release that predates a timer or service. Retire only
 # kvm units whose installed file still matches the outgoing release; local units
 # with the same name but different contents belong to the administrator.
 retire_units_missing_from() {
-    local outgoing=$1 target=$2 file name removed=0
+    local outgoing=$1 target=$2 file name removed=0 selected allowed
+    shift 2
+    local limited=0
+    if [[ "${1:-}" == --only ]]; then limited=1; shift; fi
     for file in "$outgoing"/system/kvm-*.timer "$outgoing"/system/kvm-*.service; do
         [[ -f $file && ! -L $file ]] || continue
         name=${file##*/}
+        if (( limited )); then
+            selected=0
+            for allowed in "$@"; do
+                [[ $allowed == "$name" ]] && selected=1 && break
+            done
+            (( selected )) || continue
+        fi
         [[ -e "$target/system/$name" || -L "$target/system/$name" ]] && continue
         cmp -s -- "$file" "$UNIT_DIR/$name" || continue
         echo "Retiring $name (absent from rollback target)"
@@ -558,7 +621,15 @@ switch_back() {
     echo "activate_release: $NAME did not start; switching back to $OLD" >&2
     switch_to "$OLD"
     if [[ -n "$PREVIOUS" ]]; then printf '%s\n' "$PREVIOUS" > "$RELEASES/previous"; else rm -f "$RELEASES/previous"; fi
+    # Only units first installed by this activation may be removed again. A matching unit that
+    # already existed belongs to the administrator or an earlier installation, not to this attempt.
+    local added=("${UNITS_FIRST[@]}")
     install_units "$OLD"
+    # Restore what this activation overwrote, then remove only what it newly installed.
+    # Exact matches distinguish those activation writes from independent administrator edits.
+    restore_preexisting_units_missing_from "$DEST" "$OLD"
+    retire_units_missing_from "$DEST" "$OLD" --only "${added[@]}"
+    rm -rf -- "$UNIT_STATE_BEFORE"
     # Only what was restarted into $NAME needs restarting; everything else never left $OLD.
     RESTARTED=()
     restart_services --keep-going "${back[@]}" && verify_running ||
@@ -572,6 +643,9 @@ migrate_uploads "$OLD"
 echo "Switching $LINK: ${OLD:-nothing} -> $DEST"
 prepare_video_config
 note_active
+# Snapshot before the link, previous-release marker or any unit changes. If this
+# preparation itself fails, activation has not started and there is nothing to roll back.
+snapshot_unit_state "$DEST"
 PREVIOUS=$(cat "$RELEASES/previous" 2>/dev/null || true)
 trap switch_back EXIT
 [[ -z "$OLD" ]] || printf '%s\n' "$OLD" > "$RELEASES/previous"
@@ -581,5 +655,6 @@ restart_changed "$OLD" "$DEST" || switch_back
 verify_running || switch_back
 refresh_caddy || switch_back
 trap - EXIT
+rm -rf -- "$UNIT_STATE_BEFORE"
 prune
 echo "Running $NAME. Undo with: sudo $DEST/scripts/activate_release.sh --rollback"
