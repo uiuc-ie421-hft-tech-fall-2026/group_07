@@ -33,6 +33,7 @@ import ipmi  # noqa: E402
 import network_inventory  # noqa: E402
 import read_adapter  # noqa: E402
 import identity_policy
+import post_codes
 import power_inventory  # noqa: E402
 import storage_inventory  # noqa: E402
 import threshold_inventory  # noqa: E402
@@ -532,6 +533,41 @@ class ReadAdapterTest(unittest.TestCase):
             clock=lambda: 1700000000.25)
         self.assertEqual((denied.status, denied.reason), ("denied", "policy_denied"))
         absent = identity_policy.read_identity_policy(
+            driver, server=fixture["server"], driver_family=fixture["driver"], supported=False,
+            clock=lambda: 1700000000.25)
+        self.assertEqual((absent.status, absent.reason), ("unsupported", "capability_absent"))
+        self.assertEqual(driver.calls, 0)
+
+    class PostCodesDriver:
+        def __init__(self, value):
+            self.value = value
+            self.calls = 0
+
+        def post_codes(self):
+            self.calls += 1
+            if isinstance(self.value, Exception):
+                raise self.value
+            return self.value
+
+    def test_x10_post_codes_fixture_is_supported_and_allowlisted(self):
+        fixture = self.fixture("x10-post-codes.json")
+        driver = self.PostCodesDriver(fixture["raw"])
+        result = post_codes.read_post_codes(
+            driver, server=fixture["server"], driver_family=fixture["driver"], clock=lambda: 1700000000.25)
+        output = result.as_dict()
+        self.assert_exact_result_shape(output)
+        self.assertEqual(output["status"], "supported")
+        self.assertEqual(output["fields"], fixture["expected_fields"])
+        self.assertEqual(driver.calls, 1)
+
+    def test_post_codes_denial_and_capability_absence_are_bounded(self):
+        fixture = self.fixture("x10-post-codes.json")
+        driver = self.PostCodesDriver(fixture["raw"])
+        denied = post_codes.read_post_codes(
+            driver, server=fixture["server"], driver_family=fixture["driver"], permitted=False,
+            clock=lambda: 1700000000.25)
+        self.assertEqual((denied.status, denied.reason), ("denied", "policy_denied"))
+        absent = post_codes.read_post_codes(
             driver, server=fixture["server"], driver_family=fixture["driver"], supported=False,
             clock=lambda: 1700000000.25)
         self.assertEqual((absent.status, absent.reason), ("unsupported", "capability_absent"))

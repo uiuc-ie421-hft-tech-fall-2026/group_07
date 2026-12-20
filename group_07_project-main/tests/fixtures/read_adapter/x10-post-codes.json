@@ -1,0 +1,37 @@
+{
+  "description": "Synthetic scrubbed X10 POST code sequence; no real host, credential or secret.",
+  "operation": "post_codes",
+  "server": "x10-lab",
+  "driver": "supermicro",
+  "source": "driver.post_codes",
+  "raw": {
+    "entry_count": 3,
+    "entries": [
+      {"position": 1, "sequence": 3, "code": "0xB4", "code_hex": null, "description": "USB device detection",
+       "timestamp": "2026-12-19T08:00:03Z", "source": "/redfish/v1/Systems/1"},
+      {"position": 2, "sequence": 1, "code": "0x32", "code_hex": null, "description": "Memory initialization",
+       "timestamp": "2026-12-19T08:00:01Z", "source": "/redfish/v1/Systems/1"},
+      {"position": 3, "sequence": 2, "code": "0xB4", "code_hex": null, "description": "USB first pass",
+       "timestamp": "2026-12-19T08:00:02Z", "source": "/redfish/v1/Systems/1"}
+    ],
+    "boot_progress_count": 1,
+    "boot_progress": [
+      {"last_state": "OSBootStarted", "last_boot_time": null, "source": "/redfish/v1/Systems/1"}
+    ]
+  },
+  "expected_fields": {
+    "entry_count": 3,
+    "entries": [
+      {"position": 1, "sequence": 3, "code": "0xB4", "code_hex": null, "description": "USB device detection",
+       "timestamp": "2026-12-19T08:00:03Z", "source": "/redfish/v1/Systems/1"},
+      {"position": 2, "sequence": 1, "code": "0x32", "code_hex": null, "description": "Memory initialization",
+       "timestamp": "2026-12-19T08:00:01Z", "source": "/redfish/v1/Systems/1"},
+      {"position": 3, "sequence": 2, "code": "0xB4", "code_hex": null, "description": "USB first pass",
+       "timestamp": "2026-12-19T08:00:02Z", "source": "/redfish/v1/Systems/1"}
+    ],
+    "boot_progress_count": 1,
+    "boot_progress": [
+      {"last_state": "OSBootStarted", "last_boot_time": null, "source": "/redfish/v1/Systems/1"}
+    ]
+  }
+}

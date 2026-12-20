@@ -588,7 +588,7 @@ class IpmiDriver:
                 # IPMI has no standard virtual media; it goes over Redfish when the BMC has it.
                 "virtual_media": self.redfish is not None, "threshold_inventory": self.redfish is not None,
                 "storage_inventory": self.redfish is not None, "power_inventory": self.redfish is not None,
-                "identity_policy": self.redfish is not None}
+                "identity_policy": self.redfish is not None, "post_codes": self.redfish is not None}
 
     # IPMI failures after which the same read is worth trying over Redfish. A timeout is not in
     # FALLBACK_CONTROL: the command may still have reached the BMC.
@@ -784,6 +784,12 @@ class IpmiDriver:
             raise IpmiError("IPMI has no standard external identity read", "unsupported")
         import identity_policy
         return identity_policy.collect_redfish(self.redfish)
+
+    def post_codes(self):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard POST code read", "unsupported")
+        import post_codes
+        return post_codes.collect_redfish(self.redfish)
 
     def users(self, channel=1):
         return parse_user_list(self.ipmi.run("user", "list", str(channel), timeout=20))
