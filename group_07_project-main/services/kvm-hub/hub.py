@@ -36,6 +36,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -312,7 +313,17 @@ def fan_sidecar_state(url=None, timeout=2.0):
     return state if isinstance(state, dict) else None
 
 
-def fan_ownership(target, state):
+def _resolve_host(host):
+    """Best-effort numeric address for a configured host, None when unresolvable."""
+    if not host:
+        return None
+    try:
+        return socket.gethostbyname(host)
+    except (OSError, UnicodeError):
+        return None
+
+
+def fan_ownership(target, state, resolver=_resolve_host):
     """Reduce sidecar evidence to one fleet target's fan-ownership picture.
 
     `controlled` is three-valued: True — the controller is engaged on this target, so a manual
@@ -320,12 +331,30 @@ def fan_ownership(target, state):
     None — ownership is ambiguous (no probe answer), and ambiguity must block writes. When the
     sidecar watches a different machine its engagement is evidence about that machine, never
     about this one, so a mismatch is not control of this target.
+
+    The comparison is by numeric address, not literal string: fleet targets may be configured
+    by DNS name while the sidecar requires a literal IPv4, and the same machine must never
+    look like two different ones. A host that cannot be resolved makes the match unprovable —
+    and an unprovable match is ambiguous, never a clean bill.
     """
     if not isinstance(state, dict):
         return {"probe": "unreachable", "controlled": None}
     sidecar = state.get("sidecar") if isinstance(state.get("sidecar"), dict) else {}
     host = sidecar.get("host")
-    controls = bool(host) and host == (target or {}).get("host")
+    target_host = (target or {}).get("host")
+    if host and target_host and host == target_host:
+        controls = True
+    elif host and target_host:
+        sidecar_ip = resolver(host)
+        target_ip = resolver(target_host)
+        if sidecar_ip and target_ip:
+            controls = sidecar_ip == target_ip
+        else:
+            # Unresolvable on either side: the match cannot be proven either way.
+            return {"probe": "reached", "sidecar_host": host, "controlled": None,
+                    "match": "unresolvable"}
+    else:
+        controls = False
     return {
         "probe": "reached",
         "sidecar_host": host,
@@ -354,11 +383,18 @@ def fan_write_eligibility(result, ownership):
         reasons.append("the automatic fan controller owns this target; a manual write would compete with it")
     if ownership.get("ownership_blocked"):
         reasons.append("the fan controller's ownership evidence is damaged")
-    if not isinstance(result, dict) or result.get("mode") is None:
+    # The mode must be a verified readback, not a cached or never-read placeholder: some BMCs
+    # (iDRAC 7/8) cannot report their mode at all, and their drivers say so with a note.
+    mode = result.get("mode") if isinstance(result, dict) else None
+    if mode is None or (isinstance(mode, str) and mode.startswith("unknown")):
         reasons.append("the current fan mode could not be read")
+    elif isinstance(result, dict) and result.get("note"):
+        reasons.append("this BMC cannot report its fan mode; what is shown is not a verified readback")
     # get_fan_status puts the sensor list itself under "fans"; a dict there is the error carrier.
+    # An empty list, or one where every sensor is unreadable, is no thermal evidence at all.
     fans = result.get("fans") if isinstance(result, dict) else None
-    if not isinstance(fans, list):
+    if not isinstance(fans, list) or not any(isinstance(sensor, dict) and isinstance(sensor.get("value"), (int, float))
+                                             for sensor in fans):
         reasons.append("no fresh fan telemetry from this target")
     zones = result.get("zones") if isinstance(result, dict) else None
     duty_reasons = list(reasons)
@@ -1455,19 +1491,32 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(409, {"error": "a fan write is already running for this server"})
                 try:
                     caller = {"name": "console:" + name, "access": "control"}
+                    # max_age 0: the write gate must not rest on sensor samples cached up to
+                    # 30 seconds for panel display — the evidence is read now, under the lock.
                     try:
-                        before, _ = service.hub.call("get_fan_status", {"server": server}, caller=caller)
+                        before, _ = service.hub.call("get_fan_status", {"server": server, "max_age": 0}, caller=caller)
                     except mcp.ToolError as error:
                         return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 400),
                                               {"error": str(error)})
                     except IpmiError as error:
                         return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
                     fans = before.get("fans") if isinstance(before, dict) else None
-                    if not isinstance(fans, list):
+                    if not isinstance(fans, list) or not any(isinstance(sensor, dict)
+                                                             and isinstance(sensor.get("value"), (int, float)) for sensor in fans):
                         return self.send_json(409, {"error": "No fresh fan telemetry from this target; fan writes stay blocked "
                                                              "while thermal evidence is missing."})
-                    if before.get("mode") is None:
+                    before_mode = before.get("mode")
+                    if before_mode is None or (isinstance(before_mode, str) and before_mode.startswith("unknown")):
                         return self.send_json(409, {"error": "The current fan mode could not be read; fan writes stay blocked."})
+                    if before.get("note"):
+                        return self.send_json(409, {"error": "This BMC cannot report its fan mode, so a write here could not be "
+                                                             "verified against the current setting; fan writes stay blocked."})
+                    # Re-probe ownership under the lock, immediately before writing: the sidecar's
+                    # automatic loop shares no lock with this gateway, so the probe that admitted
+                    # the request can be seconds old. This is the narrowest check available.
+                    fresh_ownership = fan_ownership(target, fan_sidecar_state())
+                    if fresh_ownership.get("controlled") is not False or fresh_ownership.get("ownership_blocked"):
+                        return self.send_json(409, {"error": "Fan ownership changed while the request was checked; review it again."})
                     current = {"mode": before.get("mode"),
                                "zones": [{"zone": z.get("zone"), "percent": z.get("percent")}
                                          for z in before.get("zones") or [] if isinstance(z, dict)]}

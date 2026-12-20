@@ -1363,7 +1363,8 @@ class HubApiTest(GatewayCase):
         self.assertIs(body["ownership"]["controls_this_target"], False)
 
     def test_fan_write_eligibility_units(self):
-        healthy = {"mode": "standard", "zones": [{"zone": 0, "percent": 40}], "fans": [{"name": "FAN1"}]}
+        healthy = {"mode": "standard", "zones": [{"zone": 0, "percent": 40}],
+                   "fans": [{"name": "FAN1", "value": 3375, "units": "RPM"}]}
         no_ownership = {"controlled": False, "ownership_blocked": False}
         verdict = hub.fan_write_eligibility(healthy, no_ownership)
         self.assertIs(verdict["mode"]["eligible"], True)
@@ -1378,6 +1379,31 @@ class HubApiTest(GatewayCase):
         verdict = hub.fan_write_eligibility(unknown_duty, no_ownership)
         self.assertIs(verdict["mode"]["eligible"], True)
         self.assertIs(verdict["duty"]["eligible"], False)
+        # empty and unreadable-only sensor lists are no thermal evidence either
+        for broken_fans in ([], [{"name": "FAN1", "value": None, "status": "unavailable"}]):
+            verdict = hub.fan_write_eligibility(dict(healthy, fans=broken_fans), no_ownership)
+            self.assertIs(verdict["mode"]["eligible"], False)
+        # an iDRAC's last-set mode is not a verified readback: the driver note blocks writes
+        verdict = hub.fan_write_eligibility(dict(healthy, note="the iDRAC cannot report its fan mode"), no_ownership)
+        self.assertIs(verdict["mode"]["eligible"], False)
+        self.assertTrue(any("cannot report" in reason for reason in verdict["mode"]["reasons"]))
+        verdict = hub.fan_write_eligibility(dict(healthy, mode="unknown"), no_ownership)
+        self.assertIs(verdict["mode"]["eligible"], False)
+
+    def test_fan_ownership_matches_by_numeric_address_and_failures_are_ambiguous(self):
+        state = {"engaged": True, "sidecar": {"host": "192.0.2.10"}}
+        # a DNS-named fleet target and a numeric sidecar host naming the same machine must match
+        ownership = hub.fan_ownership({"host": "bmc-one.lab"}, state,
+                                      resolver=lambda host: {"bmc-one.lab": "192.0.2.10", "192.0.2.10": "192.0.2.10"}.get(host))
+        self.assertIs(ownership["controlled"], True)
+        # genuinely different machines stay unowned
+        ownership = hub.fan_ownership({"host": "bmc-two.lab"}, state,
+                                      resolver=lambda host: {"bmc-two.lab": "192.0.2.11", "192.0.2.10": "192.0.2.10"}.get(host))
+        self.assertIs(ownership["controlled"], False)
+        # an unresolvable name can prove nothing: ambiguous, never a clean bill
+        ownership = hub.fan_ownership({"host": "unresolvable.invalid"}, state,
+                                      resolver=lambda host: "192.0.2.10" if host == "192.0.2.10" else None)
+        self.assertIsNone(ownership["controlled"])
 
     def test_fan_mode_and_duty_writes_are_reviewed_owned_and_audited(self):
         fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]

@@ -97,9 +97,17 @@ several of them is the control role because the global method gate cannot tell t
 3. The writes mirror reviewed-state editing: fresh session, `need("operator")` before target
    resolution, 404/415 ordering, exact target-bound `confirm` echo, and a `reviewed` echo of
    the displayed mode and zone duties re-checked against a fresh `get_fan_status` read under
-   the per-server fan lock. Thermal evidence is a hard gate: when the target's own fan sensors
-   cannot be read fresh, or the mode cannot be read back, the write never runs — a duty change
-   without telemetry is flying blind.
+   the per-server fan lock. Thermal evidence is a hard gate: the re-read forces fresh samples
+   (`max_age` 0, not the panel's 30-second display cache), an empty or all-unreadable sensor
+   list is no evidence, and the write never runs without it — a duty change without telemetry
+   is flying blind. The mode must be a verified readback: BMCs that cannot report their mode
+   at all (iDRAC 7/8) say so with a driver note, and that note blocks writes rather than
+   letting a cached or never-read value pose as the current setting. Ownership is matched by
+   numeric address, not literal host string, so a DNS-named fleet target and the sidecar's
+   literal IPv4 cannot look like different machines — and an unresolvable name is ambiguous,
+   never a clean bill. Because the sidecar's automatic loop shares no lock with this gateway,
+   ownership is re-probed under the fan lock immediately before the write; a change since the
+   admitting probe is a 409.
 4. Only then one control-level write (`set_fan_mode` / `set_fan_duty`), audited once, and a
    readback. X9 boards that refuse duty writes answer 409 unsupported (permanent, not a
    retryable 503). The reply's note repeats what the driver already says: a duty write is an

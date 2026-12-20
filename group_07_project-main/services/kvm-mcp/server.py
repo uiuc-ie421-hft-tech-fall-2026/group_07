@@ -187,7 +187,10 @@ TOOLS = [
           "force": {"type": "boolean", "default": False}},
          level="control", capability="identify"),
     tool("get_fan_status", "Read fan status",
-         "BMC fan mode, zone duties where readable, and fan speed sensors.", capability="fan_mode"),
+         "BMC fan mode, zone duties where readable, and fan speed sensors.",
+         {"max_age": {"type": "integer", "minimum": 0, "maximum": 300, "default": 30,
+                      "description": "Maximum sensor sample age in seconds; 0 forces a fresh read"}},
+         capability="fan_mode"),
     tool("set_fan_mode", "Set BMC fan mode",
          "Set the BMC's fan mode (Supermicro: standard, full, optimal, heavy_io; X10+ also pue. Dell iDRAC 7/8: "
          "standard = automatic, full = manual). Use full before set_fan_duty.",
@@ -634,7 +637,7 @@ class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTool
     def tool_identify_led(self, driver, server, seconds, force):
         return {"server": server, **driver.identify(seconds, force)}
 
-    def tool_get_fan_status(self, driver, server):
+    def tool_get_fan_status(self, driver, server, max_age=30):
         result = {"server": server, **driver.fan_mode()}
         duties = []
         for zone in driver.fan_zones:
@@ -644,7 +647,7 @@ class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTool
                 duties.append({"zone": zone, "error": str(error)})
         result["zones"] = duties
         try:
-            result["fans"] = driver.sensors(kind="fan", thresholds=False, max_age=30)
+            result["fans"] = driver.sensors(kind="fan", thresholds=False, max_age=max_age)
         except IpmiError as error:
             result["fans"] = {"error": str(error)}
         return result
