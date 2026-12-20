@@ -167,16 +167,19 @@ def _linked_members(client, link, max_age, max_pages=8):
         page = _obj(collection).get("Members@odata.nextLink")
         if not _local_path(page):
             break
+    advertised = len(references)
     references = [reference for reference in references if _local_path(reference)]
+    # Rejected (non-local) references were still advertised: count them as unreadable,
+    # never as absent hardware.
+    unresolved = advertised - len(references)
     items = []
-    unresolved = 0
     for reference in references:
         resource = _get_optional(client, reference, max_age)
         if isinstance(resource, dict):
             items.append(resource)
         else:
             unresolved += 1
-    return items, len(references), unresolved
+    return items, advertised, unresolved
 
 
 def _resolve_member(client, member, max_age):

@@ -442,6 +442,14 @@ class RedfishDriverTests(unittest.TestCase):
             redfish.RedfishDriver(TARGET, client=session_client).storage_inventory()
         self.assertFalse(any("evil.example" in path for path in session_client.session.gets))
 
+    def test_collection_with_only_rejected_references_is_not_an_empty_inventory(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
+        tree["/redfish/v1/Systems/1/Storage"] = {
+            "Members": [{"@odata.id": "evil.example/bmc"}]}
+        with self.assertRaises(IpmiError):
+            redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
+
     def test_sensors_from_thermal_and_power(self):
         sensors = {sensor["name"]: sensor for sensor in self.driver.sensors()}
         self.assertEqual(sensors["CPU1 Temp"]["value"], 48)
