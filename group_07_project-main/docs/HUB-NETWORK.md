@@ -46,6 +46,66 @@ The hub refuses a management port that is also the uplink, holds a default route
 uplink's subnet, and warns if IP forwarding is on (Docker turns it on). If netboot is enabled on the
 same port, give netboot its own port or set `MGMT_DHCP=0`.
 
+## Reproducible isolation policy in a disposable lab
+
+NET03's firewall renderer is a lab tool, not a production service. It makes the two-port promise
+explicit and testable: every ordered pair of distinct role interfaces gets its own identifiable
+`FORWARD` DROP rule in both IPv4 and IPv6. It does not set either family-wide forwarding sysctl,
+does not change the FORWARD chain policy, does not add a broad ACCEPT, and does not touch overlay,
+Tailscale, input, output, NAT or unrelated forwarding rules. The hub-mediated path remains the
+allowed path: a client reaches the hub on the uplink, and the hub itself reaches a BMC or boot or
+capture device on that role's interface.
+
+The command needs two explicit lab markers: the `--lab` flag and a roles JSON file containing
+`"lab": true`. The roles file maps role names to interface names. This is the shape used by the
+disposable namespace fixture; substitute only names visible inside that fixture:
+
+```json
+{
+  "lab": true,
+  "roles": {
+    "uplink": {"interface": "hu0"},
+    "management": {"interface": "hm0"},
+    "boot": {"interface": "hb0"},
+    "capture": {"interface": "hc0"}
+  }
+}
+```
+
+Preview is read-only and prints the desired rules plus add/remove/move differences:
+
+```sh
+python3 services/kvm-mcp/hub_network.py isolation-policy preview --lab \
+  --roles /tmp/netlab/roles.json
+```
+
+Apply records the pre-existing owned rules in the state file before its first firewall mutation,
+then normalizes the identifiable rules at the top of FORWARD:
+
+```sh
+python3 services/kvm-mcp/hub_network.py isolation-policy apply --lab \
+  --roles /tmp/netlab/roles.json --state /tmp/netlab/isolation-state.json
+```
+
+Running the same apply again is a no-op. Missing role interfaces, two roles sharing an interface,
+overlapping role networks, unreadable firewall state, or an owned rule with unsupported extra
+matches block the apply before any mutation. If a failure interrupts an apply partway through,
+use the recorded state to remove the partial policy and restore the owned rules that were present
+before the first apply:
+
+```sh
+python3 services/kvm-mcp/hub_network.py isolation-policy rollback --lab \
+  --state /tmp/netlab/isolation-state.json
+```
+
+Rollback uses the saved rule positions relative to unrelated rules; it does not flush or replace
+the chain, so unrelated sentinel rules and overlay access rules survive in their original order.
+The disposable-namespace NET02 checks are the verification boundary: baseline routes are compared
+before and after apply/rollback, cross-zone traffic is denied while forwarding remains enabled,
+and cross-zone positive control passes again after rollback. This is not authorization to install
+or test the policy on the production hub; that requires the physical installation and operator
+acceptance gates.
+
 ## Connecting another PC
 
 The hub advertises itself over mDNS, so every PC on the LAN can reach it as `https://<hostname>.local/`
@@ -237,7 +297,7 @@ needs no Tailscale settings and leaves everything else of Tailscale's alone.
 
 | File | Purpose |
 | --- | --- |
-| `services/kvm-mcp/hub_network.py` | roles, interface detection, leases, certificate names; `apply` for two-port mode; `lan-guard` for a LAN inside 100.64.0.0/10 |
+| `services/kvm-mcp/hub_network.py` | roles, interface detection, leases, certificate names; `apply` for two-port mode; lab-only `isolation-policy`; `lan-guard` for a LAN inside 100.64.0.0/10 |
 | `services/kvm-hub/hub.py` | the gateway service (`kvm-hub.service`, 127.0.0.1:8003) and its CLI |
 | `services/kvm-hub/agent.py` | the hub's own agent: providers, approvals, health checks |
 | `services/kvm-hub/agent_keys.py`, `agent_memory.py` | the agent's API key list and its notes about servers |

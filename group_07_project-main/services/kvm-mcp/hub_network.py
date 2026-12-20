@@ -840,6 +840,326 @@ def apply(config, runner=default_runner, execute=True):
     return 0
 
 
+# --- reproducible role isolation in a disposable lab -------------------------------
+#
+# The production unit does not install firewall policy. These helpers exist so a lab can render,
+# inspect, apply and undo one explicit interface-scoped policy before any operator considers a
+# production change. The CLI requires both --lab and a roles file containing "lab": true.
+
+ISOLATION_RULE_COMMENT = "kvm-hub-isolation"
+ISOLATION_SCHEMA = "kvm-hub-isolation-v1"
+ISOLATION_COMMANDS = {"ipv4": "iptables", "ipv6": "ip6tables"}
+ROLE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+
+
+def netfilter(family, *args):
+    """Run iptables/ip6tables for one address family and raise with its stderr on failure."""
+    command = ISOLATION_COMMANDS[family]
+    try:
+        result = subprocess.run([command, "-w", *args], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise NetworkError(f"{command} {' '.join(args)}: {error}") from error
+    if result.returncode != 0:
+        raise NetworkError(f"{command} {' '.join(args)}: {result.stderr.strip() or 'exit ' + str(result.returncode)}")
+    return result.stdout
+
+
+def forward_entries(output):
+    """FORWARD rules from `iptables -S FORWARD` as token lists, in chain order."""
+    entries = []
+    for line in (output or "").splitlines():
+        try:
+            tokens = shlex.split(line)
+        except ValueError:
+            continue
+        if tokens[:2] == ["-A", "FORWARD"]:
+            entries.append(tokens[2:])
+    return entries
+
+
+def isolation_rule(tokens):
+    """One owned isolation rule's normalized key and original spec, or None for an unrelated rule."""
+    if _option(tokens, "--comment") != ISOLATION_RULE_COMMENT:
+        return None
+    parts = _rule_parts(tokens)
+    valid = (not parts["conditional"] and len(parts["input"]) == 1 and len(parts["output"]) == 1
+             and not parts["not_input"] and not parts["not_output"] and parts["target"])
+    key = (parts["input"][0], parts["output"][0], parts["target"]) if valid else None
+    return {"key": key, "spec": list(tokens), "well_formed": bool(key)}
+
+
+def parse_isolation_entries(entries):
+    """Owned rules in chain order, with enough position information to restore them later."""
+    owned, unrelated_before = [], 0
+    for position, tokens in enumerate(entries):
+        rule = isolation_rule(tokens)
+        if rule is None:
+            unrelated_before += 1
+            continue
+        owned.append(dict(rule, position=position, unrelated_before=unrelated_before))
+    return owned
+
+
+def isolation_spec(key):
+    source, target, verdict = key
+    return ["-i", source, "-o", target, "-m", "comment", "--comment", ISOLATION_RULE_COMMENT,
+            "-j", verdict]
+
+
+def desired_isolation_keys(role_interfaces):
+    """Every ordered pair of distinct lab roles, in the roles file's stable order."""
+    items = list(role_interfaces.items())
+    keys = []
+    for source_role, source_interface in items:
+        for target_role, target_interface in items:
+            if source_role != target_role:
+                keys.append((source_interface, target_interface, "DROP"))
+    return keys
+
+
+def validate_isolation_roles(role_interfaces, found):
+    """Resolve lab role names to present interfaces and reject unsafe topology combinations."""
+    errors = []
+    if not isinstance(role_interfaces, dict) or len(role_interfaces) < 2:
+        errors.append("the lab role table must name at least two roles")
+        role_interfaces = {}
+    by_name = {entry.get("name"): entry for entry in found}
+    used = {}
+    roles = []
+    for role, interface in (role_interfaces or {}).items():
+        if not ROLE_NAME_RE.fullmatch(str(role)):
+            errors.append(f"bad role name {role!r}")
+        if not IFNAME_RE.fullmatch(str(interface or "")):
+            errors.append(f"role {role} has no valid interface name")
+            entry = {}
+        else:
+            entry = by_name.get(interface) or {}
+            if not entry:
+                errors.append(f"role {role} interface {interface} is not present")
+            if interface in used:
+                errors.append(f"roles {used[interface]} and {role} share interface {interface}")
+            else:
+                used[interface] = role
+        roles.append({"name": role, "interface": interface, "present": bool(entry),
+                      "networks": {family: [str(network) for network in _networks_of(entry, family)]
+                                   for family in ("ipv4", "ipv6")}})
+
+    resolved = {entry["name"]: entry for entry in found}
+    networks = {}
+    for role, interface in (role_interfaces or {}).items():
+        networks[role] = {family: _networks_of(resolved.get(interface) or {}, family)
+                          for family in ("ipv4", "ipv6")}
+    names = list(role_interfaces or {})
+    for index, left in enumerate(names):
+        for right in names[index + 1:]:
+            for family in ("ipv4", "ipv6"):
+                overlap = _overlapping_pair(networks[left][family], networks[right][family])
+                if overlap:
+                    errors.append(f"{family} networks for {left} and {right} overlap: "
+                                  f"{overlap[0]} / {overlap[1]}")
+    return roles, errors
+
+
+def _isolation_counter(keys):
+    counts = {}
+    for key in keys:
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def _family_isolation_report(family, output, desired_keys):
+    entries = forward_entries(output)
+    owned = parse_isolation_entries(entries)
+    malformed = [item for item in owned if not item["well_formed"]]
+    owned_keys = [item["key"] for item in owned if item["key"]]
+    expected = list(desired_keys)
+    prefix = entries[:len(expected)]
+    prefix_keys = []
+    for tokens in prefix:
+        rule = isolation_rule(tokens)
+        prefix_keys.append(rule["key"] if rule else None)
+    normalized = (not malformed and len(owned) == len(expected)
+                  and prefix_keys == expected and all(item["position"] < len(expected) for item in owned))
+    owned_counts = _isolation_counter(owned_keys)
+    desired_counts = _isolation_counter(expected)
+    add = [key for key in expected if owned_counts.get(key, 0) < desired_counts.get(key, 0)]
+    remove = []
+    for key, count in owned_counts.items():
+        extra = count - desired_counts.get(key, 0)
+        remove.extend([key] * max(0, extra))
+    move = [] if normalized else [key for key in expected if key in owned_counts]
+    return entries, {
+        "command": ISOLATION_COMMANDS[family],
+        "desired": [" ".join(isolation_spec(key)) for key in expected],
+        "current_owned": [" ".join(item["spec"]) for item in owned],
+        "add": [" ".join(isolation_spec(key)) for key in add],
+        "remove": [" ".join(isolation_spec(key)) for key in remove],
+        "move": [" ".join(isolation_spec(key)) for key in move],
+        "malformed_owned": [" ".join(item["spec"]) for item in malformed],
+        "normalized": normalized,
+    }
+
+
+def _inspect_isolation_policy(role_interfaces, found, run):
+    roles, errors = validate_isolation_roles(role_interfaces, found)
+    desired_keys = desired_isolation_keys(role_interfaces)
+    families, entries_by_family = {}, {}
+    for family in ("ipv4", "ipv6"):
+        try:
+            output = run(family, "-S", "FORWARD")
+        except NetworkError as error:
+            errors.append(f"{family} FORWARD rules are unreadable: {error}")
+            families[family] = {"command": ISOLATION_COMMANDS[family], "read_error": str(error),
+                                "normalized": False}
+            entries_by_family[family] = []
+            continue
+        entries, report = _family_isolation_report(family, output, desired_keys)
+        families[family] = report
+        entries_by_family[family] = entries
+        if report["malformed_owned"]:
+            errors.append(f"{family} has {ISOLATION_RULE_COMMENT} rules with unsupported extra matches")
+    return {"schema": ISOLATION_SCHEMA, "comment": ISOLATION_RULE_COMMENT,
+            "roles": roles, "errors": errors, "apply_safe": not errors,
+            "families": families,
+            "note": "lab policy preview; overlay and unrelated rules are not part of the policy"}, entries_by_family, desired_keys
+
+
+def preview_isolation_policy(role_interfaces, found, run=netfilter):
+    """Render the desired role-scoped policy and its diff without dispatching a mutation."""
+    report, _, _ = _inspect_isolation_policy(role_interfaces, found, run)
+    return report
+
+
+def _isolation_snapshot(entries_by_family):
+    families = {}
+    for family, entries in entries_by_family.items():
+        previous = []
+        for ordinal, item in enumerate(parse_isolation_entries(entries)):
+            previous.append({"ordinal": ordinal, "unrelated_before": item["unrelated_before"],
+                             "key": list(item["key"]) if item["key"] else None,
+                             "spec": list(item["spec"])})
+        families[family] = {"previous": previous}
+    return {"schema": ISOLATION_SCHEMA, "families": families}
+
+
+def load_isolation_state(path):
+    try:
+        state = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as error:
+        raise NetworkError(f"isolation state {path}: {error}") from error
+    if not isinstance(state, dict) or state.get("schema") != ISOLATION_SCHEMA \
+            or not isinstance(state.get("families"), dict):
+        raise NetworkError(f"isolation state {path} is not a {ISOLATION_SCHEMA} snapshot")
+    return state
+
+
+def prepare_isolation_state(path, entries_by_family):
+    """Write the pre-apply snapshot before the first mutation; never overwrite an older one."""
+    path = Path(path)
+    try:
+        return load_isolation_state(path), False
+    except NetworkError:
+        if path.exists():
+            raise
+    state = _isolation_snapshot(entries_by_family)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
+        os.replace(temporary, path)
+    except OSError as error:
+        raise NetworkError(f"isolation state {path}: {error}") from error
+    return state, True
+
+
+def _delete_owned_rules(family, entries, run):
+    owned = parse_isolation_entries(entries)
+    for item in sorted(owned, key=lambda rule: rule["position"], reverse=True):
+        run(family, "-D", "FORWARD", str(item["position"] + 1))
+
+
+def _replace_owned_rules(family, entries, keys, run):
+    """Put replacements in first, then retire the old owned copies by their shifted positions."""
+    for key in reversed(keys):
+        run(family, "-I", "FORWARD", "1", *isolation_spec(tuple(key)))
+    shift = len(keys)
+    owned = parse_isolation_entries(entries)
+    for item in sorted(owned, key=lambda rule: rule["position"], reverse=True):
+        run(family, "-D", "FORWARD", str(item["position"] + shift + 1))
+
+
+def apply_isolation_policy(role_interfaces, found, state_path, run=netfilter):
+    """Idempotently install the rendered lab policy after recording its previous state.
+
+    The previous-state snapshot is written before the first firewall mutation, so a partial
+    install can be undone even when the apply command itself fails halfway through.
+    """
+    report, entries_by_family, desired_keys = _inspect_isolation_policy(role_interfaces, found, run)
+    if report["errors"]:
+        raise NetworkError("unsafe isolation policy: " + "; ".join(report["errors"]))
+    _, state_created = prepare_isolation_state(state_path, entries_by_family)
+    changed = {}
+    for family in ("ipv4", "ipv6"):
+        if report["families"][family]["normalized"]:
+            changed[family] = False
+            continue
+        _replace_owned_rules(family, entries_by_family[family], desired_keys, run)
+        changed[family] = True
+    verification, _, _ = _inspect_isolation_policy(role_interfaces, found, run)
+    unnormalized = [family for family in ("ipv4", "ipv6")
+                    if changed.get(family) and not verification["families"][family]["normalized"]]
+    if unnormalized:
+        raise NetworkError("isolation policy did not normalize in " + ", ".join(unnormalized)
+                           + "; use isolation-policy rollback with the recorded state")
+    return {"action": "apply", "schema": ISOLATION_SCHEMA, "changed": changed,
+            "state": str(state_path), "state_created": state_created,
+            "normalized": {family: verification["families"][family]["normalized"]
+                           for family in ("ipv4", "ipv6")},
+            "errors": verification["errors"]}
+
+
+def rollback_isolation_policy(state_path, run=netfilter):
+    """Restore the owned rules recorded before apply while leaving every unrelated rule alone."""
+    state = load_isolation_state(state_path)
+    changed = {}
+    for family in ("ipv4", "ipv6"):
+        try:
+            output = run(family, "-S", "FORWARD")
+        except NetworkError as error:
+            raise NetworkError(f"{family} FORWARD rules are unreadable during rollback: {error}") from error
+        entries = forward_entries(output)
+        before = [" ".join(item["spec"]) for item in parse_isolation_entries(entries)]
+        _delete_owned_rules(family, entries, run)
+        previous = sorted(state["families"].get(family, {}).get("previous", []),
+                          key=lambda item: item["ordinal"])
+        for item in previous:
+            position = int(item["unrelated_before"]) + int(item["ordinal"]) + 1
+            spec = [str(token) for token in item["spec"]]
+            run(family, "-I", "FORWARD", str(position), *spec)
+        after_output = run(family, "-S", "FORWARD")
+        after = [" ".join(item["spec"]) for item in parse_isolation_entries(forward_entries(after_output))]
+        changed[family] = before != after
+    return {"action": "rollback", "schema": ISOLATION_SCHEMA, "state": str(state_path),
+            "changed": changed}
+
+
+def load_isolation_roles(path):
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as error:
+        raise NetworkError(f"isolation roles {path}: {error}") from error
+    if not isinstance(data, dict) or data.get("lab") is not True:
+        raise NetworkError('refusing network mutation outside a disposable lab: the roles file must contain "lab": true')
+    roles = data.get("roles")
+    if not isinstance(roles, dict):
+        raise NetworkError("isolation roles file needs a roles object")
+    result = {}
+    for role, value in roles.items():
+        interface = value.get("interface") if isinstance(value, dict) else value
+        result[str(role)] = str(interface or "")
+    return result
+
+
 # --- a LAN inside Tailscale's range ---------------------------------------------------
 #
 # Tailscale's netfilter rules drop every packet from 100.64.0.0/10 that does not arrive on
@@ -875,13 +1195,7 @@ def cgnat_lans(config, found):
 
 
 def iptables(*args):
-    try:
-        result = subprocess.run(["iptables", "-w", *args], capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise NetworkError(f"iptables {' '.join(args)}: {error}") from error
-    if result.returncode != 0:
-        raise NetworkError(f"iptables {' '.join(args)}: {result.stderr.strip() or 'exit ' + str(result.returncode)}")
-    return result.stdout
+    return netfilter("ipv4", *args)
 
 
 def _option(tokens, name):
@@ -974,6 +1288,12 @@ def main(argv=None):
     sites_parser.add_argument("--host", default="kvm.lab")
     sites_parser.add_argument("--separator", default=", ")
     sub.add_parser("apply")
+    isolation_parser = sub.add_parser("isolation-policy")
+    isolation_parser.add_argument("action", choices=("preview", "apply", "rollback"))
+    isolation_parser.add_argument("--roles", help="JSON role table for preview/apply")
+    isolation_parser.add_argument("--state", help="previous-policy snapshot for apply/rollback")
+    isolation_parser.add_argument("--lab", action="store_true",
+                                  help="required acknowledgement that this is a disposable lab")
     guard_parser = sub.add_parser("lan-guard")
     guard_parser.add_argument("--once", action="store_true", help="check once and exit")
     guard_parser.add_argument("--remove", action="store_true", help="remove lan-guard's rules and exit")
@@ -985,6 +1305,26 @@ def main(argv=None):
             print(json.dumps(status(config), indent=1))
         elif options.command == "sites":
             print(options.separator.join(sites(options.host, config, status(config))))
+        elif options.command == "isolation-policy":
+            if not options.lab:
+                raise NetworkError("isolation-policy requires --lab; it is not a production network command")
+            if options.action == "rollback":
+                if not options.state:
+                    raise NetworkError("isolation-policy rollback requires --state")
+                print(json.dumps(rollback_isolation_policy(options.state), indent=1, sort_keys=True))
+                return 0
+            if not options.roles:
+                raise NetworkError("isolation-policy preview/apply requires --roles")
+            roles = load_isolation_roles(options.roles)
+            found = interfaces()
+            if options.action == "preview":
+                report = preview_isolation_policy(roles, found)
+                print(json.dumps(report, indent=1, sort_keys=True))
+                return 0 if report["apply_safe"] else 2
+            if not options.state:
+                raise NetworkError("isolation-policy apply requires --state")
+            print(json.dumps(apply_isolation_policy(roles, found, options.state), indent=1, sort_keys=True))
+            return 0
         elif options.command == "lan-guard":
             return lan_guard(config, once=options.once, remove=options.remove, interval=options.interval)
         else:

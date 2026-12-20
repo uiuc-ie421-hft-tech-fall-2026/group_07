@@ -318,6 +318,23 @@ class NamespaceTopology:
                 self.run_ns(self.hub, command, "-w", "-A", "FORWARD",
                             "-i", self.hub_interfaces[source], "-o", self.hub_interfaces[target], "-j", "DROP")
 
+    def write_isolation_roles(self, path):
+        """The lab-only role table consumed by hub_network.py isolation-policy."""
+        path = Path(path)
+        path.write_text(json.dumps({
+            "lab": True,
+            "roles": {role: {"interface": self.hub_interfaces[role]} for role in ROLE_ORDER},
+        }, indent=1) + "\n")
+        return path
+
+    def isolation_policy(self, action, roles_path=None, state_path=None, check=True):
+        argv = [sys.executable, HUB_NETWORK, "isolation-policy", action, "--lab"]
+        if roles_path is not None:
+            argv += ["--roles", roles_path]
+        if state_path is not None:
+            argv += ["--state", state_path]
+        return self.run_ns(self.hub, *argv, check=check)
+
     def dhcp_probe(self, role, timeout=0.8):
         result = self.run_role(role, sys.executable, THIS_FILE, "--dhcp-probe", self.client_interfaces[role],
                                str(timeout), check=False, timeout=timeout + 8)
@@ -645,6 +662,91 @@ class NamespaceFixtureTest(unittest.TestCase):
             self.assert_cross_zone_denied(topology, family)
         self.assert_cleanup(topology)
 
+    def forward_rules(self, topology, family):
+        command = "iptables" if family == "ipv4" else "ip6tables"
+        return topology.run_ns(topology.hub, command, "-w", "-S", "FORWARD").stdout
+
+    def assert_isolation_policy_check(self, family):
+        command = "iptables" if family == "ipv4" else "ip6tables"
+        with tempfile.TemporaryDirectory(prefix="kvm-net03-") as temp, \
+                NamespaceTopology(ipv6=(family == "ipv6")) as topology:
+            for probe in ("iptables", "ip6tables"):
+                if not self.netfilter_works(topology, probe):
+                    self.skipTest(f"{probe} is present but its kernel tables are unavailable")
+            topology.install_cross_routes(family)
+            topology.set_forwarding(family, True)
+            self.assert_positive_control(topology, family)
+
+            # Unrelated overlay-shaped ACCEPT and destination DROP sentinels are deliberately
+            # already present. NET03 may move ahead of them, but must never delete or broaden them.
+            # Routes are likewise a baseline.
+            topology.run_ns(topology.hub, command, "-w", "-A", "FORWARD",
+                            "-i", topology.hub_interfaces["uplink"], "-o", "tailscale0", "-j", "ACCEPT")
+            topology.run_ns(topology.hub, command, "-w", "-A", "FORWARD",
+                            "-d", "198.51.100.99/32" if family == "ipv4" else "2001:db8::99/128",
+                            "-j", "DROP")
+            routes_before = topology.run_ns(topology.hub, "ip", FAMILY_FLAG[family], "route", "show").stdout
+            roles = topology.write_isolation_roles(Path(temp) / "roles.json")
+            state = Path(temp) / "isolation-state.json"
+
+            preview = topology.isolation_policy("preview", roles, state)
+            rendered = json.loads(preview.stdout)
+            self.assertTrue(rendered["apply_safe"], rendered)
+            self.assertEqual(rendered["errors"], [])
+            self.assertEqual(len(rendered["families"][family]["desired"]), 12)
+            self.assertNotIn("kvm-hub-isolation", self.forward_rules(topology, family))
+
+            first = topology.isolation_policy("apply", roles, state)
+            first_result = json.loads(first.stdout)
+            self.assertTrue(first_result["changed"]["ipv4"])
+            self.assertTrue(first_result["changed"]["ipv6"])
+            self.assertTrue(state.exists())
+            normalized = self.forward_rules(topology, family)
+            forward_lines = [line for line in normalized.splitlines() if line.startswith("-A FORWARD ")]
+            self.assertEqual(len(forward_lines), 14, normalized)
+            self.assertTrue(all("kvm-hub-isolation" in line for line in forward_lines[:12]), normalized)
+            self.assertNotIn("kvm-hub-isolation", forward_lines[12], normalized)
+            self.assertNotIn("kvm-hub-isolation", forward_lines[13], normalized)
+            self.assertIn("-o tailscale0", forward_lines[12], normalized)
+            self.assertIn("198.51.100.99" if family == "ipv4" else "2001:db8::99",
+                          forward_lines[13], normalized)
+            policy_lines = forward_lines[:12]
+            self.assertTrue(all(line.endswith("-j DROP") for line in policy_lines), normalized)
+            self.assertFalse(any("-j ACCEPT" in line for line in policy_lines), normalized)
+            self.assertFalse(any(" -i + " in f" {line} " or " -o + " in f" {line} "
+                                 for line in policy_lines), normalized)
+            self.assertEqual(topology.run_ns(topology.hub, "ip", FAMILY_FLAG[family], "route", "show").stdout,
+                             routes_before)
+
+            second = topology.isolation_policy("apply", roles, state)
+            second_result = json.loads(second.stdout)
+            self.assertFalse(second_result["changed"]["ipv4"])
+            self.assertFalse(second_result["changed"]["ipv6"])
+            self.assertEqual(self.forward_rules(topology, family), normalized)
+
+            # The policy is a forwarding boundary only. The operator's mediated path through the hub
+            # still works while forwarding remains enabled and every cross-zone pair is denied.
+            self.assert_ping(topology.ping(topology.client_ns("uplink"),
+                                           ROLE_NETWORKS["uplink"][family]["hub"], family),
+                             f"uplink client->hub with NET03 policy {family}")
+            self.assert_ping(topology.ping(topology.hub,
+                                           ROLE_NETWORKS["management"][family]["client"], family),
+                             f"hub->management client with NET03 policy {family}")
+            self.assert_cross_zone_denied(topology, family)
+
+            rollback = topology.isolation_policy("rollback", state_path=state)
+            rollback_result = json.loads(rollback.stdout)
+            self.assertTrue(rollback_result["changed"]["ipv4"])
+            self.assertTrue(rollback_result["changed"]["ipv6"])
+            restored = self.forward_rules(topology, family)
+            self.assertNotIn("kvm-hub-isolation", restored)
+            self.assertIn("-o tailscale0", restored)
+            self.assertIn("198.51.100.99" if family == "ipv4" else "2001:db8::99", restored)
+            self.assertEqual(topology.run_ns(topology.hub, "ip", FAMILY_FLAG[family], "route", "show").stdout,
+                             routes_before)
+            self.assert_positive_control(topology, family)
+        self.assert_cleanup(topology)
+
     def netfilter_works(self, topology, command):
         chain = f"n2p{self._testMethodName[-6:].replace('_', '')}{topology.tag}"[:28]
         created = topology.run_ns(topology.hub, command, "-w", "-N", chain, check=False)
@@ -713,6 +815,15 @@ class NamespaceTrafficTest(NamespaceFixtureTest):
     @unittest.skipUnless(IPV6_NETNS_AVAILABLE and IP6TABLES_AVAILABLE, "needs IPv6 and ip6tables")
     def test_ipv6_explicit_forward_denies_contain_cross_zone_traffic(self):
         self.explicit_deny_check("ipv6", "ip6tables")
+
+    @unittest.skipUnless(IPTABLES_AVAILABLE and IP6TABLES_AVAILABLE, "needs iptables and ip6tables")
+    def test_net03_ipv4_policy_apply_idempotent_and_rollback(self):
+        self.assert_isolation_policy_check("ipv4")
+
+    @unittest.skipUnless(IPV6_NETNS_AVAILABLE and IPTABLES_AVAILABLE and IP6TABLES_AVAILABLE,
+                         "needs IPv6, iptables and ip6tables")
+    def test_net03_ipv6_policy_apply_idempotent_and_rollback(self):
+        self.assert_isolation_policy_check("ipv6")
 
 
 @unittest.skipUnless(NETNS_AVAILABLE and DNSMASQ_AVAILABLE, "needs root, network namespaces and dnsmasq")
