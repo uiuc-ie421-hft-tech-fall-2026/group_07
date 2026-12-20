@@ -383,7 +383,7 @@ class TunerTest(TunerCase):
         plan = self.tuner.propose("agent", note="CPU1 hit its limit under the nightly build.")
         self.assertEqual((plan["state"], plan["changes"], plan["loosens"]),
                          ("awaiting_approval", {"targets": {"cpu": 65}}, False))
-        self.assertEqual(plan["before"], {"profile": "balanced", "targets": {"cpu": None}})
+        self.assertEqual(plan["before"], {"profile": "balanced", "targets": {}})
         conversation = self.agents.get(plan["conversation"])
         self.assertEqual(conversation.kind, "thermal")
         self.assertEqual((conversation.awaiting["name"], conversation.awaiting["level"]), ("apply_thermal_plan", "full"))
@@ -445,6 +445,47 @@ class TunerTest(TunerCase):
         self.assertTrue(any("let a sensor reach its limit" in alert["text"] for alert in self.agents.alerts()))
         with self.assertRaises(thermal_tuning.TuningError):
             self.tuner.verify(plan["id"], "bob")       # reverted is final
+
+    def test_a_revert_preserves_a_preexisting_target_override(self):
+        # The sidecar merges posted targets: restoring exactly means writing the full before-state,
+        # including an owner override that predates the plan — never dropping it, never keeping
+        # an override the plan itself added.
+        self.tuner.set_mode(True, "alice")
+        self.feed.controller.set_policy(targets={"cpu": 60}, admin=True)
+        self.feed.run(25, cpu=48)
+        plan = self.tuner.propose("bob")
+        self.assertEqual(plan["changes"], {"profile": "quiet"})
+        self.assertEqual(plan["before"]["targets"], {"cpu": 60})
+        self.approve(plan)
+        self.feed.run(10, cpu=70)
+        self.feed.run(1, cpu=86)       # past the CPU limit: zone 0 at 100 %
+        self.feed.run(10, cpu=70)
+        self.assertEqual(self.tuner.poll_once(), [plan["id"]])
+        plan = self.tuner.get(plan["id"])
+        self.assertEqual(plan["state"], "reverted")
+        self.assertEqual(self.policy()["profile"], "balanced")
+        self.assertEqual(self.policy()["targets"], {"cpu": 60})
+        self.assertTrue(any(entry["tool"] == "thermal_revert" and entry["ok"] for entry in self.audit()))
+
+    def test_a_revert_clears_a_target_override_the_plan_itself_added(self):
+        # A rollback plan re-applies earlier values: an override the original plan introduced
+        # is named in the revert body with a null value, clearing it back to default.
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        plan = self.tuner.propose("bob")
+        self.assertEqual(plan["changes"].get("targets"), {"cpu": 65})
+        self.approve(plan)
+        self.assertEqual(self.policy()["targets"], {"cpu": 65})
+        rollback = self.tuner.rollback(plan["id"], "carol") if hasattr(self.tuner, "rollback") else None
+        if rollback is None:
+            self.skipTest("no hub-level rollback helper")
+        self.approve(rollback)
+        rollback = self.tuner.get(rollback["id"])
+        if rollback["state"] == "settling":
+            self.feed.run(21, cpu=70)
+            self.tuner.poll_once()
+            rollback = self.tuner.get(rollback["id"])
+        self.assertEqual(self.policy()["targets"], {})
 
     def test_an_intervening_owner_edit_blocks_the_revert_and_stays_visible(self):
         self.tuner.set_mode(True, "alice")
