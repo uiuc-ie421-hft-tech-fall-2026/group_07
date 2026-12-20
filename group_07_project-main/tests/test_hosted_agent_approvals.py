@@ -631,8 +631,6 @@ class CombinedWorkflowTest(ApprovalCase):
         with mock.patch.dict(FakeConsole.USERS, {"session=op": {"user": "bob", "role": "viewer"}}):
             pending_body = {"conversation": conversation_id, "proposal": pending["id"], "digest": pending["digest"],
                             "approve": True}
-            # Note: hub.py only sets fresh=True on /serial and /power, so a demoted operator's cached cookie
-            # is not re-checked at POST /hub/api/agent/decide within the 15s TTL (reported separately).
             # Even when an admin approves, _actor_role re-reads the requester's role fresh and stops both calls.
             self.assertEqual(self.decide(pending_body, headers=self.ADMIN)[0], 200)
             self.wait_for(lambda: not restored.busy)
