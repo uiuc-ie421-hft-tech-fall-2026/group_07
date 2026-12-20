@@ -562,6 +562,19 @@ class QuestionTest(ProfileCase):
         view, _ = self.profiles.answer("twin", "psu_expected", "skip", None, view["version"], "alice")
         self.assertNotIn("psu_expected", [question["id"] for question in view["questions"]])
 
+    def test_a_legacy_bay_count_skip_does_not_skip_the_new_intent_question(self):
+        view, _ = self.profiles.answer("x9", "psu_expected", "set", {"psu_expected": 2}, 0, "alice")
+        data = json.loads(self.profiles.path.read_text())
+        data["servers"]["x9"]["skipped"] = ["psu_expected"]
+        self.profiles.path.write_text(json.dumps(data))
+        view = self.profiles.view("x9")
+        self.assertIn("psu_expected", [question["id"] for question in view["questions"]])
+        self.assertNotIn("psu_expected", [question["id"] for question in view["skipped"]])
+
+        view, _ = self.profiles.answer("x9", "psu_expected", "skip", None, view["version"], "alice")
+        self.assertNotIn("psu_expected", [question["id"] for question in view["questions"]])
+        self.assertIn("psu_expected", [question["id"] for question in view["skipped"]])
+
     def test_version_check(self):
         with self.assertRaises(hw.HardwareError) as caught:
             self.profiles.edit("x9", {"chassis_model": "CSE-815TQ-R700"}, None, "alice")
