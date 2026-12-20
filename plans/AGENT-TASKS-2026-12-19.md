@@ -1043,10 +1043,11 @@
 
 <a id="par04"></a>
 
-- [ ] **PAR04 · Normalize BMC clock and event destinations** · P1 · After [PAR02](#par02)
+- [x] **PAR04 · Normalize BMC clock and event destinations** · P1 · After [PAR02](#par02)
   - **Implement** — Add focused read models for time, timezone, NTP and syslog in a new MCP module. Preserve raw clock provenance, distinguish local time from UTC and keep destination details restricted.
   - **Verify** — Test unknown zone, clock skew, disabled NTP, empty destinations, multiple destinations and inconsistent firmware flags. Do not change time.
   - **Write up** — Parsed examples and impact on event correlation.
+  - **Result · 2026-12-20** — [Issue #137](https://github.com/ShadoHax/ie421fa26/issues/137) adds `clock_inventory.py` and a PAR02 `clock_event_destinations` read. Redfish Manager clock/NTP inventory preserves local time, explicit offsets, UTC qualification and skew; syslog/NTP endpoint details are restricted while counts and enablement stay visible. Fixtures cover unknown/conflicting zones, skew, disabled NTP, empty/multiple destinations, inconsistent flags, redaction, policy denial, capability absence and missing clock data. `make test-bmc-mcp` passed 202/202. See [BMC-CLOCK-INVENTORY.md](../group_07_project-main/docs/BMC-CLOCK-INVENTORY.md); no clock/destination write, deployment or live status is claimed.
   - [Specific instructions for PAR04](AGENT-TASKS-SPECIFIC-2026-12-19.md#par04)
 
 <a id="par05"></a>

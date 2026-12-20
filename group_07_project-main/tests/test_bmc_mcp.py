@@ -28,6 +28,7 @@ SERVICE = ROOT / "services/kvm-mcp"
 FAKE_IPMITOOL = Path(__file__).resolve().parent / "fixtures/fake_ipmitool.py"
 sys.path.insert(0, str(SERVICE))
 
+import clock_inventory  # noqa: E402
 import detect  # noqa: E402
 import ipmi  # noqa: E402
 import network_inventory  # noqa: E402
@@ -625,6 +626,69 @@ class ReadAdapterTest(unittest.TestCase):
         fixture = self.fixture("x9-power.json")
         result, driver = self.power_result(fixture, permitted=False)
         self.assertEqual((result.status, result.reason), ("denied", "policy_denied"))
+        self.assertEqual(driver.calls, 0)
+
+
+    class ClockDriver:
+        def __init__(self, payload):
+            self.payload = payload
+            self.calls = 0
+
+        def clock_inventory(self, include_details=False):
+            self.calls += 1
+            return self.payload
+
+    def clock_result(self, fixture, **overrides):
+        driver = self.ClockDriver(fixture["raw"])
+        result = clock_inventory.read_clock_inventory(
+            driver,
+            server=fixture["server"],
+            driver_family=fixture["driver"],
+            clock=lambda: 1700000000.25,
+            **overrides,
+        )
+        return result, driver
+
+    def test_x10_clock_fixture_is_supported_and_allowlisted(self):
+        fixture = self.fixture("x10-clock.json")
+        result, driver = self.clock_result(fixture)
+        output = result.as_dict()
+        self.assert_exact_result_shape(output)
+        self.assertEqual(output["status"], "supported")
+        self.assertEqual(output["fields"], fixture["expected_fields"])
+        self.assertEqual(driver.calls, 1)
+        self.assertNotIn("fixture-secret", json.dumps(output))
+
+    def test_clock_policy_denial_and_missing_clock_are_bounded(self):
+        fixture = self.fixture("x10-clock.json")
+        result, driver = self.clock_result(fixture, permitted=False)
+        self.assertEqual((result.status, result.reason), ("denied", "policy_denied"))
+        self.assertEqual(driver.calls, 0)
+
+        payload = json.loads(json.dumps(fixture["raw"]))
+        payload["clock"].pop("local_time")
+        result = clock_inventory.read_clock_inventory(
+            self.ClockDriver(payload), server=fixture["server"], driver_family=fixture["driver"],
+            clock=lambda: 1700000000.25)
+        output = result.as_dict()
+        self.assertEqual((output["status"], output["reason"]), ("partial", "missing_fields"))
+        self.assertEqual(output["missing"], ["clock.local_time"])
+        self.assertNotIn("fixture-secret", json.dumps(output))
+
+    def test_clock_inventory_capability_absent_invokes_no_driver(self):
+        fixture = self.fixture("x10-clock.json")
+        result, driver = self.clock_result(fixture, supported=False)
+        self.assertEqual((result.status, result.reason), ("unsupported", "capability_absent"))
+        self.assertEqual(driver.calls, 0)
+
+
+    def test_clock_capability_report_is_honored_before_driver_invocation(self):
+        fixture = self.fixture("x10-clock.json")
+        driver = self.ClockDriver(fixture["raw"])
+        driver.capabilities = lambda: {"clock_inventory": False}
+        result = clock_inventory.read_clock_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], clock=lambda: 1700000000.25)
+        self.assertEqual((result.status, result.reason), ("unsupported", "capability_absent"))
         self.assertEqual(driver.calls, 0)
 
     def test_missing_required_property_is_partial_and_preserves_safe_fields(self):
