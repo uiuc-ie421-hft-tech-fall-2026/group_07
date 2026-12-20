@@ -296,6 +296,7 @@
   - **Check the result** — Hold A's response, switch focus to B and release A's response. B must retain its own image, event list and target label. Repeat at phone width by keyboard. An empty fleet needs a reachable setup action.
   - **Verify** — Repeat narrow and wide, keyboard only, slow response and empty fleet. Verify no legacy drawer dependency, stale selected server or cross-machine history. Run `make test-frontend`.
   - **Write up** — Screen-by-screen failures, viewport and redacted evidence.
+  - **Partial result (December 19)**. [#190](https://github.com/ShadoHax/ie421fa26/issues/190) records the [Chromium walkthrough](../group_07_project-main/lab/RECOVERY-WALKTHROUGH.md) at 1366 x 900 and keyboard-only 390 x 844. Media, events, Activity and sign-out passed with synthetic data. A delayed diagnostic for A remained visible after selecting B, and empty fleet only showed configuration instructions. The Compose-backed repeat and R03 remain open.
 
 <a id="ui07"></a>
 

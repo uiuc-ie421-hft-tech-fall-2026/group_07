@@ -128,3 +128,4 @@ To add or change a fake server, edit the list in `hub-start.sh` and the matching
 | `hub-start.sh` | Builds `kvm-web`, writes the lab's config and starts the three hub processes |
 | `fake_bmc.py` | The fake Redfish BMC (standard library only) |
 | `check.py` | Signs in and confirms each fake server shows the expected state |
+| [Recovery walkthrough](RECOVERY-WALKTHROUGH.md) | Browser steps, repeatable fixture and UI06 results |
