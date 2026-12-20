@@ -116,9 +116,11 @@ def normalize(storage_members):
             # The Storage resource itself is the controller record (simple BMCs).
             controllers.append(normalize_controller(member, position))
         for volume in _items(member.get("Volumes")):
-            volumes.append(normalize_volume(volume, source))
+            if isinstance(volume, dict) and set(volume) != {"@odata.id"}:
+                volumes.append(normalize_volume(volume, source))
         for drive in _items(member.get("Drives")):
-            drives.append(normalize_drive(drive, source))
+            if isinstance(drive, dict) and set(drive) != {"@odata.id"}:
+                drives.append(normalize_drive(drive, source))
     return {
         "controller_count": len(controllers),
         "volume_count": len(volumes),
@@ -130,19 +132,84 @@ def normalize(storage_members):
     }
 
 
+def _get_optional(client, path, max_age):
+    try:
+        return client.get(path, max_age)
+    except IpmiError as error:
+        if error.kind == "unsupported":
+            return None
+        raise
+
+
+def _linked_members(client, link, max_age):
+    """Fetch a collection's member resources. Returns (items, advertised_count)."""
+    collection = _get_optional(client, link, max_age)
+    if collection is None:
+        return [], 0
+    references = [_obj(member).get("@odata.id") for member in _items(collection.get("Members"))]
+    references = [reference for reference in references if isinstance(reference, str)]
+    items = []
+    for reference in references:
+        resource = _get_optional(client, reference, max_age)
+        if isinstance(resource, dict):
+            items.append(resource)
+    return items, len(references)
+
+
+def _resolve_member(client, member, max_age):
+    """Return a copy of one Storage resource with linked controllers, volumes and drives inlined.
+
+    Redfish commonly publishes `Controllers`/`Volumes` as collection links and `Drives`
+    as object references rather than inline objects; without resolution those entries
+    would normalize into blank phantom records.
+    """
+    member = dict(member)
+    controllers_link = _obj(member.get("Controllers")).get("@odata.id")
+    if isinstance(controllers_link, str):
+        controllers, _advertised = _linked_members(client, controllers_link, max_age)
+        member["StorageControllers"] = controllers
+    volumes_link = _obj(member.get("Volumes")).get("@odata.id")
+    if isinstance(volumes_link, str):
+        volumes, _advertised = _linked_members(client, volumes_link, max_age)
+        member["Volumes"] = volumes
+    drives = []
+    for drive in _items(member.get("Drives")):
+        if isinstance(drive, dict) and set(drive) == {"@odata.id"}:
+            resolved = _get_optional(client, drive["@odata.id"], max_age)
+            if isinstance(resolved, dict):
+                drives.append(resolved)
+        else:
+            drives.append(drive)
+    member["Drives"] = drives
+    return member
+
+
 def collect_redfish(client, *, max_age=0):
-    """Collect storage from Systems/<id>/Storage. No surface at all is unsupported."""
+    """Collect storage from Systems/<id>/Storage, following collection links.
+
+    A missing surface is unsupported. So is a surface whose advertised member
+    resources are all unreadable — `Members: []` is the only honest empty inventory.
+    """
     members = []
     saw_link = False
+    saw_members = False
+    unreadable_only = False
     for system in client.systems(max_age):
         storage_link = _obj(system.get("Storage")).get("@odata.id")
         if not isinstance(storage_link, str):
             continue
         saw_link = True
-        members += list(client.members(storage_link, max_age))
+        resources, advertised = _linked_members(client, storage_link, max_age)
+        if advertised:
+            saw_members = True
+            if not resources:
+                unreadable_only = True
+        members += resources
     if not saw_link:
         raise IpmiError("Redfish publishes no storage surface", "unsupported")
-    return normalize(members)
+    if saw_members and unreadable_only and not members:
+        raise IpmiError("Redfish storage members are unreadable", "unavailable")
+    return normalize([_resolve_member(client, member, max_age) for member in members])
 
 
 STORAGE_ALLOWLIST = {
