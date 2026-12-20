@@ -37,7 +37,10 @@ if [ -d "$GADGET_ROOT/pikvm" ]; then
         echo "usb_gadget: existing gadget is malformed (UDC attribute missing)" >&2
         exit 1
     fi
-    echo "" > UDC
+    bound_udc=$(cat UDC)
+    if [ -n "$bound_udc" ]; then
+        echo "" > UDC
+    fi
 
     # Remove every active composition link, including links usb_gadget_apply.py
     # does not manage. Product reinitialization is the explicit recovery path for

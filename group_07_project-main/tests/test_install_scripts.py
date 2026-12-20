@@ -449,6 +449,18 @@ exec /usr/bin/rmdir "$@"
         self.assertFalse((function / "lun.1").exists())
         self.assertEqual((function / "lun.0/ro").read_text(), "0\n")
 
+    def test_reinitialization_tolerates_an_already_unbound_gadget(self):
+        self.make_configfs()
+        env = self.configfs_fixture_env()
+        first = self.run_gadget(**env)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        udc = self.gadgets / "pikvm" / "UDC"
+        udc.write_text("")
+        udc.chmod(0o444)
+        second = self.run_gadget(**env)
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertEqual(udc.read_text(), "fe980000.usb\n")
+
     def test_failed_teardown_stops_before_reusing_stale_functions(self):
         self.make_configfs()
         env = self.configfs_fixture_env()

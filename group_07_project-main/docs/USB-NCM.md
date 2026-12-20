@@ -117,8 +117,10 @@ recovery path for a custom product-gadget composition. Teardown unbinds the
 gadget, removes every active function link and every function object in the
 product-owned `pikvm` gadget (including an unmanaged `acm.usb0`), removes extra
 mass-storage LUNs before their function, and only then recreates the selected
-baseline. Missing optional objects are tolerated as partial teardown state, but
-malformed state, unexpected objects, or any failed unbind/removal exits nonzero
+baseline. An already-unbound gadget is valid partial teardown state and does not
+receive a redundant unbind. Missing optional objects are tolerated as partial
+teardown state, but malformed state, unexpected objects, or any failed
+unbind/removal exits nonzero
 instead of letting `mkdir -p` reuse stale functions. The offline fixture covers
 dual-to-dual and dual-to-single reinitialization; this is still not hardware
 evidence.
