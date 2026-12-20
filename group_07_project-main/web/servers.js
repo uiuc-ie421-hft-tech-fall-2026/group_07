@@ -371,7 +371,7 @@
 
   // ---- Servers page ---------------------------------------------------------------------------
 
-  const page = { data: null, timer: null, role: null, focus: null };
+  const page = { data: null, recovery: null, timer: null, role: null, focus: null };
 
   function showError(error) {
     const box = $("fleet-error");
@@ -777,6 +777,19 @@
     grid.replaceChildren();
     focus.replaceChildren();
     $("selected-server").hidden = !selected;
+    const vitals = $("selected-vitals");
+    if (vitals) {
+      if (selected && root.kvmServerVitals) {
+        root.kvmServerVitals.renderVitalsStrip(vitals, root.kvmServerVitals.serverVitalsModel(selected, {
+          pollSeconds: data.poll_seconds,
+          recovery: page.recovery,
+          nowS: nowSeconds(),
+        }));
+      } else {
+        vitals.replaceChildren();
+        vitals.hidden = true;
+      }
+    }
     $("show-all-servers").setAttribute("href", "/servers.html" + (location.search || ""));
     publishFocus(selectedName);
     root.serialPanel?.select(selected);
@@ -799,7 +812,14 @@
   async function load() {
     clearTimeout(page.timer);
     try {
-      renderPage(await api("fleet"));
+      const [fleet, recovery] = await Promise.all([
+        api("fleet"),
+        api("agent/recovery").catch(() => null),
+      ]);
+      if (recovery && typeof recovery === "object" && recovery.monitor && typeof recovery.monitor === "object") {
+        page.recovery = recovery;
+      }
+      renderPage(fleet);
       showError(null);
     } catch (error) {
       if (error.status === 401) {
@@ -844,6 +864,7 @@
       // Before the first answer: a #server- link most likely names a server, so lay the page out for it.
       arrange(/^#server-./.test(location.hash || ""));
       document.addEventListener("hardware:changed", () => load());
+      document.addEventListener("kvm-temp-unit", () => { if (page.data) renderPage(page.data); });
       document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
       if (typeof root.addEventListener === "function") {
         root.addEventListener("hashchange", () => { if (page.data) renderPage(page.data); });

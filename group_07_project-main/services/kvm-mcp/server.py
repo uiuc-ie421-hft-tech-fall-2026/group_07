@@ -617,6 +617,10 @@ class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTool
         if driver.capabilities().get("lan_interface_mode"):
             try:
                 result["interface_mode"] = driver.lan_interface_mode()
+                if isinstance(result.get("lan"), dict) and isinstance(result["interface_mode"], dict):
+                    import network_inventory
+                    result["lan"] = network_inventory.merge_network_inventory(
+                        result["lan"], interface_mode=result["interface_mode"])
             except IpmiError as error:
                 result["interface_mode"] = {"error": str(error)}
         return result
