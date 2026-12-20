@@ -131,7 +131,7 @@ test-kvm-api: $(BUILD_DIR)/kvm-web-test
 
 # Hub monitor: shared alert rules, debouncing, notification formats, and a run against kvm-web.
 test-monitor: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_monitor
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_monitor test_grafana_dashboard
 
 test-storage-status:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_storage_status

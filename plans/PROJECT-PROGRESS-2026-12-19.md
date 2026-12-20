@@ -66,7 +66,7 @@ Read-only checks at **04:24–04:30 UTC** (late December 18 in the apartment). T
 
 ## How to dispatch the work
 
-The [138 cards in 20 groups](AGENT-TASKS-2026-12-19.md) are proposed assignments. They include the implementation approach, tests, evidence to return and dependencies. They are neither filed individually nor claimed. The first batch below limits conflicts. Use unique test files for new fixtures and one writer for each shared code path.
+The [146 cards in 21 groups](AGENT-TASKS-2026-12-19.md) are proposed assignments. They include the implementation approach, tests, evidence to return and dependencies. They are neither filed individually nor claimed. The first batch below limits conflicts. Use unique test files for new fixtures and one writer for each shared code path.
 
 | Start | Why now | Follow-up |
 |---|---|---|
@@ -163,3 +163,5 @@ At the initial review there were three open product issues. [#4](https://github.
 **2026-12-19 UTC · [OPT03 #126](https://github.com/ShadoHax/ie421fa26/issues/126) Android IR boundary** R3 is now evidence-bound rather than notes-only: [04-android-ir-emulator-stretch.md](09-telemetry-thermal-cad/04-android-ir-emulator-stretch.md) stops the emulator/vendor-app product path because Android emulator USB is unsupported or fragile, Genymotion is unavailable on arm64 single-board computers and requires account/Internet validation, and the closed vendor application cannot be audited as a local-only dependency. Open Tiny1-C Android applications are recorded only as conditional physical-phone side channels pending source review and exact-camera validation. Offline `test_thermal_camera.SourceTest` passed 5/5; no camera, Android device, deployment or live status is claimed.
 
 **2026-12-19 UTC · [REL09 #71](https://github.com/ShadoHax/ie421fa26/issues/71) owner review** The repository owner approved [PR #95](https://github.com/ShadoHax/ie421fa26/pull/95) after being told it included the REL09 release-health runbook and `AGENTS.md` post-deploy checklist update. That completes the offline owner-review gate, so REL09 is checked in both task lists. [R02](REMOTE-ACCEPTANCE-2026-12-19.md#r02) live post-deploy verification remains open; no deployment or live status is claimed.
+
+**2026-12-20 UTC · [OPS06 #142](https://github.com/ShadoHax/ie421fa26/issues/142) Grafana server metrics** The [workflow](../.github/workflows/grafana.yml) on `codex/142-grafana-server-metrics` builds an importable dashboard. Local tests passed 38 PromQL cases and Grafana import with a synthetic source. [R11](REMOTE-ACCEPTANCE-2026-12-19.md#r11) remains open for private source verification.
