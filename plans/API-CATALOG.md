@@ -500,6 +500,25 @@ generation fixture exposes slot-protected metadata beyond the convention above, 
 surface offers no privilege levels beyond the standard table — finer BMC roles (e.g. KVM-only
 operators) remain unsupported.
 
+## Interface change planning (offline dry-run only)
+
+`services/kvm-mcp/network_change_plan.py` renders a dry-run diff for one interface field at a
+time (`address_source`, `address`, `netmask`, `gateway`, `vlan`, `dns`, `hostname`, `ipv6_mode`,
+`interface_mode`). Multi-field previews are refused — each review stays a single operation type.
+An **accepted** preview carries: old versus proposed values, the unchanged settings, affected
+sessions, expected device identity, recovery route + contact, pre-change backup reference, owner
+and a bounded observation window (60–3600 s). Every safety field is mandatory; a `static`
+address-source change also requires `with_address`.
+
+Post-commit readback separates three distinct unresolved outcomes — `no_endpoint`, `wrong_board`,
+`settings_diverged` — from `applied`. `preview_rollback` refuses (`unconfirmed_machine`) unless
+the endpoint's identity was actually verified: no retry or rollback may act on an unconfirmed
+machine.
+
+Allowed transitions: `dhcp → static` (requires proposed address), `static → dhcp`, and any other
+single-field edit. Lost access after commit, unavailable rollback and unexpected peers are
+terminal reviews — they stop rather than retry.
+
 ---
 
 ## Change control
