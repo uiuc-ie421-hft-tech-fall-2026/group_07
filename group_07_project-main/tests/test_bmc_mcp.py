@@ -30,6 +30,8 @@ sys.path.insert(0, str(SERVICE))
 
 import detect  # noqa: E402
 import ipmi  # noqa: E402
+import network_inventory  # noqa: E402
+import read_adapter  # noqa: E402
 import server  # noqa: E402
 import sol  # noqa: E402
 import supermicro  # noqa: E402
@@ -237,6 +239,99 @@ class ParserTest(unittest.TestCase):
             "Gratituous ARP Intrvl", "Gratuitous ARP Intrvl"))
         self.assertEqual(fixed_spelling["arp"]["gratuitous_interval"], "2.0 seconds")
 
+    def test_lan6_config_is_structured_and_truncation_stays_unknown(self):
+        parsed = ipmi.parse_lan6_config(self.fixture("LAN6"))
+        self.assertEqual(parsed["addressing_enables"], "both")
+        self.assertEqual(parsed["support"], {"ipv6_only": False, "ipv4_and_ipv6": True,
+                                             "ipv6_destination_addresses_for_lan_alerting": False})
+        self.assertEqual(parsed["status"]["dhcpv6_support"], True)
+        self.assertEqual(parsed["static_addresses"][0],
+                         {"index": 0, "enabled": True, "address": "2001:db8::10/64", "status": "active"})
+        self.assertEqual(parsed["dynamic_addresses"][0]["source_type"], "SLAAC")
+        self.assertNotIn("ipv6_dhcpv6_duid_storage_length", parsed["dynamic_addresses"][0])
+        self.assertEqual(parsed["static_routers"][0],
+                         {"index": 0, "address": "fe80::1", "prefix": "2001:db8::/64"})
+        self.assertEqual(parsed["dynamic_routers"][0],
+                         {"index": 0, "address": "fe80::2", "mac": "02:00:00:00:00:01", "prefix": "2001:db8:1::/48"})
+        self.assertEqual(parsed["router_configuration"],
+                         {"enable_static_router_address": True, "enable_dynamic_router_address": True})
+        self.assertIsNone(parsed["autoconf"])
+        self.assertIsNone(parsed["dhcpv6_mode"])
+        self.assertEqual(parsed["addresses"], [])
+        self.assertIsNone(parsed["dns_server"])
+        self.assertIsNone(parsed["duid"])
+
+        truncated = ipmi.parse_lan6_config(self.fixture("LAN6").split("IPv6 Dynamic Address 0:")[0])
+        self.assertEqual(truncated["dynamic_addresses"], [])
+        self.assertIsNone(truncated["router_configuration"]["enable_static_router_address"])
+        self.assertEqual(truncated["static_addresses"][0]["address"], "2001:db8::10/64")
+        self.assertIn("autoconf", truncated)
+
+    def test_aten_network_fixture_models_web_only_fields_without_secrets(self):
+        fixture = Path(__file__).resolve().parent / "fixtures"
+        web = network_inventory.parse_aten_network_config(
+            (fixture / "aten_network_config.xml").read_text(),
+            (fixture / "aten_network_ipv6.xml").read_text())
+        self.assertEqual(web["hostname"], "bmc-example")
+        self.assertEqual(web["ipv4"]["address_source"], "Static Address")
+        self.assertIsNone(web["gateways"]["default_ip"])  # an empty gateway stays absent
+        self.assertEqual(web["dns"], {"ipv4_server": "192.0.2.53", "ipv6_server": "2001:db8::53", "domain_name": None})
+        self.assertEqual(web["vlan"], {"enabled": True, "id": 0, "priority": None})  # numeric zero is real data
+        self.assertEqual(web["lan_mode"], {"mode": "unknown (9)", "code": 9})
+        self.assertEqual(web["management_ports"], {"rmcp": 623})
+        self.assertEqual(web["link"]["active_interface"], "shared")
+        self.assertEqual(web["link"]["dedicated"], {"status": "disconnected", "speed": None, "duplex": None})
+        self.assertEqual(web["link"]["shared"], {"status": "connected", "speed": "1G", "duplex": "full"})
+        fast_full = network_inventory.parse_aten_network_config(
+            (fixture / "aten_network_config.xml").read_text().replace('NCSI_SPEED_AND_DUPLEX="7"', 'NCSI_SPEED_AND_DUPLEX="4"'),
+            (fixture / "aten_network_ipv6.xml").read_text())
+        self.assertEqual(fast_full["link"]["shared"], {"status": "connected", "speed": "100M", "duplex": "full"})
+        self.assertEqual(web["ipv6"]["dhcpv6_mode"], "stateful")
+        self.assertEqual(web["ipv6"]["addresses"], ["2001:db8::10/64"])
+        self.assertNotIn("PAR03_COMMUNITY_SENTINEL", json.dumps(web))
+
+        invalid_port = network_inventory.parse_aten_network_config(
+            (fixture / "aten_network_config.xml").read_text().replace('RMCP_PORT="026f"', 'RMCP_PORT="10000"'))
+        self.assertIsNone(invalid_port["management_ports"]["rmcp"])
+        with self.assertRaises(ValueError):
+            network_inventory.parse_aten_network_config("<IPMI><CONFIG_INFO>")
+
+    def test_merged_network_inventory_adapter_preserves_existing_fields_and_bounds_output(self):
+        fixture = Path(__file__).resolve().parent / "fixtures"
+        lan_text = self.fixture("LAN").replace("Default Gateway IP      : 192.168.67.1\n", "")
+        base = ipmi.parse_lan_config(lan_text)
+        web = network_inventory.parse_aten_network_config(
+            (fixture / "aten_network_config.xml").read_text(),
+            (fixture / "aten_network_ipv6.xml").read_text())
+        merged = network_inventory.merge_network_inventory(
+            base,
+            ipv6=ipmi.parse_lan6_config(self.fixture("LAN6")),
+            web=web,
+            interface_mode={"mode": "failover", "code": 2})
+        self.assertEqual(merged["ipv4"]["address_source"], "Static Address")
+        self.assertIsNone(merged["gateways"]["default_ip"])
+        self.assertEqual(merged["vlan"], {"enabled": False, "id": None, "priority": 0})  # known IPv4 report is not erased
+        self.assertEqual(merged["hostname"], "bmc-example")
+        self.assertEqual(merged["ipv6"]["static_addresses"][0]["address"], "2001:db8::10/64")
+        self.assertEqual(merged["ipv6"]["static_routers"][0]["address"], "fe80::1")
+        self.assertIn("autoconf", merged["ipv6"])
+        self.assertEqual(merged["ipv6"]["dns_server"], "2001:db8::53")
+        self.assertEqual(merged["IP Address"], "192.168.67.10")
+        self.assertEqual(merged["lan_mode"]["mode"], "failover")
+        self.assertEqual(merged["lan_mode"]["web_mode"], "unknown (9)")
+        self.assertEqual(merged["link"]["shared"]["status"], "connected")
+        errored = network_inventory.merge_network_inventory(base, web=web, interface_mode={"error": "unavailable"})
+        self.assertEqual(errored["lan_mode"], {"mode": "unknown (9)", "code": 9})
+
+        result = network_inventory.adapt_network_inventory(
+            lambda: merged, server="x10-lab", driver="supermicro", source="fixture", clock=lambda: 1700000000.25)
+        output = result.as_dict()
+        self.assertEqual((result.status, result.reason, result.missing), ("supported", None, ()))
+        self.assertEqual(set(output), {"status", "operation", "provenance", "observed_at", "fields", "reason", "missing"})
+        self.assertNotIn("public", json.dumps(output))
+        self.assertNotIn("PAR03_COMMUNITY_SENTINEL", json.dumps(output))
+        self.assertEqual(output["fields"]["management_ports"]["rmcp"], 623)
+
     def test_boot_flag_rows_canonicalize_device_and_options(self):
         boot = ipmi.parse_boot_flags(self.fixture("boot_flags")({"bootdev": ["pxe", "options=persistent,efiboot"]}))
         self.assertEqual(boot["device"], "pxe")
@@ -273,6 +368,162 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(ipmi.classify_stderr("RAKP 2 message indicates an error : unauthorized name\n"
                                               "Error: Unable to establish IPMI v2 / RMCP+ session")[0], "auth")
         self.assertEqual(ipmi.classify_stderr("Get Auth Capabilities error")[0], "unreachable")
+
+
+class ReadAdapterTest(unittest.TestCase):
+    RESULT_KEYS = {"status", "operation", "provenance", "observed_at", "fields", "reason", "missing"}
+    FIXTURES = Path(__file__).resolve().parent / "fixtures" / "read_adapter"
+
+    class PowerDriver:
+        def __init__(self, value):
+            self.value = value
+            self.calls = 0
+
+        def power_state(self):
+            self.calls += 1
+            if isinstance(self.value, Exception):
+                raise self.value
+            return self.value
+
+    def fixture(self, name):
+        return json.loads((self.FIXTURES / name).read_text())
+
+    def power_result(self, fixture, **overrides):
+        driver = self.PowerDriver(fixture.get("raw", "on"))
+        result = read_adapter.read_power_state(
+            driver,
+            server=fixture["server"],
+            driver_family=fixture["driver"],
+            supported=fixture.get("supported", True),
+            clock=lambda: 1700000000.25,
+            **overrides,
+        )
+        return result, driver
+
+    def assert_exact_result_shape(self, result):
+        self.assertEqual(set(result), self.RESULT_KEYS)
+        self.assertEqual(set(result["provenance"]), {"operation", "server", "driver", "source"})
+        self.assertEqual(result["observed_at"], 1700000000.25)
+
+    def test_x9_fixture_complete_read_is_supported_with_exact_keys(self):
+        fixture = self.fixture("x9-power.json")
+        result, driver = self.power_result(fixture)
+        output = result.as_dict()
+        self.assert_exact_result_shape(output)
+        self.assertEqual(output["status"], "supported")
+        self.assertEqual(output["operation"], fixture["operation"])
+        self.assertEqual(output["fields"], fixture["expected_fields"])
+        self.assertIsNone(output["reason"])
+        self.assertEqual(output["missing"], [])
+        self.assertEqual(driver.calls, 1)
+
+    def test_x10_fixture_complete_read_is_supported(self):
+        fixture = self.fixture("x10-power.json")
+        result, _driver = self.power_result(fixture)
+        self.assertEqual(result.as_dict()["fields"], fixture["expected_fields"])
+        self.assertEqual(result.status, "supported")
+
+    def test_unsupported_fixture_is_classified_before_driver_invocation(self):
+        fixture = self.fixture("unsupported-power.json")
+        result, driver = self.power_result(fixture)
+        output = result.as_dict()
+        self.assert_exact_result_shape(output)
+        self.assertEqual(output["status"], fixture["expected_status"])
+        self.assertEqual(output["reason"], fixture["expected_reason"])
+        self.assertEqual(output["fields"], {})
+        self.assertEqual(driver.calls, 0)
+
+    def test_policy_denial_is_classified_before_driver_invocation(self):
+        fixture = self.fixture("x9-power.json")
+        result, driver = self.power_result(fixture, permitted=False)
+        self.assertEqual((result.status, result.reason), ("denied", "policy_denied"))
+        self.assertEqual(driver.calls, 0)
+
+    def test_missing_required_property_is_partial_and_preserves_safe_fields(self):
+        result = read_adapter.adapt_read(
+            "inventory",
+            lambda: {"board": "X9DRi-LN4+", "firmware": "3.91"},
+            server="x9-lab", driver="supermicro-x9", source="fixture",
+            allowlist={"board": True, "firmware": True, "system": True},
+            required=("board", "system"), clock=lambda: 1700000000.25,
+        )
+        output = result.as_dict()
+        self.assertEqual((output["status"], output["reason"]), ("partial", "missing_fields"))
+        self.assertEqual(output["missing"], ["system"])
+        self.assertEqual(output["fields"], {"board": "X9DRi-LN4+", "firmware": "3.91"})
+
+    def test_an_empty_supported_list_is_still_supported(self):
+        result = read_adapter.adapt_read(
+            "users",
+            lambda: {"users": []},
+            server="x9-lab", driver="supermicro-x9", source="fixture",
+            allowlist={"users": [{"name": True}]}, required=("users",), clock=lambda: 1700000000.25,
+        )
+        self.assertEqual(result.status, "supported")
+        self.assertEqual(result.fields, {"users": []})
+
+    def test_a_malformed_top_level_object_is_unavailable(self):
+        result = read_adapter.adapt_read(
+            "inventory", lambda: ["not", "an", "object"],
+            server="x9-lab", driver="supermicro-x9", source="fixture",
+            allowlist={"board": True}, clock=lambda: 1700000000.25,
+        )
+        self.assertEqual((result.status, result.reason, result.fields), ("unavailable", "malformed_response", {}))
+
+    def test_driver_timeout_and_transport_failure_are_distinct(self):
+        timeout = read_adapter.adapt_read(
+            "power_state", lambda: (_ for _ in ()).throw(ipmi.IpmiError("timed out", "timeout")),
+            server="x9-lab", driver="supermicro-x9", source="fixture", allowlist={}, clock=lambda: 1700000000.25,
+        )
+        unreachable = read_adapter.adapt_read(
+            "power_state", lambda: (_ for _ in ()).throw(ipmi.IpmiError("no answer", "unreachable")),
+            server="x9-lab", driver="supermicro-x9", source="fixture", allowlist={}, clock=lambda: 1700000000.25,
+        )
+        self.assertEqual((timeout.status, timeout.reason), ("unavailable", "transport_timeout"))
+        self.assertEqual((unreachable.status, unreachable.reason), ("unavailable", "transport_error"))
+
+    def test_driver_unsupported_and_privilege_denial_have_bounded_reasons(self):
+        unsupported = read_adapter.adapt_read(
+            "power_state", lambda: (_ for _ in ()).throw(ipmi.IpmiError("no command", "unsupported")),
+            server="x9-lab", driver="supermicro-x9", source="fixture", allowlist={}, clock=lambda: 1700000000.25,
+        )
+        denied = read_adapter.adapt_read(
+            "power_state", lambda: (_ for _ in ()).throw(ipmi.IpmiError("denied", "privilege")),
+            server="x9-lab", driver="supermicro-x9", source="fixture", allowlist={}, clock=lambda: 1700000000.25,
+        )
+        self.assertEqual((unsupported.status, unsupported.reason), ("unsupported", "driver_unsupported"))
+        self.assertEqual((denied.status, denied.reason), ("denied", "bmc_denied"))
+
+    def test_unexpected_nested_sentinel_is_not_copied(self):
+        sentinel = "PAR02_SECRET_SENTINEL"
+        result = read_adapter.adapt_read(
+            "inventory",
+            lambda: {"board": "X10DRU", "debug": {"token": sentinel},
+                     "system": {"model": "6059", "password": sentinel}},
+            server="x10-lab", driver="supermicro", source="fixture",
+            allowlist={"board": True, "system": {"model": True}}, clock=lambda: 1700000000.25,
+        )
+        rendered = json.dumps(result.as_dict())
+        self.assertNotIn(sentinel, rendered)
+        self.assertEqual(result.fields, {"board": "X10DRU", "system": {"model": "6059"}})
+
+    def test_error_text_with_a_sentinel_is_reduced_to_a_reason_code(self):
+        sentinel = "PAR02_SECRET_SENTINEL"
+        result = read_adapter.adapt_read(
+            "power_state", lambda: (_ for _ in ()).throw(ipmi.IpmiError(f"transport failed for {sentinel}", "unreachable")),
+            server="x10-lab", driver="supermicro", source="fixture", allowlist={}, clock=lambda: 1700000000.25,
+        )
+        self.assertNotIn(sentinel, json.dumps(result.as_dict()))
+        self.assertEqual(result.reason, "transport_error")
+
+    def test_malformed_allowlisted_field_type_is_partial(self):
+        result = read_adapter.adapt_read(
+            "inventory", lambda: {"board": {"unexpected": "object"}},
+            server="x9-lab", driver="supermicro-x9", source="fixture",
+            allowlist={"board": True}, clock=lambda: 1700000000.25,
+        )
+        self.assertEqual((result.status, result.reason), ("partial", "malformed_fields"))
+        self.assertEqual(result.fields, {})
 
 
 class UnauthenticatedProbeTest(unittest.TestCase):
@@ -435,6 +686,8 @@ class X9DriverTest(unittest.TestCase):
         lan = self.driver.lan_config()
         self.assertEqual(lan["ipv4"]["address"], "192.168.67.10")
         self.assertEqual(lan["authentication"]["enable"]["operator"], ["MD2", "MD5", "PASSWORD"])
+        self.assertEqual(lan["ipv6"]["static_addresses"][0]["address"], "2001:db8::10/64")
+        self.assertIn("ipmi-lan6-print", lan["sources"])
         users = self.driver.users()
         self.assertEqual(users[1]["name"], "ADMIN")
         self.assertEqual(users[1]["privilege"], "ADMINISTRATOR")
@@ -965,6 +1218,7 @@ class McpProtocolTest(unittest.TestCase):
         self.assertNotIn("public", json.dumps(network))
         self.assertEqual(network["users"][1]["name"], "ADMIN")
         self.assertEqual(network["interface_mode"]["mode"], "shared (onboard LAN1)")
+        self.assertEqual(network["lan"]["lan_mode"], {"mode": "shared (onboard LAN1)", "code": 1})
         users = self.call("get_bmc_users", server="x9-lab")["structuredContent"]
         self.assertEqual((users["channel"], users["count"]), (1, 2))
         self.assertEqual(users["users"][1]["privilege"], "ADMINISTRATOR")
