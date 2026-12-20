@@ -215,7 +215,7 @@ def import_staged(run_dir, stores):
             f"import_rescue_{kind}", scripts / f"import_rescue_{kind}.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        counts[kind] = module.import_snapshots(str(run_dir), str(stores[kind]))
+        counts[kind] = module.import_snapshots(str(run_dir), str(stores[kind]), provenance="rescue_block")
     return counts
 
 

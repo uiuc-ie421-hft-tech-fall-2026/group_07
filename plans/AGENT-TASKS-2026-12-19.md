@@ -477,7 +477,7 @@
 
 <a id="disk06"></a>
 
-- [ ] **DISK06 · Preserve provenance across rescue backends** · P1 · After [DISK05](#disk05)
+- [x] **DISK06 · Preserve provenance across rescue backends** · P1 · After [DISK05](#disk05)
   - **Implement** — Add a validated source distinction in the three importers and downstream readers. Preserve existing `rescue_nfs` history and recognize the approved DISK05 transport explicitly. Extend `tests/test_rescue_t9_pipeline.py` rather than treating an iSCSI image as an NFS directory.
   - **Verify** — `make test-rescue test-inventory test-memory-findings`. Check idempotent retry, order, mismatched machine IDs, stale timestamps and separate inventory/EDAC/clock results.
   - **Write up** — Trace one accepted report from each backend to the UI.

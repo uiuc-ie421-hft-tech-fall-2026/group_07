@@ -31,6 +31,7 @@ def load(name, path):
 builder = load("alpine_rescue_builder", PROJECT / "images" / "alpine-rescue" / "rescue.py")
 importers = {kind: load(f"import_rescue_{kind}", PROJECT / "scripts" / f"import_rescue_{kind}.py")
              for kind in ("inventory", "edac", "clock")}
+exporter = load("export_rescue_reports", PROJECT / "scripts" / "export_rescue_reports.py")
 CONFIG = {"boot_server": "100.69.0.120", "boot_port": "8001", "target_ip": "100.69.0.117",
           "boot_cidr": "100.69.0.0/23", "target_id": "x9-lab", "nfs_export": "/srv/kvm-rescue-test"}
 # What /proc/mounts shows after rescue-work's mount.nfs4 on a 6.x kernel.
@@ -137,6 +138,59 @@ class T9Pipeline(unittest.TestCase):
         self.assertEqual(self.import_all(), {"inventory": 0, "edac": 0, "clock": 0})
         # "Reboot": a fresh process with the same mount finds the marker.
         self.assertIn("Probe verified: t9-first-boot", self.rescue_work("probe-check", "t9-first-boot").stdout)
+
+    def _collect(self):
+        self.rescue_work("mount")
+        for kind in ("inventory", "edac", "clock"):
+            self.rescue_work(kind)
+
+    def import_all_with(self, provenance):
+        counts = {}
+        for kind, module in importers.items():
+            store = self.root / f"{kind}-block.jsonl"
+            with contextlib.redirect_stderr(io.StringIO()):
+                counts[kind] = module.import_snapshots(str(self.export), str(store), provenance=provenance)
+        return counts
+
+    def test_provenance_distinguishes_transports_and_never_relabels(self):
+        self._collect()
+        # The same observations arriving over the handoff archive are labeled rescue_block,
+        # over the NFS export rescue_nfs — never one silently wearing the other's label.
+        self.assertEqual(self.import_all_with("rescue_block"), {"inventory": 1, "edac": 1, "clock": 1})
+        self.assertEqual(self.import_all(), {"inventory": 1, "edac": 1, "clock": 1})
+        for kind in ("inventory", "edac", "clock"):
+            block = json.loads((self.root / f"{kind}-block.jsonl").read_text().splitlines()[0])
+            nfs = json.loads((self.root / f"{kind}.jsonl").read_text().splitlines()[0])
+            self.assertEqual(block["recorded_by"], "rescue_block")
+            self.assertEqual(nfs["recorded_by"], "rescue_nfs")
+            self.assertEqual(block["observed_at"], nfs["observed_at"])
+        # Re-importing the same tree over the other transport adds nothing and rewrites nothing:
+        # ordering is stable and the original provenance stands.
+        before = (self.root / "inventory.jsonl").read_text()
+        self.assertEqual(self.import_all(), {"inventory": 0, "edac": 0, "clock": 0})
+        self.assertEqual((self.root / "inventory.jsonl").read_text(), before)
+
+    def test_an_unknown_provenance_is_rejected_before_any_write(self):
+        self._collect()
+        for kind, module in importers.items():
+            store = self.root / f"{kind}-unknown.jsonl"
+            with self.assertRaises(ValueError):
+                module.import_snapshots(str(self.export), str(store), provenance="usb_stick")
+            self.assertFalse(store.exists())
+
+    def test_the_disk05_export_path_marks_the_block_transport(self):
+        self._collect()
+        run_dir = self.root / "staging" / "run-1"
+        run_dir.mkdir(parents=True)
+        import shutil
+        shutil.copytree(self.export / "x9-lab", run_dir / "x9-lab")
+        stores = {kind: str(self.root / f"{kind}-xport.jsonl") for kind in ("inventory", "edac", "clock")}
+        with contextlib.redirect_stderr(io.StringIO()):
+            counts = exporter.import_staged(run_dir, stores)
+        self.assertEqual(counts, {"inventory": 1, "edac": 1, "clock": 1})
+        for kind in ("inventory", "edac", "clock"):
+            record = json.loads((self.root / f"{kind}-xport.jsonl").read_text().splitlines()[0])
+            self.assertEqual(record["recorded_by"], "rescue_block")
 
 
 if __name__ == "__main__":

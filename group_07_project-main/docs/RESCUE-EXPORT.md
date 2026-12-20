@@ -72,6 +72,31 @@ All of these fail the archive with no staging write at all:
 - The three existing importers (`import_rescue_inventory.py`, `import_rescue_edac.py`,
   `import_rescue_clock.py`) then apply their full content validation against the staged
   tree. Double-import is idempotent: the importers skip snapshots not newer than stored.
+- Records imported through this path carry `recorded_by: rescue_block`; the NFS timer path
+  keeps `recorded_by: rescue_nfs`. The importers validate the provenance against those two
+  transports and refuse any other value before writing a line, so a store record's transport
+  is never silently relabeled. The latest/history readers return store lines verbatim, so the
+  distinction reaches every consumer unchanged.
+
+## Provenance from each backend to the UI (DISK06)
+
+One accepted report, traced end to end per transport:
+
+- **NFS**: the rescue target writes `<machine>/<kind>.json` into the mounted export; the
+  hub's importer timer validates the snapshot and appends it to the JSONL store with
+  `recorded_by: rescue_nfs`. kvm-web's diagnostics endpoints (`/api/diagnostics/edac/latest`,
+  `/history`, the clock pair) and the inventory endpoints read store lines verbatim, so the
+  Inventory and diagnostics views show the record with its transport intact.
+- **Handoff archive**: the same payload bytes arrive inside the uncompressed tar, validate
+  against the manifest, stage under `<staging>/<run>/<target>/` and import through the same
+  importer validation — the only difference is the provenance argument, so the store line
+  reads `recorded_by: rescue_block` and reaches the same endpoints and views unchanged.
+
+An importer invoked with any other provenance (a typo, a third transport, a copied tree of
+unclear origin) refuses before writing anything: a store line's `recorded_by` always names
+the transport that actually carried it. Tests: `tests/test_rescue_t9_pipeline.py` imports
+identical observations over both transports, checks stable ordering with no relabeling on
+re-import, rejects an unknown source with no write, and exercises the exporter path end to end.
 
 ## Retention
 

@@ -75,7 +75,15 @@ def latest_observations(fd, limit):
     return result
 
 
-def import_snapshots(export, store):
+"""Transports an import may claim. `rescue_nfs` is the reviewed NFS work storage; `rescue_block`
+is the DISK05 handoff-archive path through export_rescue_reports.py. Anything else is rejected
+before a single write rather than silently relabeled."""
+PROVENANCE = ("rescue_nfs", "rescue_block")
+
+
+def import_snapshots(export, store, provenance="rescue_nfs"):
+    if provenance not in PROVENANCE:
+        raise ValueError(f"unknown rescue provenance {provenance!r}; refusing to relabel the import")
     # A target whose clock runs far ahead must not lock out its own later, correct snapshots.
     limit = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     root_fd = os.open(export, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -107,7 +115,7 @@ def import_snapshots(export, store):
                     print(f"Skipping {name}: not newer than stored", file=sys.stderr)
                     continue
                 record["recorded_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                record["recorded_by"] = "rescue_nfs"
+                record["recorded_by"] = provenance
                 line = (json.dumps(record, separators=(",", ":")) + "\n").encode()
                 if os.write(store_fd, line) != len(line):
                     raise OSError("short inventory store write")
@@ -126,5 +134,5 @@ if __name__ == "__main__":
     if not export or not Path(export).is_absolute():
         sys.exit("Set RESCUE_INVENTORY_EXPORT to the mounted rescue export path")
     store = os.environ.get("KVM_INVENTORY_PATH", "/var/lib/kvm/inventory/snapshots.jsonl")
-    count = import_snapshots(export, store)
+    count = import_snapshots(export, store, os.environ.get("RESCUE_PROVENANCE", "rescue_nfs"))
     print(f"Imported {count} rescue inventory snapshot(s)")
