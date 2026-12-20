@@ -151,6 +151,29 @@ restarts only the services whose files changed. Uploads live in `/var/lib/kvm/up
 releases. The last five releases are kept. `sudo /opt/pikvm/scripts/activate_release.sh --rollback`
 returns to the one before (the first rollback returns to the old checkout), and `--list` shows them.
 
+The offline upgrade-gap fixture in `tests/test_release_deploy.py` models the activation-relevant
+changes from `a19176d14592` to current main. Forward activation and rollback restart the same set,
+in activation order:
+
+| Unit | Restarted | Fixture reason |
+|---|---:|---|
+| `kvm-web` | yes | web payload and binary changed |
+| `kvm-stream` | yes | webcam MediaMTX configuration changed |
+| `kvm-hub` | yes | hub and MCP code changed |
+| `kvm-bmc` | yes | shared MCP code changed |
+| `kvm-bmc-video` | yes | shared MCP code changed |
+| `kvm-usb` | no | USB gadget profile unchanged |
+| `kvm-netboot`, `kvm-boot-http` | no | boot inputs unchanged |
+| `kvm-uplink` | no | implementation changed, but the opt-in service was deliberately disabled |
+| `kvm-thermal-camera` | no | new optional unit; first installation does not enable or start it |
+
+Rollback installs the target release's units, retires a new packaged unit only while it exactly
+matches the outgoing release, and never removes an administrator's modified unit or drop-in. An
+automatic rollback after a failed restart, readiness check or Caddy refresh restores a
+pre-existing unit that the failed activation overwrote and retires only units first installed by
+that activation. It cannot delete a matching unit that already existed, but the failed release
+cannot leave its new camera unit installed while the old release is running.
+
 ## Reaching the hub from outside the LAN
 
 Neither option needs a port forward or a public IP.
