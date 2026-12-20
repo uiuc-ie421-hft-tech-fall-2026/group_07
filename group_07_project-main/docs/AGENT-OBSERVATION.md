@@ -14,6 +14,21 @@ describe observations, not whether a repair occurred. Session steps and the
 latest outcome persist across hub restarts. A manual rescue EDAC test remains
 an operator task and is never run by the hub agent.
 
+The console UI keeps the same workflow on the displayed machine. When the
+address hash selects `#console=<server>`, the status poll asks the preview
+route for that server and serializes overlapping preview replies. Before the
+first click the panel names the target, proposed test, evidence scope and
+observation time; start echoes the selected server and endpoint revision.
+Changing the displayed server clears the actionable preview and any in-flight
+UI action generation, so a late result from the previous machine is discarded.
+A session bound to another machine (or an older session with no target
+binding) remains visible only as inert history until its machine is selected
+again. Taking over increments that generation, cancelling a pending follow-up
+response in the browser. Manual rescue EDAC steps are labelled manual-only.
+The bare console route keeps the legacy single-target behavior. These browser
+guards do not replace the hub's target and endpoint checks, which remain
+authoritative.
+
 The supervised session also offers **Inspect fresh frame with agent**. An
 operator click sends one recent capture JPEG or PNG (at most 2 MiB) to the
 configured model for a read-only interpretation. The snapshot endpoint rejects

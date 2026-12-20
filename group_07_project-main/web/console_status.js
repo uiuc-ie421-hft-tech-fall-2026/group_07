@@ -594,11 +594,22 @@ if (typeof document !== "undefined") {
 
     const state = { observation: null, triagePreview: null, netboot: null, netdisk: null, capabilities: null, fleet: null, alerts: null,
                     bmc: undefined, bmcSensors: null, inventory: null, lastAudit: null, me: null, updatedAt: null,
-                    identityGeneration: 0, identityRefresh: 0 };
+                    identityGeneration: 0, identityRefresh: 0, consoleTarget: null, triagePreviewRequestTarget: null };
     let previewLoadedAt = 0;
     let meRequestSerial = 0;
     let meAnsweredSerial = 0;
     let identityKey = null;
+    let previewRequestSerial = 0;
+    const CONSOLE_SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+
+    function selectedConsoleServer() {
+      if (typeof location === "undefined") return null;
+      const match = /^#console=(.*)$/.exec(location.hash || "");
+      if (!match) return null;
+      let name = null;
+      try { name = decodeURIComponent(match[1]); } catch { name = null; }
+      return name && CONSOLE_SERVER_NAME.test(name) ? name : null;
+    }
 
     // poll.js: shared timing (hidden-tab pause, performance mode) and one shared answer for the
     // documents several modules read at load. Absent (unit tests), plain timers and fetches.
@@ -660,6 +671,27 @@ if (typeof document !== "undefined") {
     // state.failed names the reads whose last attempt failed (their value is then null), so a view
     // can tell "not loaded yet" from "the hub did not answer".
     state.failed = {};
+    async function loadPreview() {
+      const target = selectedConsoleServer();
+      const serial = ++previewRequestSerial;
+      const path = "/hub/api/agent/playbook/preview" + (target ? `?server=${encodeURIComponent(target)}` : "");
+      try {
+        const preview = await getJson(path);
+        if (serial !== previewRequestSerial || target !== selectedConsoleServer()) return false;
+        state.triagePreview = preview;
+        state.triagePreviewRequestTarget = target;
+        delete state.failed.triagePreview;
+        previewLoadedAt = Date.now();
+        return true;
+      } catch (error) {
+        if (serial === previewRequestSerial) {
+          state.triagePreview = null;
+          state.failed.triagePreview = true;
+          previewLoadedAt = Date.now();
+        }
+        return false;
+      }
+    }
     async function load(key, path) {
       try {
         state[key] = await getJson(path);
@@ -673,6 +705,8 @@ if (typeof document !== "undefined") {
     }
 
     function publish() {
+      state.consoleTarget = selectedConsoleServer();
+      if (state.triagePreview && state.triagePreviewRequestTarget !== state.consoleTarget) state.triagePreview = null;
       state.bmcVideoSource = typeof window !== "undefined" && window.__bmcVideoSource === true;
       state.bmcVideoViewOnly = state.bmcVideoSource && window.__bmcVideoViewOnly === true;
       state.updatedAt = Date.now();
@@ -690,6 +724,20 @@ if (typeof document !== "undefined") {
       document.dispatchEvent(new CustomEvent("console:status", { detail: state }));
     }
     document.addEventListener("bmc:source", publish);
+    if (typeof window !== "undefined") {
+      window.addEventListener("hashchange", () => {
+        const next = selectedConsoleServer();
+        if (next === state.consoleTarget) return;
+        state.consoleTarget = next;
+        previewRequestSerial += 1;
+        state.triagePreview = null;
+        state.triagePreviewRequestTarget = null;
+        delete state.failed.triagePreview;
+        previewLoadedAt = 0;
+        publish();
+        refreshSlow();
+      });
+    }
 
     async function refreshFast() {
       const ok = await load("observation", "/api/agent/observation");
@@ -713,9 +761,7 @@ if (typeof document !== "undefined") {
         }).catch(() => { state.lastAudit = null; }),
       ];
       if (Date.now() - previewLoadedAt >= 60000) {
-        jobs.push(load("triagePreview", "/hub/api/agent/playbook/preview").then(() => {
-          previewLoadedAt = Date.now();
-        }));
+        jobs.push(loadPreview());
       }
       if (state.capabilities?.bmc === true) {
         jobs.push(load("bmc", "/api/bmc/health"), load("bmcSensors", "/api/bmc/sensors"));
