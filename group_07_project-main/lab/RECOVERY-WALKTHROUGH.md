@@ -1,6 +1,6 @@
 # Recovery walkthrough
 
-[UI06](../../plans/AGENT-TASKS-2026-12-19.md#ui06) exercises the checked-out browser UI with synthetic targets. Use Chromium at 1366 × 900 and at 390 × 844. At phone width, navigate with Tab, Enter, and the select controls' Home and End keys.
+[UI06](../../plans/AGENT-TASKS-2026-12-19.md#ui06) exercises the checked-out browser UI with synthetic targets. Use Chromium at 1366 × 900 and at 390 × 844. At phone width, activate controls with Tab and Enter.
 
 From `group_07_project-main/`, install Playwright in a Python virtual environment, then run the fixture.
 
@@ -15,16 +15,20 @@ Use `--channel chrome` or `--channel msedge` to use that installed browser inste
 | Screen | Steps and expected result |
 | --- | --- |
 | Sign in | Enter the fixture operator credentials and activate **Sign in**. The Rack page opens. |
-| Servers | Use **Servers** and select `rack-a1`. Start **Read the drive**, switch to the `rack-a2` server card, and select `rack-a2` in the separate **Virtual media** server field. Release the delayed read for A. B's image stays selected, and A's media response does not appear under B. Read B and expand **Latest BMC events** to verify the PCI warning appears with B. |
+| Servers | Use **Servers** and select `rack-a1`. Start **Read the drive** and switch to the `rack-a2` server card. The **Virtual media** field follows the server focus and selects B's image. Release the delayed read for A. The browser requests B's drive status automatically and shows B's image. Expand **Latest BMC events** and verify B's PCI warning. |
 | Boot preview | Use **Boot this image now** and check the confirmation for `rack-a2` and `rack-a2.iso`. Dismiss the confirmation before any boot request. |
-| Diagnose | Use **Back to console** and **Diagnose**. At 390 px, open **Show or hide the console** first. Choose A, activate **Collect snapshot**, and choose B before releasing the response. Only evidence for B should appear while B is selected. Collect B's snapshot and check its PCI warning. |
+| Diagnose | Use **Back to console**, open `/#console=rack-a1`, then open **Diagnose**. At 390 px, open **Show or hide the console** first. Verify the snapshot target follows A. Activate **Collect snapshot**, then navigate to `/#console=rack-a2` before releasing A's response. B should be selected and the evidence area should stay empty until B's snapshot arrives. Collect B's snapshot and check its PCI warning. |
 | Activity and sign-out | Open **Activity**. The hub-wide log labels both synthetic records with their own target. On a narrow screen, use **Close console** to return to the header. **Sign out** returns to the login page. |
-| Empty fleet | Open **Servers** in a new session with no synthetic targets. The empty state should explain how to configure a server and offer a reachable setup action. |
+| Empty fleet | Open **Servers** in a new session with no synthetic targets. Tab to **View server setup instructions** and open it. Check the administrator access requirement, then use **Close instructions** and verify the instructions close. |
 
-The runner exits with code 1 when either the delayed diagnosis or empty-state acceptance check fails and prints the finding. Neither a synthetic snapshot nor the confirmation preview establishes a boot or diagnosis on hardware.
+An unsuccessful check makes the runner exit with an error. Hardware acceptance is tracked separately in [R03](../../plans/REMOTE-ACCEPTANCE-2026-12-19.md#r03).
 
-## Browser observations
+## December 19 browser observations
 
 Chromium at 1366 x 900 and keyboard-only at 390 x 844 both completed sign-in, focus switching, media preview and cancellation, the B event check, Activity, and sign-out. After switching the media target to B, the delayed drive read for A did not overwrite B's media display. Under Diagnose, the delayed A snapshot was rendered while B was selected. A subsequent B snapshot showed B's evidence. At phone width the responsive Console panel was necessary to reach Diagnose and Activity.
 
-The empty Servers page displayed instructions to edit `bmc-targets.ini` and restart the hub service. It offered no direct setup action. The default fixture ran to completion and reported both findings. The Compose-backed repeat could not start because the Docker Desktop engine returned HTTP 500. [Issue #190](https://github.com/ShadoHax/ie421fa26/issues/190) records the remaining acceptance checks. [Issue #199](https://github.com/ShadoHax/ie421fa26/issues/199) tracks the stale snapshot and [issue #200](https://github.com/ShadoHax/ie421fa26/issues/200) tracks the setup action.
+The empty Servers page displayed instructions to edit `bmc-targets.ini` and restart the hub service. It offered no direct setup action. The default fixture ran to completion and reported both findings. The Compose-backed repeat could not start because the Docker Desktop engine returned HTTP 500. [Issue #190](https://github.com/ShadoHax/ie421fa26/issues/190) recorded the fixture. [Issue #193](https://github.com/ShadoHax/ie421fa26/issues/193) covered the stale snapshot and [issue #200](https://github.com/ShadoHax/ie421fa26/issues/200) covered the setup action.
+
+## December 20 browser observations
+
+Chromium passed the synthetic walkthrough at 1366 × 900 and keyboard-only at 390 × 844 on the UI at `abd7b40`. Server focus selected B's media and automatically refreshed B's drive after the delayed A response. The named console selected B for diagnostics and discarded the late A snapshot. The empty fleet's setup instructions opened and closed by keyboard. The Compose-backed repeat and R03 remain open. [Issue #253](https://github.com/ShadoHax/ie421fa26/issues/253)

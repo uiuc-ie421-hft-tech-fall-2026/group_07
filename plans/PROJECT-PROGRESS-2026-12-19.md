@@ -2,6 +2,8 @@
 
 **19 December 2026 UTC · Winter break review**
 
+**December 20. [UI06 recheck #253](https://github.com/ShadoHax/ie421fa26/issues/253).** Chromium at desktop and keyboard-only phone widths confirmed automatic drive refresh on server focus, rejection of late diagnostic evidence, and keyboard access to empty-fleet setup. Compose-backed and R03 acceptance remain open.
+
 **December 19. [UI06 #190](https://github.com/ShadoHax/ie421fa26/issues/190).** The [recovery walkthrough](../group_07_project-main/lab/RECOVERY-WALKTHROUGH.md) ran in Chromium at desktop and keyboard-only phone widths with synthetic data. Per-server media and events and target labels in Activity behaved as expected. A delayed diagnostic for A appeared under B's selector, and the empty fleet had no direct setup action. The Compose-backed repeat and R03 remain open.
 
 **Later observation, 07:22–07:25 UTC.** The Pi now points to `807646bb02c2`. The earlier 41-commit gap below belongs to the initial check. This later read checked the release pointer, startup state and candidate line mappings, without repeating the release file comparison. The power output was still disabled and the three proposed lines were unnamed and unclaimed. No physical acceptance followed. Start with [W08 wiring](MANUAL-CHECKLIST-2026-12-19.md#gpio) and keep [R01–R14](REMOTE-ACCEPTANCE-2026-12-19.md) for operator follow-up.
