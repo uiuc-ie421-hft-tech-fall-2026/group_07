@@ -1158,3 +1158,92 @@ test("power controls wait for the hub to say what it can do", async () => {
   h.setPower("on", { capabilities: { bmc: false, gpio: true } });
   assert.equal(h.button("off").disabled, false);
 });
+
+test("overview vitals strip separates Hub storage from target storage, avoids redundant rows, and updates C/F live", async () => {
+  const nowMs = 1_800_000_000_000;
+  const nowS = nowMs / 1000;
+  const storageData = new Map();
+  const localStorage = {
+    getItem: (key) => (storageData.has(key) ? storageData.get(key) : null),
+    setItem: (key, value) => storageData.set(key, String(value)),
+    removeItem: (key) => storageData.delete(key),
+  };
+  const nodes = {
+    "overview-vitals-section": element("section"),
+    "overview-vitals": element("dl"),
+    "overview-status": element("dl"),
+    "overview-updated": element(),
+    "triage-card": element(),
+    "triage-hypothesis": element(),
+    "triage-test": element(),
+    "triage-uncertainty": element(),
+    "rescue-status": element(),
+    "rescue-checks": element("dl"),
+    "attention-list": element("ul"),
+    "attention-meta": element(),
+  };
+  const document = documentDouble(nodes, { querySelector: () => null });
+  const FakeDate = Object.assign(function () { return new Date(nowMs); }, { now: () => nowMs, parse: Date.parse });
+  const context = vm.createContext({
+    document, localStorage, Number, Array, Math, JSON, Date: FakeDate, String,
+    fetch: async () => ({ ok: false, status: 503 }), setInterval() {}, addEventListener() {},
+    CustomEvent: CustomEventDouble, location: { hash: "", replace() {} },
+  });
+  context.window = context;
+  for (const name of ["ui_prefs.js", "triage_rules.js", "console_status.js", "server_vitals.js", "overview.js"]) {
+    vm.runInContext(web(name), context);
+  }
+  await document.ready();
+  const state = {
+    ...healthy,
+    updatedAt: nowMs,
+    bmc: { reachable: true, stale: false, observed_at: new Date((nowS - 20) * 1000).toISOString(), power: { state: "on" } },
+    bmcSensors: {
+      sensors: [
+        { name: "FakeF", value: 190, unit: "F", status: "ok" },
+        { name: "<img src=x> Board", value: 47, unit: "Cel", status: "ok" },
+      ],
+    },
+    hubStorage: {
+      ok: true,
+      collected_at_unix: nowS - 10,
+      max_age_seconds: 300,
+      capacity: { state: "ok", used_bytes: 16 * 1024 ** 3, total_bytes: 64 * 1024 ** 3 },
+    },
+    recovery: { monitor: {} },
+  };
+  document.dispatchEvent(new CustomEventDouble("console:status", { detail: state }));
+  assert.equal(nodes["overview-vitals-section"].hidden, false);
+  const byId = () => Object.fromEntries(nodes["overview-vitals"].children.map((row) => [row.dataset.vital, row]));
+  let rows = byId();
+  assert.deepEqual(Object.keys(rows), ["cpu", "memory", "storage", "hottest", "os", "uptime", "hub-storage"]);
+  // Target storage stays Not reported; Hub storage is strictly separate and labeled Hub.
+  assert.match(text(rows.storage), /Not reported.*No OS agent/);
+  assert.match(text(rows["hub-storage"]), /Hub storage.*Hub.*16\.0 \/ 64\.0 GiB \(25%\)/);
+  // No power dot or BMC reachability row duplicated in the vitals strip.
+  assert.equal(rows.power, undefined);
+  assert.equal(rows.bmc, undefined);
+  assert.equal(nodes["overview-status"].children.length, 11);
+  // Board hottest ignores FakeF (190 F) and safely renders XSS sentinel as text.
+  assert.match(text(rows.hottest), /47 °C.*<img src=x> Board/);
+  assert.doesNotMatch(text(rows.hottest), /FakeF/);
+
+  // Live toggle to Fahrenheit via uiPrefs updates Overview immediately.
+  context.uiPrefs.set("tempUnit", "F");
+  rows = byId();
+  assert.match(text(rows.hottest), /116\.6 °F/);
+  assert.doesNotMatch(text(rows.hottest), /47 °C/);
+
+  // Stale Hub storage and multiple un-selected fleet servers hide target tiles while keeping Hub storage labeled Hub · stale.
+  document.dispatchEvent(new CustomEventDouble("console:status", {
+    detail: {
+      capabilities: { bmc: false },
+      fleet: { servers: [{ name: "x9", state: "ok" }, { name: "x10", state: "ok" }] },
+      hubStorage: { ...state.hubStorage, collected_at_unix: nowS - 900 },
+      updatedAt: nowMs,
+    },
+  }));
+  rows = byId();
+  assert.deepEqual(Object.keys(rows), ["hub-storage"]);
+  assert.match(text(rows["hub-storage"]), /Hub · stale/);
+});
