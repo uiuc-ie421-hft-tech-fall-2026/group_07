@@ -23,6 +23,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+from urllib.parse import urlsplit, urlunsplit
 
 import vmedia
 
@@ -106,6 +107,35 @@ def parse_os_check(value):
     return {"kind": kind, "host": host, "port": _port(port, "os_check port", OS_CHECK_KINDS[kind])}
 
 
+def parse_metrics_url(value):
+    """Validate an opt-in Prometheus node_exporter endpoint URL; empty returns ''."""
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in raw):
+        raise ConfigError("metrics_url contains whitespace or control characters")
+    parsed = urlsplit(raw)
+    if parsed.scheme not in ("http", "https"):
+        raise ConfigError("metrics_url must start with http:// or https://")
+    if parsed.username is not None or parsed.password is not None:
+        raise ConfigError("metrics_url must not contain credentials")
+    if parsed.query or parsed.fragment:
+        raise ConfigError("metrics_url must not include a query string or fragment")
+    host = parsed.hostname
+    if not host or not valid_host(host):
+        raise ConfigError("metrics_url host must be an IP address or host name")
+    try:
+        port = parsed.port
+    except ValueError as error:
+        raise ConfigError("metrics_url port must be 1 to 65535") from error
+    if port is not None and not 1 <= port <= 65535:
+        raise ConfigError("metrics_url port must be 1 to 65535")
+    host_fmt = f"[{host}]" if ":" in host else host
+    netloc = f"{host_fmt}:{port}" if port is not None else host_fmt
+    path = parsed.path or "/metrics"
+    return urlunsplit((parsed.scheme, netloc, path, "", ""))
+
+
 def make_target(name, values, base_dir=None, read_file=None):
     """Validate one target's settings. `values` is a plain dict of strings.
 
@@ -168,6 +198,10 @@ def make_target(name, values, base_dir=None, read_file=None):
         os_check = parse_os_check(values.get("os_check"))
     except ConfigError as error:
         raise ConfigError(f"[{name}] {error}") from error
+    try:
+        metrics_url = parse_metrics_url(values.get("metrics_url"))
+    except ConfigError as error:
+        raise ConfigError(f"[{name}] {error}") from error
     # Where mount_virtual_media may take images from: space-separated URL prefixes. Empty (the
     # default) leaves mounting off for this server; status and unmount still work.
     try:
@@ -213,6 +247,7 @@ def make_target(name, values, base_dir=None, read_file=None):
         "verify_tls": _flag(values.get("verify_tls"), "verify_tls", False),
         "min_fan_duty": int(floor),
         "os_check": os_check,
+        "metrics_url": metrics_url,
         "recovery_timeout": int(recovery_timeout),
         "vmedia_sources": vmedia_sources,
         "memtest_image": memtest_image,

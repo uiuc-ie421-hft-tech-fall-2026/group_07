@@ -283,15 +283,27 @@
     const opts = options || {};
     const unit = resolveTempUnit(opts.tempUnit);
     const usage = (server && (server.usage || server.telemetry)) || {};
+    const hasExporter = usage.source === "node_exporter";
+    const usageStale = hasExporter && usage.stale === true;
+    const usageError = hasExporter ? cleanText(usage.error) : null;
+    const usageBadge = usageStale ? "stale" : "";
+    const usageBadgeTone = usageStale ? "warn" : "unknown";
+    const missingDetail = (isCpu) => {
+      if (!hasExporter) return "No OS agent";
+      if (usageError) return usageError;
+      return isCpu ? "Waiting for next sample" : "Not in exporter output";
+    };
     const items = [];
 
     const cpu = formatUsageMetric(usage.cpu || (server && server.cpu_usage));
     items.push({
       id: "cpu",
       label: "CPU usage",
-      value: cpu || "Not reported",
-      detail: cpu ? "" : "No OS agent",
-      tone: cpu ? "ok" : "unknown",
+      value: cpu || (hasExporter && !usageError ? "Pending" : "Not reported"),
+      detail: cpu ? "" : missingDetail(true),
+      tone: cpu ? (usageStale ? "warn" : "ok") : (usageError ? "warn" : "unknown"),
+      badge: cpu ? usageBadge : "",
+      badgeTone: usageBadgeTone,
     });
 
     const mem = formatUsageMetric(usage.memory || (server && server.memory_usage));
@@ -299,8 +311,10 @@
       id: "memory",
       label: "Memory usage",
       value: mem || "Not reported",
-      detail: mem ? "" : "No OS agent",
-      tone: mem ? "ok" : "unknown",
+      detail: mem ? "" : missingDetail(false),
+      tone: mem ? (usageStale ? "warn" : "ok") : (usageError ? "warn" : "unknown"),
+      badge: mem ? usageBadge : "",
+      badgeTone: usageBadgeTone,
     });
 
     const storage = formatUsageMetric(usage.storage || (server && server.storage_usage));
@@ -308,8 +322,10 @@
       id: "storage",
       label: "Storage usage",
       value: storage || "Not reported",
-      detail: storage ? "" : "No OS agent",
-      tone: storage ? "ok" : "unknown",
+      detail: storage ? "" : missingDetail(false),
+      tone: storage ? (usageStale ? "warn" : "ok") : (usageError ? "warn" : "unknown"),
+      badge: storage ? usageBadge : "",
+      badgeTone: usageBadgeTone,
     });
 
     const hottest = selectHottestTemp(server, opts);
@@ -364,8 +380,10 @@
       id: "uptime",
       label: "Uptime",
       value: uptime || "Not reported",
-      detail: uptime ? "" : "No OS agent",
-      tone: uptime ? "ok" : "unknown",
+      detail: uptime ? "" : missingDetail(false),
+      tone: uptime ? (usageStale ? "warn" : "ok") : (usageError ? "warn" : "unknown"),
+      badge: uptime ? usageBadge : "",
+      badgeTone: usageBadgeTone,
     });
 
     if (opts.hubStorage) {
