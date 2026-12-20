@@ -804,6 +804,54 @@ class IpmiDriver:
         import post_codes
         return post_codes.collect_redfish(self.redfish)
 
+    def alert_inventory(self, channel=1):
+        """Read BMC-native alert/PEF inventory without dispatching any alert or action."""
+        import alert_inventory
+        commands = {
+            "pef_info": ("pef", "info"),
+            "pef_status": ("pef", "status"),
+            "lan_alert_print": ("lan", "alert", "print", str(channel)),
+            "pef_policy_list": ("pef", "policy", "list"),
+            "pef_filter_list": ("pef", "filter", "list"),
+        }
+        parsers = {
+            "pef_info": alert_inventory.parse_pef_info,
+            "pef_status": alert_inventory.parse_pef_status,
+            "lan_alert_print": lambda output: alert_inventory.parse_lan_alert_print(output, channel=channel),
+            "pef_policy_list": alert_inventory.parse_pef_policy,
+            "pef_filter_list": alert_inventory.parse_pef_filter_list,
+        }
+        outputs = {}
+        errors = {}
+        first_error = None
+        for key, arguments in commands.items():
+            try:
+                outputs[key] = self.ipmi.run(*arguments, timeout=20)
+            except IpmiError as error:
+                errors[key] = error.kind
+                if first_error is None:
+                    first_error = error
+                if error.kind in ("auth", "session", "unreachable", "no_ipmitool"):
+                    # Repeating the same failed session across four more commands can trip
+                    # BMC password lockout and only adds delay. Optional per-command
+                    # unsupported/malformed failures still allow the remaining reads.
+                    raise
+        if not outputs and first_error is not None:
+            raise first_error
+        parsed = {}
+        for key, output in outputs.items():
+            try:
+                parsed[key] = parsers[key](output)
+            except ValueError:
+                errors[key] = "malformed_response"
+        return alert_inventory.build_alert_inventory(
+            info=parsed.get("pef_info"),
+            status=parsed.get("pef_status"),
+            destinations=parsed.get("lan_alert_print"),
+            policies=parsed.get("pef_policy_list"),
+            filters=parsed.get("pef_filter_list"),
+            source_errors=errors)
+
     def users(self, channel=1):
         return parse_user_list(self.ipmi.run("user", "list", str(channel), timeout=20))
 
