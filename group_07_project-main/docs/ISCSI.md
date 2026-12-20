@@ -162,6 +162,59 @@ Every write to the LUN goes to the SD card. Keep the test LUN to a few hundred M
 
 To turn iSCSI off again, set `ISCSI_ENABLE=0` and rerun `install.sh`: tgt stops. The LUN files stay in `ISCSI_ROOT`.
 
+## Separating SAN boot from RAM rescue plus work data (DISK09)
+
+The hub supports two distinct recovery/boot patterns that must never be conflated during testing or acceptance:
+
+| Dimension | RAM rescue + work LUN | Opt-in SAN-booted OS root |
+| --- | --- | --- |
+| Root filesystem | In-memory (`tmpfs` / HTTP-loaded Alpine bundle) | Persistent block device over iSCSI (`root` LUN) |
+| Initramfs initiator | Not needed; starts after userspace boot | Required (`open-iscsi` reading iBFT or explicit target params) |
+| Installer LUN | Not used | Distinct disposable ISO/image (e.g. `iqn.2026-12.lan.example:installer-iso`) |
+| Root LUN | Not used | Dedicated OS root (e.g. `iqn.2026-12.lan.example:guest-root`) |
+| Optional work LUN | Separate ext4 data disk (e.g. `iqn.2026-12.lan.example:work-data`) | Optional separate data LUN (never shares the `root` or `installer` IQN) |
+| Acceptance pass | RAM boots and mounts `work-data` across reboot | Root device itself resolves to the `guest-root` iSCSI session on **two boots** |
+
+> A RAM root with an attached data LUN **fails** the SAN-root criterion. Keep `installer`, `root`, and `work` LUNs on separate IQNs and backing files.
+
+### Disposable iBFT-aware guest recipe (lab VM only)
+
+This recipe uses synthetic identifiers and a disposable `tgt` export in an isolated lab network. Do not run it against a production target or existing LUN.
+
+1. **Firmware mode selection** — Record whether the guest boots in **UEFI** (`OVMF` / iPXE `.efi`) or **Legacy BIOS** (`iPXE .kpxe`). Do not mix firmware modes between Boot 1 and Boot 2.
+2. **Pre-provision three distinct identifiers**:
+   - Installer source: `http://<LAB_BOOT_HOST>/boot-images/debian-installer.iso` (HTTP/ISO, read-only; not exported as `guest-root`).
+   - Root LUN: `iscsi:<LAB_PORTAL>:::1:iqn.2026-12.lan.example:guest-root` (blank sparse file, single allowed initiator).
+   - Optional work LUN: `iscsi:<LAB_PORTAL>:::1:iqn.2026-12.lan.example:guest-work` (separate file and IQN).
+3. **Install onto `guest-root` via iBFT**:
+   - In the guest's iPXE shell: `dhcp`, `sanhook iscsi:<LAB_PORTAL>:::1:iqn.2026-12.lan.example:guest-root`, then boot the installer ISO.
+   - Confirm the installer sees the hooked iBFT target and installs `open-iscsi` into the initramfs so it reconnects after the pivot to Linux.
+4. **Boot timeline and handoff checks** (record for both Boot 1 and Boot 2):
+   - **Firmware selection** → UEFI or Legacy BIOS confirmed.
+   - **iPXE / iBFT discovery** → iBFT table populated with `guest-root` portal and IQN (not `guest-work`).
+   - **Loader-only boundary** → Reaching the bootloader or kernel prompt alone is **partial** and does not pass SAN-root handoff.
+   - **Initramfs login & reconnect** → Initramfs logs into `guest-root` and exposes the iSCSI block device before mounting `/`.
+   - **Root mount** → Verify `/` resolves to the `guest-root` iSCSI session (`findmnt -n -o SOURCE /` + `lsblk -o NAME,TRAN,MOUNTPOINT`).
+   - **Active-session delete guard** → While the guest is booted from `guest-root`, attempting deletion must fail (`409` / open I_T nexus).
+   - **Marker persistence** → Write a unique marker file on `/` in Boot 1, cleanly shut down, reboot into Boot 2 using the same firmware mode, and verify the exact marker is present on `guest-root`.
+   - **Link-loss fail-closed behavior** → Dropping the iSCSI link must stall/fail I/O rather than silently redirecting writes to RAM or an unrelated local disk.
+5. **Failure-phase handling** — If any phase fails, stop and record the exact failing phase (`firmware`, `ibft`, `loader`, `initramfs-login`, `root-mount`, `delete-guard`, `marker-boot2`, or `link-loss`). Leave the physical-server SAN-boot path closed until the lab VM passes both boots cleanly.
+
+### Guest trial record template
+
+Keep completed records private; publish only a redacted summary and tested firmware mode.
+
+| Field | Boot 1 | Boot 2 |
+| --- | --- | --- |
+| Firmware mode (`UEFI` / `Legacy`) | | |
+| Root IQN & LUN | | |
+| Work IQN (if attached) | | |
+| Actual `/` source & transport | | |
+| Bytes read / written (repeat-boot cost) | | |
+| Active session blocked delete (`yes`/`no`) | | |
+| Marker written / verified | | |
+| Failure phase (if any) | | |
+
 ## Still to verify on hardware
 
 - tgtd's portal removal and rebinding on the hub's tgt version.
