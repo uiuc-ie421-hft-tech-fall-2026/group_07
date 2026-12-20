@@ -607,6 +607,16 @@ class ThermalTuner:
         machine = self.machine()
         self._same(plan, machine, legacy=True)
         policy = self.sidecar.request("GET", "/thermal-policy")
+        applied = plan.get("apply") or {}
+        if applied.get("targets") is not None or applied.get("profile"):
+            # The inversion below is only honest when the live policy still is what the original plan
+            # applied: undoing then restores exactly the inverse. Once it drifted, absolute before-values
+            # can loosen cooling in a class the plan never touched, so the same evidence rule as the
+            # apply and the revert applies — a rollback never acts on a policy someone else changed.
+            drifted = self._policy_drift({"profile": applied.get("profile"), "targets": applied.get("targets") or {}})
+            if drifted:
+                raise TuningError("the thermal policy changed since this plan was applied (" +
+                                  ", ".join(drifted) + "); roll back by editing the policy on the BMC tab instead", 409)
         changes = {}
         if plan["changes"].get("profile"):
             changes["profile"] = plan["before"]["profile"]

@@ -467,6 +467,19 @@ class TunerTest(TunerCase):
         self.assertEqual(self.policy()["targets"], {"cpu": 60})
         self.assertTrue(any(entry["tool"] == "thermal_revert" and entry["ok"] for entry in self.audit()))
 
+    def test_an_intervening_owner_edit_blocks_the_rollback(self):
+        # The rollback's inversion is only honest when the live policy still is the applied one:
+        # after an owner edit, absolute before-values could loosen a class the plan never touched.
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        plan = self.tuner.propose("bob")
+        self.approve(plan)
+        self.feed.controller.set_policy(targets={"dimm": 50}, admin=True)
+        with self.assertRaises(thermal_tuning.TuningError) as raised:
+            self.tuner.rollback(plan["id"], "carol")
+        self.assertIn("changed since this plan was applied", str(raised.exception))
+        self.assertEqual((self.policy()["targets"] or {}).get("dimm"), 50)
+
     def test_a_revert_clears_a_target_override_the_plan_itself_added(self):
         # A rollback plan re-applies earlier values: an override the original plan introduced
         # is named in the revert body with a null value, clearing it back to default.
