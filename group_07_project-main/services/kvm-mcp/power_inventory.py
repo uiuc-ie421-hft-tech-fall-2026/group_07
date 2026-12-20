@@ -42,9 +42,10 @@ def _health(status):
 
 
 def _watts(entry, keys):
-    """First numeric wattage among keys; `(value, known)` — zero stays zero."""
+    """First numeric wattage among keys; `(value, known)` — zero stays zero.
+    32768 is the firmware's "not reported" placeholder (see psu.py): unpublished, never a reading."""
     for key in keys:
-        if key in entry:
+        if key in entry and entry.get(key) != 32768:
             return _number(entry.get(key)), True
     return None, False
 

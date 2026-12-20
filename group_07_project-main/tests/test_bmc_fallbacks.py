@@ -483,6 +483,7 @@ class RedfishDriverTests(unittest.TestCase):
         power = tree["/redfish/v1/Chassis/1/Power"]
         # A bay reporting only a rated capacity publishes no measured output.
         power["PowerSupplies"][0] = {"MemberId": "ps0", "Name": "PSU 1", "PowerCapacityWatts": 920,
+                                     "LastPowerOutputWatts": 32768,
                                      "Status": {"Health": "OK", "State": "Enabled"}}
         power["PowerSupplies"].append({"MemberId": "ps2", "Name": "Empty bay",
                                        "Status": {"State": "Absent"}})
