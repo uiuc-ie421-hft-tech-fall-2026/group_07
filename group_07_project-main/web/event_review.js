@@ -163,7 +163,7 @@
       source.textContent = "Event source · " + (target || "Hub BMC");
       records = timeline(target, generation, [{ target, generation, events: snapshot?.events,
         acknowledgement_supported: snapshot?.acknowledgement_supported }]);
-      archive.href = "/servers.html" + (target ? "#server-" + encodeURIComponent(target) : "#routine-card");
+      archive.href = target ? "/servers.html?routine=1#server-" + encodeURIComponent(target) : "/servers.html#routine-card";
       container.hidden = false;
       draw();
     } };

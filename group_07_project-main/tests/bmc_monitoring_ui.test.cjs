@@ -574,7 +574,7 @@ test("unsupported acknowledgement stays disabled and local filtering leaves the 
   const [save, acknowledge, archive] = tools.children[2].children;
   assert.equal(acknowledge.disabled, true);
   assert.equal(acknowledge.onclick, undefined);
-  assert.equal(archive.href, "/servers.html#server-lab");
+  assert.equal(archive.href, "/servers.html?routine=1#server-lab");
   input.value = "fan";
   input.oninput();
   assert.match(count.textContent, /1 of 2/);

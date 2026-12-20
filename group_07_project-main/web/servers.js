@@ -90,6 +90,10 @@
     return "/hub.html?" + new URLSearchParams(params).toString();
   }
 
+  function routineScrollRequested(search) {
+    return new URLSearchParams(search || "").get("routine") === "1";
+  }
+
   // The server a #server-<name> link focuses on, if it is one of `names`; otherwise none (all servers).
   function focusFrom(hash, names) {
     const match = /^#server-(.+)$/.exec(hash || "");
@@ -196,7 +200,7 @@
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { toneFor, stateLabel, ago, countsLine, factsFor, compactLine, askQuestion, hubLink,
-      focusFrom, mentions, focusedSummary, summaryQuestion, selectsCard, observedPower, powerIndicator,
+      focusFrom, routineScrollRequested, mentions, focusedSummary, summaryQuestion, selectsCard, observedPower, powerIndicator,
       criticalAttention, bmcPowerAvailability, powerUnavailableReason,
       memtestAvailability, memtestUnavailableReason, memtestConfirmation };
   }
@@ -372,6 +376,7 @@
   // ---- Servers page ---------------------------------------------------------------------------
 
   const page = { data: null, recovery: null, timer: null, role: null, focus: null };
+  let routineScrollPending = false;
 
   function showError(error) {
     const box = $("fleet-error");
@@ -816,6 +821,15 @@
     // A filter with no matches must not replace the setup link between polls.
     $("fleet-filter-empty").hidden = !data.servers.length;
     $("fleet-unconfigured").hidden = !!data.servers.length;
+    if (routineScrollPending) {
+      routineScrollPending = false;
+      const routine = $("routine-card");
+      if (routine && typeof routine.scrollIntoView === "function") {
+        routine.scrollIntoView({ block: "start" });
+        routine.tabIndex = -1;
+        if (typeof routine.focus === "function") routine.focus({ preventScroll: true });
+      }
+    }
   }
 
   async function load() {
@@ -870,6 +884,13 @@
       $("refresh-all").addEventListener("click", () => refresh(null));
       $("summary-rewrite").addEventListener("click", rewrite);
       $("show-all-servers").addEventListener("click", showAll);
+      routineScrollPending = routineScrollRequested(location.search);
+      if (routineScrollPending && root.history && typeof root.history.replaceState === "function") {
+        const params = new URLSearchParams(location.search);
+        params.delete("routine");
+        const query = params.toString();
+        root.history.replaceState(null, "", location.pathname + (query ? "?" + query : "") + location.hash);
+      }
       // Before the first answer: a #server- link most likely names a server, so lay the page out for it.
       arrange(/^#server-./.test(location.hash || ""));
       document.addEventListener("hardware:changed", () => load());
