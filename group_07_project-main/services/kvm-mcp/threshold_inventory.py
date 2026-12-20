@@ -121,12 +121,16 @@ def thresholds_from_thermal_power(thermal, power, chassis="Chassis"):
 
 
 def normalize(collection_items=None, thermal=None, power=None, *, collection_source="Chassis/Sensors",
-              legacy=None):
+              legacy=None, collection_groups=None):
     records = []
     sources = []
+    groups = list(collection_groups or [])
     if collection_items:
-        records += thresholds_from_collection(collection_items, collection_source)
-        sources.append(collection_source)
+        groups.append((collection_items, collection_source))
+    for items, source in groups:
+        records += thresholds_from_collection(items, source)
+        if source not in sources:
+            sources.append(source)
     pairs = list(legacy or [])
     if thermal is not None or power is not None:
         pairs.append((thermal, power))
@@ -147,7 +151,7 @@ def normalize(collection_items=None, thermal=None, power=None, *, collection_sou
 
 def collect_redfish(client, *, max_age=0):
     """Collect thresholds from whichever sensor surface each chassis publishes."""
-    collection_items = None
+    collection_groups = []
     legacy = []
     saw_surface = False
     for chassis in client.chassis(max_age):
@@ -160,7 +164,8 @@ def collect_redfish(client, *, max_age=0):
                 members = list(client.members(sensors_link, max_age))
         if members:
             saw_surface = True
-            collection_items = (collection_items or []) + members
+            chassis_id = (_text(chassis.get("@odata.id")) or "Chassis").rstrip("/")
+            collection_groups.append((members, chassis_id + "/Sensors"))
             continue
         thermal_candidate = client.linked(chassis, "Thermal", max_age)
         power_candidate = client.linked(chassis, "Power", max_age)
@@ -170,7 +175,7 @@ def collect_redfish(client, *, max_age=0):
             legacy.append((thermal_candidate, power_candidate, chassis_id))
     if not saw_surface:
         raise IpmiError("Redfish publishes no sensor surface", "unsupported")
-    result = normalize(collection_items, legacy=legacy)
+    result = normalize(legacy=legacy, collection_groups=collection_groups)
     if not result["records"]:
         raise IpmiError("Redfish serves no readable sensor data", "unsupported")
     return result

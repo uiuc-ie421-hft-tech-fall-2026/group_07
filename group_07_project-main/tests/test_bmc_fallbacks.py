@@ -326,7 +326,30 @@ class RedfishDriverTests(unittest.TestCase):
         result = redfish.RedfishDriver(TARGET, client=client(tree)).threshold_inventory()
         record = next(r for r in result["records"] if r["kind"] == "upper_critical")
         self.assertEqual((record["sensor_id"], record["value"], record["unit"]), ("Inlet", 45, "Cel"))
-        self.assertEqual(result["sources"], ["Chassis/Sensors"])
+        self.assertEqual(result["sources"], ["/redfish/v1/Chassis/1/Sensors"])
+
+    def test_sensor_collections_keep_chassis_identity_for_matching_sensor_ids(self):
+        tree = resources()
+        tree["/redfish/v1/Chassis/1"]["Sensors"] = {"@odata.id": "/redfish/v1/Chassis/1/Sensors"}
+        tree["/redfish/v1/Chassis/1/Sensors"] = {"Members": [{"@odata.id": "/redfish/v1/Chassis/1/Sensors/Inlet"}]}
+        tree["/redfish/v1/Chassis/1/Sensors/Inlet"] = {
+            "Id": "Inlet", "Name": "Inlet Temp", "Reading": 24,
+            "Thresholds": {"UpperCritical": {"Reading": 45}}}
+        tree["/redfish/v1/Chassis"]["Members"].append({"@odata.id": "/redfish/v1/Chassis/2"})
+        tree["/redfish/v1/Chassis/2"] = {
+            "@odata.id": "/redfish/v1/Chassis/2",
+            "Sensors": {"@odata.id": "/redfish/v1/Chassis/2/Sensors"}}
+        tree["/redfish/v1/Chassis/2/Sensors"] = {"Members": [{"@odata.id": "/redfish/v1/Chassis/2/Sensors/Inlet"}]}
+        tree["/redfish/v1/Chassis/2/Sensors/Inlet"] = {
+            "Id": "Inlet", "Name": "Inlet Temp", "Reading": 25,
+            "Thresholds": {"UpperCritical": {"Reading": 46}}}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).threshold_inventory()
+        records = [r for r in result["records"] if r["sensor_id"] == "Inlet" and r["kind"] == "upper_critical"]
+        self.assertEqual(len(records), 2)
+        self.assertEqual({r["source"] for r in records}, {
+            "/redfish/v1/Chassis/1/Sensors/Thresholds", "/redfish/v1/Chassis/2/Sensors/Thresholds"})
+        self.assertEqual({r["value"] for r in records}, {45, 46})
+        self.assertEqual(result["sources"], ["/redfish/v1/Chassis/1/Sensors", "/redfish/v1/Chassis/2/Sensors"])
 
     def test_sensorless_board_reports_thresholds_unsupported(self):
         tree = resources()
