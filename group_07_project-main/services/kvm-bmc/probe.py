@@ -354,8 +354,9 @@ class RedfishClient:
         for owner in (manager, system, chassis):
             for log in self.try_members(owner, "LogServices", limit=8):
                 log_sequence += 1
-                log_name = (self.short_string(log.get("Id"), 64) or self.short_string(log.get("Name"), 64) or
-                            self.short_string(log.get("@odata.id"), 128) or f"log-{log_sequence}")
+                base_log_name = (self.short_string(log.get("Id"), 64) or self.short_string(log.get("Name"), 64) or
+                                 self.short_string(log.get("@odata.id"), 128) or "log")
+                log_name = f"{base_log_name}#{log_sequence}"
                 for entry in self.try_members(log, "Entries", limit=50):
                     events.append({
                         "id": self.short_string(entry.get("Id")),
