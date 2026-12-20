@@ -932,7 +932,8 @@
 
 <a id="ag08"></a>
 
-- [ ] **AG08 · Implement verification and stop states for repair** · P2 · After [AG07](#ag07)
+- [x] **AG08 · Implement verification and stop states for repair** · P2 · After [AG07](#ag07)
+  - **2026-12-20** [AG08 #236](https://github.com/ShadoHax/ie421fa26/issues/236) · Offline on `codex/236-repair-stop`. The repair journal blocks replay and requires independent boot evidence after a supervised reset. R04/R07 live proof remains open.
   - **Implement** — In the AG07 module connect approved steps to the existing gateway using an injected executor. Store the plan ID, evidence, phase and terminal status. Require an observed boot result, handle timeout as unknown, expose takeover and no automatic replay.
   - **Verify** — Test fake success, rejected approval, takeover during wait, lost reply, restart after dispatch and wrong screen. `make test-playbook test-hub-gateway`. Assert rollback occurs only at known-safe phases.
   - **Write up** — Trace and live-proof checklist for the second original F5 playbook.

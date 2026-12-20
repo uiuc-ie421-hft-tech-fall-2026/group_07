@@ -1225,7 +1225,8 @@
 
 <a id="ag08"></a>
 
-- [ ] **AG08 · Implement verification and stop states for repair** · P2 · After [AG07](#ag07)
+- [x] **AG08 · Implement verification and stop states for repair** · P2 · After [AG07](#ag07)
+  - **2026-12-20** [AG08 #236](https://github.com/ShadoHax/ie421fa26/issues/236) · Offline on `codex/236-repair-stop`. The repair journal blocks replay and requires independent boot evidence after a supervised reset. R04/R07 live proof remains open.
   - **Open** — [`services/kvm-hub/hub.py`](../group_07_project-main/services/kvm-hub/hub.py) → `rollback_boot` · [`services/kvm-hub/playbook.py`](../group_07_project-main/services/kvm-hub/playbook.py) → `verify_outcome` · [`tests/test_playbook.py`](../group_07_project-main/tests/test_playbook.py) → `PlaybookTest` · [Short card](AGENT-TASKS-2026-12-19.md#ag08)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_playbook.PlaybookTest`
   - **Implement** — In the AG07 module connect approved steps to the existing gateway using an injected executor. Store the plan ID, evidence, phase and terminal status. Require an observed boot result, handle timeout as unknown, expose takeover and no automatic replay.

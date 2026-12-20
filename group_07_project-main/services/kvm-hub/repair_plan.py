@@ -1,10 +1,8 @@
-"""Preview-only supervised repair-image plans.
+"""Pure repair preview and a separate durable supervisor with an injected executor."""
 
-This module deliberately has no hub, driver, network, executor or persistence dependency.  It
-binds the exact target, image, boot intent and separately issued approval into one immutable
-preview; a later executor must re-check that identity through the existing orchestration path.
-"""
-
+from contextlib import closing, contextmanager
+import sqlite3
+import time
 import functools
 import hashlib
 import importlib.util
@@ -237,3 +235,153 @@ def build_repair_preview(request):
         },
         "device_calls": 0,
     }
+
+
+class RepairRun:
+    """One immutable approval, one attempt. Only observations can resume after dispatch.
+
+    The caller supplies trusted decisions and fresh target/image evidence, never a
+    request body from a browser. The journal stores no URLs, credentials or frames.
+    """
+
+    def __init__(self, directory, approval_id, clock=time.time):
+        if not _text(approval_id):
+            raise ValueError("missing approval id")
+        self.id = approval_id
+        self.clock = clock
+        self.path = Path(directory) / "repair-runs.sqlite3"
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.path.chmod(0o600)
+            db.execute("CREATE TABLE IF NOT EXISTS runs "
+                       "(id TEXT PRIMARY KEY, power_id TEXT UNIQUE, record TEXT NOT NULL)")
+
+    @contextmanager
+    def _edit(self):
+        # Never hold this transaction over a device call or while awaiting evidence.
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT record FROM runs WHERE id=?", (self.id,)).fetchone()
+            record = json.loads(row[0]) if row else {}
+            yield record
+            if not record:
+                raise ValueError("unknown repair approval")
+            if record.get("state") in ("dispatched", "observing") and self.clock() >= record["deadline"]:
+                record.update(state="unknown", reason="timeout")
+            db.execute("INSERT INTO runs VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                       "power_id=excluded.power_id, record=excluded.record",
+                       (self.id, record.get("power_id"), _canonical(record)))
+
+    def prepare(self, request, before_boot_id):
+        plan = build_repair_preview(dict(request, now=self.clock()))
+        if plan["state"] != "ready" or plan["approval"]["id"] != self.id or not _text(before_boot_id):
+            raise ValueError("a ready, bound preview and previous boot identity are required")
+        with self._edit() as record:
+            if record:
+                raise ValueError("approval already recorded")
+            record.update(plan_id=plan["plan_id"], server=plan["server"], revision=plan["target_revision"],
+                          expires=plan["approval"]["expires_at"], before=before_boot_id,
+                          label=plan["boot"]["expect_label"], state="pending", phase="review", evidence=[])
+        return record
+
+    def status(self):
+        with self._edit() as record:
+            return record
+
+    def takeover(self, actor):
+        if not _text(actor):
+            raise ValueError("missing operator")
+        with self._edit() as record:
+            if record.get("state") in ("pending", "dispatched", "observing"):
+                record.update(state="taken_over", stopped_by=actor)
+        return record
+
+    def dispatch(self, request, actor, role, approval, power, executor):
+        plan = build_repair_preview(dict(request, now=self.clock()))
+        with self._edit() as record:
+            if record.get("state") != "pending":
+                raise ValueError("only a pending plan can start")
+
+            def approved(decision, kind):
+                return (isinstance(decision, dict) and decision.get("approved") is True
+                        and decision.get("actor") == actor and decision.get("kind") == kind
+                        and decision.get("plan_id") == record["plan_id"]
+                        and decision.get("approval_id") == self.id)
+
+            if (not _text(actor) or role not in ("operator", "admin") or plan["state"] != "ready"
+                    or plan["plan_id"] != record["plan_id"] or plan["approval"]["id"] != self.id
+                    or plan["approval"]["expires_at"] != record["expires"]
+                    or not approved(approval, "repair") or not approved(power, "reset")
+                    or not _text(power.get("id")) or power["id"] == self.id
+                    or not _number(power.get("expires_at"))
+                    or self.clock() >= min(record["expires"], power["expires_at"])):
+                record.update(state="denied", reason="approval_or_plan_mismatch")
+                return record
+            record.update(state="dispatched", phase="preflight", actor=actor, power_id=power["id"],
+                          deadline=min(record["expires"], power["expires_at"]))
+
+        def checkpoint(tool, args):
+            with self._edit() as current:
+                index = len(current["evidence"])
+                now = self.clock()
+                if current["state"] != "dispatched" or now >= current["deadline"]:
+                    raise ValueError("repair stopped")
+                if tool == "rollback":
+                    # MED01 can clear the override after uncertain power, never eject.
+                    if args.get("server") != current["server"] or not (
+                        (args.get("action") == "clear_override" and index in (2, 3)) or
+                        (args.get("action") == "eject" and index in (1, 2))
+                    ):
+                        raise ValueError("unsafe rollback")
+                    current.setdefault("rollback_steps", []).append(args["action"])
+                    return
+                if index >= 3:
+                    raise ValueError("unexpected extra step")
+                step = plan["phases"][index]
+                if tool != step["tool"] or args != step["args"]:
+                    raise ValueError("unexpected repair action")
+                current["phase"] = step["id"]
+                current["evidence"].append({"phase": step["id"], "sent_at": now})
+                if tool == "power":
+                    current["deadline"] = now + plan["boot"]["timeout_seconds"]
+
+        try:
+            executor(plan, actor, checkpoint)
+        except Exception as error:
+            with self._edit() as current:
+                if current["state"] == "dispatched":
+                    rollback = getattr(error, "rollback", None) or {}
+                    current.update(state="unknown", reason="dispatch_incomplete",
+                                   rollback=rollback.get("media_decision"))
+            return current
+        with self._edit() as current:
+            if current["state"] == "dispatched":
+                if current["phase"] == "power-into-image":
+                    current.update(state="observing", phase="observe-recovery")
+                else:
+                    current.update(state="unknown", reason="missing_dispatch_evidence")
+        return current
+
+    def observe(self, evidence):
+        """Only an independent, fresh observation from the approved endpoint closes a run."""
+        with self._edit() as record:
+            if record.get("state") not in ("dispatched", "observing"):
+                return record
+            now = self.clock()
+            if now >= record["deadline"]:
+                record.update(state="unknown", reason="timeout")
+            elif record["phase"] not in ("power-into-image", "observe-recovery"):
+                record.update(state="unknown", reason="incomplete_sequence")
+            elif (not isinstance(evidence, dict) or evidence.get("source") != "console"
+                  or evidence.get("server") != record["server"]
+                  or evidence.get("target_revision") != record["revision"]
+                  or not _number(evidence.get("observed_at"))
+                  or not record["evidence"][-1]["sent_at"] < evidence["observed_at"] <= now
+                  or evidence.get("label") != record["label"] or not _text(evidence.get("boot_id"))
+                  or evidence["boot_id"] == record["before"]):
+                record.update(state="unknown", reason="unverified_observation")
+            else:
+                record.update(state="verified", phase="observe-recovery")
+                record["evidence"].append({key: evidence[key] for key in
+                                           ("source", "observed_at", "boot_id", "label")})
+        return record
