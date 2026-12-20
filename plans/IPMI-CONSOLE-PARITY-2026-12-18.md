@@ -51,8 +51,8 @@ The first slice therefore closes real representation and coverage gaps rather th
 | Virtual floppy/USB image | **missing** | The product models the CD/DVD use case. It does not implement ATEN floppy image upload/mount semantics. |
 | Java iKVM Virtual Storage streaming | **missing** | The client-streamed virtual-storage protocol is not implemented. The hub's network-share CD path is the supported substitute, not protocol parity. |
 | Virtual Media Attach Mode / remote session settings | **missing** | The product depends on the BMC already permitting virtual media; it cannot inspect or change attach mode or related remote-session settings. |
-| Alerts / alert destinations | **missing** | ATEN alert tables, test alerts, and deletion are absent. The hub monitor can notify people, but that is a product feature, not BMC alert parity. |
-| Platform event filters/actions (PEF) | **missing** | No event-filter, alert-policy, or action model exists. |
+| Alerts / alert destinations | **partial** | PAR05 adds a read-only inventory model for IPMI LAN alert slots and ATEN alert-table state, with redacted SMTP/credential fields and no test-alert path. Test alerts, edits, deletion, and UI/MCP exposure remain absent. The hub monitor can notify people, but that is a product feature, not BMC alert parity. |
+| Platform event filters/actions (PEF) | **partial** | PAR05 adds a read-only event-filter, alert-policy and inert action model with reference resolution. Writes, disruptive-action enablement and UI/MCP exposure remain absent. |
 | Date, time, and NTP | **missing** | No read or write. |
 | LDAP authentication | **missing** | No read or write. |
 | Active Directory authentication | **missing** | No read or write. |
@@ -61,7 +61,7 @@ The first slice therefore closes real representation and coverage gaps rather th
 | Network configuration read | **partial** | `get_bmc_network` reads `lan print` plus Supermicro dedicated/shared/failover mode. The first slice expands parsing to IPv4, gateways, VLAN, ARP, authentication/cipher, and lockout fields. IPv6, hostname, DNS, RMCP port, link details, and the web-only network form are not fully modeled. |
 | Network configuration write | **missing** | No static/DHCP, VLAN, DNS, hostname, IPv6, or LAN-interface write exists. |
 | Dynamic DNS | **missing** | No read or write. |
-| SMTP server settings | **missing** | No read or write. Again, hub notifications are not BMC SMTP parity. |
+| SMTP server settings | **partial** | PAR05 reads ATEN SMTP service state without usernames/passwords or sender-content exposure. No write exists. Again, hub notifications are not BMC SMTP parity. |
 | SSL certificate inspect/upload | **missing** | No certificate expiry/identity read and no upload. This is one of the clearest remaining operational gaps. |
 | User list | **partial** | IPMI `user list` is modeled. Before this branch it was only embedded in `get_bmc_network`; the slice adds dedicated read-only `get_bmc_users`. It reports IDs, names, channel privilege, callin, link-auth, and IPMI-messaging flags, never passwords. |
 | User add/modify/delete | **missing** | No write path. The ATEN form and IPMI user commands both need careful privilege and password handling before this is safe. |

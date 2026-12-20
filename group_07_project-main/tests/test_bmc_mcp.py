@@ -28,6 +28,7 @@ SERVICE = ROOT / "services/kvm-mcp"
 FAKE_IPMITOOL = Path(__file__).resolve().parent / "fixtures/fake_ipmitool.py"
 sys.path.insert(0, str(SERVICE))
 
+import alert_inventory  # noqa: E402
 import detect  # noqa: E402
 import ipmi  # noqa: E402
 import read_adapter  # noqa: E402
@@ -97,6 +98,7 @@ class FakeAtenWeb(http.server.ThreadingHTTPServer):
         self.requests = []
         self.preview_requested = False
         self.preview_bmp = make_bmp(320, 200)
+        self.alert_forms = True
         super().__init__(("127.0.0.1", 0), self.Handler)
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -152,6 +154,12 @@ class FakeAtenWeb(http.server.ThreadingHTTPServer):
                                {"Set-Cookie": "SID=goodsid; path=/"})
                 else:
                     self.reply(200, b"<html>login failed</html>")
+            elif self.path == "/cgi/ipmi.cgi" and body.startswith("CONFIG_INFO.XML=(0,0)&") and self.server.alert_forms:
+                fixture = Path(__file__).resolve().parent / "fixtures" / "aten_smtp_config_info.xml"
+                self.reply(200, fixture.read_bytes())
+            elif self.path == "/cgi/ipmi.cgi" and body.startswith("ALERT_INFO.XML=(0,0)&") and self.server.alert_forms:
+                fixture = Path(__file__).resolve().parent / "fixtures" / "aten_alert_info.xml"
+                self.reply(200, fixture.read_bytes())
             else:
                 self.reply(404)
 
@@ -269,6 +277,143 @@ class ParserTest(unittest.TestCase):
                                     "ipmi_messaging": False, "privilege": "Unknown (0x00)"})
         self.assertEqual(users[1]["name"], "ADMIN")
 
+    def test_alert_inventory_model_resolves_read_only_references_and_redacts_credentials(self):
+        smtp_xml = ("<IPMI><CONFIG_INFO><SERVICE SMTP_SERVER='192.0.2.25' SMTP_PORT='587' "
+                    "MAIL_USR='bmc' MAIL_PWD='PAR05_SMTP_SECRET' SMTP_SSL='1'/></CONFIG_INFO></IPMI>")
+        alert_xml = ("<IPMI><ALERT><PET IP0='' IP1='192.0.2.20'/>"
+                     "<SMTP ADDR0='' ADDR1='alerts@example.com' SUB1='bmc alert' MSG1='fixture' "
+                     "FROM0='bmc@example.com' FROM1='bmc@example.com'/>"
+                     "<SEVERITY S0='00' S1='10'/></ALERT></IPMI>")
+        with patch("smtplib.SMTP", side_effect=AssertionError("delivery attempted")):
+            inventory = alert_inventory.build_alert_inventory(
+                info=alert_inventory.parse_pef_info(self.fixture("PEF_INFO")),
+                status=alert_inventory.parse_pef_status(self.fixture("PEF_STATUS")),
+                destinations=alert_inventory.parse_lan_alert_print(self.fixture("LAN_ALERTS")),
+                policies=alert_inventory.parse_pef_policy(self.fixture("PEF_POLICY")),
+                filters=alert_inventory.parse_pef_filter_list(self.fixture("PEF_FILTER_LIST")),
+                smtp=alert_inventory.parse_aten_smtp_config(smtp_xml, alert_xml))
+        self.assertEqual(inventory["inventory_source"], "bmc-native")
+        self.assertEqual(inventory["hub_monitor_notifications"], "separate")
+        self.assertEqual(inventory["delivery"], "inventory-only")
+        self.assertTrue(inventory["status"]["pef_enabled"])
+        self.assertTrue(inventory["destinations"][0]["empty"])
+        self.assertTrue(inventory["destinations"][1]["configured"])
+        self.assertEqual(inventory["references"]["policies_to_destinations"],
+                         [{"policy": 1, "destination": 1, "candidates": [1], "state": "resolved"}])
+        self.assertEqual(inventory["references"]["filters_to_policies"],
+                         [{"filter": 1, "policy_set": 1, "policies": [1], "state": "resolved"}])
+        self.assertFalse(inventory["policies"][0]["event_specific"])
+        self.assertEqual(inventory["smtp"]["state"], "configured")
+        self.assertEqual(inventory["smtp"]["recipient_slots"], 1)
+        self.assertTrue(inventory["smtp"]["username_present"])
+        self.assertTrue(inventory["smtp"]["password_present"])
+        aten_slots = alert_inventory.parse_aten_alert_info(alert_xml)
+        self.assertFalse(aten_slots[0]["enabled"])
+        unknown_aten = alert_inventory.parse_aten_alert_info(alert_xml.replace("S1='10'", "S1='40'"))[1]
+        self.assertTrue(unknown_aten["severity_unknown"])
+        self.assertIsNone(unknown_aten["enabled"])
+        self.assertTrue(unknown_aten["partial"])
+        self.assertEqual(aten_slots[1]["severity"], "critical")
+        self.assertTrue(aten_slots[1]["enabled"])
+        self.assertEqual(aten_slots[1]["email_address"], "alerts@example.com")
+        hex_slot = alert_inventory.parse_aten_alert_info(
+            '<IPMI><ALERT><PET IPa="192.0.2.30"/><SMTP ADDRa="a@example.com"/><SEVERITY Sa="08"/></ALERT></IPMI>')[0]
+        self.assertEqual(hex_slot["slot"], 10)
+        self.assertEqual(hex_slot["severity"], "warning")
+        firmware_unknown = alert_inventory.parse_aten_alert_info(alert_xml.replace("S1='10'", "S1='ff'"))[1]
+        self.assertEqual(firmware_unknown["severity"], "unknown")
+        self.assertTrue(firmware_unknown["severity_unknown"])
+        self.assertTrue(firmware_unknown["partial"])
+        encoded = json.dumps(inventory)
+        self.assertNotIn("PAR05_SMTP_SECRET", encoded)
+        self.assertNotIn("public", encoded)
+        numeric_community = alert_inventory.parse_pef_policy(self.fixture("PEF_POLICY").replace("public", "123"))[0]
+        self.assertTrue(numeric_community["community_present"])
+        self.assertEqual(numeric_community["ack_timeout"], 10)
+        self.assertEqual(numeric_community["ip_address"], "192.0.2.20")
+        without_community = alert_inventory.parse_pef_policy(self.fixture("PEF_POLICY").replace("PET | public |", "PET |"))[0]
+        self.assertFalse(without_community["community_present"])
+        self.assertFalse(without_community["partial"])
+        self.assertEqual(without_community["ack_timeout"], 10)
+        self.assertEqual(without_community["ip_address"], "192.0.2.20")
+        missing_service = alert_inventory.parse_aten_smtp_config("<IPMI><CONFIG_INFO/></IPMI>")
+        self.assertEqual(missing_service["state"], "unknown")
+        self.assertFalse(hasattr(alert_inventory, "send_test_alert"))
+        serial_policy = alert_inventory.parse_pef_policy(
+            " 3 | 2 | enabled | Match-always | 1 | Serial/Modem (RS-232) | TAP page | 10 | 3 | 5550100-private\n")[0]
+        self.assertTrue(serial_policy["partial"])
+        self.assertEqual(serial_policy["ack_timeout"], 10)
+        encoded_serial = json.dumps(serial_policy)
+        self.assertNotIn("5550100-private", encoded_serial)
+        self.assertFalse(hasattr(alert_inventory, "deliver_alert"))
+
+    def test_alert_inventory_marks_duplicate_unresolved_unknown_and_disabled_records(self):
+        second_block = self.fixture("LAN_ALERTS").split("\n\n", 1)[1]
+        duplicate_destination = second_block.replace("192.0.2.20", "192.0.2.21").replace(
+            "00:25:90:ff:ff:01", "00:25:90:ff:ff:02")
+        destinations = alert_inventory.parse_lan_alert_print(self.fixture("LAN_ALERTS") + "\n" + duplicate_destination)
+        policies = alert_inventory.parse_pef_policy(self.fixture("PEF_POLICY") + " 2 | 1 | disabled | Match-always | 1 | 802.3 LAN | PET | 10 | 3 | 192.0.2.21 | 00:25:90:ff:ff:02\n")
+        filter_text = self.fixture("PEF_FILTER_LIST").replace("Non-recoverable", "0x07").replace(
+            "Alert | 1", "Alert,Power-off,0x20 | 99")
+        filters = alert_inventory.parse_pef_filter_list(filter_text)
+        inventory = alert_inventory.build_alert_inventory(
+            info=alert_inventory.parse_pef_info(self.fixture("PEF_INFO")),
+            status=alert_inventory.parse_pef_status(self.fixture("PEF_STATUS")),
+            destinations=destinations,
+            policies=policies,
+            filters=filters)
+        self.assertEqual(inventory["duplicate_slots"]["destinations"], [1])
+        self.assertTrue(next(item for item in inventory["destinations"] if item["slot"] == 1)["duplicate"])
+        disabled = next(item for item in inventory["policies"] if item["slot"] == 2)
+        self.assertFalse(disabled["enabled"])
+        self.assertFalse(disabled["partial"])
+        active = inventory["filters"][0]
+        self.assertTrue(active["severity_unknown"])
+        actions = {action["raw"]: action for action in active["actions"]}
+        self.assertTrue(actions["Power-off"]["destructive"])
+        self.assertTrue(actions["Power-off"]["inert"])
+        self.assertTrue(actions["0x20"]["unknown"])
+        unknown_state = alert_inventory.parse_pef_filter_list(
+            " 4 | mediated | Fan | Any | Critical | Discrete | Any | Alert | 1\n")[0]
+        self.assertIsNone(unknown_state["enabled"])
+        self.assertTrue(unknown_state["partial"])
+        unknown_only = alert_inventory.parse_pef_filter_list(
+            " 5 | enabled, configurable | Fan | Any | Critical | Discrete | Any | \n")[0]
+        self.assertEqual(unknown_only["actions"], [])
+        self.assertTrue(unknown_only["partial"])
+        self.assertTrue(actions["0x20"]["inert"])
+        self.assertIsNone(actions["0x20"]["destructive"])
+        self.assertEqual(inventory["references"]["filters_to_policies"][0]["state"], "unresolved")
+        self.assertTrue(active["partial"])
+        power_only = alert_inventory.parse_pef_filter_list(
+            " 3 | enabled, pre-configured | Fan | Any | Critical | Discrete | Any | Power-off\n")[0]
+        self.assertFalse(power_only["partial"])
+        self.assertTrue(power_only["preconfigured"])
+        self.assertTrue(power_only["sensor_number_any"])
+        self.assertIsNone(power_only["policy_set"])
+        power_inventory = alert_inventory.build_alert_inventory(filters=[power_only])
+        self.assertEqual(power_inventory["references"]["filters_to_policies"], [])
+        self.assertFalse(any("filter slot 3" in issue for issue in power_inventory["issues"]))
+        self.assertTrue(inventory["partial"])
+
+    def test_alert_inventory_adapter_bounds_output_without_secret_shaped_fields(self):
+        inventory = alert_inventory.build_alert_inventory(
+            info=alert_inventory.parse_pef_info(self.fixture("PEF_INFO")),
+            status=alert_inventory.parse_pef_status(self.fixture("PEF_STATUS")),
+            destinations=alert_inventory.parse_lan_alert_print(self.fixture("LAN_ALERTS")),
+            policies=alert_inventory.parse_pef_policy(self.fixture("PEF_POLICY")),
+            filters=alert_inventory.parse_pef_filter_list(self.fixture("PEF_FILTER_LIST")))
+        inventory["smtp"]["password"] = "PAR05_ADAPTER_SECRET"
+        inventory["policies"][0]["community"] = "public"
+        result = alert_inventory.adapt_alert_inventory(
+            lambda: inventory, server="x9", driver="supermicro-x9", source="test", clock=lambda: 1.0)
+        self.assertEqual(result.status, "supported")
+        encoded = json.dumps(result.as_dict())
+        self.assertNotIn("PAR05_ADAPTER_SECRET", encoded)
+        self.assertNotIn("public", encoded)
+        self.assertEqual(result.fields["delivery"], "inventory-only")
+        self.assertEqual(result.fields["references"]["filters_to_policies"][0]["policies"], [1])
+
     def test_stderr_classification(self):
         self.assertEqual(ipmi.classify_stderr("Error: Unable to establish IPMI v2 / RMCP+ session")[0], "session")
         self.assertEqual(ipmi.classify_stderr("RAKP 2 message indicates an error : unauthorized name\n"
@@ -338,6 +483,17 @@ class ReadAdapterTest(unittest.TestCase):
         self.assertEqual(output["reason"], fixture["expected_reason"])
         self.assertEqual(output["fields"], {})
         self.assertEqual(driver.calls, 0)
+
+    def test_x9_alert_inventory_fixture_round_trips_through_the_adapter(self):
+        fixture = self.fixture("x9-alert-inventory.json")
+        result = alert_inventory.adapt_alert_inventory(
+            lambda: fixture["raw"], server=fixture["server"], driver=fixture["driver"],
+            source=fixture["source"], clock=lambda: 1700000000.25)
+        output = result.as_dict()
+        self.assert_exact_result_shape(output)
+        self.assertEqual(output["status"], "supported")
+        self.assertEqual(output["fields"], fixture["expected_fields"])
+        self.assertNotIn("public", json.dumps(output))
 
     def test_policy_denial_is_classified_before_driver_invocation(self):
         fixture = self.fixture("x9-power.json")
@@ -557,6 +713,56 @@ class X9DriverTest(unittest.TestCase):
     def test_x9_rejects_pue_fan_mode(self):
         with self.assertRaises(ipmi.IpmiError):
             self.driver.set_fan_mode("pue")
+
+    def test_alert_inventory_raises_transport_or_auth_failure_when_no_read_succeeds(self):
+        driver = supermicro.SupermicroX9Driver(self.work.target(password="nope"))
+        with self.assertRaises(ipmi.IpmiError) as caught:
+            driver.alert_inventory()
+        self.assertEqual(caught.exception.kind, "auth")
+        self.assertEqual(len(self.work.read_state()["calls"]), 1)
+
+    def test_alert_inventory_uses_read_only_ipmi_commands(self):
+        inventory = self.driver.alert_inventory()
+        self.assertEqual(inventory["delivery"], "inventory-only")
+        self.assertEqual(inventory["references"]["filters_to_policies"][0]["state"], "resolved")
+        calls = [" ".join(call["argv"]) for call in self.work.read_state()["calls"]]
+        self.assertTrue(any("lan alert print 1" in call for call in calls))
+        self.assertTrue(any("pef policy list" in call for call in calls))
+        self.assertTrue(any("pef filter list" in call for call in calls))
+        self.assertFalse(any("lan alert set" in call or "test alert" in call or "pef set" in call for call in calls))
+
+    def test_alert_inventory_merges_read_only_aten_smtp_and_alert_slots(self):
+        web = FakeAtenWeb()
+        self.addCleanup(web.close)
+        driver = supermicro.SupermicroX9Driver(self.work.target(web=web.base))
+        inventory = driver.alert_inventory()
+        self.assertEqual(inventory["smtp"]["server"], "192.0.2.25")
+        self.assertEqual(inventory["smtp"]["port"], 587)
+        self.assertTrue(inventory["smtp"]["password_present"])
+        slot1 = next(item for item in inventory["destinations"] if item["slot"] == 1)
+        self.assertEqual(slot1["severity"], "critical")
+        self.assertTrue(slot1["enabled"])
+        self.assertEqual(slot1["email_address"], "alerts@example.com")
+        self.assertEqual(slot1["ip_address"], "192.0.2.20")  # IPMI LAN alert detail is retained
+        encoded = json.dumps(inventory)
+        self.assertNotIn("PAR05_SYNTHETIC_PASSWORD", encoded)
+        web_posts = [request for request in web.requests if request[0] == "POST"]
+        self.assertTrue(any(request[1] == "/cgi/ipmi.cgi" and "ALERT_INFO.XML" in request[2] for request in web_posts))
+        self.assertFalse(any(request[1] in ("/cgi/send_test_alert.cgi", "/cgi/config_alert.cgi", "/cgi/config_smtp.cgi")
+                             for request in web_posts))
+
+    def test_alert_inventory_keeps_ipmi_inventory_when_optional_aten_forms_are_absent(self):
+        web = FakeAtenWeb()
+        self.addCleanup(web.close)
+        web.alert_forms = False
+        driver = supermicro.SupermicroX9Driver(self.work.target(web=web.base))
+        inventory = driver.alert_inventory()
+        self.assertEqual(inventory["references"]["filters_to_policies"][0]["state"], "resolved")
+        self.assertEqual(inventory["smtp"]["state"], "unknown")
+        self.assertEqual(inventory["source_errors"]["smtp"], "failed")
+        self.assertEqual(inventory["source_errors"]["aten_alert_info"], "failed")
+        self.assertNotIn("aten-web-smtp", inventory["sources"])
+        self.assertNotIn("aten-web-alert-info", inventory["sources"])
 
     def test_boot_device_and_power(self):
         initial = self.driver.boot_device()

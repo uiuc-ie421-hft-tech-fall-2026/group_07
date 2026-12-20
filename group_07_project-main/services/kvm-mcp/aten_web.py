@@ -99,6 +99,43 @@ def share_url(config):
     return "smb://" + config["host"] + config["path"].replace("\\", "/")
 
 
+def alert_inventory(driver):
+    """Read ATEN SMTP and alert-table state without changing or testing alerts."""
+    import alert_inventory as inventory
+    errors = {}
+    with session(driver) as web_session:
+        try:
+            config_text = post(web_session, "/cgi/ipmi.cgi", "CONFIG_INFO.XML=(0,0)&time_stamp=" + stamp(), FORM)
+        except IpmiError as error:
+            config_text = None
+            errors["smtp"] = error.kind
+        try:
+            alert_text = post(web_session, "/cgi/ipmi.cgi", "ALERT_INFO.XML=(0,0)&time_stamp=" + stamp(), FORM)
+        except IpmiError as error:
+            alert_text = None
+            errors["aten_alert_info"] = error.kind
+    smtp = None
+    destinations = []
+    alert_valid = alert_text is not None
+    if alert_text is not None:
+        try:
+            destinations = inventory.parse_aten_alert_info(alert_text)
+        except ValueError:
+            alert_valid = False
+            errors["aten_alert_info"] = "malformed_response"
+    if config_text is not None:
+        try:
+            smtp = inventory.parse_aten_smtp_config(config_text, alert_text if alert_valid else None)
+        except ValueError:
+            errors["smtp"] = "malformed_response"
+    sources = []
+    if smtp is not None:
+        sources.append("aten-web-smtp")
+    if alert_valid:
+        sources.append("aten-web-alert-info")
+    return {"smtp": smtp, "destinations": destinations, "source_errors": errors, "sources": sources}
+
+
 # --- console preview ----------------------------------------------------------------------
 
 def screenshot(driver, wait=6.0):

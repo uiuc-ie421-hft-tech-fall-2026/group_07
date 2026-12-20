@@ -78,6 +78,9 @@ operational network secrets. The initial files are:
 - `x10-power.json` — complete synthetic X10 power-state read.
 - `unsupported-power.json` — unsupported capability; the test asserts zero
   driver invocations.
+- `x9-alert-inventory.json` — PAR05 synthetic alert/PEF inventory with
+  documentation/example addresses and credential/community values already
+  reduced to presence metadata.
 
 Each fixture names its `operation`, `server`, `driver`, `source`, raw
 scrubbed input and expected safe output or expected refusal. PAR03–PAR10
