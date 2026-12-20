@@ -1011,7 +1011,7 @@ class Handler(BaseHTTPRequestHandler):
     def console_api(self, method, path):
         try:
             # A revoked operator session must not outlive sign-out in the fleet cache.
-            fresh = path.endswith(("/serial", "/power")) or path == "agent/decide"
+            fresh = path.endswith(("/serial", "/power", "/identify")) or path == "agent/decide"
             user = self.service.console_user(self.headers.get("Cookie", ""), fresh=fresh)
         except ConsoleUnavailable:
             return self.send_json(503, {"error": "the console's sign-in service is not answering; try again shortly"},
@@ -1218,6 +1218,36 @@ class Handler(BaseHTTPRequestHandler):
                 except IpmiError as error:
                     return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
                 return self.send_json(200, result)
+            match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/identify", path)
+            if match and method == "POST":
+                # Bounded chassis identify (PAR13): a timed blink request, never the forced
+                # continuous mode. Same target-bound confirmation as power, so a stale page
+                # cannot blink a re-aimed machine.
+                if not need("operator"):
+                    return
+                server = match.group(1)
+                target = service.hub.targets.get(server)
+                if not target:
+                    return self.send_json(404, {"error": "server not found"})
+                if self.headers.get_content_type() != "application/json":
+                    return self.send_json(415, {"error": "expected application/json"})
+                body = self.read_json()
+                seconds = body.get("seconds")
+                if not isinstance(seconds, int) or isinstance(seconds, bool) or not 0 <= seconds <= 255:
+                    return self.send_json(400, {"error": "seconds must be an integer from 0 (off) to 255"})
+                expected = {"server": server, "host": target["host"], "seconds": seconds,
+                            "endpoint": target_config.control_endpoint(target)}
+                if body.get("confirm") != expected:
+                    return self.send_json(409, {"error": "Check the server address and confirm the identify request again."})
+                try:
+                    result, _ = service.hub.call("identify_led", {"server": server, "seconds": seconds, "force": False},
+                                                 caller={"name": "console:" + name, "access": "control"})
+                except mcp.ToolError as error:
+                    return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 400),
+                                          {"error": str(error)})
+                except IpmiError as error:
+                    return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
+                return self.send_json(200, result)
             match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/(sensors|events)", path)
             if match and method == "GET":
                 server, kind = match.groups()
@@ -1230,6 +1260,40 @@ class Handler(BaseHTTPRequestHandler):
                 except (IpmiError, mcp.ToolError) as error:
                     return self.send_json(503, {"error": str(error)})
                 return self.send_json(200, result)
+            match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/(boot-device|users|network)", path)
+            if match and method == "GET":
+                # PAR10 named reads: fixed route -> fixed tool -> reviewed top-level fields only.
+                # Role is enforced before any target resolution or driver invocation: account
+                # details are admin-only, network configuration operator-only, the boot device
+                # is as harmless as the sensor readings any signed-in role already sees.
+                server, kind = match.groups()
+                tool, minimum, fields = {
+                    "boot-device": ("get_boot_device", None,
+                                    ("server", "device", "device_label", "persistent", "efi", "valid")),
+                    "users": ("get_bmc_users", "admin", ("server", "channel", "count", "users")),
+                    "network": ("get_bmc_network", "operator", ("server", "lan", "interface_mode")),
+                }[kind]
+                if minimum and not need(minimum):
+                    return
+                if server not in service.hub.targets:
+                    return self.send_json(404, {"error": "server not found"})
+                arguments = {"server": server}
+                if kind == "users":
+                    arguments["channel"] = 1
+                try:
+                    result, _ = service.hub.call(tool, arguments,
+                                                 caller={"name": "console:" + name, "access": "read"})
+                except mcp.ToolError as error:
+                    # unsupported is permanent for this driver (a Redfish-only target cannot
+                    # answer an IPMI LAN read); retrying cannot recover it, unlike a timeout.
+                    return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 503),
+                                          {"error": str(error)})
+                except IpmiError as error:
+                    return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
+                if not isinstance(result, dict) or result.get("server") != server:
+                    # Never deliver a payload belonging to another target, whatever the driver did.
+                    return self.send_json(503, {"error": "read result does not match the requested server"})
+                return self.send_json(200, {key: result[key] for key in fields if key in result})
             if path == "fleet/refresh" and method == "POST":
                 # Any signed-in role: it only repeats the read-only BMC checks a viewer already sees
                 # (as GET bmc/<server>/sensors does), and a server already being checked is skipped.

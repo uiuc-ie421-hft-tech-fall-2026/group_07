@@ -1921,3 +1921,19 @@ html.perf-mode .rack-intro, html.perf-mode .rack-detail { backdrop-filter: none;
 .thermal-camera-hottest { position: absolute; width: 10px; height: 10px; margin: -7px 0 0 -7px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #000; pointer-events: none; }
 .thermal-camera-scale { display: flex; align-items: center; gap: 8px; max-width: 640px; margin-top: 6px; font-size: 12px; }
 .thermal-camera-scale-bar { flex: 1; height: 10px; border-radius: 3px; background: linear-gradient(to right, #000, #28006e 18%, #8c0096 38%, #dc3228 58%, #fa9600 78%, #ffdc3c 92%, #ffffeb); }
+
+/* Server information panel (PAR11) */
+.server-info-panel { margin: 12px 0; padding: 12px 14px; border: 1px solid #2c3a30; border-radius: 8px; }
+.server-info-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.server-info-head h2 { margin: 0 0 8px; font-size: 1.1rem; }
+.server-info-domain { margin-top: 10px; }
+.server-info-domain h3 { margin: 0 0 4px; font-size: 0.95rem; }
+.server-info-domain dl { display: grid; grid-template-columns: minmax(90px, auto) 1fr; gap: 2px 14px; margin: 0; }
+.server-info-domain dt { color: #8fa897; }
+.server-info-domain dd { margin: 0; overflow-wrap: anywhere; }
+.server-info-error { color: #d98c8c; }
+.server-info-age { font-size: 0.8rem; margin: 2px 0 0; }
+@media (max-width: 700px) {
+  .server-info-domain dl { grid-template-columns: 1fr; }
+  .server-info-domain dt { margin-top: 4px; }
+}
