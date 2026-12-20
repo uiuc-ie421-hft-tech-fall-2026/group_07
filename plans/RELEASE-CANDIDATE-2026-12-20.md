@@ -43,7 +43,7 @@ Issue [#246](https://github.com/ShadoHax/ie421fa26/issues/246) / RUN02. This is 
 | `kvm-monitor` | No watched-file diff | `services/kvm-monitor` unchanged | None expected; last user-facing notes describe it as disabled, but current state is unverified |
 | `kvm-uplink` | No watched-file diff | `scripts/uplink_failover.py` unchanged | None expected; current enabled state is unverified |
 
-The fixture suite checks the same activation rules for changed web/hub/monitor/uplink/USB inputs, unchanged stopped services, clean-exit network helpers, failed restarts, rollback and upload migration. It does not prove this exact production unit set.
+The fixture suite checks the same activation rules for changed web/hub/monitor/uplink/USB inputs, unchanged stopped services, clean-exit network helpers, failed restarts, rollback and upload migration. Its fake activation log matches the selective-restart model: the combined fixture tree restart was exactly `kvm-web` then `kvm-hub`; isolated hub, web and pinout changes each restarted only their owning service; unchanged USB did not restart; and a USB-script change restarted `kvm-usb` before `kvm-web`. The fixture does not prove this exact production unit set or the state of optional units.
 
 ## Component delta table
 
