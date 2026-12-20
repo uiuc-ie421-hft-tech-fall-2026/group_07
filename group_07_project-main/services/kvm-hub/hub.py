@@ -286,6 +286,90 @@ def boot_lock(hub, server):
         return hub.vmedia_boot_locks.setdefault(server, threading.Lock())
 
 
+def fan_lock(hub, server):
+    """The per-server lock serializing gateway fan writes (not the driver cache lock)."""
+    with hub.lock:
+        if not hasattr(hub, "fan_write_locks"):
+            hub.fan_write_locks = {}
+        return hub.fan_write_locks.setdefault(server, threading.Lock())
+
+
+SIDECAR_URL = "http://127.0.0.1:8002"
+
+
+def fan_sidecar_state(url=None, timeout=2.0):
+    """Probe the fan-control sidecar's ownership evidence.
+
+    None means unreachable — and unreachable means ownership is unknown, never that the
+    controller is absent. Only a reached sidecar's own state can say what it owns.
+    """
+    base = (url or os.environ.get("KVM_BMC_SIDECAR_URL") or SIDECAR_URL).rstrip("/")
+    try:
+        with urllib.request.urlopen(urllib.request.Request(base + "/fans"), timeout=timeout) as response:
+            state = json.loads(response.read(1 << 20))
+    except Exception:
+        return None
+    return state if isinstance(state, dict) else None
+
+
+def fan_ownership(target, state):
+    """Reduce sidecar evidence to one fleet target's fan-ownership picture.
+
+    `controlled` is three-valued: True — the controller is engaged on this target, so a manual
+    duty write would compete with it; False — the evidence says no controller owns this target;
+    None — ownership is ambiguous (no probe answer), and ambiguity must block writes. When the
+    sidecar watches a different machine its engagement is evidence about that machine, never
+    about this one, so a mismatch is not control of this target.
+    """
+    if not isinstance(state, dict):
+        return {"probe": "unreachable", "controlled": None}
+    sidecar = state.get("sidecar") if isinstance(state.get("sidecar"), dict) else {}
+    host = sidecar.get("host")
+    controls = bool(host) and host == (target or {}).get("host")
+    return {
+        "probe": "reached",
+        "sidecar_host": host,
+        "controls_this_target": controls,
+        "engaged": state.get("engaged") is True,
+        "controlled": (state.get("engaged") is True) if controls else False,
+        "ownership_blocked": state.get("ownership_blocked") is True,
+        "controller_mode": state.get("mode"),
+        "observed_mode": state.get("observed_mode"),
+        "sample_fresh": state.get("sample_fresh") is True,
+        "telemetry_stale": sidecar.get("stale"),
+    }
+
+
+def fan_write_eligibility(result, ownership):
+    """The gateway's single source of truth for whether fan writes may be proposed.
+
+    Every reason is stated, never just a boolean: the panel shows why a control is dead.
+    Thermal evidence means the target's own fan sensors answered in the fresh status read;
+    without it a duty change is flying blind. Ownership ambiguity blocks everything.
+    """
+    reasons = []
+    if ownership.get("controlled") is None:
+        reasons.append("the fan controller's ownership is unknown (its sidecar did not answer)")
+    elif ownership.get("controlled"):
+        reasons.append("the automatic fan controller owns this target; a manual write would compete with it")
+    if ownership.get("ownership_blocked"):
+        reasons.append("the fan controller's ownership evidence is damaged")
+    if not isinstance(result, dict) or result.get("mode") is None:
+        reasons.append("the current fan mode could not be read")
+    # get_fan_status puts the sensor list itself under "fans"; a dict there is the error carrier.
+    fans = result.get("fans") if isinstance(result, dict) else None
+    if not isinstance(fans, list):
+        reasons.append("no fresh fan telemetry from this target")
+    zones = result.get("zones") if isinstance(result, dict) else None
+    duty_reasons = list(reasons)
+    if not isinstance(zones, list) or not zones:
+        duty_reasons.append("no zone duty readback is available")
+    return {
+        "mode": {"eligible": not reasons, "reasons": reasons},
+        "duty": {"eligible": not duty_reasons, "reasons": duty_reasons},
+    }
+
+
 def rollback_boot(hub, server, caller, media_before, clear_override=True, eject_media=True):
     """Undo what a failed boot sequence changed, using the exact pre-boot media evidence.
 
@@ -1012,7 +1096,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             # A revoked operator session must not outlive sign-out in the fleet cache.
             fresh = path.endswith(("/serial", "/power", "/identify")) or path == "agent/decide" \
-                    or (method == "POST" and path.endswith("/boot-device"))
+                    or (method == "POST" and path.endswith(("/boot-device", "/fan-mode", "/fan-duty")))
             user = self.service.console_user(self.headers.get("Cookie", ""), fresh=fresh)
         except ConsoleUnavailable:
             return self.send_json(503, {"error": "the console's sign-in service is not answering; try again shortly"},
@@ -1316,6 +1400,115 @@ class Handler(BaseHTTPRequestHandler):
                 except IpmiError as error:
                     return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
                 return self.send_json(200, result)
+            match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/fan-(mode|duty)", path)
+            if match and method == "POST":
+                # Guarded per-target fan writes (PAR14). Same shape as controlled boot editing:
+                # exact target-bound confirmation, a reviewed-state echo re-checked against a
+                # fresh read under the per-server fan lock, then one write and a readback.
+                # On top of that, fan writes answer to ownership and evidence: an unreachable
+                # sidecar means unknown ownership and unknown ownership means no write; an
+                # engaged controller on this target means the automatic writer owns the zone;
+                # and without fresh fan telemetry a duty change is flying blind.
+                if not need("operator"):
+                    return
+                server, kind = match.groups()
+                target = service.hub.targets.get(server)
+                if not target:
+                    return self.send_json(404, {"error": "server not found"})
+                if self.headers.get_content_type() != "application/json":
+                    return self.send_json(415, {"error": "expected application/json"})
+                body = self.read_json()
+                if kind == "mode":
+                    mode = body.get("mode")
+                    if not isinstance(mode, str) or not re.fullmatch(r"[a-z0-9_]{1,32}", mode or ""):
+                        return self.send_json(400, {"error": "unknown fan mode"})
+                    confirm_part = {"mode": mode}
+                else:
+                    zone = body.get("zone")
+                    percent = body.get("percent")
+                    force_low = body.get("force_low", False)
+                    if not isinstance(zone, int) or isinstance(zone, bool) or zone not in (0, 1):
+                        return self.send_json(400, {"error": "zone must be 0 or 1"})
+                    if not isinstance(percent, int) or isinstance(percent, bool) or not 0 <= percent <= 100:
+                        return self.send_json(400, {"error": "percent must be an integer from 0 to 100"})
+                    if not isinstance(force_low, bool):
+                        return self.send_json(400, {"error": "force_low must be a boolean"})
+                    confirm_part = {"zone": zone, "percent": percent}
+                expected = {"server": server, "host": target["host"],
+                            "endpoint": target_config.control_endpoint(target), **confirm_part}
+                if body.get("confirm") != expected:
+                    return self.send_json(409, {"error": "Check the server address and confirm the fan change again."})
+                reviewed = body.get("reviewed")
+                if not isinstance(reviewed, dict) or "mode" not in reviewed:
+                    return self.send_json(409, {"error": "Review the current fan state first."})
+                ownership = fan_ownership(target, fan_sidecar_state())
+                if ownership.get("controlled") is None:
+                    return self.send_json(409, {"error": "The fan controller's ownership is unknown; fan writes stay blocked "
+                                                         "until its sidecar answers."})
+                if ownership.get("controlled"):
+                    return self.send_json(409, {"error": "The automatic fan controller owns this target; a manual write would "
+                                                         "compete with it. Hand control back first."})
+                if ownership.get("ownership_blocked"):
+                    return self.send_json(409, {"error": "The fan controller's ownership evidence is damaged; fan writes stay blocked."})
+                lock = fan_lock(service.hub, server)
+                if not lock.acquire(blocking=False):
+                    return self.send_json(409, {"error": "a fan write is already running for this server"})
+                try:
+                    caller = {"name": "console:" + name, "access": "control"}
+                    try:
+                        before, _ = service.hub.call("get_fan_status", {"server": server}, caller=caller)
+                    except mcp.ToolError as error:
+                        return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 400),
+                                              {"error": str(error)})
+                    except IpmiError as error:
+                        return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
+                    fans = before.get("fans") if isinstance(before, dict) else None
+                    if not isinstance(fans, list):
+                        return self.send_json(409, {"error": "No fresh fan telemetry from this target; fan writes stay blocked "
+                                                             "while thermal evidence is missing."})
+                    if before.get("mode") is None:
+                        return self.send_json(409, {"error": "The current fan mode could not be read; fan writes stay blocked."})
+                    current = {"mode": before.get("mode"),
+                               "zones": [{"zone": z.get("zone"), "percent": z.get("percent")}
+                                         for z in before.get("zones") or [] if isinstance(z, dict)]}
+                    if reviewed.get("mode") != current["mode"]:
+                        return self.send_json(409, {"error": "The current fan mode changed since review; review it again.",
+                                                    "current": current})
+                    reviewed_zones = reviewed.get("zones")
+                    if isinstance(reviewed_zones, list):
+                        current_zones = {z["zone"]: z["percent"] for z in current["zones"]}
+                        for z in reviewed_zones:
+                            if isinstance(z, dict) and z.get("zone") in current_zones \
+                                    and current_zones[z.get("zone")] != z.get("percent"):
+                                return self.send_json(409, {"error": "A zone duty changed since review; review it again.",
+                                                            "current": current})
+                    if kind == "mode":
+                        arguments = {"server": server, "mode": mode}
+                        tool = "set_fan_mode"
+                    else:
+                        arguments = {"server": server, "zone": zone, "percent": percent, "force_low": force_low}
+                        tool = "set_fan_duty"
+                    try:
+                        applied, _ = service.hub.call(tool, arguments, caller=caller)
+                        readback, _ = service.hub.call("get_fan_status", {"server": server}, caller=caller)
+                    except mcp.ToolError as error:
+                        return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 400),
+                                              {"error": str(error)})
+                    except IpmiError as error:
+                        return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
+                    service.hub.audit({"tool": "fan_" + kind, "actor": "console:" + name, "ok": True,
+                                       "server": server, **confirm_part})
+                    back = {"mode": readback.get("mode"),
+                            "zones": [{"zone": z.get("zone"), "percent": z.get("percent")}
+                                      for z in readback.get("zones") or [] if isinstance(z, dict)]}
+                    return self.send_json(200, {"server": server, "before": current,
+                                                "applied": {key: applied.get(key) for key in
+                                                            ("mode", "zone", "percent", "bmc_reply", "register") if key in applied},
+                                                "readback": back,
+                                                "note": "a duty write is only an acknowledged command; the readback is what the "
+                                                        "BMC reports, and on some boards only the last value this hub requested"})
+                finally:
+                    lock.release()
             match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/(sensors|events)", path)
             if match and method == "GET":
                 server, kind = match.groups()
@@ -1328,7 +1521,7 @@ class Handler(BaseHTTPRequestHandler):
                 except (IpmiError, mcp.ToolError) as error:
                     return self.send_json(503, {"error": str(error)})
                 return self.send_json(200, result)
-            match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/(boot-device|users|network)", path)
+            match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/(boot-device|users|network|fan-status)", path)
             if match and method == "GET":
                 # PAR10 named reads: fixed route -> fixed tool -> reviewed top-level fields only.
                 # Role is enforced before any target resolution or driver invocation: account
@@ -1340,6 +1533,11 @@ class Handler(BaseHTTPRequestHandler):
                                     ("server", "device", "device_label", "persistent", "efi", "valid")),
                     "users": ("get_bmc_users", "admin", ("server", "channel", "count", "users")),
                     "network": ("get_bmc_network", "operator", ("server", "lan", "interface_mode")),
+                    # Per-target fan visibility (PAR14). The driver read is augmented with sidecar
+                    # ownership evidence and the gateway's write-eligibility verdict below, so the
+                    # panel's read-only rows and its dead-control reasons come from one answer.
+                    "fan-status": ("get_fan_status", None,
+                                   ("server", "mode", "code", "modes", "zones", "fans")),
                 }[kind]
                 if minimum and not need(minimum):
                     return
@@ -1361,7 +1559,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(result, dict) or result.get("server") != server:
                     # Never deliver a payload belonging to another target, whatever the driver did.
                     return self.send_json(503, {"error": "read result does not match the requested server"})
-                return self.send_json(200, {key: result[key] for key in fields if key in result})
+                reply = {key: result[key] for key in fields if key in result}
+                if kind == "fan-status":
+                    ownership = fan_ownership(service.hub.targets.get(server), fan_sidecar_state())
+                    reply["ownership"] = ownership
+                    reply["writes"] = fan_write_eligibility(result, ownership)
+                return self.send_json(200, reply)
             if path == "fleet/refresh" and method == "POST":
                 # Any signed-in role: it only repeats the read-only BMC checks a viewer already sees
                 # (as GET bmc/<server>/sensors does), and a server already being checked is skipped.

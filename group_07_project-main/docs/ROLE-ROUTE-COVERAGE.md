@@ -81,6 +81,31 @@ several of them is the control role because the global method gate cannot tell t
    the override only arms the next boot. Control-level: read-only targets refuse even an
    admin before any setter runs; the mutation is audited.
 
+### Per-target fan visibility: `GET /hub/api/bmc/x9-lab/fan-status` and guarded writes `POST .../fan-mode` / `POST .../fan-duty` (PAR14)
+
+1. The read follows the named-read rule: any signed-in role, fixed tool (`get_fan_status`),
+   fixed field list, server echo enforced. On top of the driver read the gateway probes the
+   fan-control sidecar and adds two computed blocks: `ownership` — three-valued `controlled`
+   (true/false/unknown, where an unreachable sidecar is *unknown*, never permission) — and
+   `writes`, the gateway's own eligibility verdict with every blocking reason stated. The
+   panel's dead controls render exactly these reasons, so what is offered and what the hub
+   would accept can never drift apart.
+2. Ownership matching is by target host: a sidecar engaged on a *different* machine is no
+   claim on this one, and a damaged ownership record (`ownership_blocked`) blocks everything.
+   "Avoid a competing writer" means an engaged controller on this target refuses manual
+   mode/duty writes with 409 before any driver write.
+3. The writes mirror reviewed-state editing: fresh session, `need("operator")` before target
+   resolution, 404/415 ordering, exact target-bound `confirm` echo, and a `reviewed` echo of
+   the displayed mode and zone duties re-checked against a fresh `get_fan_status` read under
+   the per-server fan lock. Thermal evidence is a hard gate: when the target's own fan sensors
+   cannot be read fresh, or the mode cannot be read back, the write never runs — a duty change
+   without telemetry is flying blind.
+4. Only then one control-level write (`set_fan_mode` / `set_fan_duty`), audited once, and a
+   readback. X9 boards that refuse duty writes answer 409 unsupported (permanent, not a
+   retryable 503). The reply's note repeats what the driver already says: a duty write is an
+   acknowledged command, and on X9 the "duty" readback is only the last value this hub
+   requested — the panel labels it "last requested, not readback".
+
 ### A confirmed mutation: `POST /hub/api/bmc/x9-lab/power` with `{"action": "soft", "confirm": {...}}`
 
 1. Same edge path as the read: `forward_auth`, then the hub.
