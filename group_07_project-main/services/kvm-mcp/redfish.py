@@ -953,7 +953,7 @@ class RedfishDriver:
         return {"power": True, "boot_device": True, "sensors": True, "event_log": True, "inventory": True,
                 "identify": True, "serial_console": False, "bmc_reset": False, "raw": False, "users": False,
                 "lan_config": False, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True,
-                "virtual_media": True, "clock_inventory": True}
+                "virtual_media": True, "clock_inventory": True, "service_inventory": True}
 
     def sensors(self, kind=None, thresholds=True, max_age=0):
         sensors = read_sensors(self.redfish, max_age)
@@ -991,6 +991,10 @@ class RedfishDriver:
     def clock_inventory(self, include_details=False):
         import clock_inventory
         return clock_inventory.collect_redfish(self.redfish, include_details=include_details)
+
+    def service_inventory(self):
+        import service_inventory
+        return service_inventory.collect_redfish(self.redfish)
 
     def board_name(self, inventory=None):
         return (inventory or self.inventory())["fru"].get("Product Name")

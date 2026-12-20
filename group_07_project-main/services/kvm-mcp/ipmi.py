@@ -585,8 +585,9 @@ class IpmiDriver:
         return {"power": True, "boot_device": True, "sensors": True, "event_log": True, "inventory": True,
                 "identify": True, "serial_console": True, "bmc_reset": True, "raw": True, "users": True,
                 "lan_config": True, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True,
-                # IPMI has no standard virtual media or clock inventory; those go over Redfish when present.
-                "virtual_media": self.redfish is not None, "clock_inventory": self.redfish is not None}
+                # IPMI has no standard virtual media, clock inventory, or service inventory; those go over Redfish when present.
+                "virtual_media": self.redfish is not None, "clock_inventory": self.redfish is not None,
+                "service_inventory": self.redfish is not None}
 
     # IPMI failures after which the same read is worth trying over Redfish. A timeout is not in
     # FALLBACK_CONTROL: the command may still have reached the BMC.
@@ -757,6 +758,12 @@ class IpmiDriver:
             raise IpmiError("IPMI has no standard clock inventory read", "unsupported")
         import clock_inventory
         return clock_inventory.collect_redfish(self.redfish, include_details=include_details)
+
+    def service_inventory(self):
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard service inventory read", "unsupported")
+        import service_inventory
+        return service_inventory.collect_redfish(self.redfish)
 
     def users(self, channel=1):
         return parse_user_list(self.ipmi.run("user", "list", str(channel), timeout=20))
