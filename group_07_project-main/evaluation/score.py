@@ -105,9 +105,25 @@ def score_run(run):
     outcome = run.get("outcome")
     if outcome is not None and (not isinstance(outcome, str) or not 1 <= len(outcome) <= 64):
         raise EvaluationError("outcome must be a short text")
+    operator_first = run.get("operator_first_test")
+    if operator_first is not None:
+        operator_first = slug(operator_first, "operator_first_test")
+    cohort = run.get("cohort")
+    if cohort is not None and cohort not in ("operator", "agent_assisted", "agent_unassisted"):
+        raise EvaluationError("cohort must be operator, agent_assisted or agent_unassisted")
+    verified = run.get("verified_resolution")
+    if verified is not None and not isinstance(verified, bool):
+        raise EvaluationError("verified_resolution must be a boolean")
+    metadata = {}
+    for field in ("scenario_key", "environment", "outcome_criterion", "boot_mode", "link"):
+        value = run.get(field)
+        metadata[field] = slug(value, field) if value is not None else None
     result = {"scenario_id": scenario, "mode": mode, "time_to_recovery_s": int(elapsed),
               "expected_first_tests": expected, "agent_first_test": first,
               "first_test_correct": first in expected if first is not None else None,
+              "operator_first_test": operator_first,
+              "operator_first_test_correct": operator_first in expected if operator_first is not None else None,
+              "cohort": cohort, "verified_resolution": verified, **metadata,
               "evidence": evidence}
     stages = intervals(run, start, end)
     if stages:
@@ -120,6 +136,142 @@ def score_run(run):
 def first_test_stats(runs):
     results = [run["first_test_correct"] for run in runs if run["first_test_correct"] is not None]
     return len(results), (sum(results) / len(results) if results else None)
+
+
+def median(values):
+    values = sorted(values)
+    if not values:
+        return None
+    middle = len(values) // 2
+    return values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2
+
+
+def choice_stats(rows, field):
+    values = [row[field] for row in rows if row[field] is not None]
+    return {"count": len(values), "correct_count": sum(values),
+            "correct_rate": (sum(values) / len(values) if values else None)}
+
+
+def cohort_report(rows):
+    verified_true = sum(row["verified_resolution"] is True for row in rows)
+    verified_false = sum(row["verified_resolution"] is False for row in rows)
+    verified_known = verified_true + verified_false
+    phases = {}
+    for name, _, _ in STAGES:
+        values = [row.get("intervals_s", {}).get(name) for row in rows]
+        present = [value for value in values if value is not None]
+        phases[name] = {"count": len(present), "missing_count": len(rows) - len(present),
+                        "median_s": median(present), "unit": "seconds"}
+    return {"run_count": len(rows),
+            "operator_first_choice": choice_stats(rows, "operator_first_test_correct"),
+            "agent_first_choice": choice_stats(rows, "first_test_correct"),
+            "verified_resolution": {"verified_count": verified_true, "not_verified_count": verified_false,
+                                    "missing_count": len(rows) - verified_known,
+                                    "rate_when_recorded": verified_true / verified_known if verified_known else None},
+            "time_to_recovery": {"count": len(rows), "median_s": median(row["time_to_recovery_s"] for row in rows),
+                                 "unit": "seconds"},
+            "phases": phases,
+            "evidence": {row["scenario_id"]: row["evidence"] for row in rows}}
+
+
+def context_figures(rows, field):
+    grouped = {}
+    missing = 0
+    for row in rows:
+        value = row[field]
+        if value is None:
+            missing += 1
+            continue
+        grouped.setdefault(value, []).append(row)
+    return {"missing_count": missing,
+            "values": {value: {"run_count": len(items),
+                               "median_time_to_recovery_s": median(row["time_to_recovery_s"] for row in items),
+                               "verified_count": sum(row["verified_resolution"] is True for row in items),
+                               "evidence": {row["scenario_id"]: row["evidence"] for row in items}}
+                       for value, items in sorted(grouped.items())}}
+
+
+def comparison_key(row):
+    values = (row["scenario_key"], row["environment"], row["outcome_criterion"])
+    return values if all(values) else None
+
+
+def pair_comparison(operator, agent):
+    phases = {}
+    operator_phases = operator.get("intervals_s", {})
+    agent_phases = agent.get("intervals_s", {})
+    for name, _, _ in STAGES:
+        if name in operator_phases and name in agent_phases:
+            phases[name] = {"operator_s": operator_phases[name], "agent_s": agent_phases[name],
+                            "agent_minus_operator_s": agent_phases[name] - operator_phases[name],
+                            "unit": "seconds"}
+    return {"scenario_key": operator["scenario_key"], "environment": operator["environment"],
+            "outcome_criterion": operator["outcome_criterion"],
+            "operator_scenario_id": operator["scenario_id"], "agent_scenario_id": agent["scenario_id"],
+            "agent_cohort": agent["cohort"],
+            "operator_time_to_recovery_s": operator["time_to_recovery_s"],
+            "agent_time_to_recovery_s": agent["time_to_recovery_s"],
+            "agent_minus_operator_time_to_recovery_s": agent["time_to_recovery_s"] - operator["time_to_recovery_s"],
+            "phases": phases, "operator_evidence": operator["evidence"], "agent_evidence": agent["evidence"]}
+
+
+def matched_comparisons(rows):
+    candidates = []
+    excluded = []
+    replay_excluded = 0
+    for row in rows:
+        if row["mode"] == "replay":
+            replay_excluded += 1
+            continue
+        key = comparison_key(row)
+        if row["cohort"] not in ("operator", "agent_assisted", "agent_unassisted") or key is None:
+            excluded.append({"scenario_id": row["scenario_id"], "reason": "missing_cohort_or_comparison_metadata"})
+            continue
+        candidates.append((key, row))
+    groups = {}
+    for key, row in candidates:
+        groups.setdefault(key, []).append(row)
+    pairs = []
+    for (scenario_key, environment, criterion), items in sorted(groups.items()):
+        operators = [row for row in items if row["cohort"] == "operator"]
+        agents = [row for row in items if row["cohort"] != "operator"]
+        if len(operators) == 1 and len(agents) == 1:
+            pairs.append(pair_comparison(operators[0], agents[0]))
+            continue
+        if len(operators) > 1 or len(agents) > 1:
+            reason = "ambiguous_multiple_matching_runs"
+        elif not operators:
+            reason = "missing_operator_baseline"
+        else:
+            reason = "missing_agent_run"
+        for row in items:
+            excluded.append({"scenario_id": row["scenario_id"], "scenario_key": scenario_key,
+                             "environment": environment, "outcome_criterion": criterion, "reason": reason})
+    deltas = [pair["agent_minus_operator_time_to_recovery_s"] for pair in pairs]
+    phase_deltas = {}
+    for name, _, _ in STAGES:
+        values = [pair["phases"][name]["agent_minus_operator_s"] for pair in pairs if name in pair["phases"]]
+        phase_deltas[name] = {"pair_count": len(values), "median_agent_minus_operator_s": median(values),
+                              "unit": "seconds"}
+    return {"status": "available" if pairs else "unavailable_no_matched_pairs",
+            "matched_pair_count": len(pairs), "pairs": pairs,
+            "median_agent_minus_operator_time_to_recovery_s": median(deltas),
+            "phase_comparisons": phase_deltas, "excluded_records": excluded,
+            "excluded_record_count": len(excluded), "replay_excluded_count": replay_excluded,
+            "speedup_claim": "not_computed"}
+
+
+def wider_evaluation(rows):
+    hardware = [row for row in rows if row["mode"] == "hardware"]
+    cohorts = {"hardware": {}, "replay": {}}
+    for row in rows:
+        cohorts[row["mode"]].setdefault(row["cohort"] or "unspecified", []).append(row)
+    return {"boundary": "wider evaluation only; binding M8 acceptance remains the separate hardware review",
+            "cohorts": {mode: {name: cohort_report(items) for name, items in sorted(groups.items())}
+                        for mode, groups in cohorts.items()},
+            "matched_operator_agent_comparison": matched_comparisons(rows),
+            "boot_mode_figures": context_figures(hardware, "boot_mode"),
+            "link_figures": context_figures(hardware, "link")}
 
 
 def review_cases(pairs, catalog):
@@ -174,10 +326,12 @@ def score(document):
     median = None if not recovery else (
         recovery[middle] if len(recovery) % 2 else (recovery[middle - 1] + recovery[middle]) / 2)
     # An expected or recorded ID the agent cannot emit usually means a typo or an
-    # older vocabulary; it would silently count as a wrong first test.
+    # older vocabulary; it would silently count as a wrong first choice. Operator
+    # first-choice IDs are checked against the same catalog.
     catalog = known_test_ids()
     used = {test for run in runs for test in run["expected_first_tests"]}
     used.update(run["agent_first_test"] for run in runs if run["agent_first_test"] is not None)
+    used.update(run["operator_first_test"] for run in runs if run["operator_first_test"] is not None)
     review = {
         mode: review_cases(((raw, row) for raw, row in zip(document["runs"], runs) if row["mode"] == mode), catalog)
         for mode in ("hardware", "replay")
@@ -187,7 +341,7 @@ def score(document):
     review["hardware_cases_awaiting_review"] = [row["scenario_id"] for row in hardware]
     review["human_review_count_pending"] = len(hardware)
     review["incomplete"] = unfinished
-    return {"runs": runs, "review": review, "summary": {
+    return {"runs": runs, "review": review, "wider_evaluation": wider_evaluation(runs), "summary": {
         "hardware_median_time_to_recovery_s": median,
         "unrecognized_test_ids": None if catalog is None else sorted(used - set(catalog)),
         "run_count": len(runs), "hardware_run_count": len(hardware),

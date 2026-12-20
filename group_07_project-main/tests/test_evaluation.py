@@ -85,8 +85,9 @@ class EvaluationTest(unittest.TestCase):
     def test_ids_outside_the_agent_catalog_are_reported_not_hidden(self):
         record = run("typo", "2026-11-15T12:00:00Z", "2026-11-15T12:01:00Z", "read-edac")
         record["expected_first_tests"] = ["collect_edac", "read-sel"]
+        record["operator_first_test"] = "operator-typo"
         report = evaluation.score({"runs": [record]})
-        self.assertEqual(report["summary"]["unrecognized_test_ids"], ["read-edac", "read-sel"])
+        self.assertEqual(report["summary"]["unrecognized_test_ids"], ["operator-typo", "read-edac", "read-sel"])
         self.assertFalse(report["runs"][0]["first_test_correct"])
         example = json.loads((SCRIPT.parent / "example.json").read_text())
         self.assertEqual(evaluation.score(example)["summary"]["unrecognized_test_ids"], [])
@@ -212,6 +213,92 @@ class EvaluationTest(unittest.TestCase):
                                             return_value=fallback):
                 report = evaluation.score(replay_boot.replay())
                 self.assertFalse(report["runs"][0]["first_test_correct"])
+
+    def wider_run(self, scenario, cohort, key, start_minute, end_minute, **extra):
+        start = f"2026-11-15T12:{start_minute:02d}:00Z"
+        end = f"2026-11-15T12:{end_minute:02d}:00Z"
+        first = extra.pop("agent_first_test", "read_bmc_events")
+        row = run(scenario, start, end, first)
+        row.update({"cohort": cohort, "scenario_key": key, "environment": "x9-lab",
+                    "outcome_criterion": "service-restored", "verified_resolution": True,
+                    "boot_mode": "ram", "link": "ethernet"})
+        row.update(extra)
+        return row
+
+    def test_wider_evaluation_matches_one_pair_and_keeps_unpaired_visible(self):
+        operator = self.wider_run("operator-case", "operator", "hung-os-case", 0, 4,
+                                  agent_first_test=None, operator_first_test="read_bmc_events",
+                                  detected_at="2026-11-15T12:00:10Z",
+                                  approved_at="2026-11-15T12:01:10Z",
+                                  action_at="2026-11-15T12:02:10Z",
+                                  evidence=["notes/operator.md"])
+        agent = self.wider_run("agent-case", "agent_assisted", "hung-os-case", 10, 11,
+                               detected_at="2026-11-15T12:10:05Z",
+                               action_at="2026-11-15T12:10:20Z",
+                               evidence=["audit/agent.jsonl:1"])
+        missing_baseline = self.wider_run("agent-only", "agent_unassisted", "boot-case", 20, 21)
+        replay = self.wider_run("replay-case", "agent_unassisted", "hung-os-case", 30, 31, mode="replay")
+        incomplete = {"scenario_id": "stopped-case", "reasons": ["aborted"]}
+        report = evaluation.score({"runs": [operator, agent, missing_baseline, replay],
+                                   "incomplete": [incomplete]})
+        wider = report["wider_evaluation"]
+        comparison = wider["matched_operator_agent_comparison"]
+        self.assertEqual(comparison["status"], "available")
+        self.assertEqual(comparison["matched_pair_count"], 1)
+        pair = comparison["pairs"][0]
+        self.assertEqual(pair["agent_minus_operator_time_to_recovery_s"], -180)
+        self.assertEqual(pair["phases"]["detection_s"]["agent_minus_operator_s"], -5)
+        self.assertNotIn("approval_s", pair["phases"])
+        self.assertEqual(comparison["speedup_claim"], "not_computed")
+        self.assertEqual(comparison["replay_excluded_count"], 1)
+        reasons = {item["scenario_id"]: item["reason"] for item in comparison["excluded_records"]}
+        self.assertEqual(reasons["agent-only"], "missing_operator_baseline")
+        self.assertEqual(report["summary"]["incomplete_run_count"], 1)
+        operator_cohort = wider["cohorts"]["hardware"]["operator"]
+        self.assertEqual(operator_cohort["operator_first_choice"]["correct_rate"], 1)
+        self.assertEqual(operator_cohort["verified_resolution"]["rate_when_recorded"], 1)
+        self.assertEqual(operator_cohort["phases"]["approval_s"]["median_s"], 60)
+        agent_cohort = wider["cohorts"]["hardware"]["agent_assisted"]
+        self.assertEqual(agent_cohort["agent_first_choice"]["correct_rate"], 1)
+        self.assertEqual(agent_cohort["phases"]["approval_s"]["missing_count"], 1)
+        self.assertEqual(wider["cohorts"]["replay"]["agent_unassisted"]["run_count"], 1)
+        self.assertEqual(wider["boot_mode_figures"]["values"]["ram"]["run_count"], 3)
+        self.assertEqual(wider["link_figures"]["values"]["ethernet"]["run_count"], 3)
+        self.assertEqual(pair["operator_evidence"], ["notes/operator.md"])
+        self.assertEqual(pair["agent_evidence"], ["audit/agent.jsonl:1"])
+
+    def test_wider_evaluation_with_zero_pairs_is_unavailable_not_zero_speedup(self):
+        agent = self.wider_run("agent-only", "agent_unassisted", "boot-case", 20, 21)
+        wider = evaluation.score({"runs": [agent]})["wider_evaluation"]
+        comparison = wider["matched_operator_agent_comparison"]
+        self.assertEqual(comparison["status"], "unavailable_no_matched_pairs")
+        self.assertEqual(comparison["matched_pair_count"], 0)
+        self.assertIsNone(comparison["median_agent_minus_operator_time_to_recovery_s"])
+        self.assertEqual(comparison["speedup_claim"], "not_computed")
+        self.assertEqual(comparison["excluded_records"][0]["reason"], "missing_operator_baseline")
+        empty = evaluation.score({"runs": []})["wider_evaluation"]
+        self.assertEqual(empty["matched_operator_agent_comparison"]["status"], "unavailable_no_matched_pairs")
+
+    def test_wider_comparison_rejects_mismatched_or_ambiguous_joins(self):
+        operator = self.wider_run("operator-case", "operator", "case", 0, 4, agent_first_test=None)
+        wrong_environment = self.wider_run("wrong-env", "agent_assisted", "case", 10, 11,
+                                           environment="x10-lab")
+        duplicate_agent = self.wider_run("agent-a", "agent_assisted", "case", 20, 21)
+        second_agent = self.wider_run("agent-b", "agent_assisted", "case", 30, 31)
+        report = evaluation.score({"runs": [operator, wrong_environment, duplicate_agent, second_agent]})
+        comparison = report["wider_evaluation"]["matched_operator_agent_comparison"]
+        self.assertEqual(comparison["matched_pair_count"], 0)
+        reasons = {item["scenario_id"]: item["reason"] for item in comparison["excluded_records"]}
+        self.assertEqual(reasons["wrong-env"], "missing_operator_baseline")
+        self.assertEqual(reasons["operator-case"], "ambiguous_multiple_matching_runs")
+        self.assertEqual(reasons["agent-a"], "ambiguous_multiple_matching_runs")
+
+    def test_wider_metadata_is_validated(self):
+        base = self.wider_run("case", "operator", "key", 0, 1, agent_first_test=None)
+        for field, value in (("cohort", "mixed"), ("verified_resolution", "yes"), ("scenario_key", "Bad Key")):
+            row = dict(base, **{field: value})
+            with self.subTest(field=field), self.assertRaises(evaluation.EvaluationError):
+                evaluation.score({"runs": [row]})
 
     def test_cli_never_overwrites_existing_report(self):
         with tempfile.TemporaryDirectory() as directory:
