@@ -244,7 +244,7 @@ Roger studies Mathematics and Computer Science at the University of Illinois Urb
 <a href="mailto:rogerz3@illinois.edu">rogerz3@illinois.edu</a> · <a href="https://github.com/Roger-Zhou0">GitHub</a></td></tr>
 <tr><td><b>Alan Shi</b><br>
 Alan is a sophomore at the University of Illinois Urbana-Champaign studying Electrical and Computer Engineering.<br>
-<a href="mailto:arctean@gmail.com">arctean@gmail.com</a></td></tr>
+<a href="mailto:arshi2@illinois.edu">arshi2@illinois.edu</a></td></tr>
 </table>
 
 ---
