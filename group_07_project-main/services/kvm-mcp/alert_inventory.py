@@ -356,7 +356,7 @@ def parse_aten_smtp_config(config_text, alert_text=None):
     ssl_enabled = _bool_text(service.get("smtp_ssl"))
 
     sender = None
-    recipient_slots = 0
+    recipient_slots = None
     if alert_text is not None:
         alert_root = _xml_root(alert_text, "alert information")
         smtp_element = _attributes(_first_element(alert_root, "SMTP"))
@@ -371,9 +371,11 @@ def parse_aten_smtp_config(config_text, alert_text=None):
         "ssl_enabled": ssl_enabled,
         "username_present": bool(username),
         "password_present": bool(password),
-        "sender_configured": bool(sender),
+        # These fields come only from the optional alert table. When that table
+        # cannot be read they are unknown, not evidence of zero recipients.
+        "sender_configured": bool(sender) if alert_text is not None else None,
         "recipient_slots": recipient_slots,
-        "partial": bool(configured and port is None),
+        "partial": bool(configured and (port is None or alert_text is None)),
     }
 
 

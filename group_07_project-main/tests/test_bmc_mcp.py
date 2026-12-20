@@ -484,6 +484,11 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(without_community["ip_address"], "192.0.2.20")
         missing_service = alert_inventory.parse_aten_smtp_config("<IPMI><CONFIG_INFO/></IPMI>")
         self.assertEqual(missing_service["state"], "unknown")
+        missing_alert_table = alert_inventory.parse_aten_smtp_config(smtp_xml)
+        self.assertEqual(missing_alert_table["state"], "configured")
+        self.assertIsNone(missing_alert_table["sender_configured"])
+        self.assertIsNone(missing_alert_table["recipient_slots"])
+        self.assertTrue(missing_alert_table["partial"])
         self.assertFalse(hasattr(alert_inventory, "send_test_alert"))
         serial_policy = alert_inventory.parse_pef_policy(
             " 3 | 2 | enabled | Match-always | 1 | Serial/Modem (RS-232) | TAP page | 10 | 3 | 5550100-private\n")[0]
