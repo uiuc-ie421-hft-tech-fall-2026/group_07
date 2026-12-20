@@ -1485,7 +1485,7 @@
 
 <a id="par14"></a>
 
-- [ ] **PAR14 · Offer per-target fan visibility and guarded mode controls** · P1 · After [PAR11](#par11), [FAN02](#fan02)
+- [x] **PAR14 · Offer per-target fan visibility and guarded mode controls** · P1 · After [PAR11](#par11), [FAN02](#fan02)
   - **Open** — [`services/kvm-mcp/server.py`](../group_07_project-main/services/kvm-mcp/server.py) → `tool_get_fan_status` · [`services/kvm-bmc/fans.py`](../group_07_project-main/services/kvm-bmc/fans.py) → `state` · [`web/servers.js`](../group_07_project-main/web/servers.js) · [Short card](AGENT-TASKS-2026-12-19.md#par14)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_fans.ControllerTest`
   - **Implement** — Integrate `get_fan_status` in the selected server view. Label readback versus last requested. Gate proposed mode/duty actions on supported driver, ownership, thermal evidence and operator policy. Avoid a competing writer when the controller owns a zone.
@@ -1493,6 +1493,7 @@
   - **Check the result** — Set one fake board to controller-owned and another to manual with missing telemetry. Both block proposed duty changes. Drop the admin role before confirmation and verify no write. Compare a requested duty to a different measured value.
   - **Verify** — Test refused X9 writes, unknown duties, X10 matching/mismatched sidecar, stale sensors and actor loss with fakes. Do not lower real duties.
   - **Write up** — Read/write eligibility matrix and reasons controls are blocked.
+  - **Result · 2026-12-20** — [Issue #179](https://github.com/ShadoHax/ie421fa26/issues/179): `GET bmc/<server>/fan-status` augments the driver read with the sidecar ownership probe (three-valued `controlled` — unreachable means unknown, never permission) and the gateway's one-source `writes` eligibility verdict with reasons. `POST fan-mode`/`fan-duty` mirror reviewed-state editing: exact target-bound confirm, reviewed mode/zones echo re-read under the per-server fan lock, hard gates on controller ownership, damaged ownership evidence and missing fresh fan telemetry; X9 refused duty writes answer 409 unsupported. The panel labels readback versus last-requested and renders dead controls with the gateway's own reasons. Offline gateway/panel tests passed with fakes (matching/mismatched sidecar, probe loss, stale sensors, refused boards, role drops); no real duties were lowered, no deployment, no Live status.
 
 <a id="par15"></a>
 

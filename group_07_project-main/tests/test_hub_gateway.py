@@ -1323,6 +1323,172 @@ class HubApiTest(GatewayCase):
         status, result = self.json_request("POST", path, clear, self.OPERATOR)
         self.assertEqual((status, result["readback"]["device"]), (200, "none"))
 
+    def fan_write_body(self, endpoint, mode="full", zone=None, percent=None, reviewed=None):
+        body = {"mode": mode, "reviewed": reviewed or {"mode": "standard"},
+                "confirm": {"server": "x9-lab", "host": "127.0.0.1", "mode": mode, "endpoint": endpoint}}
+        if zone is not None:
+            body = {"zone": zone, "percent": percent, "reviewed": reviewed or {"mode": "full"},
+                    "confirm": {"server": "x9-lab", "host": "127.0.0.1", "zone": zone, "percent": percent,
+                                "endpoint": endpoint}}
+        return body
+
+    def test_fan_status_read_carries_ownership_and_write_eligibility(self):
+        path = "/hub/api/bmc/x9-lab/fan-status"
+        self.assertEqual(self.json_request("GET", path)[0], 401)
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=None):
+            status, body = self.json_request("GET", path, headers={"Cookie": "session=view"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["server"], "x9-lab")
+        self.assertIsInstance(body["zones"], list)
+        # an unreachable sidecar is unknown ownership, never permission: every write is dead
+        self.assertIsNone(body["ownership"]["controlled"])
+        self.assertEqual(body["ownership"]["probe"], "unreachable")
+        self.assertFalse(body["writes"]["mode"]["eligible"])
+        self.assertTrue(any("ownership is unknown" in reason for reason in body["writes"]["mode"]["reasons"]))
+        self.assertFalse(body["writes"]["duty"]["eligible"])
+        # secrets and driver internals never pass the field filter
+        self.assertNotIn("password", json.dumps(body))
+        engaged = {"engaged": True, "mode": "auto", "observed_mode": "full", "sample_fresh": True,
+                   "sidecar": {"host": "127.0.0.1", "stale": False}}
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=engaged):
+            status, body = self.json_request("GET", path, headers=self.OPERATOR)
+        self.assertEqual(status, 200)
+        self.assertIs(body["ownership"]["controlled"], True)
+        self.assertTrue(any("compete" in reason for reason in body["writes"]["duty"]["reasons"]))
+        # a sidecar engaged on a DIFFERENT machine is no claim on this one
+        away = dict(engaged, sidecar={"host": "192.0.2.9", "stale": False})
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=away):
+            status, body = self.json_request("GET", path, headers=self.OPERATOR)
+        self.assertIs(body["ownership"]["controlled"], False)
+        self.assertIs(body["ownership"]["controls_this_target"], False)
+
+    def test_fan_write_eligibility_units(self):
+        healthy = {"mode": "standard", "zones": [{"zone": 0, "percent": 40}],
+                   "fans": [{"name": "FAN1", "value": 3375, "units": "RPM"}]}
+        no_ownership = {"controlled": False, "ownership_blocked": False}
+        verdict = hub.fan_write_eligibility(healthy, no_ownership)
+        self.assertIs(verdict["mode"]["eligible"], True)
+        self.assertIs(verdict["duty"]["eligible"], True)
+        # the sensor error carrier is a dict, and that is missing thermal evidence
+        broken = dict(healthy, fans={"error": "timeout"})
+        verdict = hub.fan_write_eligibility(broken, no_ownership)
+        self.assertIs(verdict["mode"]["eligible"], False)
+        self.assertTrue(any("telemetry" in reason for reason in verdict["mode"]["reasons"]))
+        # an unknown duty readback blocks duty writes but not mode writes
+        unknown_duty = dict(healthy, zones=[])
+        verdict = hub.fan_write_eligibility(unknown_duty, no_ownership)
+        self.assertIs(verdict["mode"]["eligible"], True)
+        self.assertIs(verdict["duty"]["eligible"], False)
+        # empty and unreadable-only sensor lists are no thermal evidence either
+        for broken_fans in ([], [{"name": "FAN1", "value": None, "status": "unavailable"}]):
+            verdict = hub.fan_write_eligibility(dict(healthy, fans=broken_fans), no_ownership)
+            self.assertIs(verdict["mode"]["eligible"], False)
+        # an iDRAC's last-set mode is not a verified readback: the driver note blocks writes
+        verdict = hub.fan_write_eligibility(dict(healthy, note="the iDRAC cannot report its fan mode"), no_ownership)
+        self.assertIs(verdict["mode"]["eligible"], False)
+        self.assertTrue(any("cannot report" in reason for reason in verdict["mode"]["reasons"]))
+        verdict = hub.fan_write_eligibility(dict(healthy, mode="unknown"), no_ownership)
+        self.assertIs(verdict["mode"]["eligible"], False)
+
+    def test_fan_ownership_matches_by_numeric_address_and_failures_are_ambiguous(self):
+        state = {"engaged": True, "sidecar": {"host": "192.0.2.10"}}
+        # a DNS-named fleet target and a numeric sidecar host naming the same machine must match
+        ownership = hub.fan_ownership({"host": "bmc-one.lab"}, state,
+                                      resolver=lambda host: {"bmc-one.lab": "192.0.2.10", "192.0.2.10": "192.0.2.10"}.get(host))
+        self.assertIs(ownership["controlled"], True)
+        # genuinely different machines stay unowned
+        ownership = hub.fan_ownership({"host": "bmc-two.lab"}, state,
+                                      resolver=lambda host: {"bmc-two.lab": "192.0.2.11", "192.0.2.10": "192.0.2.10"}.get(host))
+        self.assertIs(ownership["controlled"], False)
+        # an unresolvable name can prove nothing: ambiguous, never a clean bill
+        ownership = hub.fan_ownership({"host": "unresolvable.invalid"}, state,
+                                      resolver=lambda host: "192.0.2.10" if host == "192.0.2.10" else None)
+        self.assertIsNone(ownership["controlled"])
+
+    def test_fan_mode_and_duty_writes_are_reviewed_owned_and_audited(self):
+        fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]
+        endpoint = next(item["endpoint"] for item in fleet["servers"] if item["name"] == "x9-lab")
+        idle = {"engaged": False, "mode": "advise", "sample_fresh": True,
+                "sidecar": {"host": "127.0.0.1", "stale": False}}
+        mode_path = "/hub/api/bmc/x9-lab/fan-mode"
+        duty_path = "/hub/api/bmc/x9-lab/fan-duty"
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=None):
+            # unknown ownership blocks before anything reaches the driver
+            status, body = self.json_request("POST", mode_path,
+                                             self.fan_write_body(endpoint), self.OPERATOR)
+            self.assertEqual(status, 409)
+            self.assertIn("ownership is unknown", body["error"])
+        engaged = {"engaged": True, "mode": "auto", "sidecar": {"host": "127.0.0.1", "stale": False}}
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=engaged):
+            status, body = self.json_request("POST", mode_path, self.fan_write_body(endpoint), self.OPERATOR)
+            self.assertEqual(status, 409)
+            self.assertIn("compete", body["error"])
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=idle):
+            viewer = {"Cookie": "session=view"}
+            body = self.fan_write_body(endpoint)
+            self.assertEqual(self.json_request("POST", mode_path, body)[0], 401)
+            self.assertEqual(self.json_request("POST", mode_path, body, viewer)[0], 403)
+            self.assertEqual(self.json_request("POST", mode_path, dict(body, mode="bogus mode!"), self.OPERATOR)[0], 400)
+            missing = {key: value for key, value in body.items() if key != "reviewed"}
+            self.assertEqual(self.json_request("POST", mode_path, missing, self.OPERATOR)[0], 409)
+            wrong = dict(body, confirm=dict(body["confirm"], host="192.0.2.9"))
+            self.assertEqual(self.json_request("POST", mode_path, wrong, self.OPERATOR)[0], 409)
+            stale = dict(body, reviewed={"mode": "full"})  # the fake starts in standard
+            self.assertEqual(self.json_request("POST", mode_path, stale, self.OPERATOR)[0], 409)
+            status, result = self.json_request("POST", mode_path, body, self.OPERATOR)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["readback"]["mode"], "full")
+            # duty writes need the full mode the previous write armed; reviewed echo now full
+            duty = self.fan_write_body(endpoint, zone=1, percent=50)
+            self.assertEqual(self.json_request("POST", duty_path, dict(duty, percent=101), self.OPERATOR)[0], 400)
+            self.assertEqual(self.json_request("POST", duty_path, dict(duty, zone=2), self.OPERATOR)[0], 400)
+            # 10 percent is below the target's floor; force_low is part of the confirmed decision
+            low = self.fan_write_body(endpoint, zone=1, percent=10)
+            self.assertEqual(self.json_request("POST", duty_path, low, self.OPERATOR)[0], 503)
+            status, result = self.json_request("POST", duty_path, duty, self.OPERATOR)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["applied"]["percent"], 50)
+            duty_writes = [call for call in self.work.read_state().get("calls", [])
+                           if "0x91" in " ".join(map(str, call.get("argv", []))) or "raw" in " ".join(map(str, call.get("argv", [])))]
+            self.assertTrue(self.work.read_state().get("duty"), "the fake BMC recorded the duty write")
+            events = [json.loads(line) for line in self.work.audit.read_text().splitlines() if line.strip()]
+            fan_events = [event for event in events if event.get("tool") == "fan_duty"]
+            self.assertEqual(len(fan_events), 1)
+            self.assertEqual(fan_events[0]["percent"], 50)
+
+    def test_fan_duty_write_refused_boards_and_missing_telemetry_stay_honest(self):
+        fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]
+        endpoint = next(item["endpoint"] for item in fleet["servers"] if item["name"] == "x9-lab")
+        idle = {"engaged": False, "mode": "advise", "sample_fresh": True,
+                "sidecar": {"host": "127.0.0.1", "stale": False}}
+        duty_path = "/hub/api/bmc/x9-lab/fan-duty"
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=idle):
+            # arm full mode first so the duty write itself is what gets exercised
+            status, _ = self.json_request("POST", "/hub/api/bmc/x9-lab/fan-mode",
+                                          self.fan_write_body(endpoint), self.OPERATOR)
+            self.assertEqual(status, 200)
+            state = self.work.read_state()
+            state["no_manual_duty"] = True
+            self.work.state.write_text(json.dumps(state))
+            duty = self.fan_write_body(endpoint, zone=0, percent=60)
+            status, body = self.json_request("POST", duty_path, duty, self.OPERATOR)
+            self.assertEqual(status, 409)  # unsupported is permanent, never a retryable 503
+            self.assertNotIn("duty", self.work.read_state())
+            # sensor readback failure is missing thermal evidence: the write never runs
+            original = self.service.hub.call
+            def no_telemetry(name, arguments, caller=None):
+                result, extra = original(name, arguments, caller=caller)
+                if name == "get_fan_status" and isinstance(result, dict):
+                    result = dict(result, fans={"error": "sensor read timed out"})
+                return result, extra
+            state = self.work.read_state()
+            state.pop("no_manual_duty", None)
+            self.work.state.write_text(json.dumps(state))
+            with mock.patch.object(self.service.hub, "call", side_effect=no_telemetry):
+                status, body = self.json_request("POST", duty_path, duty, self.OPERATOR)
+            self.assertEqual(status, 409)
+            self.assertIn("thermal evidence", body["error"])
+
     def test_virtual_media_from_the_servers_page(self):
         class FakeMedia:
             family = "fake"

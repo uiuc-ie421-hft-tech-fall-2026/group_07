@@ -6,6 +6,26 @@ routes — `inventory/bmc/<server>`, `bmc/<server>/boot-device`, `bmc/<server>/n
 `bmc/<server>/users` and `bmc/<server>/sensors` — and renders one independent section per
 domain: System, Boot override, Management network, BMC accounts, Fans.
 
+## Fans: readback vs last requested, ownership, guarded writes (PAR14)
+
+The fan domain reads `GET /hub/api/bmc/<server>/fan-status`, which augments the driver's
+`get_fan_status` with the gateway's sidecar ownership probe and write-eligibility verdict.
+
+- **Mode** is always a readback. **Zone duty** is a readback only where the firmware reports
+  one (X10); X9 cannot report duty, so its number renders as *last requested, not readback* —
+  it is what this hub last asked for, never a measurement. An unreadable or unknown duty says
+  so in words rather than inventing zero.
+- **Automatic controller** rows state the ownership evidence: engaged on this target (manual
+  writes would compete), not writing to this target, or unknown because the sidecar did not
+  answer. Unknown ownership is never permission.
+- **Write eligibility** is computed once, server-side (`fan_write_eligibility`), and the
+  panel's controls render dead with exactly those reasons: ownership unknown, controller
+  owns this target, damaged ownership evidence, missing fan telemetry, missing mode or duty
+  readback. Writes additionally require the operator role, the exact target-bound confirmation
+  echo, and the reviewed-state echo re-checked under the hub's fan lock. The matrix of roles,
+  gates and audits lives in `docs/ROLE-ROUTE-COVERAGE.md`; a duty write is an acknowledged
+  command, not a measurement — the after-write comparison belongs to the readback row.
+
 States per section: loading, rows with an age note ("N s ago from the BMC via the hub"),
 empty, denied (401 sign-in-again, or 403 explained from the route's role policy — users is
 admin-only, network operator-only), unsupported (409, the driver cannot answer), error

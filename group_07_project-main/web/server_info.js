@@ -17,7 +17,7 @@
     { key: "boot", title: "Boot override", route: (s) => "bmc/" + s + "/boot-device", minimum: "viewer" },
     { key: "network", title: "Management network", route: (s) => "bmc/" + s + "/network", minimum: "operator" },
     { key: "users", title: "BMC accounts", route: (s) => "bmc/" + s + "/users", minimum: "admin" },
-    { key: "fans", title: "Fans", route: (s) => "bmc/" + s + "/sensors", minimum: "viewer" },
+    { key: "fans", title: "Fans", route: (s) => "bmc/" + s + "/fan-status", minimum: "viewer" },
   ];
 
   const RANK = { viewer: 0, operator: 1, admin: 2 };
@@ -91,13 +91,34 @@
       ]);
     }
     if (key === "fans") {
-      return (Array.isArray(body.sensors) ? body.sensors : [])
-        .filter((sensor) => sensor.kind === "fan" || /^fan/i.test(sensor.name || ""))
-        .map((sensor) => [
-          sensor.name,
+      // PAR14: readback is labelled apart from last-requested — an X9 cannot report its duty,
+      // so its number is what this hub last asked for, never a measurement. Ownership rows
+      // come from the gateway's sidecar probe, and unknown ownership says so in words.
+      const rows = [];
+      if (body.mode != null) rows.push(["Mode", String(body.mode) + " (readback)"]);
+      for (const zone of Array.isArray(body.zones) ? body.zones : []) {
+        if (!zone || typeof zone !== "object") continue;
+        const label = "Zone " + zone.zone + " duty";
+        if (zone.error) rows.push([label, "unreadable"]);
+        else if (zone.percent == null) rows.push([label, "unknown" + (zone.note ? " — the BMC cannot report it" : "")]);
+        else rows.push([label, zone.percent + "%" + (zone.note ? " (last requested, not readback)" : " (readback)")]);
+      }
+      const ownership = body.ownership && typeof body.ownership === "object" ? body.ownership : {};
+      if (ownership.probe === "unreachable") rows.push(["Automatic controller", "ownership unknown — its sidecar did not answer"]);
+      else if (ownership.controlled === true) rows.push(["Automatic controller", "owns this target — manual writes would compete"]);
+      else if (ownership.probe === "reached") rows.push(["Automatic controller", "not writing to this target"]);
+      if (ownership.ownership_blocked) rows.push(["Controller evidence", "damaged — writes blocked"]);
+      const fans = Array.isArray(body.fans) ? body.fans : [];
+      for (const sensor of fans) {
+        if (!sensor || typeof sensor !== "object") continue;
+        rows.push([
+          sensor.name || "fan",
           (sensor.value == null ? "unavailable" : sensor.value + (sensor.units ? " " + sensor.units : "")) +
           (sensor.status && sensor.status !== "ok" ? " — " + sensor.status : ""),
         ]);
+      }
+      if (body.fans && !Array.isArray(body.fans) && body.fans.error) rows.push(["Fan sensors", "unreadable — no thermal evidence"]);
+      return rows;
     }
     return [];
   }
@@ -250,6 +271,107 @@
     return { form, select, persistent, efi, button };
   }
 
+  // ---- guarded fan controls (PAR14) --------------------------------------------------------
+
+  // The reviewed echo for fan writes: the mode the operator is looking at plus the zone
+  // duties as displayed. The hub re-reads both under its fan lock and refuses a stale echo.
+  function fanReviewedFrom(status) {
+    const reviewed = { mode: status && status.mode != null ? status.mode : null };
+    if (status && Array.isArray(status.zones)) {
+      reviewed.zones = status.zones.filter((zone) => zone && typeof zone === "object")
+        .map((zone) => ({ zone: zone.zone, percent: zone.percent == null ? null : zone.percent }));
+    }
+    return reviewed;
+  }
+
+  // One merged reason list per write kind; controls are disabled exactly when the gateway's
+  // own verdict says ineligible, so the panel can never offer what the hub would refuse —
+  // and when the session is downgraded the hub still re-checks everything.
+  function fanControlState(status) {
+    const writes = status && status.writes && typeof status.writes === "object" ? status.writes : {};
+    const mode = writes.mode && typeof writes.mode === "object" ? writes.mode : { eligible: false, reasons: ["write eligibility unknown"] };
+    const duty = writes.duty && typeof writes.duty === "object" ? writes.duty : { eligible: false, reasons: ["write eligibility unknown"] };
+    return {
+      modeEligible: mode.eligible === true, modeReasons: Array.isArray(mode.reasons) ? mode.reasons : [],
+      dutyEligible: duty.eligible === true, dutyReasons: Array.isArray(duty.reasons) ? duty.reasons : [],
+    };
+  }
+
+  function fanControlForm(document, context) {
+    const { status, busy, submitMode, submitDuty, control } = context;
+    const form = document.createElement("form");
+    form.className = "server-info-fan-edit";
+    const text = (t) => document.createTextNode ? document.createTextNode(t) : { textContent: t, children: [] };
+
+    const modeLabel = document.createElement("label");
+    modeLabel.textContent = "Fan mode ";
+    const modeSelect = document.createElement("select");
+    modeSelect.setAttribute("aria-label", "Fan mode");
+    for (const mode of Array.isArray(status.modes) ? status.modes : []) {
+      const option = document.createElement("option");
+      option.value = mode;
+      option.textContent = mode + (mode === status.mode ? " (current)" : "");
+      modeSelect.appendChild(option);
+    }
+    if (status.mode) modeSelect.value = status.mode;
+    modeLabel.appendChild(modeSelect);
+    form.appendChild(modeLabel);
+    const modeButton = document.createElement("button");
+    modeButton.className = "btn";
+    modeButton.type = "button";
+    modeButton.textContent = "Review and set mode";
+    modeButton.disabled = !!busy || !control.modeEligible;
+    modeButton.title = control.modeEligible ? "" : "Unavailable: " + control.modeReasons.join("; ");
+    modeButton.addEventListener("click", () => {
+      if (modeButton.disabled) return;
+      if (!modeSelect.value || modeSelect.value === status.mode) return;
+      submitMode(modeSelect.value);
+    });
+    form.appendChild(modeButton);
+
+    const dutyLabel = document.createElement("label");
+    dutyLabel.textContent = "  Zone ";
+    const zoneSelect = document.createElement("select");
+    zoneSelect.setAttribute("aria-label", "Fan zone");
+    for (const zone of Array.isArray(status.zones) ? status.zones : []) {
+      if (!zone || typeof zone !== "object") continue;
+      const option = document.createElement("option");
+      option.value = String(zone.zone);
+      option.textContent = "zone " + zone.zone;
+      zoneSelect.appendChild(option);
+    }
+    dutyLabel.appendChild(zoneSelect);
+    const percent = document.createElement("input");
+    percent.type = "number";
+    percent.min = "0";
+    percent.max = "100";
+    percent.setAttribute("aria-label", "Duty percent");
+    percent.value = "";
+    dutyLabel.appendChild(percent);
+    dutyLabel.appendChild(text("% "));
+    form.appendChild(dutyLabel);
+    const dutyButton = document.createElement("button");
+    dutyButton.className = "btn";
+    dutyButton.type = "button";
+    dutyButton.textContent = "Review and set duty";
+    dutyButton.disabled = !!busy || !control.dutyEligible || !(zoneSelect.children && zoneSelect.children.length);
+    dutyButton.title = control.dutyEligible ? "" : "Unavailable: " + control.dutyReasons.join("; ");
+    dutyButton.addEventListener("click", () => {
+      if (dutyButton.disabled) return;
+      const zone = Number(zoneSelect.value);
+      const value = Number(percent.value);
+      if (!Number.isInteger(zone) || !Number.isInteger(value) || value < 0 || value > 100) return;
+      submitDuty(zone, value);
+    });
+    form.appendChild(dutyButton);
+
+    const note = document.createElement("p");
+    note.className = "muted server-info-fan-note";
+    note.textContent = "A duty write is an acknowledged command, not a measurement: compare the readback row after applying.";
+    form.appendChild(note);
+    return { form, modeSelect, modeButton, zoneSelect, percent, dutyButton };
+  }
+
   // ---- rendering ---------------------------------------------------------------------------
 
   function renderSection(document, domain, data) {
@@ -334,6 +456,7 @@
           section.appendChild(time);
         }
         if (domain.key === "boot") maybeBootEditor(section, state);
+        if (domain.key === "fans") maybeFanEditor(section, state);
         children.push(section);
       }
       if (typeof mountPoint.replaceChildren === "function") mountPoint.replaceChildren(...children);
@@ -399,13 +522,71 @@
         section.appendChild(note);
       }
     }
+    // The fan controls appear only under a successful fan-status read, only for sessions the
+    // fleet called able to control, and each write kind stays disabled exactly when the
+    // gateway's own eligibility verdict deads it — the reasons render as the control's title.
+    let fanBusy = false;
+    let fanMessage = null;
+    async function submitFan(state, kind, payload) {
+      const server = state.server;
+      const fleetServer = (opts.root.kvmFleetServers || {})[server] || {};
+      const endpoint = fleetServer.endpoint;
+      const host = fleetServer.host;
+      const status = state.bodies.fans;
+      if (!endpoint || !host || !status) return;
+      const action = kind === "mode" ? "Set the fan mode of " + server + " to " + payload.mode
+        : "Set zone " + payload.zone + " duty on " + server + " to " + payload.percent + "%";
+      const question = action + " (BMC " + host + ")?\n\nFan duty affects cooling. This never powers the server off.";
+      if (typeof opts.root.confirm !== "function" || !opts.root.confirm(question)) return;
+      fanBusy = true;
+      fanMessage = null;
+      draw(controller.state);
+      const body = { ...payload,
+        confirm: { server, host, endpoint, ...payload },
+        reviewed: fanReviewedFrom(status) };
+      const reply = await controller.fetchJson("bmc/" + encodeURIComponent(server) + "/fan-" + kind,
+        { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(body) });
+      fanBusy = false;
+      if (reply.status === 200) {
+        const back = reply.body && reply.body.readback;
+        const seen = back && back.mode != null ? "mode reads back as " + back.mode : "no mode readback";
+        fanMessage = { error: false, text: "Applied; " + seen + ". A duty write is an acknowledged command, not a measurement." };
+      } else if (reply.status === 409) {
+        fanMessage = { error: true, text: (reply.body && reply.body.error) || "The fan state changed since review; review it again." };
+      } else if (reply.status === 403 || reply.status === 401) {
+        fanMessage = { error: true, text: "This session cannot change fan settings (any more)." };
+      } else {
+        fanMessage = { error: true, text: "The fan change failed" + (reply.status ? " (" + reply.status + ")" : "") + "." };
+      }
+      controller.select(server);
+    }
+    function maybeFanEditor(section, state) {
+      if (!canEditBoot(opts.root) || !state.bodies.fans || state.domains.fans.state !== "ok") return;
+      const status = state.bodies.fans;
+      const control = fanControlState(status);
+      const { form } = fanControlForm(document, {
+        status, busy: fanBusy, control,
+        submitMode: (mode) => submitFan(state, "mode", { mode }),
+        submitDuty: (zone, percent) => submitFan(state, "duty", { zone, percent }),
+      });
+      section.appendChild(form);
+      if (fanMessage) {
+        const note = document.createElement("p");
+        note.className = fanMessage.error ? "server-info-error" : "muted";
+        note.textContent = fanMessage.text;
+        note.setAttribute("role", fanMessage.error ? "alert" : "status");
+        section.appendChild(note);
+      }
+    }
     controller.onChange = draw;
     draw(controller.state);
     return { draw };
   }
 
   const exported = { DOMAINS, emptyDomains, rowsFor, settle, createController, clearRestricted, renderSection, mount, ageText,
-                     BOOT_DEVICES, canEditBoot, reviewedFrom, readbackNote, bootEditForm };
+                     BOOT_DEVICES, canEditBoot, reviewedFrom, readbackNote, bootEditForm,
+                     fanReviewedFrom, fanControlState, fanControlForm };
   if (typeof module === "object" && module.exports) module.exports = exported;
   root.kvmServerInfo = exported;
 

@@ -35,13 +35,33 @@ test("network and users rows are built field by field", () => {
   assert.ok(!JSON.stringify(users).includes("never"));
 });
 
-test("fan rows come only from fan sensors and carry their status", () => {
-  const rows = rowsFor("fans", { sensors: [
-    { name: "FAN1", kind: "fan", value: 3375, units: "RPM", status: "ok" },
-    { name: "FANA", kind: "fan", value: null, status: "critical" },
-    { name: "12V", kind: "voltage", value: 12.1 },
-  ] });
-  assert.deepEqual(rows, [["FAN1", "3375 RPM"], ["FANA", "unavailable — critical"]]);
+test("fan rows label readback apart from last-requested and carry ownership in words", () => {
+  const rows = rowsFor("fans", {
+    mode: "standard",
+    zones: [
+      { zone: 0, percent: 40 },
+      { zone: 1, percent: 55, note: "X9 BMCs cannot report the duty; this is the last value this hub set, if any" },
+      { zone: 2, percent: null, note: "refused" },
+    ],
+    fans: [
+      { name: "FAN1", kind: "fan", value: 3375, units: "RPM", status: "ok" },
+      { name: "FANA", kind: "fan", value: null, status: "critical" },
+    ],
+    ownership: { probe: "reached", controlled: true },
+  });
+  assert.deepEqual(rows, [
+    ["Mode", "standard (readback)"],
+    ["Zone 0 duty", "40% (readback)"],
+    ["Zone 1 duty", "55% (last requested, not readback)"],
+    ["Zone 2 duty", "unknown — the BMC cannot report it"],
+    ["Automatic controller", "owns this target — manual writes would compete"],
+    ["FAN1", "3375 RPM"],
+    ["FANA", "unavailable — critical"],
+  ]);
+  const unknown = rowsFor("fans", { mode: "full", zones: [], fans: [], ownership: { probe: "unreachable", controlled: null } });
+  assert.ok(unknown.some(([label, value]) => label === "Automatic controller" && value.includes("ownership unknown")));
+  const missing = rowsFor("fans", { mode: "full", zones: [], fans: { error: "timeout" }, ownership: { probe: "reached", controlled: false } });
+  assert.ok(missing.some(([label, value]) => label === "Fan sensors" && value.includes("no thermal evidence")));
 });
 
 test("settle explains denials and permanent incapability differently", () => {
@@ -99,7 +119,7 @@ test("one failed domain cannot blank the others", async () => {
     "bmc/x9-lab/boot-device": { status: 503, body: null },
     "bmc/x9-lab/network": { status: 403, body: null },
     "bmc/x9-lab/users": { status: 403, body: null },
-    "bmc/x9-lab/sensors": { status: 200, body: { sensors: [{ name: "FAN1", kind: "fan", value: 1000, units: "RPM", status: "ok" }] } },
+    "bmc/x9-lab/fan-status": { status: 200, body: { mode: "standard", zones: [{ zone: 0, percent: 30 }], fans: [{ name: "FAN1", kind: "fan", value: 1000, units: "RPM", status: "ok" }], ownership: { probe: "reached", controlled: false } } },
   };
   const controller = createController({ fetchJson: async (path) => replies[path] });
   controller.select("x9-lab");
@@ -177,6 +197,127 @@ function bootPage({ bootBody, canControl = true, fleetServer = { host: "192.0.2.
   mount(document, mountPoint, controller, { root });
   return { mountPoint, controller, posts, confirmMessages, root, document };
 }
+
+
+function fanPage({ fanBody, canControl = true, fleetServer = { host: "192.0.2.10", endpoint: { ipmi_port: 6623 } } } = {}) {
+  const mountPoint = element("div");
+  const document = documentDouble({ "server-info-panel": mountPoint });
+  const posts = [];
+  const fans = fanBody === undefined ? {
+    mode: "standard", modes: ["standard", "full", "optimal"],
+    zones: [{ zone: 0, percent: 40 }, { zone: 1, percent: 55, note: "last value this hub set" }],
+    fans: [{ name: "FAN1", kind: "fan", value: 3375, units: "RPM", status: "ok" }],
+    ownership: { probe: "reached", controlled: false },
+    writes: { mode: { eligible: true, reasons: [] }, duty: { eligible: true, reasons: [] } },
+  } : fanBody;
+  const controller = createController({ fetchJson: async (path, options) => {
+    if (options && options.method === "POST") { posts.push([path, JSON.parse(options.body)]); return fanPage.reply; }
+    if (path.includes("fan-status")) return { status: 200, body: fans };
+    return { status: 200, body: {} };
+  } });
+  const confirmMessages = [];
+  const root = { kvmCanControl: canControl, kvmFleetServers: { "x9-lab": fleetServer },
+    confirm: (message) => { confirmMessages.push(message); return root.answer; }, answer: true };
+  mount(document, mountPoint, controller, { root });
+  return { mountPoint, controller, posts, confirmMessages, root, document };
+}
+
+function findForm(node, className) {
+  if (node.className === className) return node;
+  for (const child of node.children) { const hit = findForm(child, className); if (hit) return hit; }
+  return null;
+}
+
+test("fan controls post the reviewed echo and target-bound confirmation", async () => {
+  const page = fanPage();
+  fanPage.reply = { status: 200, body: { readback: { mode: "full" } } };
+  page.controller.select("x9-lab");
+  await settleDom();
+  const form = findForm(page.mountPoint, "server-info-fan-edit");
+  assert.ok(form, "the fan controls render under a successful read");
+  const modeSelect = form.children[0].children[0];
+  modeSelect.value = "full";
+  const modeButton = form.children.filter((child) => child.tag === "button")[0];
+  assert.equal(modeButton.disabled, false);
+  modeButton.listeners.click();
+  await settleDom();
+  await settleDom();
+  assert.equal(page.posts.length, 1);
+  const [path, body] = page.posts[0];
+  assert.equal(path, "bmc/x9-lab/fan-mode");
+  assert.equal(body.mode, "full");
+  assert.deepEqual(body.confirm, { server: "x9-lab", host: "192.0.2.10", endpoint: { ipmi_port: 6623 }, mode: "full" });
+  assert.equal(body.reviewed.mode, "standard");
+  assert.deepEqual(body.reviewed.zones, [{ zone: 0, percent: 40 }, { zone: 1, percent: 55 }]);
+  assert.match(page.confirmMessages[0], /fan mode of x9-lab to full/);
+  assert.match(page.confirmMessages[0], /never powers the server off/);
+});
+
+test("fan duty posts zone and percent; a declined confirmation sends nothing", async () => {
+  const page = fanPage();
+  fanPage.reply = { status: 200, body: { readback: { mode: "full" } } };
+  page.controller.select("x9-lab");
+  await settleDom();
+  const form = findForm(page.mountPoint, "server-info-fan-edit");
+  const dutyButton = form.children.filter((child) => child.tag === "button")[1];
+  const zoneSelect = form.children[2].children[0];
+  const percent = form.children[2].children[1];
+  zoneSelect.value = "1";
+  percent.value = "65";
+  page.root.answer = false;  // operator declines: nothing may be sent
+  dutyButton.listeners.click();
+  await settleDom();
+  assert.equal(page.posts.length, 0);
+  page.root.answer = true;
+  dutyButton.listeners.click();
+  await settleDom();
+  await settleDom();
+  assert.equal(page.posts.length, 1);
+  const [path, body] = page.posts[0];
+  assert.equal(path, "bmc/x9-lab/fan-duty");
+  assert.deepEqual(body.confirm, { server: "x9-lab", host: "192.0.2.10", endpoint: { ipmi_port: 6623 }, zone: 1, percent: 65 });
+});
+
+test("ineligible fan writes render dead with the gateway's own reasons", async () => {
+  const page = fanPage({ fanBody: {
+    mode: "full", modes: ["standard", "full"], zones: [{ zone: 0, percent: 80 }],
+    fans: [{ name: "FAN1", kind: "fan", value: 9000, units: "RPM", status: "ok" }],
+    ownership: { probe: "reached", controlled: true },
+    writes: { mode: { eligible: false, reasons: ["the automatic fan controller owns this target; a manual write would compete with it"] },
+              duty: { eligible: false, reasons: ["the automatic fan controller owns this target; a manual write would compete with it"] } },
+  } });
+  page.controller.select("x9-lab");
+  await settleDom();
+  const form = findForm(page.mountPoint, "server-info-fan-edit");
+  assert.ok(form);
+  const buttons = form.children.filter((child) => child.tag === "button");
+  assert.equal(buttons[0].disabled, true);
+  assert.equal(buttons[1].disabled, true);
+  assert.match(buttons[0].title, /compete/);
+  buttons[0].listeners.click();
+  await settleDom();
+  assert.equal(page.posts.length, 0, "a dead control sends nothing even when clicked");
+  assert.match(text(page.mountPoint), /owns this target/);
+});
+
+test("viewers never see fan controls; ambiguous ownership deads them", async () => {
+  const viewerPage = fanPage({ canControl: false });
+  viewerPage.controller.select("x9-lab");
+  await settleDom();
+  assert.equal(findForm(viewerPage.mountPoint, "server-info-fan-edit"), null);
+  const unknown = fanPage({ fanBody: {
+    mode: "standard", modes: ["standard"], zones: [{ zone: 0, percent: null }],
+    fans: [], ownership: { probe: "unreachable", controlled: null },
+    writes: { mode: { eligible: false, reasons: ["the fan controller's ownership is unknown (its sidecar did not answer)"] },
+              duty: { eligible: false, reasons: ["the fan controller's ownership is unknown (its sidecar did not answer)"] } },
+  } });
+  unknown.controller.select("x9-lab");
+  await settleDom();
+  const form = findForm(unknown.mountPoint, "server-info-fan-edit");
+  const buttons = form.children.filter((child) => child.tag === "button");
+  assert.equal(buttons[0].disabled, true);
+  assert.match(buttons[0].title, /ownership is unknown/);
+});
 
 test("the boot editor applies once with the reviewed echo and readback comparison", async () => {
   const page = bootPage();
