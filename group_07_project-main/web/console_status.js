@@ -665,7 +665,13 @@ if (typeof document !== "undefined") {
       });
       banner.appendChild(text);
       banner.appendChild(reload);
-      if (document.body && document.body.appendChild) document.body.appendChild(banner);
+      if (document.body) {
+        if (document.body.insertBefore && document.body.children && document.body.children.length) {
+          document.body.insertBefore(banner, document.body.children[0]);
+        } else if (document.body.appendChild) {
+          document.body.appendChild(banner);
+        }
+      }
     }
 
     function publish() {
