@@ -193,9 +193,10 @@ test-netboot-control: $(BUILD_DIR)/kvm-web-test
 test-netboot-toggle: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_netboot_toggle_api
 
-# iSCSI LUNs: the root helper against a fake tgtadm, and the kvm-web routes that run it.
+# iSCSI LUNs: the root helper against a fake tgtadm, the kvm-web routes that run it,
+# and the offline SAN-boot evidence validator.
 test-iscsi: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_iscsi_luns test_iscsi_api
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_iscsi_luns test_iscsi_api test_iscsi_sanboot_evidence
 
 test-video-health: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_video_health

@@ -183,6 +183,15 @@ class NoiseFloorTest(unittest.TestCase):
             for metric in result["phases"][phase]["metrics"]:
                 self.assertNotIn("verdict", metric)
 
+    def test_machine_identity_values_are_redacted_from_acceptance_output(self):
+        result = analyze(make_runs(4))
+        encoded = variance.canonical_json(result)
+        self.assertNotIn(MACHINE["serial"], encoded)
+        self.assertNotIn(MACHINE["guid"], encoded)
+        self.assertEqual(result["machine"]["strong_identity"], ["guid", "serial"])
+        self.assertEqual(result["machine"]["board"], MACHINE["board"])
+        self.assertNotIn("host", result["machine"])
+
     def test_small_spread_leaves_the_static_floor_in_force(self):
         result = analyze(make_runs(4, duty=[40.0, 41.0, 39.0, 40.0]))
         duty = row(result, "load", "fan_duty", "0")
@@ -446,6 +455,20 @@ class ValidityAndThermalTest(unittest.TestCase):
         self.assertIn("never a fitted thermal time constant", thermal["time_constant_detail"])
         # Duration evidence is separate: the spread analysis itself is still a measurement.
         self.assertEqual(result["outcome"], "measured")
+
+    def test_missing_core_fan_and_temperature_evidence_is_uncertain_not_measured(self):
+        runs = []
+        for run in make_runs(4):
+            for sample in run["telemetry"]:
+                sample["zones"] = []
+                sample["classes"] = {}
+            runs.append(run)
+        result = analyze(runs)
+        self.assertEqual(result["outcome"], "uncertain")
+        self.assertFalse(result["usable_for_comparison"])
+        self.assertTrue(any(item["code"] == "core_metric_incomplete" and item["blocking"]
+                            for item in result["uncertainties"]))
+        self.assertEqual(result["phases"]["load"]["thermal_settling"]["status"], "no-data")
 
     def test_sparse_temperature_values_cannot_assess_settling(self):
         runs = []
