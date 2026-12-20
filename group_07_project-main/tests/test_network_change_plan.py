@@ -122,6 +122,17 @@ class ConfirmTest(unittest.TestCase):
         result = nc.confirm_commit(st, accepted["pending"], observed)
         self.assertEqual(result["decision"], "applied")
 
+    def test_dhcp_without_any_lease_address_is_diverged(self):
+        st = state()
+        st["interface"]["address_source"] = "static"
+        accepted = nc.preview_change(st, change(to="dhcp"))
+        settings = dict(accepted["expected"])
+        del settings["address"]  # no lease came up: the dangerous half-state
+        observed = {"reachable": True, "identity": dict(state()["identity"]),
+                    "settings": settings}
+        result = nc.confirm_commit(st, accepted["pending"], observed)
+        self.assertEqual(result["outcome"], "settings_diverged")
+
 
 class RollbackTest(unittest.TestCase):
 

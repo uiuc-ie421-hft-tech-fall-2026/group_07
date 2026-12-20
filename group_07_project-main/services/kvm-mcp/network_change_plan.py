@@ -134,6 +134,12 @@ def confirm_commit(state, pending, observed):
                          if key not in dynamic}
     observed_settings = observed.get("settings")
     if isinstance(observed_settings, dict):
+        # A dhcp interface with no lease address at all is the broken half-state
+        # this model exists to catch: the assigned address is unpredictable, but
+        # its presence is required.
+        if "address" in dynamic and not observed_settings.get("address"):
+            return {"decision": "unresolved", "outcome": "settings_diverged",
+                    "reasons": ["settings_not_as_proposed"]}
         observed_settings = {key: value for key, value in observed_settings.items()
                              if key not in dynamic}
     if not isinstance(observed_settings, dict) or observed_settings != expected_settings:
