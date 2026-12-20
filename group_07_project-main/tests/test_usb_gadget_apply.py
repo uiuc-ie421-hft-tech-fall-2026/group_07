@@ -132,6 +132,9 @@ class UsbProfilesTest(unittest.TestCase):
         self.assertEqual(state["network_dependency"], "possible_active_use_unknown")
         self.assertIn("removes the target network device", state["network_dependency_warning"])
         self.assertIn("rescue root", state["network_dependency_warning"])
+        result = profiles.apply(self.root, "kvm")
+        self.assertEqual(result["network_dependency"], "possible_active_use_unknown")
+        self.assertIn("removes the target network device", result["network_dependency_warning"])
         self.assertIsNone(profiles.plan(self.root, "full")["network_dependency_warning"])
 
     def test_missing_required_function_is_refused_before_any_disconnect(self):
