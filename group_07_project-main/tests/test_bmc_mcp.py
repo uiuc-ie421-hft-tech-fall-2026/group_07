@@ -882,6 +882,19 @@ class X9DriverTest(unittest.TestCase):
         self.assertFalse(any(request[1] in ("/cgi/send_test_alert.cgi", "/cgi/config_alert.cgi", "/cgi/config_smtp.cgi")
                              for request in web_posts))
 
+    def test_failed_ipmi_alert_reads_are_not_rebuilt_as_sources(self):
+        state = self.work.read_state()
+        state["fail_pef_policy_list"] = True
+        self.work.state.write_text(json.dumps(state))
+        web = FakeAtenWeb()
+        self.addCleanup(web.close)
+        driver = supermicro.SupermicroX9Driver(self.work.target(web=web.base))
+        inventory = driver.alert_inventory()
+        self.assertEqual(inventory["source_errors"]["pef_policy_list"], "unsupported")
+        self.assertNotIn("ipmi-pef-policy-list", inventory["sources"])
+        self.assertIn("ipmi-pef-filter-list", inventory["sources"])
+        self.assertEqual(inventory["policies"], [])
+
     def test_alert_inventory_keeps_ipmi_inventory_when_optional_aten_forms_are_absent(self):
         web = FakeAtenWeb()
         self.addCleanup(web.close)

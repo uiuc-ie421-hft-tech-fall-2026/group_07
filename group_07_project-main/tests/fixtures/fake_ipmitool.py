@@ -331,6 +331,8 @@ def main():
     elif words == "pef status":
         out = PEF_STATUS
     elif words == "pef policy list":
+        if state.get("fail_pef_policy_list"):
+            fail("Invalid command: pef policy list")
         out = PEF_POLICY
     elif words == "pef filter list":
         out = PEF_FILTER_LIST

@@ -491,7 +491,7 @@ def _destination_reference(policy, destinations):
 
 
 def build_alert_inventory(*, info=None, status=None, destinations=None, policies=None, filters=None,
-                          smtp=None, source_errors=None, extra_sources=None):
+                          smtp=None, source_errors=None, extra_sources=None, present_sources=None):
     """Combine independently parsed read-only sources and resolve references."""
     capabilities = deepcopy(info) if info else {"version": None, "filter_slots": None,
                                                  "policy_slots": None, "actions_supported": []}
@@ -566,10 +566,15 @@ def build_alert_inventory(*, info=None, status=None, destinations=None, policies
         ],
         "source_errors": dict(source_errors or {}),
     }
-    sources = [source for source, present in (
-        ("ipmi-pef-info", info is not None), ("ipmi-pef-status", status is not None),
-        ("ipmi-lan-alert-print", destinations_present), ("ipmi-pef-policy-list", policies_present),
-        ("ipmi-pef-filter-list", filters_present), ("aten-web-smtp", smtp is not None)) if present]
+    if present_sources is None:
+        sources = [source for source, present in (
+            ("ipmi-pef-info", info is not None), ("ipmi-pef-status", status is not None),
+            ("ipmi-lan-alert-print", destinations_present), ("ipmi-pef-policy-list", policies_present),
+            ("ipmi-pef-filter-list", filters_present), ("aten-web-smtp", smtp is not None)) if present]
+    else:
+        # Rebuilt/merged inventories carry empty-list fallbacks for failed reads. Presence
+        # metadata must come from the original successful reads, not from those placeholders.
+        sources = list(dict.fromkeys(present_sources))
     for source in extra_sources or []:
         if source not in sources:
             sources.append(source)

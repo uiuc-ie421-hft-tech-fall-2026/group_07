@@ -309,7 +309,7 @@ class SupermicroDriver(IpmiDriver):
         return alert_inventory.build_alert_inventory(
             info=result.get("capabilities"), status=result.get("status"), destinations=destinations,
             policies=result.get("policies"), filters=result.get("filters"), smtp=web_inventory.get("smtp"),
-            source_errors=result.get("source_errors"), extra_sources=extra_sources)
+            source_errors=result.get("source_errors"), present_sources=extra_sources)
 
     def lan_config(self, channel=1):
         ipmi_error = None
