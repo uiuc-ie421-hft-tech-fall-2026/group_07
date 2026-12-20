@@ -813,7 +813,9 @@
     if (selected) appendCard(focus, selected);
     shown.forEach(server => appendCard(grid, server));
     $("fleet-empty").hidden = !!selected || shown.length > 0;
-    if (!shown.length && data.total) $("fleet-empty").textContent = "No servers need attention.";
+    // A filter with no matches must not replace the setup link between polls.
+    $("fleet-filter-empty").hidden = !data.servers.length;
+    $("fleet-unconfigured").hidden = !!data.servers.length;
   }
 
   async function load() {
