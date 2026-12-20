@@ -30,19 +30,6 @@ def activate(page, locator, keyboard):
     raise AssertionError(f"Could not reach the control by Tab: {locator}")
 
 
-def choose(page, locator, at_end, keyboard):
-    if not keyboard:
-        locator.select_option(TARGETS[at_end])
-        return
-    expect(locator).to_be_visible()
-    for _ in range(180):
-        if locator.evaluate("(node) => node === document.activeElement"):
-            locator.press("End" if at_end else "Home")
-            return
-        page.keyboard.press("Tab")
-    raise AssertionError(f"Could not reach the select by Tab: {locator}")
-
-
 class Fixture:
     def __init__(self, origin, empty):
         self.origin = origin
@@ -169,20 +156,22 @@ def walkthrough(context, origin, keyboard):
     expect(selected).to_contain_text(a)
     read = page.get_by_role("button", name="Read the drive")
     media_target = page.locator("#vmedia-server")
-    expect(page.locator("#vmedia-status")).to_contain_text(IMAGES[a])
+    media_status = page.locator("#vmedia-status")
+    expect(media_target).to_have_value(a)
+    expect(media_status).to_contain_text(IMAGES[a])
     fixture.hold_media = True
     activate(page, read, keyboard)
-    expect(page.locator("#vmedia-status")).to_contain_text(a)
+    expect(media_status).to_contain_text(a)
     activate(page, page.get_by_role("link", name=b, exact=True).first, keyboard)
     expect(selected).to_contain_text(b)
-    # The media card has its own target selector, separate from the fleet card focus.
-    choose(page, media_target, True, keyboard)
+    expect(media_target).to_have_value(b)
     expect(page.locator("#vmedia-image")).to_have_value(IMAGES[b])
-    fixture.drive(fixture.held_media.pop(), a)
+    expect(media_status).not_to_contain_text(IMAGES[a])
+    with page.expect_request(f"**/hub/api/vmedia/{b}"):
+        fixture.drive(fixture.held_media.pop(), a)
     expect(read).to_be_enabled()
-    expect(page.locator("#vmedia-status")).not_to_contain_text(IMAGES[a])
-    activate(page, read, keyboard)
-    expect(page.locator("#vmedia-status")).to_contain_text(IMAGES[b])
+    expect(media_status).not_to_contain_text(IMAGES[a])
+    expect(media_status).to_contain_text(IMAGES[b])
     activate(page, selected.locator("summary").filter(has_text="Latest BMC events"), keyboard)
     expect(selected.get_by_text(EVENTS[b], exact=True)).to_be_visible()
     expect(selected.get_by_text(EVENTS[a], exact=True)).to_have_count(0)
@@ -195,23 +184,26 @@ def walkthrough(context, origin, keyboard):
 
     page.once("dialog", dismiss)
     activate(page, page.get_by_role("button", name="Boot this image now"), keyboard)
-    assert b in confirmation[0] and IMAGES[b] in confirmation[0]
+    assert confirmation and b in confirmation[0] and IMAGES[b] in confirmation[0]
     activate(page, page.get_by_role("link", name="Back to console"), keyboard)
+    page.goto(f"{origin}/#console={a}")
     diagnose = page.get_by_role("button", name="Diagnose", exact=True)
     mobile_panel = page.viewport_size["width"] < 1100
     if mobile_panel:
         activate(page, page.get_by_role("button", name="Show or hide the console"), keyboard)
     activate(page, diagnose, keyboard)
-    choose(page, page.locator("#diagnostic-run-server"), False, keyboard)
+    diagnostic_target = page.locator("#diagnostic-run-server")
+    expect(diagnostic_target).to_have_value(a)
     snapshot = page.get_by_role("button", name="Collect snapshot")
     status = page.locator("#diagnostic-run-status")
     activate(page, snapshot, keyboard)
     expect(status).to_contain_text("Collecting read-only evidence")
-    choose(page, page.locator("#diagnostic-run-server"), True, keyboard)
-    expect(page.locator("#diagnostic-run-server")).to_have_value(b)
+    page.goto(f"{origin}/#console={b}")
+    expect(diagnostic_target).to_have_value(b)
     fixture.snapshot(fixture.held_snapshot.pop())
     expect(snapshot).to_be_enabled()
-    late_diagnosis_discarded = a not in status.inner_text()
+    expect(status).not_to_contain_text(a)
+    expect(page.locator("#diagnostic-run-sources li")).to_have_count(0)
     activate(page, snapshot, keyboard)
     expect(status).to_contain_text(b)
     expect(page.locator("#diagnostic-run-sources")).to_contain_text(EVENTS[b])
@@ -226,7 +218,6 @@ def walkthrough(context, origin, keyboard):
     expect(page.get_by_role("button", name="Sign in")).to_be_visible()
     assert not fixture.received, f"Unexpected mutation requests: {fixture.received}"
     print(f"{page.viewport_size}: login, focus, media preview, events, Activity and sign-out passed")
-    return late_diagnosis_discarded
 
 
 def empty_fleet(context, origin):
@@ -236,10 +227,18 @@ def empty_fleet(context, origin):
     sign_in(page, origin, keyboard=True)
     activate(page, page.get_by_role("link", name="Servers", exact=True), keyboard=True)
     expect(page.locator("#fleet-empty")).to_contain_text("No servers are configured")
-    setup_link_available = page.locator("#fleet-empty a").count() > 0
+    setup_link = page.get_by_role("link", name="View server setup instructions")
+    setup = page.locator("#fleet-setup")
+    expect(setup).to_be_hidden()
+    activate(page, setup_link, keyboard=True)
+    page.wait_for_url("**/*#fleet-setup")
+    expect(setup.get_by_role("heading", name="Add a server to the hub")).to_be_visible()
+    expect(setup).to_contain_text("The browser operator role alone cannot change this file.")
+    activate(page, setup.get_by_role("link", name="Close instructions"), keyboard=True)
+    page.wait_for_url("**/*#fleet-setup-link")
+    expect(setup).to_be_hidden()
     assert not fixture.received
-    print(f"{page.viewport_size}: empty fleet reports the configuration path")
-    return setup_link_available
+    print(f"{page.viewport_size}: empty-fleet setup opened and closed by keyboard")
 
 
 def main():
@@ -248,27 +247,21 @@ def main():
     parser.add_argument("--channel", help="Browser channel, e.g. chrome or msedge")
     args = parser.parse_args()
     origin = f"http://127.0.0.1:{args.lab_port}" if args.lab_port else FIXTURE_ORIGIN
-    findings = set()
     with sync_playwright() as p:
         browser = p.chromium.launch(channel=args.channel)
         for viewport, keyboard in (({"width": 1366, "height": 900}, False),
                                    ({"width": 390, "height": 844}, True)):
             context = browser.new_context(viewport=viewport, service_workers="block")
             context.route_web_socket("**/*", lambda socket: socket.close())
-            if not walkthrough(context, origin, keyboard):
-                findings.add("The delayed diagnostic response for A remains visible under B's selector.")
+            walkthrough(context, origin, keyboard)
             context.unroute_all(behavior="wait")
             context.close()
         context = browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
         context.route_web_socket("**/*", lambda socket: socket.close())
-        if not empty_fleet(context, origin):
-            findings.add("The empty fleet explains how to configure servers but has no direct setup action.")
+        empty_fleet(context, origin)
         context.unroute_all(behavior="wait")
         context.close()
         browser.close()
-    for finding in sorted(findings):
-        print(f"FINDING: {finding}")
-    return bool(findings)
 
 
 if __name__ == "__main__":
