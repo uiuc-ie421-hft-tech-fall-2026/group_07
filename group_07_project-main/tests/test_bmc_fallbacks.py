@@ -10,16 +10,19 @@ import http.server
 import io
 import json
 from pathlib import Path
+import ssl
 import sys
 import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVICE = ROOT / "services/kvm-mcp"
 sys.path.insert(0, str(SERVICE))
 
+import certificate_metadata  # noqa: E402
 import clock_inventory  # noqa: E402
 import detect  # noqa: E402
 import dell  # noqa: E402
@@ -738,6 +741,114 @@ class WebSessionTruncatedReplyTest(unittest.TestCase):
         finally:
             httpd.shutdown()
             httpd.server_close()
+
+
+class CertificateMetadataTest(unittest.TestCase):
+    FIXTURE = Path(__file__).resolve().parent / "fixtures" / "read_adapter" / "x509-public.pem"
+    INSIDE = 1577836800  # 2020-01-01T00:00:00Z, the fixture's inclusive not_before boundary
+    BEFORE = 1546300800  # 2019-01-01T00:00:00Z
+    AFTER = 1924992000   # 2031-01-01T00:00:00Z
+
+    def adapt(self, data, observed_at=INSIDE, **overrides):
+        calls = []
+
+        def read():
+            calls.append(1)
+            if isinstance(data, Exception):
+                raise data
+            return data
+
+        result = certificate_metadata.adapt_certificate_metadata(
+            read,
+            server="x10-lab",
+            driver="supermicro",
+            source="fixture",
+            observed_at=observed_at,
+            **overrides,
+        )
+        return result, calls
+
+    def fixture_pem(self):
+        return self.FIXTURE.read_bytes()
+
+    def test_public_fixture_identity_validity_and_fingerprint_are_supported(self):
+        result, calls = self.adapt(self.fixture_pem())
+        output = result.as_dict()
+        self.assertEqual(calls, [1])
+        self.assertEqual(output["status"], "supported")
+        self.assertEqual(output["operation"], "certificate_metadata")
+        self.assertEqual(set(output), {"status", "operation", "provenance", "observed_at", "fields", "reason", "missing"})
+        identity = output["fields"]["identity"]
+        self.assertEqual(identity["subject"], {"common_name": "bmc.example.test", "organization": "Example Operations"})
+        self.assertEqual(identity["issuer"], identity["subject"])
+        self.assertIn({"type": "dns", "value": "bmc.example.test"}, identity["subject_alt_names"])
+        self.assertIn({"type": "ip", "value": "192.0.2.10"}, identity["subject_alt_names"])
+        self.assertRegex(output["fields"]["fingerprint_sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(output["fields"]["validity"], {
+            "not_before": "2020-01-01T00:00:00Z",
+            "not_after": "2030-01-01T00:00:00Z",
+            "status": "current",
+        })
+
+    def test_der_certificate_is_accepted(self):
+        der = ssl.PEM_cert_to_DER_cert(self.fixture_pem().decode("ascii"))
+        result, _calls = self.adapt(der)
+        self.assertEqual(result.status, "supported")
+        self.assertEqual(result.fields["identity"]["subject"]["common_name"], "bmc.example.test")
+
+    def test_fixed_clock_positions_and_unknown_time_are_explicit(self):
+        current, _ = self.adapt(self.fixture_pem(), self.INSIDE)
+        early, _ = self.adapt(self.fixture_pem(), self.BEFORE)
+        expired, _ = self.adapt(self.fixture_pem(), self.AFTER)
+        unknown, _ = self.adapt(self.fixture_pem(), None)
+        self.assertEqual(current.fields["validity"]["status"], "current")
+        self.assertEqual(early.fields["validity"]["status"], "not_yet_valid")
+        self.assertEqual(expired.fields["validity"]["status"], "expired")
+        self.assertEqual(unknown.fields["validity"]["status"], "unknown_time")
+        self.assertIsNone(unknown.as_dict()["observed_at"])
+        self.assertEqual(unknown.status, "supported")
+
+    def test_malformed_certificate_is_bounded_and_does_not_echo_input(self):
+        sentinel = "PAR07_SECRET_SENTINEL"
+        result, _calls = self.adapt(("not a certificate " + sentinel).encode())
+        rendered = json.dumps(result.as_dict())
+        self.assertEqual((result.status, result.reason), ("unavailable", "malformed_response"))
+        self.assertNotIn(sentinel, rendered)
+
+    def test_private_key_or_non_certificate_pem_is_an_unsupported_format(self):
+        sentinel = "PAR07_PRIVATE_KEY_SENTINEL"
+        for sample in (
+                ("-----BEGIN RSA PRIVATE KEY-----\n" + sentinel + "\n-----END RSA PRIVATE KEY-----\n").encode(),
+                self.fixture_pem() + ("\n-----BEGIN PRIVATE KEY-----\n" + sentinel + "\n-----END PRIVATE KEY-----\n").encode()):
+            result, _calls = self.adapt(sample)
+            self.assertEqual((result.status, result.reason), ("unsupported", "unsupported_format"))
+            self.assertNotIn(sentinel, json.dumps(result.as_dict()))
+
+    def test_missing_certificate_parser_is_an_explicit_unsupported_state(self):
+        with mock.patch.object(certificate_metadata, "x509", None):
+            result, calls = self.adapt(self.fixture_pem())
+        self.assertEqual((result.status, result.reason), ("unsupported", "capability_absent"))
+        self.assertEqual(calls, [])
+
+    def test_transport_failure_is_unavailable_and_error_text_is_redacted(self):
+        sentinel = "PAR07_TRANSPORT_SENTINEL"
+        result, _calls = self.adapt(IpmiError("no answer from " + sentinel, "timeout"))
+        self.assertEqual((result.status, result.reason), ("unavailable", "transport_timeout"))
+        self.assertNotIn(sentinel, json.dumps(result.as_dict()))
+
+    def test_policy_or_capability_refusal_happens_before_read_invocation(self):
+        denied, denied_calls = self.adapt(self.fixture_pem(), permitted=False)
+        unsupported, unsupported_calls = self.adapt(self.fixture_pem(), supported=False)
+        self.assertEqual((denied.status, denied.reason), ("denied", "policy_denied"))
+        self.assertEqual((unsupported.status, unsupported.reason), ("unsupported", "capability_absent"))
+        self.assertEqual((denied_calls, unsupported_calls), ([], []))
+
+    def test_encoded_certificate_is_not_retained_in_the_result(self):
+        pem = self.fixture_pem().decode("ascii")
+        result, _calls = self.adapt(pem)
+        self.assertEqual(result.status, "supported")
+        self.assertNotIn(pem.splitlines()[1], json.dumps(result.as_dict()))
+        self.assertNotIn("BEGIN CERTIFICATE", json.dumps(result.as_dict()))
 
 
 if __name__ == "__main__":
