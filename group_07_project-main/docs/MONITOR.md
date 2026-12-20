@@ -97,3 +97,68 @@ The Overview's Monitor row keeps collection and delivery separate:
 - It notices only what the status endpoints report. If the hub itself loses power or its uplink, nothing is sent; a watchdog outside the hub would be needed for that.
 - Checks run every `POLL_S` seconds (default 15), so with the default debounce an alert takes about 30 seconds to go out.
 - Open alerts, their debounce counts, recent events and undelivered notifications are saved to `/var/lib/kvm/alerts/tracking.json` (`TRACKING_PATH`) after each check that changes them, so a restart does not raise open alerts again, and one that cleared while the monitor was down is still reported cleared. A damaged file is ignored and the monitor starts fresh.
+
+## Grafana server metrics
+
+The [dashboard JSON](../monitoring/grafana/server-metrics.json) displays one Linux
+server at a time. It reads an existing private Prometheus data source scraping
+[Node Exporter](https://prometheus.io/docs/guides/node-exporter/) on each approved
+target. The hub monitor, a BMC login and a successful ping supply no OS uptime.
+The build workflow needs no credentials or access to the fleet.
+
+### Import and verify
+
+1. In Prometheus check the target's `up`, `node_time_seconds` and
+   `node_boot_time_seconds` series. Use a dedicated job and a unique
+   `job` / `instance` pair per machine. Use a scrape interval of 15–60 seconds.
+   Keep exporter access on the approved private monitoring path. If the OS has
+   no exporter, leave its metrics unavailable.
+2. Download the JSON above or extract `server-metrics.json` from the
+   `grafana-server-metrics` artifact of the [Grafana server metrics workflow](../../.github/workflows/grafana.yml).
+   In Grafana, follow [Dashboards → New → Import](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/import-dashboards/).
+   Upload the JSON, select the private Prometheus data source and choose a restricted
+   folder. Check the dashboard UID before replacing a customized copy.
+3. Choose the Node Exporter **Job** and **Server**. Compare **OS uptime** with the
+   target's `/proc/uptime` within a scrape interval. Switch to a second known server
+   and verify its own values. Use a disposable test source to check a failed scrape
+   and a missing sensor. Record the dashboard revision, interval, observed gaps
+   and result privately under [R11](../../plans/REMOTE-ACCEPTANCE-2026-12-19.md#r11).
+   Remove the imported dashboard or restore its previous version to roll back.
+
+| Panel | Reading and limits |
+|---|---|
+| Exporter scrape | Latest Prometheus `up` within two minutes. Failed means collection failed. Power state remains unknown. |
+| OS uptime and trend | Server clock minus Linux boot timestamp. A clock change can also affect the result. |
+| CPU busy and memory | Mean non-idle CPU over five minutes and memory outside `MemAvailable`. A new target needs multiple CPU samples. |
+| Filesystem usage | Space unavailable to ordinary users per mount, including reserved blocks. Excludes selected temporary filesystems, failed devices and zero sizes. Do not sum overlapping mounts. |
+| Hardware temperatures | Optional Linux hwmon readings by chip and sensor. Match labels to the board separately. Missing sensors leave a gap. |
+
+Current values use instant queries at the selected range end. Failed or stale
+scrapes suppress OS readings. A blank panel can also mean a missing collector.
+Historical charts keep earlier samples without connecting across gaps.
+
+### Rebuild and test
+
+Run these commands from `group_07_project-main/`. The [generator](../monitoring/grafana/build.py)
+uses only Python's standard library. Commit the regenerated JSON with any query
+change. The build is separate from deployment.
+
+```sh
+python3 monitoring/grafana/build.py
+python3 tests/test_grafana_dashboard.py -v
+checks=$(mktemp)
+python3 tests/test_grafana_dashboard.py --promtool > "$checks"
+chmod 644 "$checks"
+docker run --rm --network none --entrypoint /bin/promtool \
+  -v "$checks:/checks.yml:ro" prom/prometheus:v3.5.1 test rules /checks.yml
+python3 monitoring/grafana/test_import.py
+```
+
+The temporary file contains synthetic series only. The
+[query tests](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/)
+exercise the exact panel expressions with substituted selectors, including
+another job with the same instance, a reboot, failed and stale collection,
+a missing sensor and zero-size storage. The Actions job compares a fresh build
+to the committed file, imports it into a disposable network-disabled Grafana
+container and checks the selected data source on readback. Only the JSON is
+uploaded after all checks pass.

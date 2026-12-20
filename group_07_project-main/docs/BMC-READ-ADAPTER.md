@@ -82,6 +82,10 @@ operational network secrets. The initial files are:
 - `x10-power.json` — complete synthetic X10 power-state read.
 - `unsupported-power.json` — unsupported capability; the test asserts zero
   driver invocations.
+- `x9-alert-inventory.json` — PAR05 synthetic alert/PEF inventory with
+  documentation/example addresses and credential/community values already
+  reduced to presence metadata.
+
 - `tests/fixtures/aten_network_config.xml` / `tests/fixtures/aten_network_ipv6.xml` — synthetic ATEN network
   inventory with documentation-only addresses, hostname, VLAN zero, unknown LAN
   mode, link state and management-port data. Unexpected credential-shaped

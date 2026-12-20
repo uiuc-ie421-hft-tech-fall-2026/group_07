@@ -14,6 +14,7 @@
     <script src="edac_finding.js" defer></script>
     <script src="clock_observations_ui.js" defer></script>
     <script src="component_map_ui.js" defer></script>
+    <script src="capture_eligibility.js?v=vid02" defer></script>
     <script src="console_status.js?v=vitals1" defer></script>
     <script src="server_vitals.js?v=vitals2" defer></script>
     <script src="overview.js?v=vitals1" defer></script>
@@ -319,6 +320,14 @@
                 <textarea id="playbook-action-note" maxlength="512" required rows="2" placeholder="Describe what you did outside the hub"></textarea>
                 <button class="btn btn-quiet" type="submit">Record operator-reported work</button>
               </form>
+              <div class="hub-row">
+                <button class="btn btn-quiet" id="playbook-cmos-proposal" type="button">Prepare CMOS-clear proposal…</button>
+              </div>
+              <p class="note" id="playbook-cmos" hidden></p>
+              <p class="note" id="playbook-cmos-review-line" hidden>
+                <a id="playbook-cmos-review" href="#console">Open the console review</a>
+                — the decision itself stays in the admin flow there; the proposal actuates nothing.
+              </p>
             </section>
 
             <!-- ================= Control ================= -->

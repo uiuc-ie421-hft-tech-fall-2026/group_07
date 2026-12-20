@@ -73,6 +73,20 @@ hub clocks synchronized and review the saved episode against the recovery criter
 
 `score.py` does not inject faults, verify recovery, or judge whether the expected tests were appropriate. An operator must record and review those facts on the actual target.
 
+
+## Comparing boot cost offline
+
+`evaluation/boot_cost.py` reduces hand-recorded or instrumented boot observations without contacting a server. Input is one JSON row per event with `run`, `phase`, monotonic `offset`, and `boot_type` (`ram`, `data-disk`, or `san-root`). Transfer rows carry an `artifact` (`loader`, `image`, `data`, or `other`) and may carry integer `bytes`; a missing count is reported as unknown rather than rejecting the whole trace. RAM rows carry observed memory bytes and operator waits carry a separate non-negative `duration`. Rows are grouped by run before any duration is calculated, retries add bytes, and a transfer ending without a prompt remains incomplete. A RAM loader by itself never counts as the full image transfer, absent byte evidence remains `null`, and pre-boot or otherwise negative durations are rejected.
+
+Use `power`, `firmware`, `menu_decision`, `transfer`, `transfer_complete`, `prompt`, `operator_wait`, and `ram_usage` phases. `transfer_complete` is optional; when present it ends the measured transfer window after the last byte-count row. The report separates total boot time, time excluding operator waiting, transfer windows, artifact byte totals, maximum observed RAM, and two rates: bytes per second across the transfer window and across the adjusted boot. The synthetic cache comparison below is fixture arithmetic only, not a measured boot:
+
+| Synthetic run | Boot type | Total s | Excluding operator s | Bytes | Transfer window s | Transfer B/s |
+|---|---:|---:|---:|---:|---:|---:|
+| Cache hit | ram | 12 | 10 | 612 | 1 | 612.0 |
+| Cache miss | ram | 12 | 10 | 1412 | 4 | 353.0 |
+
+Run `python3 evaluation/boot_cost.py events.json --output report.json`. The CLI creates the output once and never overwrites it. These measurements do not prove boot success, persistence, or live hardware behavior; RUN04 remains the operator evidence gate.
+
 ## Rehearsing the second fault offline
 
 Run `python3 evaluation/replay_boot.py --output runs/boot-replay.json` to save a

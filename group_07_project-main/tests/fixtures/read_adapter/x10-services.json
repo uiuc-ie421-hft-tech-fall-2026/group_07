@@ -1,0 +1,50 @@
+{
+  "description": "Synthetic scrubbed X10 service/session inventory; no real host, credential, serial or network secret.",
+  "operation": "service_session_policy",
+  "server": "x10-lab",
+  "driver": "supermicro",
+  "source": "driver.service_inventory",
+  "raw": {
+    "services": {
+      "http": {"present": true, "enabled": false, "port": 80},
+      "https": {"present": true, "enabled": true, "port": 443},
+      "ssh": {"present": true, "enabled": true, "port": 22},
+      "ikvm": {"present": true, "enabled": true, "port": 5900},
+      "remote_storage": {"present": true, "enabled": false, "port": 623},
+      "wsman": {"present": true, "enabled": true, "port": 5985},
+      "snmp": {"present": true, "enabled": false, "port": 161}
+    },
+    "session": {"present": true, "web_timeout_seconds": 1800, "source": "NetworkProtocol.SessionTimeout"},
+    "console": {
+      "present": true,
+      "mouse_mode": "absolute",
+      "mouse_mode_qualification": "recognized",
+      "attach_mode": null,
+      "attach_mode_qualification": "unknown_enum",
+      "permits_input": false,
+      "permits_media_attach": false,
+      "snmp_community": "fixture-secret"
+    }
+  },
+  "expected_fields": {
+    "services": {
+      "http": {"present": true, "enabled": false, "port": 80},
+      "https": {"present": true, "enabled": true, "port": 443},
+      "ssh": {"present": true, "enabled": true, "port": 22},
+      "ikvm": {"present": true, "enabled": true, "port": 5900},
+      "remote_storage": {"present": true, "enabled": false, "port": 623},
+      "wsman": {"present": true, "enabled": true, "port": 5985},
+      "snmp": {"present": true, "enabled": false, "port": 161}
+    },
+    "session": {"present": true, "web_timeout_seconds": 1800, "source": "NetworkProtocol.SessionTimeout"},
+    "console": {
+      "present": true,
+      "mouse_mode": "absolute",
+      "mouse_mode_qualification": "recognized",
+      "attach_mode": null,
+      "attach_mode_qualification": "unknown_enum",
+      "permits_input": false,
+      "permits_media_attach": false
+    }
+  }
+}

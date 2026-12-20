@@ -1,0 +1,371 @@
+{
+  "description": "Synthetic scrubbed X9 alert/PEF inventory; documentation/example addresses only, no credentials, communities, serials or network secrets.",
+  "driver": "supermicro-x9",
+  "expected_fields": {
+    "ambiguities": [
+      "upstream ipmitool prints only known action labels, so an unknown action bit can be hidden when a known action is also present",
+      "pef policy output has no explicit destination selector; destination references are inferred from matching address metadata"
+    ],
+    "capabilities": {
+      "actions_supported": [
+        "alert",
+        "power_off",
+        "reset",
+        "power_cycle",
+        "diagnostic_interrupt"
+      ],
+      "filter_slots": 4,
+      "policy_slots": 4,
+      "version": "0x51"
+    },
+    "delivery": "inventory-only",
+    "destinations": [
+      {
+        "acknowledge": "unacknowledged",
+        "channel": 1,
+        "configured": false,
+        "duplicate": false,
+        "empty": true,
+        "gateway": "default",
+        "ip_address": "0.0.0.0",
+        "mac_address": "00:00:00:00:00:00",
+        "partial": false,
+        "retries": 0,
+        "retry_interval": 0,
+        "slot": 0,
+        "source": "ipmi-lan-alert-print",
+        "type": "pet_trap"
+      },
+      {
+        "acknowledge": "unacknowledged",
+        "channel": 1,
+        "configured": true,
+        "duplicate": false,
+        "empty": false,
+        "gateway": "default",
+        "ip_address": "192.0.2.20",
+        "mac_address": "00:25:90:ff:ff:01",
+        "partial": false,
+        "retries": 3,
+        "retry_interval": 0,
+        "slot": 1,
+        "source": "ipmi-lan-alert-print",
+        "type": "pet_trap"
+      }
+    ],
+    "duplicate_slots": {
+      "destinations": [],
+      "filters": [],
+      "policies": []
+    },
+    "filters": [
+      {
+        "actions": [
+          {
+            "destructive": false,
+            "inert": true,
+            "name": "alert",
+            "raw": "Alert",
+            "unknown": false
+          }
+        ],
+        "duplicate": false,
+        "enabled": true,
+        "event_class": "Threshold",
+        "event_triggers": "(0x01/0x0200),<UC",
+        "partial": false,
+        "policy_set": 1,
+        "preconfigured": false,
+        "sensor_number": 17,
+        "sensor_number_any": false,
+        "sensor_type": "Temperature",
+        "severity": "Non-recoverable",
+        "severity_unknown": false,
+        "slot": 1,
+        "source": "ipmi-pef-filter-list",
+        "state": "enabled"
+      },
+      {
+        "actions": [],
+        "duplicate": false,
+        "enabled": false,
+        "event_class": null,
+        "event_triggers": null,
+        "partial": false,
+        "policy_set": null,
+        "preconfigured": false,
+        "sensor_number": null,
+        "sensor_number_any": null,
+        "sensor_type": null,
+        "severity": null,
+        "severity_unknown": null,
+        "slot": 2,
+        "source": "ipmi-pef-filter-list",
+        "state": "disabled"
+      }
+    ],
+    "hub_monitor_notifications": "separate",
+    "inventory_source": "bmc-native",
+    "issues": [],
+    "partial": false,
+    "policies": [
+      {
+        "ack_timeout": 10,
+        "channel": 1,
+        "community_present": true,
+        "destination_slot": null,
+        "destination_type": "pet_trap",
+        "duplicate": false,
+        "enabled": true,
+        "event_specific": false,
+        "ip_address": "192.0.2.20",
+        "mac_address": "00:25:90:ff:ff:01",
+        "medium": "802.3 LAN",
+        "partial": false,
+        "policy_set": 1,
+        "retries": 3,
+        "rule": "Match-always",
+        "slot": 1,
+        "source": "ipmi-pef-policy-list"
+      }
+    ],
+    "references": {
+      "filters_to_policies": [
+        {
+          "filter": 1,
+          "policies": [
+            1
+          ],
+          "policy_set": 1,
+          "state": "resolved"
+        }
+      ],
+      "policies_to_destinations": [
+        {
+          "candidates": [
+            1
+          ],
+          "destination": 1,
+          "policy": 1,
+          "state": "resolved"
+        }
+      ]
+    },
+    "smtp": {
+      "partial": false,
+      "password_present": null,
+      "port": null,
+      "recipient_slots": null,
+      "sender_configured": null,
+      "server": null,
+      "ssl_enabled": null,
+      "state": "unknown",
+      "username_present": null
+    },
+    "source_errors": {},
+    "sources": [
+      "ipmi-pef-info",
+      "ipmi-pef-status",
+      "ipmi-lan-alert-print",
+      "ipmi-pef-policy-list",
+      "ipmi-pef-filter-list"
+    ],
+    "status": {
+      "actions_enabled": [
+        "alert",
+        "power_off"
+      ],
+      "event_messages_enabled": true,
+      "last_bmc_event": "0x0007",
+      "last_sel_record": "0x0005",
+      "last_software_event": "0xffff",
+      "pef_enabled": true,
+      "timestamp": "01/01/1970 00:00:00"
+    }
+  },
+  "operation": "alert_inventory",
+  "raw": {
+    "ambiguities": [
+      "upstream ipmitool prints only known action labels, so an unknown action bit can be hidden when a known action is also present",
+      "pef policy output has no explicit destination selector; destination references are inferred from matching address metadata"
+    ],
+    "capabilities": {
+      "actions_supported": [
+        "alert",
+        "power_off",
+        "reset",
+        "power_cycle",
+        "diagnostic_interrupt"
+      ],
+      "filter_slots": 4,
+      "policy_slots": 4,
+      "version": "0x51"
+    },
+    "delivery": "inventory-only",
+    "destinations": [
+      {
+        "acknowledge": "unacknowledged",
+        "channel": 1,
+        "configured": false,
+        "duplicate": false,
+        "empty": true,
+        "gateway": "default",
+        "ip_address": "0.0.0.0",
+        "mac_address": "00:00:00:00:00:00",
+        "partial": false,
+        "retries": 0,
+        "retry_interval": 0,
+        "slot": 0,
+        "source": "ipmi-lan-alert-print",
+        "type": "pet_trap"
+      },
+      {
+        "acknowledge": "unacknowledged",
+        "channel": 1,
+        "configured": true,
+        "duplicate": false,
+        "empty": false,
+        "gateway": "default",
+        "ip_address": "192.0.2.20",
+        "mac_address": "00:25:90:ff:ff:01",
+        "partial": false,
+        "retries": 3,
+        "retry_interval": 0,
+        "slot": 1,
+        "source": "ipmi-lan-alert-print",
+        "type": "pet_trap"
+      }
+    ],
+    "duplicate_slots": {
+      "destinations": [],
+      "filters": [],
+      "policies": []
+    },
+    "filters": [
+      {
+        "actions": [
+          {
+            "destructive": false,
+            "inert": true,
+            "name": "alert",
+            "raw": "Alert",
+            "unknown": false
+          }
+        ],
+        "duplicate": false,
+        "enabled": true,
+        "event_class": "Threshold",
+        "event_triggers": "(0x01/0x0200),<UC",
+        "partial": false,
+        "policy_set": 1,
+        "preconfigured": false,
+        "sensor_number": 17,
+        "sensor_number_any": false,
+        "sensor_type": "Temperature",
+        "severity": "Non-recoverable",
+        "severity_unknown": false,
+        "slot": 1,
+        "source": "ipmi-pef-filter-list",
+        "state": "enabled"
+      },
+      {
+        "actions": [],
+        "duplicate": false,
+        "enabled": false,
+        "event_class": null,
+        "event_triggers": null,
+        "partial": false,
+        "policy_set": null,
+        "preconfigured": false,
+        "sensor_number": null,
+        "sensor_number_any": null,
+        "sensor_type": null,
+        "severity": null,
+        "severity_unknown": null,
+        "slot": 2,
+        "source": "ipmi-pef-filter-list",
+        "state": "disabled"
+      }
+    ],
+    "hub_monitor_notifications": "separate",
+    "inventory_source": "bmc-native",
+    "issues": [],
+    "partial": false,
+    "policies": [
+      {
+        "ack_timeout": 10,
+        "channel": 1,
+        "community_present": true,
+        "destination_slot": null,
+        "destination_type": "pet_trap",
+        "duplicate": false,
+        "enabled": true,
+        "event_specific": false,
+        "ip_address": "192.0.2.20",
+        "mac_address": "00:25:90:ff:ff:01",
+        "medium": "802.3 LAN",
+        "partial": false,
+        "policy_set": 1,
+        "retries": 3,
+        "rule": "Match-always",
+        "slot": 1,
+        "source": "ipmi-pef-policy-list"
+      }
+    ],
+    "references": {
+      "filters_to_policies": [
+        {
+          "filter": 1,
+          "policies": [
+            1
+          ],
+          "policy_set": 1,
+          "state": "resolved"
+        }
+      ],
+      "policies_to_destinations": [
+        {
+          "candidates": [
+            1
+          ],
+          "destination": 1,
+          "policy": 1,
+          "state": "resolved"
+        }
+      ]
+    },
+    "smtp": {
+      "partial": false,
+      "password_present": null,
+      "port": null,
+      "recipient_slots": null,
+      "sender_configured": null,
+      "server": null,
+      "ssl_enabled": null,
+      "state": "unknown",
+      "username_present": null
+    },
+    "source_errors": {},
+    "sources": [
+      "ipmi-pef-info",
+      "ipmi-pef-status",
+      "ipmi-lan-alert-print",
+      "ipmi-pef-policy-list",
+      "ipmi-pef-filter-list"
+    ],
+    "status": {
+      "actions_enabled": [
+        "alert",
+        "power_off"
+      ],
+      "event_messages_enabled": true,
+      "last_bmc_event": "0x0007",
+      "last_sel_record": "0x0005",
+      "last_software_event": "0xffff",
+      "pef_enabled": true,
+      "timestamp": "01/01/1970 00:00:00"
+    }
+  },
+  "server": "x9-lab",
+  "source": "driver.alert_inventory"
+}

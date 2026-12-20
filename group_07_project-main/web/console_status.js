@@ -222,8 +222,12 @@ function consoleAlerts(state) {
   const video = state.observation?.video_health;
   const hardware = state.observation?.hardware;
   if (!state.bmcVideoSource && video && video.ok === false && power !== "off") {
+    // The capture mode decides what missing frames mean: only local mode may read the local
+    // device probe as evidence, and a remote pipeline with no frames is a pipeline problem,
+    // never a missing camera.
+    const capture = captureEligibility(video, hardware);
     add("video_stale", "warn", "No fresh video from the target",
-        hardware?.capture_device === false ? "No video capture device is detected on the hub."
+        capture.state === "unavailable" ? capture.detail + "."
           : power === "on" ? "The target reports power on but frames are not arriving."
           : "Frames are not arriving and the power state is unknown.");
   }
@@ -594,13 +598,29 @@ if (typeof document !== "undefined") {
 
     const state = { observation: null, triagePreview: null, netboot: null, netdisk: null, capabilities: null, fleet: null, alerts: null,
                     hubStorage: null, recovery: null,
-                    bmc: undefined, bmcSensors: null, inventory: null, lastAudit: null, me: null, updatedAt: null };
+                    bmc: undefined, bmcSensors: null, inventory: null, lastAudit: null, me: null, updatedAt: null,
+                    consoleTarget: null, triagePreviewRequestTarget: null,
+                    identityGeneration: 0, identityRefresh: 0 };
     let previewLoadedAt = 0;
+    let previewRequestSerial = 0;
+    const CONSOLE_SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+
+    function selectedConsoleServer() {
+      if (typeof location === "undefined") return null;
+      const match = /^#console=(.*)$/.exec(location.hash || "");
+      if (!match) return null;
+      let name = null;
+      try { name = decodeURIComponent(match[1]); } catch { name = null; }
+      return name && CONSOLE_SERVER_NAME.test(name) ? name : null;
+    }
+    let meRequestSerial = 0;
+    let meAnsweredSerial = 0;
+    let identityKey = null;
 
     // poll.js: shared timing (hidden-tab pause, performance mode) and one shared answer for the
     // documents several modules read at load. Absent (unit tests), plain timers and fetches.
     const poll = typeof kvmPoll !== "undefined" ? kvmPoll : null;
-    const SHARED = new Set(["/api/capabilities", "/api/auth/me", "/hub/api/fleet"]);
+    const SHARED = new Set(["/api/capabilities", "/hub/api/fleet"]);
 
     async function getJson(path) {
       if (poll && SHARED.has(path)) {
@@ -620,9 +640,64 @@ if (typeof document !== "undefined") {
       return response.json();
     }
 
+    // Identity answers can overlap when a slow timer fires while an earlier read is still open.
+    // Only the newest completed answer may publish; an older admin answer must not re-enable
+    // controls after a newer answer has already reported demotion.
+    function noteIdentity(me) {
+      const user = typeof me?.user === "string" ? me.user : "";
+      const role = typeof me?.role === "string" ? me.role : "";
+      const key = `${user}\0${role}`;
+      if (key === identityKey) return;
+      identityKey = key;
+      state.identityGeneration += 1;
+    }
+
+    async function loadIdentity() {
+      const serial = ++meRequestSerial;
+      try {
+        const me = await getJson("/api/auth/me");
+        if (serial < meAnsweredSerial) return true;  // stale: a newer answer already won
+        meAnsweredSerial = serial;
+        state.me = me;
+        state.identityRefresh += 1;
+        delete state.failed.me;
+        noteIdentity(me);
+        return true;
+      } catch (error) {
+        if (serial >= meAnsweredSerial) {
+          meAnsweredSerial = serial;
+          state.me = null;
+          state.failed.me = true;
+          noteIdentity(null);
+        }
+        return false;
+      }
+    }
+
     // state.failed names the reads whose last attempt failed (their value is then null), so a view
     // can tell "not loaded yet" from "the hub did not answer".
     state.failed = {};
+    async function loadPreview() {
+      const target = selectedConsoleServer();
+      const serial = ++previewRequestSerial;
+      const path = "/hub/api/agent/playbook/preview" + (target ? `?server=${encodeURIComponent(target)}` : "");
+      try {
+        const preview = await getJson(path);
+        if (serial !== previewRequestSerial || target !== selectedConsoleServer()) return false;
+        state.triagePreview = preview;
+        state.triagePreviewRequestTarget = target;
+        delete state.failed.triagePreview;
+        previewLoadedAt = Date.now();
+        return true;
+      } catch (error) {
+        if (serial === previewRequestSerial) {
+          state.triagePreview = null;
+          state.failed.triagePreview = true;
+          previewLoadedAt = Date.now();
+        }
+        return false;
+      }
+    }
     async function load(key, path) {
       try {
         state[key] = await getJson(path);
@@ -684,6 +759,8 @@ if (typeof document !== "undefined") {
     }
 
     function publish() {
+      state.consoleTarget = selectedConsoleServer();
+      if (state.triagePreview && state.triagePreviewRequestTarget !== state.consoleTarget) state.triagePreview = null;
       state.bmcVideoSource = typeof window !== "undefined" && window.__bmcVideoSource === true;
       state.bmcVideoViewOnly = state.bmcVideoSource && window.__bmcVideoViewOnly === true;
       state.updatedAt = Date.now();
@@ -702,6 +779,20 @@ if (typeof document !== "undefined") {
       document.dispatchEvent(new CustomEvent("console:status", { detail: state }));
     }
     document.addEventListener("bmc:source", publish);
+    if (typeof window !== "undefined") {
+      window.addEventListener("hashchange", () => {
+        const next = selectedConsoleServer();
+        if (next === state.consoleTarget) return;
+        state.consoleTarget = next;
+        previewRequestSerial += 1;
+        state.triagePreview = null;
+        state.triagePreviewRequestTarget = null;
+        delete state.failed.triagePreview;
+        previewLoadedAt = 0;
+        publish();
+        refreshSlow();
+      });
+    }
 
     async function refreshFast() {
       const ok = await load("observation", "/api/agent/observation");
@@ -739,6 +830,7 @@ if (typeof document !== "undefined") {
         state.bmcSensors = null;
       }
       const jobs = [
+        loadIdentity(),
         load("netboot", "/api/netboot"),
         load("netdisk", "/api/netdisk/status"),
         load("inventory", "/api/inventory"),
@@ -751,9 +843,7 @@ if (typeof document !== "undefined") {
         }).catch(() => { state.lastAudit = null; }),
       ];
       if (Date.now() - previewLoadedAt >= 60000) {
-        jobs.push(load("triagePreview", "/hub/api/agent/playbook/preview").then(() => {
-          previewLoadedAt = Date.now();
-        }));
+        jobs.push(loadPreview());
       }
       if (state.capabilities?.bmc === true) {
         jobs.push(load("bmc", "/api/bmc/health"), load("bmcSensors", "/api/bmc/sensors"));
@@ -777,7 +867,7 @@ if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshSlow(); });
 
     (async () => {
-      await Promise.all([load("capabilities", "/api/capabilities"), load("me", "/api/auth/me")]);
+      await load("capabilities", "/api/capabilities");
       await Promise.all([refreshFast(), refreshSlow()]);
       if (poll) {
         // Paused while the tab is hidden; 3x slower in performance mode.

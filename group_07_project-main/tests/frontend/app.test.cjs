@@ -5,6 +5,9 @@ const vm = require("node:vm");
 const test = require("node:test");
 
 const appSource = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+// The pages load capture_eligibility.js before app.js, and app.js reads its captureEligibility;
+// the harness mirrors that order.
+const captureEligibilitySource = fs.readFileSync(path.join(__dirname, "../../web/capture_eligibility.js"), "utf8");
 
 class FakeElement {
   constructor(tagName = "div", id = "") {
@@ -293,6 +296,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
     },
     clearTimeout: (id) => timers.delete(id),
   };
+  vm.runInNewContext(captureEligibilitySource, context, { filename: "web/capture_eligibility.js" });
   vm.runInNewContext(appSource, context, { filename: "web/app.js" });
   const ready = documentListeners.get("DOMContentLoaded")[0];
   ready();
@@ -928,6 +932,48 @@ test("with no capture device, the empty stage says so instead of staying black",
   assert.equal(h.byId("stage-source").textContent, "The default server's BMC video, the hub's HDMI capture");
   assert.equal(h.byId("stage-capture").textContent, "No video capture device is detected on the hub");
   assert.match(h.byId("stage-check").textContent, /^Couldn't connect at .*: the BMC did not answer the hub's check \(HTTP 503\)$/);
+});
+
+test("remote-only capture with no local device keeps the picker and never claims a missing camera", async () => {
+  const h = createHarness((url) => {
+    if (url === "/whep/hdmi/whep") return response(null, { ok: false, status: 503 });
+    return bridge({ "": response(null, { ok: false, status: 503 }) })(url);
+  }, { immediateTimerDelays: [], extraIds: STAGE_IDS });
+  await h.settle();
+  // Two evidence pieces that arrive together on a remote-only hub: the probe is empty by design,
+  // and video health says the pipeline is a configured remote one with no frames yet.
+  const observation = {
+    hardware: { capture_device: false },
+    video_health: { ok: false, capture_mode: "remote", capture_mode_state: "configured", frame_freshness: "missing" },
+  };
+  await h.document.fire("console:status", { detail: { observation } });
+  // The hub capture option survives: the pipeline is recovering, not absent.
+  assert.match(h.byId("bmc-server").options[0].textContent, /^Hub capture/);
+  assert.equal(h.byId("bmc-server").options[0].disabled, false);
+  // The stage blames the pipeline, never a missing camera.
+  const captureLine = h.byId("stage-capture").textContent;
+  assert.doesNotMatch(captureLine, /No video capture device/);
+  assert.equal(h.byId("stage-target").textContent === "No server selected" ||
+               h.byId("stage-target").textContent.length > 0, true);
+  // Once frames arrive the same evidence reads fresh; in webcam mode it reads unavailable.
+  await h.document.fire("console:status", { detail: { observation: {
+    hardware: { capture_device: false },
+    video_health: { ok: true, capture_mode: "remote", capture_mode_state: "configured", frame_freshness: "fresh" },
+  } } });
+  assert.doesNotMatch(h.byId("stage-capture").textContent, /No video capture device/);
+  await h.document.fire("console:status", { detail: { observation: {
+    hardware: { capture_device: false },
+    video_health: { ok: true, capture_mode: "webcam", capture_mode_state: "configured", frame_freshness: "fresh" },
+  } } });
+  assert.equal(h.byId("bmc-server").options.some((option) => /^Hub capture/.test(option.textContent)), false,
+    "a webcam pipeline is never server capture");
+  // The probe never moves through any of this (false throughout): eligibility flips alone must
+  // re-render the picker. Back to a configured remote pipeline, hub capture returns.
+  await h.document.fire("console:status", { detail: { observation: {
+    hardware: { capture_device: false },
+    video_health: { ok: true, capture_mode: "remote", capture_mode_state: "configured", frame_freshness: "fresh" },
+  } } });
+  assert.match(h.byId("bmc-server").options[0].textContent, /^Hub capture/);
 });
 
 test("a BMC still being checked is asked again a few times, then left alone", async () => {

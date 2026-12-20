@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<IPMI>
+  <ALERT>
+    <PET IP0="" IP1="192.0.2.20"/>
+    <SMTP ADDR0="" ADDR1="alerts@example.com" SUB1="bmc alert" MSG1="synthetic fixture" FROM0="bmc@example.com" FROM1="bmc@example.com"/>
+    <SEVERITY S0="00" S1="10"/>
+  </ALERT>
+</IPMI>

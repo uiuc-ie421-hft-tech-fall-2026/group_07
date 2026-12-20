@@ -15,6 +15,20 @@ Run this helper as root on the Pi only after the isolated boot interface and ser
 
 In proxy mode the router still gives the target its address, gateway and DNS, so the target can reach the internet while netbooting and keeps its normal network afterwards. Fixed addresses (for example the Alpine rescue target's NFS address) are reserved on the router; `NETBOOT_RESERVATIONS` is refused. The boot listener (`NETBOOT_HTTP_HOST`, port 8001) is on the LAN address, so anyone on the LAN can download the menu and the registered images without a login.
 
+### Offer and listener matrix
+
+The offline fixtures exercise the matrix below. “Boot answer” means the PXE/iPXE next-server, loader or menu instruction; it is separate from a router lease. The boot HTTP listener is a read-only artifact server, not the authenticated control API.
+
+| Mode and interface state | Lease offer | Boot answer | HTTP listener |
+| --- | --- | --- | --- |
+| `isolated`, dedicated target-only port | Hub leases `DHCP_RANGE` on `IFACE`, with no router or DNS option | Listed BIOS/UEFI loaders, then the menu | `NETBOOT_HTTP_HOST` on the isolated `ADDR` |
+| `isolated`, missing/default-route/kvm-hub-net DHCP port, invalid relationship, or interface lost before setup | None; setup refuses before dnsmasq starts | None | Not published |
+| `proxy`, target MAC in `NETBOOT_PROXY_MACS` | None from the hub; the upstream router still owns addressing, gateway and DNS | Proxy DHCP answers that target's boot request | Existing LAN address (`ADDR` or `ADDR=auto`) |
+| `proxy`, unrelated peer | None from the hub | None; `dhcp-ignore=tag:!kvmtarget` makes dnsmasq ignore it | Still on the LAN address by design |
+| either mode, disabled through `netboot_control` | None | None | Stopped with `kvm-boot-http`; a failed service action restores the prior config/service state |
+
+An interface disappearing between validation and setup is a fail-closed case: validation happens before the first network mutation, the failed `ip link set` stops the script, no address is added, no `/run/kvm-netboot/dnsmasq.conf` or `http-host` is published, and no responder starts. In valid proxy mode the fixture records no route, link or address mutation, so upstream addressing is retained. In valid isolated mode the hub intentionally owns the disconnected boot subnet only.
+
 Both modes hand BIOS clients `undionly.kpxe` and UEFI clients `snponly.efi` over TFTP, then point iPXE at `http://NETBOOT_HTTP_HOST/boot/menu.ipxe`. Both loaders drive the NIC through the firmware's own network driver. The full `ipxe.efi` brings its own drivers, and on the X9's Intel 82574 it hung while configuring the port on about half the boots.
 
 ### A LAN address that can change (`ADDR=auto`)
