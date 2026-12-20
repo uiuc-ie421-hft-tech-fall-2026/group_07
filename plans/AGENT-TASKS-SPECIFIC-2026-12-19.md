@@ -1528,7 +1528,8 @@
 
 <a id="par15"></a>
 
-- [ ] **PAR15 · Complete event review and save** · P2 · After [PAR11](#par11), [OPS03](#ops03)
+- [x] **PAR15 · Complete event review and save** · P2 · After [PAR11](#par11), [OPS03](#ops03)
+  - **2026-12-20** [PAR15 #239](https://github.com/ShadoHax/ie421fa26/issues/239) · Offline on `codex/239-event-review`. Recent event review now filters and exports redacted pages separately from archive approval. Firmware acknowledgement writes remain unavailable.
   - **Open** — [`services/kvm-mcp/server.py`](../group_07_project-main/services/kvm-mcp/server.py) → `tool_get_event_log` · [`web/bmc_monitoring.js`](../group_07_project-main/web/bmc_monitoring.js) → `eventsList` · [`services/kvm-hub/routine.py`](../group_07_project-main/services/kvm-hub/routine.py) → `_archive` · [Short card](AGENT-TASKS-2026-12-19.md#par15)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_routine.ActionTest`
   - **Implement** — Extend event UI with bounded pagination/filtering, redacted export, and acknowledgement state only for supported firmware. Link to existing archived clear approval. Never conflate hide, acknowledge and erase.

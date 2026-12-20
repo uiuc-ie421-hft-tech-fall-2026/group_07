@@ -12,7 +12,8 @@
     <script src="hardware_ui.js?v=smbios1" defer></script>
     <script src="page_controls.js?v=layout1" defer></script>
     <script src="server_vitals.js?v=vitals2" defer></script>
-    <script src="servers.js?v=vitals1" defer></script>
+    <script src="event_review.js?v=par15" defer></script>
+    <script src="servers.js?v=par15" defer></script>
     <script src="serial.js?v=2" defer></script>
     <script src="routine.js?v=layout1" defer></script>
     <script src="server_info.js?v=par11-1" defer></script>
@@ -176,6 +177,15 @@
         <dl id="selected-vitals" class="vitals-strip" aria-label="Selected server vitals" aria-live="polite" hidden></dl>
         <div id="selected-card" aria-live="polite"></div>
         <div id="server-info-panel" class="server-info-panel" aria-label="Server information" hidden></div>
+        <details id="selected-events" class="summary-card" hidden>
+          <summary>Review BMC events</summary>
+          <div class="button-row">
+            <button type="button" class="btn btn-sm" id="event-reload">Refresh events</button>
+            <span class="note" id="event-notice" role="status"></span>
+          </div>
+          <div id="event-tools" hidden></div>
+          <ul id="event-rows" class="record-list" aria-label="Recent server events"></ul>
+        </details>
         <details id="serial-panel" class="summary-card">
           <summary>Serial over LAN</summary>
           <p class="summary-meta">Each request opens a short IPMI session. Enable serial redirection in BIOS first.</p>

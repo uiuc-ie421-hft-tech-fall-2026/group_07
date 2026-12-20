@@ -1159,7 +1159,8 @@
 
 <a id="par15"></a>
 
-- [ ] **PAR15 · Complete event review and save** · P2 · After [PAR11](#par11), [OPS03](#ops03)
+- [x] **PAR15 · Complete event review and save** · P2 · After [PAR11](#par11), [OPS03](#ops03)
+  - **2026-12-20** [PAR15 #239](https://github.com/ShadoHax/ie421fa26/issues/239) · Offline on `codex/239-event-review`. Recent event review now filters and exports redacted pages separately from archive approval. Firmware acknowledgement writes remain unavailable.
   - **Implement** — Extend event UI with bounded pagination/filtering, redacted export, and acknowledgement state only for supported firmware. Link to existing archived clear approval. Never conflate hide, acknowledge and erase.
   - **Verify** — Test duplicated pages, late entries, malformed times, unsupported acknowledgement and stale clear proposal. Verify filtering never mutates the underlying log.
   - **Write up** — Timeline and exported-field whitelist.
