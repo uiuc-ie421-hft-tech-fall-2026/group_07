@@ -458,6 +458,48 @@ the agent's call digest. Validation order and outcomes:
 Candidate driver boundaries: the schemas above are the contract surface; a driver may implement
 only a subset, and an operation with no driver stays reviewable-but-never-dispatched.
 
+## Account lifecycle review (offline validation only)
+
+`services/kvm-mcp/account_lifecycle.py` models create, privilege change, enable, disable and
+delete as separate typed transitions over fictional BMC slot records
+(`{slot, name, enabled, privilege, protected}`). Same boundary as the change-review contract:
+**accepted** previews may be compared with a later readback — nothing here performs an account
+change. Authentication material may not appear in any review object, readback, audit record or
+history; records containing keys like `password`, `token` or `secret` are refused outright
+(`auth_material_in_review`).
+
+### Lifecycle states and transitions
+
+| From → action | Precondition | Outcome |
+|---|---|---|
+| free slot → `create` | non-reserved slot id, unique name, privilege name valid for the generation | account appears enabled at canonical privilege |
+| disabled → `enable` | slot exists, unprotected | re-enabled; no alternate access needed (restores access) |
+| enabled → `disable` | not protected/reserved, verified alternate access, never the last enabled administrator | account disabled; temporary by nature — `enable` reverses |
+| any privilege → `change_privilege` | privilege name valid for the generation; demotions count as access loss | canonical privilege recorded |
+| slot → `delete` | same access-loss rules as disable | slot record removed |
+
+Access-loss transitions (`disable`, `delete`, demotion below `administrator`) always require
+`alternate_access: {account, verified: true}`. Removal of the last enabled administrator is
+refused (`last_administrator`), the acting account refusing its own last path is refused
+(`self_lockout`), and reserved/protected slots are refused (`protected_slot`; slot 1 is
+firmware-reserved by convention).
+
+### Readback
+
+`confirm_readback` compares the accepted expected records with an observed readback: agreement
+marks the step applied; disagreement leaves the model **unresolved** — no retry, no touching
+another account — and any later account-removing transition is refused (`unresolved_prior_step`)
+until the state is reconciled.
+
+### Generation privilege reconciliation
+
+`GENERATION_PRIVILEGES` maps generation-specific names (e.g. `admin` on supermicro-x9) to the
+canonical IPMI levels `no_access|callback|user|operator|administrator|oem`. An unknown generation
+or privilege name is refused rather than guessed. Missing firmware support observed: no
+generation fixture exposes slot-protected metadata beyond the convention above, and X9's IPMI
+surface offers no privilege levels beyond the standard table — finer BMC roles (e.g. KVM-only
+operators) remain unsupported.
+
 ---
 
 ## Change control
