@@ -160,7 +160,7 @@ def parse_pef_status(text):
             if not raw:
                 continue
             canonical = re.sub(r"[^0-9a-z]+", "_", raw.lower()).strip("_")
-            if canonical in ("pef", "pef_event_messages"):
+            if canonical in ("pef", "pef_event_messages", "pef_startup_delay", "alert_startup_delay"):
                 control_flags.append(canonical)
             else:
                 action_labels.append(raw)

@@ -424,6 +424,11 @@ class ParserTest(unittest.TestCase):
         self.assertTrue(collapsed_actions["pef_enabled"])
         self.assertFalse(collapsed_actions["event_messages_enabled"])
         self.assertEqual(collapsed_actions["actions_enabled"], [])
+        startup_only = alert_inventory.parse_pef_status(
+            " 01/01/1970 00:00:00 | 0x0005 | 0xffff | 0x0007 | PEF startup delay,Alert startup delay\n")
+        self.assertFalse(startup_only["pef_enabled"])
+        self.assertFalse(startup_only["event_messages_enabled"])
+        self.assertEqual(startup_only["actions_enabled"], [])
         self.assertTrue(inventory["destinations"][0]["empty"])
         self.assertTrue(inventory["destinations"][1]["configured"])
         acknowledged = alert_inventory.parse_lan_alert_print(
