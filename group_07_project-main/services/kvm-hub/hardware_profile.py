@@ -826,15 +826,32 @@ class HardwareProfiles:
         read_now = {"at": scan_at, "observed_at": scan_at, "last_seen_at": scan_at}
         found = self.hub.detections.get(server) or {}
         identity = found.get("identity") or {}
-        fru = {**(identity.get("fru") or {}), **(result.get("fru") or {})}
+        identity_fru = identity.get("fru") or {}
+        result_fru = result.get("fru") or {}
         info = result.get("smbios") or {}
-        source = "redfish" if (self.hub.drivers.get(server) and
-                               getattr(self.hub.drivers[server], "family", "") == "redfish") else "fru"
-        add("board_model", clean_text(fru.get("Board Product")) or clean_text(fru.get("Board Part Number")),
-            source, **read_now)
-        add("chassis_model", clean_text(fru.get("Chassis Part Number")), source, **read_now)
-        add("system_model", clean_text(fru.get("Product Part Number")) or clean_text(fru.get("Product Name")),
-            source, **read_now)
+        source = result.get("source") or ("redfish" if (self.hub.drivers.get(server) and
+                                                        getattr(self.hub.drivers[server], "family", "") == "redfish")
+                                          else "fru")
+        identity_source = identity.get("inventory_source") or "fru"
+
+        def fru_reading(*keys):
+            # The current scan wins for a key it really returned. Keys it did not return keep
+            # their cached detection provenance instead of borrowing the current scan's source.
+            for key in keys:
+                value = clean_text(result_fru.get(key))
+                if value:
+                    return value, source
+                value = clean_text(identity_fru.get(key))
+                if value:
+                    return value, identity_source
+            return None, source
+
+        board, board_source = fru_reading("Board Product", "Board Part Number")
+        chassis, chassis_source = fru_reading("Chassis Part Number")
+        system, system_source = fru_reading("Product Name", "Product Part Number")
+        add("board_model", board, board_source, **read_now)
+        add("chassis_model", chassis, chassis_source, **read_now)
+        add("system_model", system, system_source, **read_now)
         if info.get("psu_expected"):
             add("psu_expected", info["psu_expected"], "smbios", **read_now)
         # FRU and the BMC's SMBIOS page are separate evidence.  Keep both even when they disagree;
