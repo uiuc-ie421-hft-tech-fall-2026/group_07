@@ -122,14 +122,17 @@ several of them is the control role because the global method gate cannot tell t
    open page.
 3. `need("operator")` refuses viewers with 403 before anything else. Unknown server is 404,
    non-JSON is 415, an action outside the five known verbs is 400 — all before any actuator.
-4. The confirmation boundary: the body must echo exactly `{server, host, action, endpoint}` as
-   the fleet view presented them, where endpoint is derived from the *current* target config.
-   Anything else is 409, so a stale or malicious page cannot replay a click onto a re-aimed
-   server.
+4. The confirmation boundary: the Servers page makes the operator type the target's exact name,
+   and the body must echo exactly `{server, host, action, endpoint}` as the fleet view presented
+   them, where endpoint is derived from the *current* target config. Anything else is 409, so a
+   stale or malicious page cannot replay a click onto a re-aimed server.
 5. Only then `hub.call("power", ..., caller={"access": "control"})` runs. kvm-mcp checks the
    caller cap *and* the target's configured access: a target configured `access = read` refuses
    even an admin with 403, and the fake actuator in the tests shows zero invocations (pinned by
-   `test_allowed_global_role_on_read_only_target_is_denied_without_actuator_calls`).
+   `test_allowed_global_role_on_read_only_target_is_denied_without_actuator_calls`). When a
+   `bmc-targets.ini` exists it is the sole source of these per-target levels; the legacy sidecar's
+   `POWER_ACTIONS` setting only shapes the fallback `default` target when no target file exists,
+   so it neither widens a read-only server nor narrows a controllable one.
 6. Because power is a control-level tool, the call — success or post-dispatch failure — is
    written to the hub audit log with the actor's console identity.
 
