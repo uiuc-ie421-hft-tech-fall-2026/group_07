@@ -94,7 +94,8 @@ def normalize(account_service, network_protocol, additional_providers=()):
     for member in additional_providers:
         member = _obj(member)
         member_source = _text(member.get("@odata.id")) or source
-        name = _text(member.get("AuthenticationType")) or _text(member.get("Id")) or "ExternalAccountProvider"
+        name = (_text(member.get("AccountProviderType")) or _text(member.get("AuthenticationType"))
+                or _text(member.get("Id")) or "ExternalAccountProvider")
         providers.append(normalize_provider(name, member, member_source))
     # Ordered IP access rules, when a vendor publishes them; order survives normalization.
     for index, rule in enumerate(_items(_obj(account_service).get("IPAccessRules")), start=1):

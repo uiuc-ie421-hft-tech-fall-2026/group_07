@@ -550,7 +550,7 @@ class RedfishDriverTests(unittest.TestCase):
             "Members": [{"@odata.id": "/redfish/v1/AccountService/ExternalAccountProviders/0"}]}
         tree["/redfish/v1/AccountService/ExternalAccountProviders/0"] = {
             "@odata.id": "/redfish/v1/AccountService/ExternalAccountProviders/0",
-            "Id": "0", "AuthenticationType": "RADIUS", "ServiceEnabled": True,
+            "Id": "0", "AccountProviderType": "RADIUS", "ServiceEnabled": True,
             "ServiceAddresses": ["radius.example"]}
         result = redfish.RedfishDriver(TARGET, client=client(tree)).identity_policy()
         self.assertEqual(result["provider_count"], 3)
