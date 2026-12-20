@@ -174,8 +174,9 @@ class T9Pipeline(unittest.TestCase):
 
     def test_export_refuses_unsafe_or_unverified_input(self):
         source = self.collect_iscsi()
+        saved_reports = {kind: (source / f"{kind}.json").read_bytes() for kind in importers}
         clock = source / "clock.json"
-        saved = clock.read_bytes()
+        saved = saved_reports["clock"]
         clock.unlink()
         def refused():
             result = subprocess.run(["sh", RUNTIME / "rescue-work", "export"], env=self.env,
@@ -194,7 +195,20 @@ class T9Pipeline(unittest.TestCase):
         distant = (base - dt.timedelta(minutes=16)).strftime("%Y-%m-%dT%H:%M:%SZ")
         clock.write_bytes(saved.replace(base_text.encode(), distant.encode(), 1))
         refused()
-        clock.write_bytes(saved)
+        # An impossible calendar day is not a UTC observation, even when all three
+        # reports carry the same value and therefore pass the coherence-spread check.
+        def write_observations(stamp):
+            for kind, original in saved_reports.items():
+                path = source / f"{kind}.json"
+                observed = json.loads(original)["observed_at"].encode()
+                path.write_bytes(original.replace(observed, stamp, 1))
+        for impossible in (b"2026-02-29T00:00:00Z", b"2026-02-31T00:00:00Z", b"2026-04-31T00:00:00Z"):
+            write_observations(impossible)
+            refused()
+        write_observations(b"2024-02-29T23:59:59Z")
+        self.assertEqual(self.rescue_work("export").returncode, 0)
+        for kind, original in saved_reports.items():
+            (source / f"{kind}.json").write_bytes(original)
         self.assertEqual(self.rescue_work("export").returncode, 0)
         self.mounts.write_text("")
         refused()

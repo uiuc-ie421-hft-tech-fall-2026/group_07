@@ -1338,7 +1338,8 @@
 
 <a id="del03"></a>
 
-- [ ] **DEL03 · Schedule diagnostics only** · P3 · After [DEL02](#del02)
+- [x] **DEL03 · Schedule diagnostics only** · P3 · After [DEL02](#del02)
+  - **2026-12-20** [DEL03 #250](https://github.com/ShadoHax/ie421fa26/issues/250) · Offline on `codex/250-diagnostic-queue`. The offline sensor queue deduplicates alerts and local slots across restart with durable budgets. Live scheduling still requires R14. [Module](../group_07_project-main/services/kvm-hub/delegation_queue.py) · [Tests](../group_07_project-main/tests/test_delegation_queue.py) · [Offline contract](../group_07_project-main/docs/DELEGATION.md)
   - **Open** — [`services/kvm-hub/routine.py`](../group_07_project-main/services/kvm-hub/routine.py) → `RoutineActions` · [`tests/test_hosted_agent_approvals.py`](../group_07_project-main/tests/test_hosted_agent_approvals.py) → `JobBudgetTest` · [Short card](AGENT-TASKS-2026-12-19.md#del03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hosted_agent_approvals.JobBudgetTest`
   - **Implement** — Use a deterministic queue in a new hub module. Deduplicate a trigger per target, store UTC execution windows with an explicit display timezone, and enforce turn, call, time and spending budgets across resume. Start with one read-only diagnostic.

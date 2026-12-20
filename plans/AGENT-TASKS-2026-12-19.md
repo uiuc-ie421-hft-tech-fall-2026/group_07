@@ -1018,7 +1018,8 @@
 
 <a id="del03"></a>
 
-- [ ] **DEL03 · Schedule diagnostics only** · P3 · After [DEL02](#del02)
+- [x] **DEL03 · Schedule diagnostics only** · P3 · After [DEL02](#del02)
+  - **2026-12-20** [DEL03 #250](https://github.com/ShadoHax/ie421fa26/issues/250) · Offline on `codex/250-diagnostic-queue`. The offline sensor queue deduplicates alerts and local slots across restart with durable budgets. Live scheduling still requires R14. [Module](../group_07_project-main/services/kvm-hub/delegation_queue.py) · [Tests](../group_07_project-main/tests/test_delegation_queue.py) · [Offline contract](../group_07_project-main/docs/DELEGATION.md)
   - **Implement** — Use a deterministic queue in a new hub module. Deduplicate a trigger per target, store UTC execution windows with an explicit display timezone, and enforce turn, call, time and spending budgets across resume. Start with one read-only diagnostic.
   - **Verify** — Test repeated/missing local hour, restart, duplicate alert, missed window, scope loss and pause. Assert no control calls, no repeated charge and no export without consent.
   - **Write up** — Schedule ledger and skip reasons.
