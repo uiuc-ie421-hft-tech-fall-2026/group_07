@@ -108,7 +108,8 @@ been verified through that UI on a real target (feature 2); the UI's panel-visib
 only stopped hardcoding false on 2026-12-18 — panels acting on them is unverified end-to-end
 (feature 13); memtest86+ and Clonezilla have never been live-booted though Alpine and
 installers have (feature 1); and memtest evidence parsing plus reviewed-map draft filling
-exists, but no end-to-end memtest-to-slot agent playbook does (feature 8).
+exists, and INV04 adds an offline supervised memtest workflow state machine, but no live
+end-to-end memtest-to-slot agent playbook does (feature 8).
 
 ## Hardware branch — nothing fabricated
 

@@ -1,3 +1,4 @@
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -9,7 +10,12 @@ import urllib.error
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services/kvm-hub"))
-from playbook import Playbook, PlaybookError, endpoint_revision  # noqa: E402
+from playbook import MemoryDiagnosticWorkflow, Playbook, PlaybookError, endpoint_revision  # noqa: E402
+
+MEMTEST_PATH = Path(__file__).resolve().parents[1] / "services/kvm-mcp/memtest.py"
+memtest_spec = importlib.util.spec_from_file_location("kvm_memtest_fixture", MEMTEST_PATH)
+memtest_fixture = importlib.util.module_from_spec(memtest_spec)
+memtest_spec.loader.exec_module(memtest_fixture)
 
 
 class Response:
@@ -89,6 +95,18 @@ class MultiBmcHub:
 
     def calls_for_host(self, host):
         return [entry for entry in self.calls if entry[3] == host]
+
+
+class MemoryWorkflowHub(MultiBmcHub):
+    def __init__(self, targets):
+        super().__init__(targets)
+        self.analyze_calls = []
+
+    def call(self, name, arguments, caller):
+        if name == "analyze_memtest":
+            self.analyze_calls.append((dict(arguments), dict(caller)))
+            return memtest_fixture.analyze(arguments["machine_id"], arguments["transcript"]), []
+        return super().call(name, arguments, caller)
 
 
 class ImageResponse:
@@ -747,6 +765,219 @@ class PlaybookTest(unittest.TestCase):
                 playbook_obs.verify_outcome("p-legacy", "sid=local", "operator")
             self.assertEqual((verify_err.exception.status, verify_err.exception.code), (409, "target_changed"))
             self.assertEqual(hub.calls, [])
+
+    def test_memory_workflow_real_locator_run_joins_evidence_review_and_survives_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MemoryWorkflowHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read", "inventory_id": "host-a"},
+            })
+            board = {"machine_id": "host-a", "frus": [{"source_locator": "CPU0_A1", "slot_label": "A1"}]}
+            workflow = MemoryDiagnosticWorkflow(
+                hub, directory,
+                component_map_reader=lambda machine_id: board if machine_id == "host-a" else None)
+            proposal = workflow.propose("lab-a", "memtest86plus", "operator")
+            run_id = proposal["id"]
+            self.assertEqual(proposal["state"], "proposed")
+            self.assertEqual(proposal["entry"]["boot_entry"], "memtest86plus.ipxe")
+            self.assertEqual(proposal["target"]["server"], "lab-a")
+            self.assertEqual(proposal["machine_id"], "host-a")
+            self.assertIn("does not mount media", proposal["instructions"]["boot"])
+            self.assertIn("No arbitrary shell step", proposal["instructions"]["boundary"])
+            self.assertEqual(hub.calls, [])
+            self.assertEqual(hub.analyze_calls, [])
+
+            with self.assertRaises(PlaybookError) as unapproved:
+                workflow.select_entry(run_id, "memtest86plus", "operator")
+            self.assertEqual(unapproved.exception.code, "operator_approval_required")
+            self.assertEqual(workflow.current()["state"], "proposed")
+            selected = workflow.select_entry(run_id, "memtest86plus", "operator",
+                                             server="lab-a",
+                                             endpoint_revision=proposal["target"]["endpoint_revision"],
+                                             operator_approved=True)
+            self.assertEqual(selected["state"], "waiting_for_operator")
+            booted = workflow.record_boot(run_id, "memtest86plus", "operator", operator_attested=True)
+            self.assertEqual(booted["boot"]["run_id"], run_id)
+            self.assertEqual(booted["boot"]["status"], "operator_attested")
+            self.assertEqual(hub.calls, [])
+
+            transcript = "Memtest86+\nErrors: 4\nFailing Address: 0xABCDEF\nDIMM: CPU0_A1"
+            received = workflow.submit_transcript(run_id, transcript, run_id, "operator",
+                                                  server="lab-a",
+                                                  endpoint_revision=proposal["target"]["endpoint_revision"])
+            self.assertEqual(received["state"], "transcript_received")
+            self.assertEqual(received["analysis"]["locator"], "CPU0_A1")
+            self.assertEqual(received["analysis"]["max_reported_errors"], 4)
+            self.assertEqual(received["evidence"]["run_id"], run_id)
+            self.assertEqual(received["evidence"]["machine_id"], "host-a")
+            self.assertEqual(received["evidence"]["transcript"], transcript)
+            self.assertEqual(len(hub.analyze_calls), 1)
+            self.assertEqual(hub.analyze_calls[0][0]["machine_id"], "host-a")
+            self.assertEqual(hub.analyze_calls[0][1]["access"], "read")
+            self.assertEqual(hub.calls, [])
+
+            self.assertEqual(received["map_match"]["status"], "matched")
+            self.assertEqual(received["map_match"]["draft"]["slot_label"], "A1")
+            self.assertEqual(received["map_match"]["machine_id"], "host-a")
+            self.assertEqual(received["map_match"]["locator"], "CPU0_A1")
+            reviewed = workflow.record_review(run_id, "accept-draft", "operator",
+                                              note="Reviewed map A1 in Diagnose")
+            self.assertEqual(reviewed["state"], "reviewed")
+            self.assertEqual(reviewed["review_decision"]["run_id"], run_id)
+            self.assertEqual(reviewed["review_decision"]["decision"], "accept-draft")
+            self.assertEqual(reviewed["review_decision"]["reviewed_map"], {
+                "machine_id": "host-a", "slot_label": "A1", "locator": "CPU0_A1"})
+            self.assertTrue(reviewed["return_to_normal"]["required"])
+            self.assertIn("normal local-disk boot", reviewed["return_to_normal"]["instruction"])
+            self.assertEqual([item["to"] for item in reviewed["transitions"]],
+                             ["proposed", "waiting_for_operator", "transcript_received", "reviewed"])
+
+            restored = MemoryDiagnosticWorkflow(hub, directory)
+            self.assertEqual(restored.current()["id"], run_id)
+            self.assertEqual(restored.current()["evidence"]["transcript_sha256"],
+                             received["evidence"]["transcript_sha256"])
+
+            clean = workflow.propose("lab-a", "memtest86plus", "operator")
+            workflow.select_entry(clean["id"], "memtest86plus", "operator", operator_approved=True)
+            workflow.record_boot(clean["id"], "memtest86plus", "operator", operator_attested=True)
+            clean_received = workflow.submit_transcript(clean["id"], "Memtest86+\nErrors: 0", clean["id"], "operator")
+            self.assertIsNone(clean_received["analysis"]["locator"])
+            self.assertEqual(clean_received["analysis"]["next_step"],
+                             "Collect an explicit nonzero error count or failing address.")
+            self.assertEqual(clean_received["map_match"]["status"], "not_applicable")
+            clean_reviewed = workflow.record_review(clean["id"], "needs-more-evidence", "operator")
+            self.assertEqual(clean_reviewed["state"], "reviewed")
+            self.assertEqual(len(workflow.history()), 1)
+            self.assertEqual(workflow.history()[0]["id"], run_id)
+
+    def test_memory_workflow_refuses_arbitrary_entry_fake_boot_and_transcript_before_boot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MemoryWorkflowHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read", "inventory_id": "host-a"},
+                "lab-b": {"host": "192.0.2.2", "access": "read", "inventory_id": "host-b"},
+            })
+            workflow = MemoryDiagnosticWorkflow(hub, directory)
+            with self.assertRaises(PlaybookError) as arbitrary:
+                workflow.propose("lab-a", "memtest86plus;poweroff", "operator")
+            self.assertEqual(arbitrary.exception.code, "diagnostic_entry_unknown")
+            self.assertFalse((Path(directory) / "memory-workflow.json").exists())
+
+            proposal = workflow.propose("lab-a", "memtest86plus", "operator")
+            run_id = proposal["id"]
+            workflow.select_entry(run_id, "memtest86plus", "operator", operator_approved=True)
+            with self.assertRaises(PlaybookError) as fake_boot:
+                workflow.record_boot(run_id, "memtest86plus", "operator", operator_attested=False)
+            self.assertEqual(fake_boot.exception.code, "fake_boot_refused")
+            with self.assertRaises(PlaybookError) as wrong_target:
+                workflow.record_boot(run_id, "memtest86plus", "operator", server="lab-b",
+                                     operator_attested=True)
+            self.assertEqual(wrong_target.exception.code, "target_changed")
+            with self.assertRaises(PlaybookError) as wrong_entry:
+                workflow.record_boot(run_id, "memtest86plus.ipxe", "operator", operator_attested=True)
+            self.assertEqual(wrong_entry.exception.code, "diagnostic_entry_unknown")
+            with self.assertRaises(PlaybookError) as early_transcript:
+                workflow.submit_transcript(run_id, "Errors: 1", run_id, "operator")
+            self.assertEqual(early_transcript.exception.code, "boot_not_attested")
+            self.assertEqual(workflow.current()["state"], "waiting_for_operator")
+            self.assertEqual(workflow.current()["boot"]["status"], "not_attested")
+            self.assertEqual(hub.analyze_calls, [])
+            self.assertEqual(hub.calls, [])
+
+    def test_memory_workflow_rejects_wrong_target_wrong_run_oversized_and_duplicate_transcript(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MemoryWorkflowHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read", "inventory_id": "host-a"},
+                "lab-b": {"host": "192.0.2.2", "access": "read", "inventory_id": "host-b"},
+            })
+            workflow = MemoryDiagnosticWorkflow(hub, directory)
+            proposal = workflow.propose("lab-a", "memtest86plus", "operator")
+            run_id = proposal["id"]
+            workflow.select_entry(run_id, "memtest86plus", "operator", operator_approved=True)
+            workflow.record_boot(run_id, "memtest86plus", "operator", operator_attested=True)
+            transcript = "Memtest86+\nErrors: 1\nFailing Address: 0xABCDEF\nDIMM: CPU0_A1"
+
+            with self.assertRaises(PlaybookError) as wrong_target:
+                workflow.submit_transcript(run_id, transcript, run_id, "operator", server="lab-b")
+            self.assertEqual(wrong_target.exception.code, "target_changed")
+            with self.assertRaises(PlaybookError) as wrong_run:
+                workflow.submit_transcript(run_id, transcript, "mother-run", "operator")
+            self.assertEqual(wrong_run.exception.code, "run_mismatch")
+            with self.assertRaises(PlaybookError) as oversized:
+                workflow.submit_transcript(run_id, "x" * 16385, run_id, "operator")
+            self.assertEqual(oversized.exception.code, "invalid_transcript")
+            self.assertEqual(workflow.current()["state"], "waiting_for_operator")
+            self.assertEqual(hub.analyze_calls, [])
+
+            received = workflow.submit_transcript(run_id, transcript, run_id, "operator")
+            self.assertEqual(received["state"], "transcript_received")
+            with self.assertRaises(PlaybookError) as duplicate:
+                workflow.submit_transcript(run_id, transcript, run_id, "operator")
+            self.assertEqual(duplicate.exception.code, "duplicate_transcript")
+            self.assertEqual(len(hub.analyze_calls), 1)
+            self.assertEqual(hub.calls, [])
+
+    def test_memory_workflow_cancellation_after_boot_records_normal_boot_check_without_reboot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MemoryWorkflowHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read", "inventory_id": "host-a"},
+            })
+            workflow = MemoryDiagnosticWorkflow(hub, directory)
+            proposal = workflow.propose("lab-a", "memtest86plus", "operator")
+            workflow.select_entry(proposal["id"], "memtest86plus", "operator", operator_approved=True)
+            workflow.record_boot(proposal["id"], "memtest86plus", "operator", operator_attested=True)
+            canceled = workflow.cancel(proposal["id"], "operator", reason="operator stopped the diagnostic")
+            self.assertEqual(canceled["state"], "canceled")
+            self.assertTrue(canceled["return_to_normal"]["required"])
+            self.assertEqual(canceled["return_to_normal"]["status"], "operator_check_required")
+            self.assertIn("normal local-disk boot", canceled["return_to_normal"]["instruction"])
+            self.assertIn("does not reboot", canceled["return_to_normal"]["boundary"])
+            self.assertEqual(canceled["cancel"]["reason"], "operator stopped the diagnostic")
+            self.assertEqual(hub.analyze_calls, [])
+            self.assertEqual(hub.calls, [])
+            restored = MemoryDiagnosticWorkflow(hub, directory)
+            self.assertEqual(restored.current()["state"], "canceled")
+            self.assertEqual(restored.cancel(proposal["id"], "operator")["state"], "canceled")
+
+    def test_memory_workflow_missing_mapping_never_accept_or_invent_a_draft(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MemoryWorkflowHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read", "inventory_id": "host-a"},
+            })
+            workflow = MemoryDiagnosticWorkflow(hub, directory, component_map_reader=lambda machine_id: None)
+            proposal = workflow.propose("lab-a", "memtest86plus", "operator")
+            run_id = proposal["id"]
+            workflow.select_entry(run_id, "memtest86plus", "operator", operator_approved=True)
+            workflow.record_boot(run_id, "memtest86plus", "operator", operator_attested=True)
+            transcript = "Memtest86+\nErrors: 4\nFailing Address: 0xABCDEF\nDIMM: CPU0_A1"
+            received = workflow.submit_transcript(run_id, transcript, run_id, "operator")
+            self.assertEqual(received["analysis"]["locator"], "CPU0_A1")
+            self.assertEqual(received["map_match"]["status"], "missing")
+            self.assertIsNone(received["map_match"]["draft"])
+            with self.assertRaises(PlaybookError) as accept:
+                workflow.record_review(run_id, "accept-draft", "operator")
+            self.assertEqual(accept.exception.code, "review_without_draft")
+            reviewed = workflow.record_review(run_id, "needs-more-evidence", "operator")
+            self.assertEqual(reviewed["state"], "reviewed")
+            self.assertNotIn("reviewed_map", reviewed["review_decision"])
+            self.assertEqual(len(hub.analyze_calls), 1)
+            self.assertEqual(hub.calls, [])
+
+    def test_memory_workflow_target_drift_blocks_transcript_and_review_without_calling_replacement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MemoryWorkflowHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read", "inventory_id": "host-a"},
+            })
+            workflow = MemoryDiagnosticWorkflow(hub, directory)
+            proposal = workflow.propose("lab-a", "memtest86plus", "operator")
+            run_id = proposal["id"]
+            workflow.select_entry(run_id, "memtest86plus", "operator", operator_approved=True)
+            workflow.record_boot(run_id, "memtest86plus", "operator", operator_attested=True)
+            hub.targets["lab-a"]["host"] = "192.0.2.99"
+            with self.assertRaises(PlaybookError) as drift:
+                workflow.submit_transcript(run_id, "Errors: 1", run_id, "operator")
+            self.assertEqual(drift.exception.code, "target_changed")
+            self.assertEqual(workflow.current()["state"], "waiting_for_operator")
+            self.assertEqual(hub.analyze_calls, [])
+            self.assertEqual(hub.calls_for_host("192.0.2.99"), [])
 
     @staticmethod
     def _warning_call(hub):

@@ -3,6 +3,7 @@ import json
 import urllib.error
 from unittest.mock import patch
 from test_hub_gateway import GatewayCase, hub
+from playbook import MemoryDiagnosticWorkflow  # noqa: E402
 
 REPORT = "Memtest86+\nErrors: 4\nFailing Address: 0xABCDEF\nDIMM: CPU0_A1"
 BOARD = {"machine_id": "host", "frus": [{"source_locator": "CPU0_A1", "slot_label": "A1"}]}
@@ -58,6 +59,38 @@ class MemtestTest(GatewayCase):
 
         with patch.object(hub.urllib.request, "urlopen", open_map):
             self.assertEqual(post(headers=cookie)[1]["draft"]["slot_label"], "A1")
+
+    def test_workflow_run_output_exercises_the_same_draft_in_diagnose_without_saving(self):
+        self.service.hub.targets["x9-lab"]["inventory_id"] = "host-a"
+        workflow = MemoryDiagnosticWorkflow(
+            self.service.hub, self.temp / "memory-workflow",
+            component_map_reader=lambda machine_id: HOST_A_BOARD if machine_id == "host-a" else None)
+        proposal = workflow.propose("x9-lab", "memtest86plus", "operator")
+        run_id = proposal["id"]
+        workflow.select_entry(run_id, "memtest86plus", "operator", operator_approved=True)
+        workflow.record_boot(run_id, "memtest86plus", "operator", operator_attested=True)
+        received = workflow.submit_transcript(run_id, HOST_A_REPORT, run_id, "operator")
+        self.assertEqual(received["map_match"]["status"], "matched")
+        self.assertEqual(received["map_match"]["draft"]["slot_label"], "A1")
+        self.assertEqual(received["evidence"]["run_id"], run_id)
+
+        real = hub.urllib.request.urlopen
+
+        def open_map(request, **kwargs):
+            if "/api/diagnostics/memory" in request.full_url:
+                raise AssertionError("Diagnose review must not save the workflow draft automatically")
+            if request.full_url.endswith("/api/component-map/host-a"):
+                return io.BytesIO(json.dumps(HOST_A_BOARD).encode())
+            return real(request, **kwargs)
+
+        with patch.object(hub.urllib.request, "urlopen", open_map):
+            status, body = self.json_request(
+                "POST", "/hub/api/memtest",
+                {"machine_id": "host-a", "transcript": received["evidence"]["transcript"]},
+                headers={"Cookie": "session=op"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["draft"], received["map_match"]["draft"])
+        self.assertEqual(body["next_step"], "Review the proposed slot and evidence before recording.")
 
     def test_evidence_fields_and_cross_host_isolation(self):
         # Coherent fixture: host-a has a memtest transcript, in-window SEL entry, and EDAC delta,
