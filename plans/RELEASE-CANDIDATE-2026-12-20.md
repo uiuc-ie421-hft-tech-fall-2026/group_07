@@ -20,8 +20,8 @@ Issue [#246](https://github.com/ShadoHax/ie421fa26/issues/246) / RUN02. This is 
 | Refs resolve | Both exact commits resolve locally; `abd7b40` is current `origin/main` at review time | Does not authenticate the running hub symlink |
 | Activation fixture baseline | `PYTHONPATH=tests python3 -m unittest -v test_release_deploy.ActivateReleaseTest`: 52/52 passed | Fake systemd/release trees only |
 | Hosted GitHub Actions on `abd7b40` | 5/5 red before usable logs (`BlobNotFound` on log fetch), matching the existing billing/no-start infrastructure failure | Not evidence of test failure, but also not passing CI; REL02/DISK01 remain blocked |
-| Candidate staged regression | Started against exact `abd7b40` in `/tmp/run02-main-staged.log` | Must be green before any operator decision; do not infer success while running |
-| Current optional services and active sessions | **Unknown in this review.** BatchMode SSH key auth is not available to this VM, and no live query was otherwise authorized or used | Mandatory preflight gap; table below intentionally does not invent state |
+| Candidate staged regression | Exact `abd7b40` finished green in `/tmp/run02-main-staged.log` (`RC:0`) | Offline fixture regression only; it does not replace hosted CI or live post-checks |
+| Read-only product API probe, 2026-12-20 07:40 UTC | Reported capabilities: agent, BMC and netboot on; iSCSI, thermal camera, USB NCM and WireGuard off. Monitor alert state read `running:false`; thermal camera and BMC/fan endpoints were unavailable; video health was up but frame freshness was missing | Read-only product-path evidence, not systemd unit state. It reveals enough release risk to hold activation pending operator review |
 
 ## Expected activation effects
 
@@ -71,18 +71,18 @@ Before any activation the operator must confirm all of these are inactive or exp
 
 ## Optional-unit and state preflight
 
-Current production state was **not** observable from this offline review. The following table is therefore the required operator preflight, seeded only with documented expectations. Fill it immediately before the window; do not activate from the unverified text alone.
+The 07:40 UTC read-only product API probe is recorded below without private network details. It does **not** replace `systemctl`/startup-state evidence: endpoint errors cannot distinguish an inactive optional unit from a configured backend problem. Fill the systemd column immediately before the window; do not activate from this sheet alone.
 
 | Unit/state | Last documented expectation | Current state for this window | Required action |
 |---|---|---|---|
-| `kvm-monitor` | User notes say it was stopped with `ENABLED=0` after local webhook testing | **unknown** | Record active/enabled state; if active, expect no code restart from this delta but include it in post-checks |
-| `kvm-uplink` | Optional and never verified with real modem/VPS/dashboard path | **unknown** | Record active/enabled state; do not interrupt an active failover event |
-| `kvm-thermal-camera` | Optional, off by default, no real camera qualified | **unknown** | Record state; preserve any camera/fan ownership evidence |
-| `kvm-netboot` / `kvm-boot-http` | Optional boot services | **unknown** | Ensure no boot transfer is active |
-| `kvm-iscsi` / target exports | Separate from the activation service list | **unknown** | Ensure no disk sessions or rescue exports are active |
-| `kvm-remote-snapshot` | Optional capture support | **unknown** | Record state; no restart expected from this delta |
-| `kvm-bmc` fan ownership | Fan control runs in the BMC service; restart risk matters even when the unit is active | **unknown** | Confirm safe ownership/hand-back before activation and unchanged ownership afterward |
-| active viewers/sessions | Must be quiet for R02 | **unknown** | Warn operator and close/defer sessions |
+| `kvm-monitor` | User notes say it was stopped with `ENABLED=0` after local webhook testing | product alert state read `running:false`; systemd state unknown | Record active/enabled state; if active, expect no code restart from this delta but include it in post-checks; reconcile why monitor output is absent |
+| `kvm-uplink` | Optional and never verified with real modem/VPS/dashboard path | not exposed by the probe; systemd state unknown | Record active/enabled state; do not interrupt an active failover event |
+| `kvm-thermal-camera` | Optional, off by default, no real camera qualified | capability false; reading endpoint unavailable, consistent with disabled or failed equipment | Record state; preserve any camera/fan ownership evidence |
+| `kvm-netboot` / `kvm-boot-http` | Optional boot services | netboot capability/status enabled, control idle; boot asset service state itself unknown | Ensure no boot transfer is active and record unit state before any window |
+| `kvm-iscsi` / target exports | Separate from the activation service list | iSCSI not configured; rescue/NFS state incomplete with persistence unverified | Ensure no disk sessions or rescue exports are active; do not treat the incomplete storage state as new regression evidence |
+| `kvm-remote-snapshot` | Optional capture support | not exposed by the probe; systemd state unknown | Record state; no restart expected from this delta |
+| `kvm-bmc` fan ownership | Fan control runs in the BMC service; restart risk matters even when the unit is active | BMC/fan endpoints returned unavailable; ownership and unit state unknown | Treat as a blocker until the operator explains the endpoint state, confirms safe ownership/hand-back, and rechecks it afterward |
+| active viewers/sessions | Must be quiet for R02 | not exposed by the probe | Warn operator and close/defer sessions |
 
 ## Rollback criteria and limits
 
