@@ -1487,7 +1487,7 @@ class HubApiTest(GatewayCase):
         self.assertIn("clearing the CD boot override failed", reply["error"])
         self.assertIn("the image was ejected again", reply["error"])
         self.assertNotIn("power", [call[0] for call in media.trace()])
-        self.assertEqual(media.trace()[-2:], [("boot", "none", False, False), ("unmount",)])
+        self.assertEqual(media.trace()[-2:], [("boot", "none", False, None), ("unmount",)])
         audited = [json.loads(line) for line in hub.audit_path.read_text().splitlines()[audit_before:]]
         self.assertEqual([entry["tool"] for entry in audited],
                          ["mount_virtual_media", "set_boot_device", "set_boot_device", "unmount_virtual_media"])
@@ -1515,7 +1515,7 @@ class HubApiTest(GatewayCase):
         self.assertEqual(reply["rollback"]["actions"]["boot_override"]["result"]["device"], "none")
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", False, None), ("mount", image),
                                          ("boot", "cdrom", False, False), ("power_state", "on"),
-                                         ("power", "reset", "on"), ("boot", "none", False, False)])
+                                         ("power", "reset", "on"), ("boot", "none", False, None)])
         self.assertEqual(len([call for call in media.trace() if call[0] == "power"]), 1)
         self.assertNotIn(("unmount",), media.trace())
         media.fail_power = False
@@ -1536,7 +1536,7 @@ class HubApiTest(GatewayCase):
         self.assertNotIn("power", [call[0] for call in media.trace()])
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", True, image), ("mount", image),
                                          ("boot", "cdrom", False, False), ("power_state", "powering off"),
-                                         ("boot", "none", False, False)])
+                                         ("boot", "none", False, None)])
 
         # With a verifiably empty original drive the same pre-dispatch failure ejects only the media
         # this sequence inserted.
@@ -1552,7 +1552,7 @@ class HubApiTest(GatewayCase):
         self.assertEqual(reply["rollback"]["media_decision"], "ejected_image_inserted_by_boot")
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", False, None), ("mount", image),
                                          ("boot", "cdrom", False, False), ("power_state", "powering off"),
-                                         ("boot", "none", False, False), ("unmount",)])
+                                         ("boot", "none", False, None), ("unmount",)])
         media.state_after_mount = None
 
         media.clear_calls()
@@ -1673,7 +1673,7 @@ class HubApiTest(GatewayCase):
         self.assertEqual(reply["rollback"]["media_decision"], "ejected_image_inserted_by_boot")
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", False, None), ("mount", image),
                                          ("boot", "cdrom", False, False), ("power_state", "on"),
-                                         ("boot", "none", False, False), ("unmount",)])
+                                         ("boot", "none", False, None), ("unmount",)])
         self.assertNotIn("power", [call[0] for call in media.trace()])
 
     def test_boot_flag_failure_never_ejects_the_preexisting_exact_image(self):
@@ -1689,7 +1689,7 @@ class HubApiTest(GatewayCase):
         self.assertIn("the previously inserted image remains in the virtual CD", reply["error"])
         self.assertEqual((media.inserted, media.image), (True, image))
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", True, image), ("mount", image),
-                                         ("boot", "cdrom", False, False), ("boot", "none", False, False)])
+                                         ("boot", "cdrom", False, False), ("boot", "none", False, None)])
         self.assertNotIn(("unmount",), media.trace())
         self.assertNotIn("power", [call[0] for call in media.trace()])
 
@@ -1705,7 +1705,7 @@ class HubApiTest(GatewayCase):
         self.assertEqual(reply["rollback"]["actions"]["media"]["ok"], False)
         self.assertIn("ejecting the image during rollback failed", reply["error"])
         self.assertEqual((media.inserted, media.image), (True, image))
-        self.assertEqual(media.trace()[-3:], [("power_state", "on"), ("boot", "none", False, False), ("unmount",)])
+        self.assertEqual(media.trace()[-3:], [("power_state", "on"), ("boot", "none", False, None), ("unmount",)])
         self.assertNotIn("power", [call[0] for call in media.trace()])
 
     def test_uncertain_power_dispatch_has_an_exactly_one_power_call_audit(self):
