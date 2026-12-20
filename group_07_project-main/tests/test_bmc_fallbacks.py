@@ -679,6 +679,10 @@ class RedfishDriverTests(unittest.TestCase):
         self.driver.set_boot_device("pxe", efi=True)
         self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"Boot": {
             "BootSourceOverrideTarget": "Pxe", "BootSourceOverrideEnabled": "Once", "BootSourceOverrideMode": "UEFI"}}))
+        # legacy is explicit too: without the Legacy PATCH a UEFI target would stay UEFI
+        self.driver.set_boot_device("disk", efi=False)
+        self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"Boot": {
+            "BootSourceOverrideTarget": "Hdd", "BootSourceOverrideEnabled": "Once", "BootSourceOverrideMode": "Legacy"}}))
         cleared = self.driver.set_boot_device("none", persistent=True, efi=True)
         self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"Boot": {
             "BootSourceOverrideTarget": "None", "BootSourceOverrideEnabled": "Disabled"}}))

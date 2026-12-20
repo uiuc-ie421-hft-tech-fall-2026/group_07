@@ -1264,8 +1264,10 @@ class Handler(BaseHTTPRequestHandler):
                     # Compare the keys the operator reviewed; device/persistent/efi are mandatory.
                     keys = ("device", "device_label", "persistent", "efi", "valid")
                     current = {key: before.get(key) for key in keys if key in before}
+                    # valid matters as much as the tuple: a consumed or expired one-time
+                    # override is a different state even when device and mode are unchanged.
                     stale = any(key in current and current[key] != reviewed.get(key)
-                                for key in ("device", "persistent", "efi"))
+                                for key in ("device", "persistent", "efi", "valid"))
                     if stale:
                         return self.send_json(409, {"error": "The current boot override changed since review; review it again.",
                                                     "current": current})

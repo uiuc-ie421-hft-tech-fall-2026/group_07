@@ -1284,6 +1284,10 @@ class HubApiTest(GatewayCase):
         self.assertEqual(self.json_request("POST", path, dict(body, confirm=dict(confirm, device="pxe")), self.OPERATOR)[0], 409)
         stale = dict(body, reviewed=dict(reviewed, device="disk" if before.get("device") != "disk" else "pxe"))
         self.assertEqual(self.json_request("POST", path, stale, self.OPERATOR)[0], 409)
+        # a consumed/expired override is a different state even with device and mode unchanged
+        if "valid" in reviewed:
+            stale_valid = dict(body, reviewed=dict(reviewed, valid=not reviewed["valid"]))
+            self.assertEqual(self.json_request("POST", path, stale_valid, self.OPERATOR)[0], 409)
         # a read-only target refuses the change: the setter never runs (reads are legitimate there)
         bootdev_writes = lambda: [call for call in self.work.read_state().get("calls", [])
                                   if "bootdev" in " ".join(map(str, call["argv"]))]

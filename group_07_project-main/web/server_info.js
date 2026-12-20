@@ -367,7 +367,8 @@
         confirm: { server, host, endpoint, device: requested.device, persistent: requested.persistent, efi: requested.efi },
         reviewed: reviewedFrom(boot) };
       const reply = await controller.fetchJson("bmc/" + encodeURIComponent(server) + "/boot-device",
-        { method: "POST", body: JSON.stringify(body) });
+        { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(body) });
       bootBusy = false;
       if (reply.status === 200) {
         bootMessage = { error: false, text: readbackNote(requested, reply.body && reply.body.readback) +

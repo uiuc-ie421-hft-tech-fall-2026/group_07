@@ -1062,8 +1062,10 @@ class RedfishDriver:
                 "BootSourceOverrideEnabled": "Disabled" if device == "none" else
                 "Continuous" if persistent else "Once"}
         # A disabled override has no boot mode of its own; do not assert one in this PATCH.
-        if efi and device != "none":
-            boot["BootSourceOverrideMode"] = "UEFI"
+        # Both directions are explicit: without a Legacy PATCH a target already in UEFI
+        # would keep booting UEFI even though the operator asked for legacy.
+        if device != "none":
+            boot["BootSourceOverrideMode"] = "UEFI" if efi else "Legacy"
         self.redfish.patch(_id(self.redfish.system()) or "/redfish/v1/Systems/1", {"Boot": boot})
         active = device != "none"
         return {"device": device, "persistent": persistent if active else False, "efi": efi if active else False,
