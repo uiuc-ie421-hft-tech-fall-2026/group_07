@@ -11,10 +11,13 @@
 //   window.uiPrefs.update({...})      change several at once
 //   window.uiPrefs.reset()            back to the defaults
 //   window.uiPrefs.reducedMotion()    perfMode, or the system's prefers-reduced-motion
+//   window.uiPrefs.formatTempC(c, u)  format a Celsius value in °C or °F (defaults to tempUnit)
 //
 //   document event "kvm-ui-prefs"     CustomEvent (bubbles to window), detail {prefs, changed: [names]};
 //                                     fired after every change, including one made in
 //                                     another tab of the same browser.
+//   document event "kvm-temp-unit"    CustomEvent (bubbles to window), detail {unit: "C" | "F"};
+//                                     fired whenever tempUnit changes.
 //
 // Preferences (defaults in DEFAULTS):
 //   rackView      "dashboard" | "2d" | "3d"   the home page's view: the servers dashboard (the
@@ -24,6 +27,8 @@
 //                               uiPrefs.get("perfMode"))
 //   landing       "rack" | "console" | "servers"   what "/" opens without a #view
 //   showUnplaced  boolean       list servers that have no rack position beside the rack
+//   tempUnit      "C" | "F"     client-side temperature display unit (backend and BMC
+//                               thresholds stay strictly in Celsius)
 //
 // Stored in localStorage under "kvm-ui-prefs" as {"v": 1, "prefs": {...}, "home": "dashboard"}.
 // An older "rack-view-mode" value is moved in once. Before the dashboard, 2D was the default and
@@ -40,9 +45,30 @@
   const VERSION = 1;
   const LEGACY_RACK_KEY = "rack-view-mode";
   const EVENT = "kvm-ui-prefs";
+  const TEMP_UNIT_EVENT = "kvm-temp-unit";
   const HOME = "dashboard";  // marks prefs stored since the dashboard became the default
-  const DEFAULTS = Object.freeze({ rackView: "dashboard", perfMode: false, landing: "rack", showUnplaced: true });
-  const CHOICES = { rackView: ["dashboard", "2d", "3d"], landing: ["rack", "console", "servers"] };
+  const DEFAULTS = Object.freeze({ rackView: "dashboard", perfMode: false, landing: "rack", showUnplaced: true, tempUnit: "C" });
+  const CHOICES = { rackView: ["dashboard", "2d", "3d"], landing: ["rack", "console", "servers"], tempUnit: ["C", "F"] };
+
+  function normalizeTempUnit(unit) {
+    if (typeof unit !== "string") return "C";
+    const cleaned = unit.trim().toUpperCase();
+    return cleaned === "F" || cleaned === "°F" ? "F" : "C";
+  }
+
+  function convertTempC(valueC, unit) {
+    if (typeof valueC !== "number" || !Number.isFinite(valueC)) return null;
+    return normalizeTempUnit(unit) === "F" ? (valueC * 9) / 5 + 32 : valueC;
+  }
+
+  function formatTempC(valueC, unit) {
+    const resolved = normalizeTempUnit(unit);
+    const converted = convertTempC(valueC, resolved);
+    if (converted === null) return "";
+    const rounded = Math.round(converted * 10) / 10;
+    const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+    return text + (resolved === "F" ? " °F" : " °C");
+  }
 
   function valid(name, value) {
     if (!(name in DEFAULTS)) return false;
@@ -102,6 +128,9 @@
       if (!Event) return;
       // bubbles: listeners on window (web/poll.js, servers.js) hear it as well as those on document
       target.dispatchEvent(new Event(EVENT, { bubbles: true, detail: { prefs: { ...prefs }, changed } }));
+      if (changed.includes("tempUnit")) {
+        target.dispatchEvent(new Event(TEMP_UNIT_EVENT, { bubbles: true, detail: { unit: prefs.tempUnit } }));
+      }
     }
     function apply(next) {
       const changed = Object.keys(DEFAULTS).filter((name) => next[name] !== prefs[name]);
@@ -111,9 +140,11 @@
       return changed;
     }
     const api = {
-      STORAGE_KEY, EVENT, DEFAULTS,
+      STORAGE_KEY, EVENT, TEMP_UNIT_EVENT, DEFAULTS,
       get: (name) => prefs[name],
       all: () => ({ ...prefs }),
+      formatTempC: (valueC, unit) => formatTempC(valueC, unit === undefined ? prefs.tempUnit : unit),
+      convertTempC: (valueC, unit) => convertTempC(valueC, unit === undefined ? prefs.tempUnit : unit),
       set(name, value) {
         if (!valid(name, value)) return false;
         return apply({ ...prefs, [name]: value }).length > 0;
@@ -160,6 +191,10 @@
       <select name="ui-landing">
         <option value="rack">Home view</option><option value="console">Console</option><option value="servers">Servers</option>
       </select></label>
+    <fieldset class="ui-settings-field"><legend>Temperature unit <small>applies now; display only</small></legend>
+      <label><input type="radio" name="ui-tempUnit" value="C"> Celsius (°C)</label>
+      <label><input type="radio" name="ui-tempUnit" value="F"> Fahrenheit (°F)</label>
+    </fieldset>
     <div class="ui-settings-actions"><button type="button" class="btn-text" data-reset>Reset to defaults</button></div>
     <fieldset class="ui-settings-field" data-hub-settings><legend>Hub <small>saved on the hub for every console; an admin changes these</small></legend>
       <label class="ui-settings-check"><input type="checkbox" name="hub-view_only_wake" disabled>
@@ -366,6 +401,9 @@
         radio.checked = radio.value === (values.perfMode && values.rackView === "3d" ? "dashboard" : values.rackView);
         radio.disabled = values.perfMode && radio.value === "3d";
       }
+      for (const radio of panel.querySelectorAll('[name="ui-tempUnit"]')) {
+        radio.checked = radio.value === values.tempUnit;
+      }
       panel.querySelector("[data-perf-hint]").hidden = !values.perfMode;
       field("perfMode").checked = values.perfMode;
       field("showUnplaced").checked = values.showUnplaced;
@@ -414,6 +452,7 @@
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { createUiPrefs, setupHubSettings, DEFAULTS, STORAGE_KEY, LEGACY_RACK_KEY, EVENT,
+      TEMP_UNIT_EVENT, normalizeTempUnit, convertTempC, formatTempC,
       HUB_SETTINGS_URL, AGENT_SETTINGS_URL, SCREEN_SETTINGS_EVENT, SCREEN_LIMITS };
   }
   if (typeof document !== "undefined" && root && !root.uiPrefs) {
