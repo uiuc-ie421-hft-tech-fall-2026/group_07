@@ -126,13 +126,27 @@ def normalize(storage_members):
         "volume_count": len(volumes),
         "drive_count": len(drives),
         "inactive_drive_count": sum(1 for drive in drives if drive["active"] is False),
+        # Advertised but unreadable linked resources: distinct from absent hardware.
+        "unresolved_controller_count": sum(_obj(member.get("_unresolved")).get("controllers", 0)
+                                           for member in storage_members),
+        "unresolved_volume_count": sum(_obj(member.get("_unresolved")).get("volumes", 0)
+                                       for member in storage_members),
+        "unresolved_drive_count": sum(_obj(member.get("_unresolved")).get("drives", 0)
+                                      for member in storage_members),
         "controllers": controllers,
         "volumes": volumes,
         "drives": drives,
     }
 
 
+def _local_path(value):
+    """A BMC-local resource path. Anything else (absolute URLs, userinfo tricks) is never fetched."""
+    return value if isinstance(value, str) and value.startswith("/") else None
+
+
 def _get_optional(client, path, max_age):
+    if not _local_path(path):
+        return None
     try:
         return client.get(path, max_age)
     except IpmiError as error:
@@ -141,19 +155,28 @@ def _get_optional(client, path, max_age):
         raise
 
 
-def _linked_members(client, link, max_age):
-    """Fetch a collection's member resources. Returns (items, advertised_count)."""
-    collection = _get_optional(client, link, max_age)
-    if collection is None:
-        return [], 0
-    references = [_obj(member).get("@odata.id") for member in _items(collection.get("Members"))]
-    references = [reference for reference in references if isinstance(reference, str)]
+def _linked_members(client, link, max_age, max_pages=8):
+    """Fetch a collection's member resources, following pagination. Returns (items, advertised_count)."""
+    references = []
+    page = link
+    for _page in range(max_pages):
+        collection = _get_optional(client, page, max_age)
+        if collection is None:
+            break
+        references += [_obj(member).get("@odata.id") for member in _items(collection.get("Members"))]
+        page = _obj(collection).get("Members@odata.nextLink")
+        if not _local_path(page):
+            break
+    references = [reference for reference in references if _local_path(reference)]
     items = []
+    unresolved = 0
     for reference in references:
         resource = _get_optional(client, reference, max_age)
         if isinstance(resource, dict):
             items.append(resource)
-    return items, len(references)
+        else:
+            unresolved += 1
+    return items, len(references), unresolved
 
 
 def _resolve_member(client, member, max_age):
@@ -164,13 +187,14 @@ def _resolve_member(client, member, max_age):
     would normalize into blank phantom records.
     """
     member = dict(member)
+    unresolved = {"controllers": 0, "volumes": 0, "drives": 0}
     controllers_link = _obj(member.get("Controllers")).get("@odata.id")
-    if isinstance(controllers_link, str):
-        controllers, _advertised = _linked_members(client, controllers_link, max_age)
+    if _local_path(controllers_link):
+        controllers, _advertised, unresolved["controllers"] = _linked_members(client, controllers_link, max_age)
         member["StorageControllers"] = controllers
     volumes_link = _obj(member.get("Volumes")).get("@odata.id")
-    if isinstance(volumes_link, str):
-        volumes, _advertised = _linked_members(client, volumes_link, max_age)
+    if _local_path(volumes_link):
+        volumes, _advertised, unresolved["volumes"] = _linked_members(client, volumes_link, max_age)
         member["Volumes"] = volumes
     drives = []
     for drive in _items(member.get("Drives")):
@@ -178,9 +202,12 @@ def _resolve_member(client, member, max_age):
             resolved = _get_optional(client, drive["@odata.id"], max_age)
             if isinstance(resolved, dict):
                 drives.append(resolved)
+            elif _local_path(drive["@odata.id"]):
+                unresolved["drives"] += 1
         else:
             drives.append(drive)
     member["Drives"] = drives
+    member["_unresolved"] = unresolved
     return member
 
 
@@ -195,11 +222,11 @@ def collect_redfish(client, *, max_age=0):
     saw_members = False
     unreadable_only = False
     for system in client.systems(max_age):
-        storage_link = _obj(system.get("Storage")).get("@odata.id")
-        if not isinstance(storage_link, str):
+        storage_link = _local_path(_obj(system.get("Storage")).get("@odata.id"))
+        if not storage_link:
             continue
         saw_link = True
-        resources, advertised = _linked_members(client, storage_link, max_age)
+        resources, advertised, _unresolved = _linked_members(client, storage_link, max_age)
         if advertised:
             saw_members = True
             if not resources:
@@ -217,6 +244,9 @@ STORAGE_ALLOWLIST = {
     "volume_count": True,
     "drive_count": True,
     "inactive_drive_count": True,
+    "unresolved_controller_count": True,
+    "unresolved_volume_count": True,
+    "unresolved_drive_count": True,
     "controllers": [{
         "controller_id": True, "name": True, "present": True, "health": True, "state": True,
         "speed_gbps": True, "protocol": True, "durable_name": True, "firmware_version": True,

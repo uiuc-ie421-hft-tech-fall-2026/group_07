@@ -395,6 +395,53 @@ class RedfishDriverTests(unittest.TestCase):
         with self.assertRaises(IpmiError):
             redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
 
+    def test_paginated_controller_collection_is_fully_read(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
+        tree["/redfish/v1/Systems/1/Storage"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0"}]}
+        tree["/redfish/v1/Systems/1/Storage/RAID0"] = {
+            "@odata.id": "/redfish/v1/Systems/1/Storage/RAID0",
+            "Id": "RAID0", "Name": "RAID Controller",
+            "Controllers": {"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Controllers"}}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Controllers"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Controllers/c0"}],
+            "Members@odata.nextLink": "/redfish/v1/Systems/1/Storage/RAID0/Controllers?page=2"}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Controllers?page=2"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Controllers/c1"}]}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Controllers/c0"] = {
+            "Id": "c0", "Name": "First", "Status": {"Health": "OK", "State": "Enabled"}}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Controllers/c1"] = {
+            "Id": "c1", "Name": "Second", "Status": {"Health": "OK", "State": "Enabled"}}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
+        self.assertEqual(result["controller_count"], 2)
+        self.assertEqual({c["controller_id"] for c in result["controllers"]}, {"c0", "c1"})
+
+    def test_unreadable_drive_links_are_counted_not_dropped(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
+        tree["/redfish/v1/Systems/1/Storage"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0"}]}
+        tree["/redfish/v1/Systems/1/Storage/RAID0"] = {
+            "@odata.id": "/redfish/v1/Systems/1/Storage/RAID0",
+            "Id": "RAID0", "Name": "RAID Controller",
+            "Drives": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Drives/d0"},
+                       {"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0/Drives/gone"}]}
+        tree["/redfish/v1/Systems/1/Storage/RAID0/Drives/d0"] = {
+            "Id": "d0", "Name": "Bay 0", "Status": {"Health": "OK", "State": "Enabled"}}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
+        self.assertEqual(result["drive_count"], 1)
+        self.assertEqual(result["unresolved_drive_count"], 1)
+
+    def test_non_local_storage_links_are_never_fetched(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "evil.example/bmc"}
+        session_client = client(tree)
+        result = None
+        with self.assertRaises(IpmiError):
+            redfish.RedfishDriver(TARGET, client=session_client).storage_inventory()
+        self.assertFalse(any("evil.example" in path for path in session_client.session.gets))
+
     def test_sensors_from_thermal_and_power(self):
         sensors = {sensor["name"]: sensor for sensor in self.driver.sensors()}
         self.assertEqual(sensors["CPU1 Temp"]["value"], 48)
