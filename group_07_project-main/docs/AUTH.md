@@ -22,7 +22,7 @@ MediaMTX's WHEP HTTP listener binds to `127.0.0.1:8889`. Its RTSP publisher bind
 
 ### Video tokens
 
-A player that cannot send the session cookie (an external WHEP client, a separate video window) can ask for a short-lived token with `GET /api/video/token` while signed in, as any role. The answer is `{url, token, expires_in}`, where `url` is `/whep/hdmi/whep?token=…` and `expires_in` is 60 seconds. Within that time the token may be used for HDMI WHEP requests (the offer, then the `PATCH`/`DELETE` on the session resource MediaMTX returns, with `?token=` appended). The independent `/whep/webcam/` reader requires a signed-in browser session:
+A player that cannot send the session cookie (an external WHEP client, a separate video window) can ask for a short-lived token with `GET /api/video/token` while signed in, as any role. The answer is `{url, token, expires_in}`, where `url` is `/whep/hdmi/whep?token=…` and `expires_in` is 60 seconds. Within that time the token may be used for HDMI WHEP requests (the offer, then the `PATCH`/`DELETE` on the session resource MediaMTX returns, with `?token=` appended). The independent `/whep/webcam/` reader and its `/webcam_audio.json` history require a signed-in browser session:
 
 - Caddy's existing `forward_auth` still asks `/api/auth/verify`, which still accepts the session cookie exactly as before. Only when there is no valid session does it look for a token, and then only in the original request that Caddy reports in `X-Forwarded-Uri`: the path must be `/whep/hdmi/whep` or its session resource, with only plain segments (letters, digits, `-`, `_`, `.`; no empty, `.` or `..` segment, no `%` escapes), so it cannot clean to another route.
 - kvm-web never accepts a video token as a session: every `/api/*` route, static file and socket still needs the cookie.
@@ -70,7 +70,7 @@ Open `http://127.0.0.1:8000/login.html` locally, or use an SSH tunnel. Browser v
 
 Five failed sign-ins from one client address within a minute lock that address out for `KVM_LOGIN_LOCKOUT_S` seconds (default 60); further attempts get `429` with `Retry-After` and are refused before the password is checked. The failure window and lockout use a monotonic clock, so wall-clock adjustments do not change their duration. Behind Caddy the client address is taken from `X-Forwarded-For`; requests that do not arrive over loopback are identified by their peer address. Every sign-in is written to the audit log as `login` with result `ok`, `denied` or `throttled` and the client address; the attempted username and password are never logged for failures.
 
-The native `usb_client` connects through the hub over `wss://` with a hub token and a trusted CA certificate (`--token-file` and `--ca-file`). Browser HID uses same-origin WebSockets and selects `wss://` under HTTPS.
+The native `usb_client` connects through the hub over `wss://` with a hub token and a trusted CA certificate (`--token-file` and `--ca-file`). Browser HID uses same-origin WebSockets and selects `wss://` under HTTPS. Download integrity and regeneration are documented in [USB client downloads](USB-CLIENTS.md).
 
 ## Endpoints
 
@@ -123,6 +123,21 @@ Trust the Caddy root certificate first. Hardware pulse checks are documented sep
 - A network drive mount can name only a drive the disk client listed. The client opens the path it is asked for read-write, as root or Administrator, so any other path could be a file on that PC. kvm-web answers `409` (`unlisted`, audited with the path) for a path that is not in the connected client's list, and the client serves only paths from the list it last sent.
 - A third role, `viewer`, and sessions that end when an account is removed or its role changes.
 - Short-lived WHEP video tokens and the internal audit route (above).
+
+The signed-WHEP browser path end to end (UI05, exercised in `tests/integration_auth/test_integration.py`
+against the real auth module and a loopback forward_auth fixture standing in for Caddy):
+
+- `GET /api/video/token` with a signed-in session: `200` with a 64-hex token, never written to the
+  audit log or the server's own output.
+- Cookieless offer `POST /whep/hdmi/whep?token=…` through the proxy: verify answers `204`, the offer
+  reaches the upstream (`200`). The same token on a non-WHEP path, a missing or malformed token, and a
+  path-traversal variant all verify `401` and nothing reaches the upstream.
+- Past expiry the same offer verifies `401` (the test fixture shortens the TTL through
+  `KVM_VIDEO_TOKEN_TTL_S` instead of waiting out the production 60 seconds).
+- Cookie precedence: a valid session cookie alone authorizes, and a garbage token parameter does not
+  demote it — the cookie is the stronger evidence. Signing out ends the token with the session.
+- Remaining stream test: an end-to-end browser WebRTC playback against real MediaMTX stays in the
+  operator acceptance rows; this proves the signed-auth boundary, not media flow.
 - The console's Activity history view reads `/api/audit`.
 
 ## Deferred
