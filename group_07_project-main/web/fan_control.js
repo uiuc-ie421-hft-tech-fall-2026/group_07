@@ -515,6 +515,16 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     busy = true;
     message = null;
     render();
+    // Startup capabilities can be stale when verification flips while this panel is open:
+    // console_status republishes the live flag, and a false here means the server would
+    // reject the write — refuse honestly instead of offering it.
+    if (typeof window !== "undefined" && window.kvmBmcVerified === false) {
+      busy = false;
+      message = { text: "Machine verification changed since this page loaded — the BMC would reject this. Reload the page for the current machine.", tone: "fault" };
+      render();
+      setTimeout(() => { message = null; render(); }, 8000);
+      return;
+    }
     try {
       const response = await fetch("/api/bmc/fans", {
         method: "POST", credentials: "same-origin",

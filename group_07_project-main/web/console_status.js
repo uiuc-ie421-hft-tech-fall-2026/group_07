@@ -635,22 +635,37 @@ if (typeof document !== "undefined") {
     }
 
     // Panels that read capabilities once at startup (bmc_monitoring, fan_control) cannot
-    // reconfigure themselves when verification flips: after enabling, their controls stay
-    // absent; after disabling, an open panel would keep offering writes the server now
-    // rejects. The consistent answer is one reload on a committed flip — rare in practice,
-    // and every panel then starts from the truth. A null (unknown/failed) answer is never
-    // a flip, and the first established answer only initializes.
+    // reconfigure themselves when verification flips. A forced reload would collide with
+    // unsaved-edit protection elsewhere on the page, so the flip surfaces as a banner with
+    // an explicit reload action instead — the operator chooses when nothing is at stake.
+    // Meanwhile every startup panel republishes the live flag on window, and write paths
+    // (fan_control) refuse once the flag reads false, so no dead write is ever offered.
+    // A null (unknown/failed) answer is never a flip; the first answer only initializes.
     let establishedBmcFlag;
-    function reloadOnCapabilityFlip() {
-      const current = state.capabilities && state.capabilities.bmc === true;
+    function bannerOnCapabilityFlip() {
       if (!state.capabilities) return;
+      const current = state.capabilities.bmc === true;
+      if (typeof window !== "undefined") window.kvmBmcVerified = current;
       if (establishedBmcFlag === undefined) {
         establishedBmcFlag = current;
         return;
       }
-      if (current !== establishedBmcFlag && typeof location !== "undefined" && location.reload) {
-        location.reload();
-      }
+      if (current === establishedBmcFlag || typeof document.createElement !== "function") return;
+      if (document.getElementById && document.getElementById("capability-flip-banner")) return;
+      const banner = document.createElement("div");
+      banner.id = "capability-flip-banner";
+      banner.className = "capability-flip-banner";
+      const text = document.createElement("span");
+      text.textContent = "Machine verification changed. Fan and monitoring panels on this page are out of date.";
+      const reload = document.createElement("button");
+      reload.type = "button";
+      reload.textContent = "Reload for the current machine";
+      reload.addEventListener("click", () => {
+        if (typeof location !== "undefined" && location.reload) location.reload();
+      });
+      banner.appendChild(text);
+      banner.appendChild(reload);
+      if (document.body && document.body.appendChild) document.body.appendChild(banner);
     }
 
     function publish() {
@@ -668,7 +683,7 @@ if (typeof document !== "undefined") {
         }
       }
       if (title) title.textContent = consoleMachineTitle(state);
-      reloadOnCapabilityFlip();
+      bannerOnCapabilityFlip();
       document.dispatchEvent(new CustomEvent("console:status", { detail: state }));
     }
     document.addEventListener("bmc:source", publish);

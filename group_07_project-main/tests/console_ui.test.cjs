@@ -1202,16 +1202,17 @@ test("a flipped-off capability clears its evidence in the same tab, and a stale 
   assert.equal(latest.detail.bmc, undefined);
 });
 
-test("a committed capability flip reloads once so startup-configured panels restart from the truth", async () => {
-  const document = documentDouble({});
+test("a committed capability flip banners instead of reloading and publishes the live flag", async () => {
+  const document = documentDouble({}, { body: element("body") });
   const intervals = [];
   let bmcFlag = true;
   let reloads = 0;
+  const window = { addEventListener() {} };
   vm.runInNewContext(web("console_status.js"), {
     document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble,
     location: { replace() {}, reload() { reloads += 1; } },
     setInterval: (handler, delay) => intervals.push({ handler, delay }),
-    window: { addEventListener() {} },
+    window,
     fetch: async (url) => {
       if (url === "/api/capabilities") return { ok: true, status: 200, json: async () => ({ bmc: bmcFlag, gpio: false }) };
       return { ok: true, status: 200, json: async () => ({}) };
@@ -1219,11 +1220,16 @@ test("a committed capability flip reloads once so startup-configured panels rest
   });
   await document.ready();
   for (let i = 0; i < 5; i++) await settle();
-  assert.equal(reloads, 0);  // the first established answer only initializes, never reloads
+  assert.equal(reloads, 0);  // never a forced reload: unsaved-edit protection must not be fought
+  assert.equal(window.kvmBmcVerified, true);
   bmcFlag = false;
   await intervals.find((entry) => entry.delay === 15000).handler();
   for (let i = 0; i < 5; i++) await settle();
-  assert.equal(reloads, 1);  // a committed off-flip reloads once: no panel may offer dead writes
+  assert.equal(reloads, 0);
+  assert.equal(window.kvmBmcVerified, false);  // write paths read this and refuse dead writes
+  const banner = document.body.children.find((child) => child.id === "capability-flip-banner");
+  assert.ok(banner, "the flip surfaces as a banner offering an explicit reload");
+  assert.ok(banner.children.some((child) => child.tag === "button" && typeof child.listeners.click === "function"));
 });
 
 test("a failed capability refresh keeps the setup-reachable unknown state instead of stale truth", async () => {
