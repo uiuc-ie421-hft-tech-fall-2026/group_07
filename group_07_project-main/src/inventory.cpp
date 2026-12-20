@@ -14,6 +14,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -61,9 +62,13 @@ bool append(const std::string &data) {
     if (fd < 0) return false;
     struct stat st{};
     const std::string line = data + "\n";
-    bool okay = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+    // rescue_history.py rolls a failed importer write back under the same flock.
+    // Take it here too: an independent API append must never be erased by that rollback.
+    bool okay = flock(fd, LOCK_EX) == 0 &&
+                fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
                 write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size()) &&
                 fsync(fd) == 0;
+    flock(fd, LOCK_UN);
     close(fd);
     return okay;
 }

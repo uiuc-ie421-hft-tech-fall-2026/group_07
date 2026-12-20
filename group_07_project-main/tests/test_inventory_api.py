@@ -1,11 +1,14 @@
 """Reviewed DMI snapshot import, persistence, and validation."""
 
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 
 from server_fixture import ServerFixture
@@ -72,6 +75,33 @@ class InventoryApiTest(unittest.TestCase):
             status, _, body = server.request("/api/inventory/target-01")
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(body)["recorded_by"], "rescue_nfs")
+
+    def test_inventory_writer_takes_the_rescue_import_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Path(directory) / "inventory.jsonl"
+            payload = {"machine_id": "target-01", "source": "linux_dmi",
+                       "observed_at": "2026-12-09T12:00:00Z", "status": "observed",
+                       "system": {"vendor": "Example", "product": "Server", "serial": None, "uuid": None},
+                       "board": {"vendor": "Example", "name": "Board", "serial": None},
+                       "bios": {"version": "1.0"}}
+            with ServerFixture(extra_env={"KVM_INVENTORY_PATH": str(store)}) as server:
+                fd = os.open(store, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+                responses = []
+                def post():
+                    responses.append(server.request("/api/inventory/manual", "POST", payload))
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    thread = threading.Thread(target=post)
+                    thread.start()
+                    time.sleep(0.5)
+                    self.assertTrue(thread.is_alive())
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                    thread.join(5)
+                    self.assertFalse(thread.is_alive())
+                finally:
+                    os.close(fd)
+                self.assertEqual(responses[0][0], 201)
+                self.assertEqual(json.loads(store.read_text().splitlines()[-1])["machine_id"], "target-01")
 
     def test_verified_handoff_retains_transport_through_api_and_report(self):
         with tempfile.TemporaryDirectory() as directory:
