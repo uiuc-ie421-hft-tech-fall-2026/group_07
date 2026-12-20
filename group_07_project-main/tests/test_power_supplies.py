@@ -107,6 +107,14 @@ class SummaryTest(unittest.TestCase):
                          (1, 1, 1, 1))
         self.assertIn("power supplies: 1 of 3 intended supplies present", summary["attention"])
 
+    def test_an_unreadable_sensor_cannot_confirm_lost_redundancy(self):
+        summary = psu.summarize(self.supplies("Presence detected", "No Reading"), 2, "manual", bay_count=2)
+        self.assertEqual((summary["detected"], summary["unknown"], summary["assessment"]),
+                         (1, 1, "unverified_redundancy"))
+        self.assertNotIn("power supplies: 1 of 2 intended supplies present", summary["attention"])
+        self.assertEqual(summary["attention"],
+                         ["power supply redundancy unverified: no readable state for PS2 Status"])
+
     def test_input_lost_is_a_live_fault_and_a_cleared_input_is_not(self):
         lost = psu.summarize(self.supplies("Presence detected, Power Supply AC lost"), 1, "manual")
         self.assertEqual((lost["supplies"][0]["status"], lost["assessment"]), ("fault", "failed_supply"))

@@ -343,6 +343,10 @@ def assess(summary):
     if summary["expected"] is None:
         return "unknown_intent"
     if summary["detected"] < summary["expected"]:
+        # Unreadable sensors may account for the missing installations. Only a
+        # shortfall larger than that uncertainty is evidence of lost redundancy.
+        if summary["detected"] + summary["unknown"] >= summary["expected"]:
+            return "unverified_redundancy"
         return "lost_redundancy"
     if summary["expected"] == 1 and summary["detected"] == 1:
         return "intentional_single"
@@ -374,5 +378,10 @@ def attention(summary):
             items.append(f"power supply {row['name']} {row['status']}: {row['detail']}")
     if summary["expected"] is not None and summary["detected"] < summary["expected"]:
         noun = "supply" if summary["expected"] == 1 else "supplies"
-        items.append(f"power supplies: {summary['detected']} of {summary['expected']} intended {noun} present")
+        if summary["detected"] + summary["unknown"] < summary["expected"]:
+            items.append(f"power supplies: {summary['detected']} of {summary['expected']} intended {noun} present")
+        else:
+            unreadable = [row["name"] for row in summary["supplies"] if row["status"] == "unknown"]
+            items.append("power supply redundancy unverified: no readable state for " +
+                         ", ".join(unreadable))
     return items
