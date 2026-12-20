@@ -535,6 +535,7 @@
   - **Implement** — Extend the disposable lab with the WSS auth path through `config/Caddyfile` and a temporary image via the Linux and Windows clients. Test token revocation and alternate IPv6 callback address. Do not offer real host disks.
   - **Verify** — `make test-usb-client test-kvm-api`. Validate refusal of an unoffered drive and cleanup on unmount, killed client and reconnect. Compare file digests after read-only use.
   - **Write up** — Client build hashes and per-platform results.
+  - **Offline result · 2026-12-19** — [Issue #191](https://github.com/ShadoHax/ie421fa26/issues/191) adds the disposable WSS lab. The shipped Linux client read two temporary images on IPv4 and IPv6 and rejected unoffered and stale paths. Unmount and client exit closed NBD. The shipped Windows client passed WSS admission and mock listing on both families. Both downloads were denied on reconnect after revocation. Established Linux data connections remained active after the control socket closed. Track the revocation lifecycle in [#201](https://github.com/ShadoHax/ie421fa26/issues/201), and keep the Windows disposable-volume run and [R07](REMOTE-ACCEPTANCE-2026-12-19.md#r07) open.
   - [Specific instructions for USB03](AGENT-TASKS-SPECIFIC-2026-12-19.md#usb03)
 
 <a id="usb04"></a>
