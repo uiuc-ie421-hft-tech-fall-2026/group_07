@@ -31,7 +31,7 @@ cabled to a different machine, it cannot serve as a fallback for this server.
 
 | File | Role |
 |---|---|
-| `console_status.js` | The one status poller. Reads `/api/agent/observation` every 3 s and `/api/netboot`, `/api/netdisk/status`, `/api/inventory`, `/api/audit?limit=1` and (when verified) `/api/bmc/health` every 15 s, then publishes a `console:status` event. Other views request an immediate refresh with a `console:refresh` event. |
+| `console_status.js` | The one status poller. Reads `/api/agent/observation` every 3 s and `/api/auth/me`, `/api/netboot`, `/api/netdisk/status`, `/api/inventory`, `/api/audit?limit=1` and (when verified) `/api/bmc/health` every 15 s, then publishes a `console:status` event. Identity reads bypass the short shared cache and out-of-order older answers are discarded. Other views request an immediate refresh with a `console:refresh` event. |
 | `overview.js` | Renders the Overview rows, the triage card and the rescue storage checks from `console:status`. |
 | `triage_rules.js` | The console copy of `agent/triage.py`. Both are tested against `agent/triage-cases.json`. |
 | `power_controls.js` | Control tab actions and the shared confirmation dialog. |
@@ -51,7 +51,7 @@ The console is meant to run all day on a modest laptop or next to the video stre
 - Mouse motion is batched to one message per 8 ms (see `docs/HID-LINK.md`), in absolute pointer mode too. The lock-key note in the video bar and the absolute pointer option come from the observation the poller already reads.
 - On the hub, the polled endpoints stay cheap as data grows: `/api/audit` reads backwards from the end of the log and stops once it has enough entries, and the log rotates at 16 MiB (`KVM_AUDIT_MAX_BYTES`). `/api/inventory` reuses its parsed snapshot until the file changes.
 
-With the console idle on Overview this is about 44 requests a minute, down from about 116 (the BMC view used to poll its four endpoints every 5 s from any tab, and video health had its own 3 s poll).
+With the console idle on Overview this is about 48 requests a minute, down from about 116 (the BMC view used to poll its four endpoints every 5 s from any tab, and video health had its own 3 s poll).
 
 ## Power and CMOS
 
@@ -60,6 +60,22 @@ Power actions use the BMC when it is verified, answering, fresh and reports `pow
 Every action opens a confirmation dialog before any request is sent. Power on, shut down and cycle are enabled only for the power state that makes sense, and all three are disabled while the power LED sense line is unknown; "Press power button" and reset stay available. Server refusals such as `already_on`, `state_unknown` or `not_configured` are shown in plain language.
 
 CMOS clear is offered to administrators only. The operator types `CLEAR CMOS`, the console requests a one-time token from `POST /api/auth/confirm`, and sends it to `POST /api/cmos-clear`. The server remains the authority: it checks the role, the token and that the power LED reads off.
+
+### Role changes while the page is open
+
+The browser generation is only a staleness guard; it never grants authority. `console_status.js` re-reads `/api/auth/me` with the slow status refresh and `power_controls.js` captures the current generation when a confirmation opens.
+
+| Transition or late answer | Console behavior |
+|---|---|
+| No current identity answer | Power controls stay disabled; CMOS clear stays disabled. |
+| Admin/operator becomes viewer, or the signed-in user changes | The generation changes, any open confirmation closes as cancelled, no captured confirmation can dispatch, and every power control disables. |
+| Viewer becomes operator/admin again | Only a fresh `/api/auth/me` answer repaints the controls for that role. |
+| A mutation receives 401 | The pending generation expires, the dialog closes, controls disable, and the page goes to login. |
+| A mutation receives 403 | The pending generation expires, the dialog closes, controls disable, and a status refresh re-reads `/api/auth/me`; they remain disabled until that fresh answer proves a control role. |
+| A mutation succeeds late after the identity changed | The answer is discarded: no success repaint, follow-up mutation or stale refresh is dispatched. |
+| An older overlapping identity poll succeeds after a newer one | The older answer is ignored and cannot restore the prior role. |
+
+Outstanding browser checks: repeat sign-out, demotion and delayed-answer cases in a real browser against the deployed product path; the offline suite uses DOM doubles and does not exercise modal-focus behavior or real network timing.
 
 ## What the console does not claim
 

@@ -522,12 +522,13 @@ function powerHarness({ role = "admin", respond }) {
   };
   const document = documentDouble(nodes, { querySelectorAll: () => buttons });
   const calls = [];
+  const location = { replace(url) { this.next = url; } };
   vm.runInNewContext(web("power_controls.js"), {
     document, JSON, CustomEvent: CustomEventDouble, setTimeout: () => {}, Boolean,
-    location: { replace() {} },
+    location,
     fetch: async (url, options) => {
       calls.push([url, options]);
-      const reply = respond(url, JSON.parse(options.body));
+      const reply = await respond(url, JSON.parse(options.body));
       return { ok: reply.status < 400, status: reply.status, json: async () => reply.body };
     },
   });
@@ -541,7 +542,7 @@ function powerHarness({ role = "admin", respond }) {
     dialog.close("accept");
     return true;
   };
-  return { document, dialog, nodes, calls, setPower, button, accept };
+  return { document, dialog, nodes, calls, setPower, button, accept, location };
 }
 
 test("power actions require confirmation and only offer what the state allows", async () => {
@@ -614,6 +615,92 @@ test("with BMC power control, actions go through the BMC and follow its power st
   h.accept();
   await pressed;
   assert.equal(h.calls.at(-1)[0], "/api/reset");
+});
+
+test("demotion closes a deferred confirmation and a stale identity poll cannot re-enable power", async () => {
+  const h = powerHarness({ respond: () => ({ status: 200, body: { status: "ok" } }) });
+  await h.document.ready();
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 1 });
+  assert.equal(h.button("off").disabled, false);
+
+  const pressed = h.button("off").listeners.click();
+  await settle();
+  assert.equal(h.dialog.open, true);
+
+  // The role changes while the confirmation is still undecided: the dialog is cancelled,
+  // so accepting that old confirmation can never dispatch its mutation.
+  h.setPower("on", { me: { user: "root", role: "viewer" }, identityGeneration: 2 });
+  await pressed;
+  assert.equal(h.dialog.open, false);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.button("off").disabled, true);
+
+  // A delayed successful poll from before the demotion must not restore the old identity.
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 1 });
+  assert.equal(h.button("off").disabled, true);
+  assert.equal(h.calls.length, 0);
+
+  // Only a fresh authorized session re-enables the control.
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 3 });
+  assert.equal(h.button("off").disabled, false);
+});
+
+test("a late mutation success from the prior identity is discarded", async () => {
+  let release;
+  const gated = new Promise((resolve) => { release = resolve; });
+  const h = powerHarness({
+    respond: (url) => url === "/api/power" ? gated : { status: 200, body: { status: "ok" } },
+  });
+  await h.document.ready();
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 1 });
+
+  const pressed = h.button("off").listeners.click();
+  await settle();
+  h.accept();
+  await settle();
+  assert.equal(h.calls.length, 1);
+
+  h.setPower("on", { me: { user: "root", role: "viewer" }, identityGeneration: 2 });
+  release({ status: 200, body: { status: "ok" } });
+  await pressed;
+  assert.notEqual(h.nodes["power-status"].dataset.tone, "ok");
+  assert.equal(h.button("off").disabled, true);
+  assert.ok(!h.document.events.some((event) => event.type === "console:refresh"));
+});
+
+test("a signed-out mutation closes pending authority and sends the page to login", async () => {
+  const h = powerHarness({ respond: () => ({ status: 401, body: { error: "unauthorized" } }) });
+  await h.document.ready();
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 1 });
+  const pressed = h.button("off").listeners.click();
+  await settle();
+  h.accept();
+  await pressed;
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.location.next, "/login.html?next=/");
+  assert.equal(h.button("off").disabled, true);
+  assert.match(h.nodes["power-status"].textContent, /session or role changed/);
+});
+
+test("a forbidden mutation expires the identity and requests a fresh role", async () => {
+  const h = powerHarness({ respond: () => ({ status: 403, body: { error: "forbidden" } }) });
+  await h.document.ready();
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 1, identityRefresh: 1 });
+  const pressed = h.button("off").listeners.click();
+  await settle();
+  h.accept();
+  await pressed;
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.button("off").disabled, true);
+  assert.match(h.nodes["power-status"].textContent, /session or role changed/);
+  assert.ok(h.document.events.some((event) => event.type === "console:refresh"));
+
+  // A fast status repaint carrying the old answer is not enough. Once /api/auth/me completes
+  // again and still proves the operator role, the ordinary controls come back.
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 1, identityRefresh: 1 });
+  assert.equal(h.button("off").disabled, true);
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 1, identityRefresh: 2 });
+  assert.equal(h.button("off").disabled, false);
 });
 
 test("a refused reset shows the server reason and restores the controls", async () => {
@@ -1107,6 +1194,49 @@ test("a closing console sends a copy of its last picture, and the dashboard hear
   await done;
   assert.deepEqual(posted, [{ url: "/hub/api/console/frame?server=x9-lab", body: "jpeg" }]);
   assert.deepEqual(events.map((event) => [event.type, event.detail.server]), [["console:frame-shared", "x9-lab"]]);
+});
+
+test("identity polling refreshes roles and discards an older overlapping answer", async () => {
+  const document = documentDouble({});
+  const intervals = [];
+  const authRequests = [];
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble, location: { replace() {} },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    fetch: (url) => {
+      if (url === "/api/auth/me") {
+        return new Promise((resolve) => authRequests.push(resolve));
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 10; i++) await settle();
+  assert.equal(authRequests.length, 1);
+  const answer = (index, role) => authRequests[index]({
+    ok: true, status: 200, json: async () => ({ user: "root", role }),
+  });
+  answer(0, "admin");
+  for (let i = 0; i < 10; i++) await settle();
+  let statuses = document.events.filter((event) => event.type === "console:status");
+  assert.equal(statuses.at(-1).detail.me.role, "admin");
+  assert.equal(statuses.at(-1).detail.identityGeneration, 1);
+
+  // Start two overlapping refreshes. The newer viewer answer lands first; the older admin
+  // answer is successful but stale and must not overwrite it.
+  const slow = intervals.find((entry) => entry.delay === 15000).handler;
+  const first = slow();
+  const second = slow();
+  await settle();
+  assert.equal(authRequests.length, 3);
+  answer(2, "viewer");
+  await second;
+  answer(1, "admin");
+  await first;
+  for (let i = 0; i < 10; i++) await settle();
+  statuses = document.events.filter((event) => event.type === "console:status");
+  assert.equal(statuses.at(-1).detail.me.role, "viewer");
+  assert.equal(statuses.at(-1).detail.identityGeneration, 2);
 });
 
 test("a failed capabilities check is retried, and BMC health is polled once it answers", async () => {
