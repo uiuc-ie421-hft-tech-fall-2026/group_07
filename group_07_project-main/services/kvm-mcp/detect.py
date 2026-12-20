@@ -253,7 +253,8 @@ def identify(target, runner=None):
                 break
             continue
         return {"cipher_suite": cipher if tool.interface == "lanplus" else None, "interface": tool.interface,
-                "bmc": inventory["bmc"], "board": driver.board_name(inventory), "fru": inventory["fru"]}
+                "bmc": inventory["bmc"], "board": driver.board_name(inventory), "fru": inventory["fru"],
+                "inventory_source": inventory.get("source") or "fru"}
     return {"error": str(last), "error_kind": last.kind if last else "failed"}
 
 

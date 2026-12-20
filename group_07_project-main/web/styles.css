@@ -1150,6 +1150,21 @@ textarea.text-input {
 .sensor-list > li[data-tone="fault"] .sensor-state,
 .sensor-list > li[data-tone="fault"] .sensor-value { color: var(--fault); }
 
+.sensor-list > li[data-stale="true"] { opacity: 0.78; }
+.sensor-list > li[data-stale="true"] .sensor-state {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+.sensor-stale {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
+  color: var(--warn);
+  text-transform: uppercase;
+}
+
 .spinner {
   width: 14px;
   height: 14px;
@@ -1898,6 +1913,63 @@ body.login-page {
 .ui-settings-actions { display: flex; justify-content: flex-end; }
 .ui-settings [data-hub-settings] { padding-top: 12px; border-top: 1px solid var(--border); }
 .ui-settings-field .ui-settings-check { display: grid; align-items: start; }
+
+/* ---------- Server vitals strip (server_vitals.js) ---------- */
+.vitals-section { margin-bottom: var(--space-4); }
+.vitals-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+}
+.control-panel .vitals-strip {
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  margin-top: 0;
+}
+.vital-item {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: var(--radius);
+}
+.vital-item[data-tone="ok"] { border-left-color: var(--ok); }
+.vital-item[data-tone="warn"] { border-left-color: var(--warn); }
+.vital-item[data-tone="fault"] { border-left-color: var(--fault); }
+.vital-item dt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  color: var(--text-faint);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.vital-item dd { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.vital-item dd strong { font-size: 13px; font-weight: 600; color: var(--text); }
+.vital-item[data-tone="warn"] dd strong { color: var(--warn); }
+.vital-item[data-tone="fault"] dd strong { color: var(--fault); }
+.vital-item[data-tone="unknown"] dd strong { color: var(--text-dim); font-weight: 500; }
+.vital-item dd small { color: var(--text-faint); font-size: 11px; }
+.vital-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-dim);
+}
+.vital-badge[data-tone="hub"] { color: var(--accent); border-color: rgba(61, 184, 222, 0.45); }
+.vital-badge[data-tone="warn"] { color: var(--warn); border-color: rgba(230, 162, 60, 0.45); }
+.vital-badge[data-tone="fault"] { color: var(--fault); border-color: rgba(226, 85, 85, 0.5); }
 
 /* Performance mode and reduced motion: no animations or transitions anywhere. */
 html.perf-mode *, html.perf-mode *::before, html.perf-mode *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
