@@ -140,7 +140,7 @@ async function openPage(hash, summary, canControl = false, power = "on") {
   await document.ready();
   await settle();
   assert.equal(nodes["fleet-error"].textContent, "", "the page rendered without an error");
-  return { nodes, document, location, events, pushed, context };
+  return { nodes, document, location, events, pushed, context, fleet };
 }
 
 function expectFleetWide(nodes) {
@@ -814,4 +814,25 @@ test("hottest sensor rejects non-Celsius, malformed, and unavailable readings an
   assert.equal(hottestRow.dataset.tone, "warn");
   assert.match(text(hottestRow), /<img src=x>/);
   assert.match(text(hottestRow), /stale/);
+});
+
+test("a filtered fleet never offers setup and removing the last server restores the link", async () => {
+  const { nodes, document, location, fleet } = await openPage("");
+  location.search = "?filter=attention";
+  for (const server of fleet.servers) server.state = "ok";
+  document.dispatchEvent({ type: "visibilitychange" });
+  await settle();
+  assert.equal(nodes["fleet-empty"].hidden, false);
+  assert.equal(nodes["fleet-filter-empty"].hidden, false);
+  assert.equal(nodes["fleet-unconfigured"].hidden, true);
+  fleet.total = 0;
+  fleet.servers = [];
+  document.dispatchEvent({ type: "visibilitychange" });
+  await settle();
+  assert.equal(nodes["fleet-filter-empty"].hidden, true);
+  assert.equal(nodes["fleet-unconfigured"].hidden, false);
+  assert.match(HTML, /<a id="fleet-setup-link"[^>]+href="#fleet-setup"/);
+  assert.match(HTML, /<section id="fleet-setup"[^>]+tabindex="-1"/);
+  assert.match(HTML, /\/etc\/kvm\/bmc-targets\.ini/);
+  assert.match(HTML, /operator role alone cannot change/);
 });
