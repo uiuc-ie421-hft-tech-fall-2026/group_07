@@ -66,6 +66,13 @@ cross-channel matches and type conflicts are not evidence of a reference: zero
 matches are unresolved and multiple matches are ambiguous. This ambiguity is
 preserved in `ambiguities` instead of being hidden by a guessed slot.
 
+Upstream compact `pef status` output collapses control and action flag columns
+when their bits are unset; it does not preserve empty placeholder columns. The
+parser therefore classifies trailing labels by the upstream control/action
+vocabulary rather than by fixed column position. Unknown trailing labels remain
+inert unknown action metadata because compact output cannot prove which column
+they came from.
+
 Upstream compact filter output is also lossy for action bits: it prints only
 known action labels. An unknown bit alone leaves an empty action field and is
 partial, but an unknown bit beside a known action cannot be distinguished from
