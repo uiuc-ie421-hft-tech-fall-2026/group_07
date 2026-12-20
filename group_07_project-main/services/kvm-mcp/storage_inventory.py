@@ -159,10 +159,12 @@ def _linked_members(client, link, max_age, max_pages=8):
     """Fetch a collection's member resources, following pagination. Returns (items, advertised_count)."""
     references = []
     page = link
+    pages_read = 0
     for _page in range(max_pages):
         collection = _get_optional(client, page, max_age)
         if collection is None:
             break
+        pages_read += 1
         references += [_obj(member).get("@odata.id") for member in _items(collection.get("Members"))]
         page = _obj(collection).get("Members@odata.nextLink")
         if not _local_path(page):
@@ -170,8 +172,9 @@ def _linked_members(client, link, max_age, max_pages=8):
     advertised = len(references)
     references = [reference for reference in references if _local_path(reference)]
     # Rejected (non-local) references were still advertised: count them as unreadable,
-    # never as absent hardware.
-    unresolved = advertised - len(references)
+    # never as absent hardware. An advertised collection whose first page cannot be
+    # read is likewise unresolved, not an honestly empty collection.
+    unresolved = advertised - len(references) + (0 if pages_read else 1)
     items = []
     for reference in references:
         resource = _get_optional(client, reference, max_age)
@@ -229,11 +232,14 @@ def collect_redfish(client, *, max_age=0):
         if not storage_link:
             continue
         saw_link = True
-        resources, advertised, _unresolved = _linked_members(client, storage_link, max_age)
+        resources, advertised, unresolved = _linked_members(client, storage_link, max_age)
         if advertised:
             saw_members = True
             if not resources:
                 unreadable_only = True
+        if unresolved and not resources:
+            unreadable_only = True
+            saw_members = True
         members += resources
     if not saw_link:
         raise IpmiError("Redfish publishes no storage surface", "unsupported")

@@ -433,6 +433,13 @@ class RedfishDriverTests(unittest.TestCase):
             self.driver.storage_inventory()
         self.assertEqual(caught.exception.kind, "unsupported")
 
+    def test_unreadable_storage_collection_is_unavailable_not_empty(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
+        self.assertEqual(caught.exception.kind, "unavailable")
+
     def test_linked_controllers_volumes_and_drives_are_resolved(self):
         tree = resources()
         tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
