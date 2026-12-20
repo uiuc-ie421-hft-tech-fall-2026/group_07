@@ -514,21 +514,63 @@ class ThermalTuner:
                 self.agents.record_alert(f"Fan tuning plan {plan_id}: {detail}", plan.get("conversation"))
             return plan
 
+    def _policy_drift(self, expected):
+        """How the live policy differs from `expected` ({profile, targets}); [] when it matches."""
+        try:
+            policy = self.sidecar.request("GET", "/thermal-policy")
+        except TuningError as error:
+            raise TuningError(f"the current policy cannot be read ({error})") from error
+        drifted = []
+        if expected.get("profile") and policy.get("profile") != expected["profile"]:
+            drifted.append(f"profile is {policy.get('profile')}")
+        live = policy.get("targets") or {}
+        wanted_targets = expected.get("targets") or {}
+        for name, wanted in wanted_targets.items():
+            if live.get(name) != wanted:
+                drifted.append(f"{name} target")
+        # An owner edit can add a target the plan never touched: missing keys drift both ways.
+        for name in live:
+            if name not in wanted_targets:
+                drifted.append(f"{name} target added")
+        return drifted
+
+    def _fail_revert(self, plan, why):
+        detail = f"{plan['detail']} Putting the previous policy back failed ({why}): restore it on the BMC tab."
+        self._audit("thermal_revert", "thermal-tuning", ok=False, plan=plan["id"], error=why)
+        self.agents.record_alert(f"ALERT: fan tuning plan {plan['id']} went out of bounds and could not be "
+                                 f"reverted: {why}", plan.get("conversation"))
+        plan = self._update(plan["id"], detail=detail)
+        self._note(plan, detail, kind="error")
+        return plan
+
     def _revert(self, plan):
-        """Put the policy from before a loosening plan back. It only tightens cooling again."""
+        """Put the policy from before a loosening plan back. It only tightens cooling again — but never
+        over an intervening edit: if the live policy no longer is the one this plan applied, someone
+        else owns it now and the failed revert stays visible instead of overwriting them."""
         body = {"targets": dict(plan["before"]["targets"])} if plan["before"]["targets"] else {}
         if plan["changes"].get("profile"):
             body["profile"] = plan["before"]["profile"]
+        applied = plan.get("apply") or {}
+        if applied.get("targets") is not None or applied.get("profile"):
+            expected = {"profile": applied.get("profile"), "targets": applied.get("targets") or {}}
+            try:
+                drifted = self._policy_drift(expected)
+            except TuningError as error:
+                return self._fail_revert(plan, str(error))
+            if drifted:
+                return self._fail_revert(plan, "the policy changed since this plan was applied (" +
+                                         ", ".join(drifted) + "); not overwriting an intervening edit")
         try:
             self.sidecar.request("POST", "/thermal-policy", {**body, "admin": True})
         except TuningError as error:
-            detail = f"{plan['detail']} Putting the previous policy back failed ({error}): restore it on the BMC tab."
-            self._audit("thermal_revert", "thermal-tuning", ok=False, plan=plan["id"], error=str(error))
-            self.agents.record_alert(f"ALERT: fan tuning plan {plan['id']} went out of bounds and could not be "
-                                     f"reverted: {error}", plan.get("conversation"))
-            plan = self._update(plan["id"], detail=detail)
-            self._note(plan, detail, kind="error")
-            return plan
+            return self._fail_revert(plan, str(error))
+        # Readback: a write the controller cannot confirm is a failed revert, not a restore.
+        try:
+            drifted = self._policy_drift({"profile": body.get("profile"), "targets": body.get("targets") or {}})
+        except TuningError as error:
+            return self._fail_revert(plan, f"readback after the revert failed: {error}")
+        if drifted:
+            return self._fail_revert(plan, "readback after the revert disagrees (" + ", ".join(drifted) + ")")
         detail = f"{plan['detail']} The previous policy is back ({self.describe(body)})."
         self._audit("thermal_revert", "thermal-tuning", plan=plan["id"], restored=body)
         self.agents.record_alert(f"Fan tuning plan {plan['id']} let a sensor reach its limit; the previous policy is "

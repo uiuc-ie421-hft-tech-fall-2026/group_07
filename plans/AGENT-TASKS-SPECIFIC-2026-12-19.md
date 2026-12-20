@@ -1009,7 +1009,7 @@
 
 <a id="fan05"></a>
 
-- [ ] **FAN05 · Validate tuning rollback and stale evidence** · P1 · After [FAN02](#fan02)
+- [x] **FAN05 · Validate tuning rollback and stale evidence** · P1 · After [FAN02](#fan02)
   - **Open** — [`services/kvm-hub/thermal_tuning.py`](../group_07_project-main/services/kvm-hub/thermal_tuning.py) → `verify` · [`tests/test_thermal_tuning.py`](../group_07_project-main/tests/test_thermal_tuning.py) → `TunerTest` · [Short card](AGENT-TASKS-2026-12-19.md#fan05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_thermal_tuning.TunerTest`
   - **Implement** — Extend `services/kvm-hub/thermal_tuning.py` and `tests/test_thermal_tuning.py` with a fake clock, changed sidecar, drifted policy, missing data, approval timeout and breached limit at recheck.
