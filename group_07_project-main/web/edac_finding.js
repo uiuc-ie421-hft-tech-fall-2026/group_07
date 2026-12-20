@@ -121,15 +121,24 @@ ${observation.source}`;
         for (const [locator, counts] of now) {
           const earlier = before.get(locator);
           if (!earlier) continue; // a newly visible locator has no baseline: its counts are since boot, not new
+          // A reset is a property of the locator, not of one counter: when either count fell,
+          // the machine rebooted (or the counters restarted), so NO delta on this locator is
+          // derivable — even a rise on the other counter would subtract a pre-reboot baseline
+          // from a post-reboot count.
+          const fell = ["corrected", "uncorrected"].filter(
+            (kind) => counts[kind] !== null && earlier[kind] !== null && counts[kind] < earlier[kind]);
+          if (fell.length) {
+            entry.boundaries.push(`${locator}: ${fell.join(" and ")} count(s) fell (` +
+              fell.map((kind) => `${kind} ${earlier[kind]}→${counts[kind]}`).join(", ") + ") — " +
+              "a reset boundary (reboot or counter restart); nothing before it is comparable");
+            continue;
+          }
           for (const kind of ["corrected", "uncorrected"]) {
             if (counts[kind] === null || earlier[kind] === null) continue;
             const delta = counts[kind] - earlier[kind];
             if (delta > 0) {
               entry.derived.push({ locator, kind, delta,
                                    text: `${locator}: ${delta} new ${kind} error(s) since ${previous.observed_at}` });
-            } else if (delta < 0) {
-              entry.boundaries.push(`${locator}: ${kind} count fell from ${earlier[kind]} to ${counts[kind]} — ` +
-                                    "a reset boundary (reboot or counter restart); nothing before it is comparable");
             }
           }
         }
