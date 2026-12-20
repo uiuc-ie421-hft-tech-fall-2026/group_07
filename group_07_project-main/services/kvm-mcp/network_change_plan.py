@@ -90,7 +90,7 @@ def preview_change(state, change):
         return _refused("no_change")
 
     preview = {"field": field,
-               "old": {field: interface.get(field)},
+               "old": {key: interface.get(key) for key in sorted(parameter_keys)},
                "proposed": {key: proposed[key] for key in sorted(parameter_keys)},
                "unchanged": sorted(k for k in proposed if k not in parameter_keys
                                    and proposed[k] == interface.get(k)),
@@ -126,8 +126,17 @@ def confirm_commit(state, pending, observed):
              identity.get("guid") != expected_identity.get("guid")):
         return {"decision": "unresolved", "outcome": "wrong_board",
                 "reasons": ["identity_mismatch"]}
-    if not isinstance(observed.get("settings"), dict) or \
-            observed["settings"] != accepted["expected"]:
+    # A static-to-dhcp transition cannot predict the lease address: the
+    # assigned address is evidence, not a mismatch.
+    dynamic = {"address"} if pending.get("field") == "address_source" and \
+        pending.get("to") == "dhcp" else set()
+    expected_settings = {key: value for key, value in accepted["expected"].items()
+                         if key not in dynamic}
+    observed_settings = observed.get("settings")
+    if isinstance(observed_settings, dict):
+        observed_settings = {key: value for key, value in observed_settings.items()
+                             if key not in dynamic}
+    if not isinstance(observed_settings, dict) or observed_settings != expected_settings:
         return {"decision": "unresolved", "outcome": "settings_diverged",
                 "reasons": ["settings_not_as_proposed"]}
     return {"decision": "applied", "reasons": [], "outcome": "applied"}
@@ -141,6 +150,9 @@ def preview_rollback(state, pending, observed):
         return _refused("unconfirmed_machine")
     identity = state.get("identity", {}) if isinstance(state, dict) else {}
     if observed["identity"].get("board") != identity.get("board"):
+        return _refused("unconfirmed_machine")
+    if identity.get("guid") is not None and \
+            observed["identity"].get("guid") != identity.get("guid"):
         return _refused("unconfirmed_machine")
     return {"decision": "accepted", "reasons": [],
             "restores": state.get("interface")}

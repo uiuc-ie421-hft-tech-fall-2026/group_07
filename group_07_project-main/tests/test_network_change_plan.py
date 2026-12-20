@@ -38,7 +38,7 @@ class PreviewTest(unittest.TestCase):
         result = nc.preview_change(state(), change())
         self.assertEqual(result["decision"], "accepted")
         plan = result["preview"]
-        self.assertEqual(plan["old"], {"address_source": "dhcp"})
+        self.assertEqual(plan["old"], {"address": "100.64.9.9", "address_source": "dhcp"})
         self.assertEqual(plan["proposed"], {"address": "100.64.9.9", "address_source": "static"})
         self.assertEqual(plan["expected_identity"]["board"], "x9dri")
         self.assertEqual(plan["affected_sessions"][0]["who"], "operator-a")
@@ -111,6 +111,17 @@ class ConfirmTest(unittest.TestCase):
         result = nc.confirm_commit(state(), accepted["pending"], observed)
         self.assertEqual(result["decision"], "applied")
 
+    def test_dhcp_lease_address_is_not_a_mismatch(self):
+        st = state()
+        st["interface"]["address_source"] = "static"
+        accepted = nc.preview_change(st, change(to="dhcp"))
+        self.assertEqual(accepted["decision"], "accepted")
+        settings = dict(accepted["expected"], address="100.64.9.77")  # fresh lease
+        observed = {"reachable": True, "identity": dict(state()["identity"]),
+                    "settings": settings}
+        result = nc.confirm_commit(st, accepted["pending"], observed)
+        self.assertEqual(result["decision"], "applied")
+
 
 class RollbackTest(unittest.TestCase):
 
@@ -118,6 +129,10 @@ class RollbackTest(unittest.TestCase):
         self.assertIn("unconfirmed_machine",
                       nc.preview_rollback(state(), change(), {"reachable": False})["reasons"])
         observed = {"reachable": True, "identity": {"board": "other"}}
+        self.assertIn("unconfirmed_machine",
+                      nc.preview_rollback(state(), change(), observed)["reasons"])
+        # Same board model but a different machine (wrong guid) is also unconfirmed.
+        observed = {"reachable": True, "identity": {"board": "x9dri", "guid": "guid-z"}}
         self.assertIn("unconfirmed_machine",
                       nc.preview_rollback(state(), change(), observed)["reasons"])
 
