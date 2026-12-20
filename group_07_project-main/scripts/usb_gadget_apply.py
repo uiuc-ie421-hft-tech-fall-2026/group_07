@@ -15,6 +15,24 @@ FUNCTIONS = {
     "full": ("hid.usb0", "hid.usb1", "mass_storage.usb0", "ncm.usb0"),
 }
 MANAGED = set(FUNCTIONS["full"])
+ACM_PROFILE = "acm-console"
+ACM_FUNCTION = "acm.usb0"
+ACM_COMPOSITION = FUNCTIONS["full"] + (ACM_FUNCTION,)
+ENDPOINT_COSTS = {
+    "hid.usb0": {"interrupt_in": 1},
+    "hid.usb1": {"interrupt_in": 1},
+    "mass_storage.usb0": {"bulk_in": 1, "bulk_out": 1},
+    # CDC control has one interrupt-IN endpoint; CDC data is bulk in both directions.
+    "ncm.usb0": {"interrupt_in": 1, "bulk_in": 1, "bulk_out": 1},
+    ACM_FUNCTION: {"interrupt_in": 1, "bulk_in": 1, "bulk_out": 1},
+}
+INTERFACE_ROLES = {
+    "hid.usb0": "keyboard HID",
+    "hid.usb1": "mouse HID",
+    "mass_storage.usb0": "read-only virtual storage",
+    "ncm.usb0": "CDC NCM network control and data",
+    ACM_FUNCTION: "CDC ACM control and data; no login service attached",
+}
 NETWORK_WARNING = ("NCM is currently exported; switching to kvm removes the target network device. "
                    "Confirm no netboot, rescue root, or operator session depends on it before applying.")
 
@@ -41,6 +59,89 @@ def profile_for(functions):
         if sorted(wanted) == ordered:
             return profile
     return "custom"
+
+
+def endpoint_requirements(functions=ACM_COMPOSITION):
+    totals = {"interrupt_in": 0, "bulk_in": 0, "bulk_out": 0}
+    for name in functions:
+        for kind, count in ENDPOINT_COSTS.get(name, {}).items():
+            totals[kind] += count
+    return totals
+
+
+def function_table(functions=ACM_COMPOSITION):
+    return [{"function": name, "interfaces": INTERFACE_ROLES[name],
+             "endpoints": dict(ENDPOINT_COSTS.get(name, {}))} for name in functions]
+
+
+def _controller_capabilities(controller):
+    endpoints = controller.get("endpoints") if isinstance(controller, dict) else None
+    endpoints = endpoints if isinstance(endpoints, dict) else {}
+    capacity = {}
+    for kind in ("interrupt_in", "bulk_in", "bulk_out"):
+        value = endpoints.get(kind)
+        capacity[kind] = value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+    functions = controller.get("functions") if isinstance(controller, dict) else None
+    declared = functions.get(ACM_FUNCTION) if isinstance(functions, dict) else None
+    return capacity, declared if isinstance(declared, bool) else None
+
+
+def acm_assessment(root, controller=None):
+    """Read-only endpoint/function assessment for a disabled ACM preview profile."""
+    root = Path(root)
+    config = root / "configs/c.1"
+    if not config.is_dir() or not (root / "UDC").is_file():
+        raise ValueError("PiKVM ConfigFS gadget is unavailable")
+    current = sorted(name for name in MANAGED if (config / name).is_symlink())
+    required = endpoint_requirements()
+    capacity, declared = _controller_capabilities(controller or {})
+    acm_exists = (root / "functions" / ACM_FUNCTION).is_dir()
+    if declared is False:
+        function_state = "unsupported"
+    elif declared is True or acm_exists:
+        function_state = "available"
+    else:
+        function_state = "unknown"
+    shortfalls = sorted(kind for kind, needed in required.items()
+                        if capacity[kind] is not None and capacity[kind] < needed)
+    if shortfalls:
+        endpoint_state = "insufficient"
+    elif any(capacity[kind] is None for kind in required):
+        endpoint_state = "unknown"
+    else:
+        endpoint_state = "sufficient"
+    if function_state == "unsupported":
+        decision = "unsupported_function"
+    elif endpoint_state == "insufficient":
+        decision = "infeasible_insufficient_endpoints"
+    elif function_state == "unknown" or endpoint_state == "unknown":
+        decision = "unknown_hardware_capability"
+    else:
+        decision = "preview_feasible_hardware_unverified"
+    pressure = {kind: f"{required[kind]}/{capacity[kind]}" if capacity[kind] is not None else f"{required[kind]}/unknown"
+                for kind in required}
+    tables = {profile: function_table(names) for profile, names in FUNCTIONS.items()}
+    tables[ACM_PROFILE] = function_table()
+    return {"profile": ACM_PROFILE, "enabled": False, "apply_supported": False,
+            "decision": decision, "function_state": function_state,
+            "current_profile": profile_for(current), "current": current,
+            "original_profile_preserved": True, "rollback_required": False,
+            "rollback_state": "not_applicable_preview_is_read_only",
+            "rollback_plan": {"restore_profile": profile_for(current), "restore_functions": current,
+                              "restore_udc": (root / "UDC").read_text().strip(), "executed": False,
+                              "required_after_any_future_apply": True},
+            "serial_login_services": "unchanged_not_inspected",
+            "function_table": tables, "descriptor_plan": tables[ACM_PROFILE],
+            "endpoint_budget": {"required": required, "capacity": capacity, "pressure": pressure,
+                                "result": endpoint_state, "shortfalls": shortfalls,
+                                "model": "conservative independent endpoint allocation by type and direction"},
+            "console_ownership": {
+                "owner": "none_until_authenticated_target_console_bridge_exists",
+                "future_owner_required": "audited hub operator with target control authorization",
+                "shell_attached": False, "hub_shell_attached": False, "target_shell_attached": False,
+                "usb_host_access_is_not_authorization": True,
+                "evidence_boundary": "USB ACM enumeration or data is serial-gadget evidence only, never BMC SOL evidence"},
+            "target_enumeration": "unverified", "live_usb_controller": "unchanged"}
 
 
 def plan(root, profile):
@@ -150,16 +251,29 @@ def apply(root, profile, *, modprobe=None, restart=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("profile", choices=FUNCTIONS)
+    parser.add_argument("profile", choices=list(FUNCTIONS) + [ACM_PROFILE])
     parser.add_argument("--apply", action="store_true", help="unbind, switch, and rebind the live gadget")
     parser.add_argument("--no-web-restart", action="store_true",
                         help="caller owns HID descriptor reopening (kvm-web API only)")
+    parser.add_argument("--controller-json", type=Path,
+                        help="offline controller capability fixture for the acm-console assessment")
     parser.add_argument("--root", type=Path, default=Path("/sys/kernel/config/usb_gadget/pikvm"))
     args = parser.parse_args(argv)
     if args.no_web_restart and not args.apply:
         parser.error("--no-web-restart requires --apply")
+    if args.profile == ACM_PROFILE and args.apply:
+        parser.error("acm-console is a disabled read-only assessment, not an applicable profile")
+    if args.controller_json and args.profile != ACM_PROFILE:
+        parser.error("--controller-json is only meaningful for acm-console")
     try:
-        if args.apply:
+        if args.profile == ACM_PROFILE:
+            controller = {}
+            if args.controller_json:
+                controller = json.loads(args.controller_json.read_text())
+                if not isinstance(controller, dict):
+                    raise ValueError("controller JSON must be an object")
+            result = acm_assessment(args.root, controller)
+        elif args.apply:
             if args.root != Path("/sys/kernel/config/usb_gadget/pikvm"):
                 parser.error("--apply only supports the live PiKVM gadget")
             result = apply(args.root, args.profile,
@@ -170,7 +284,7 @@ def main(argv=None):
             result = plan(args.root, args.profile)
         print(json.dumps(result, separators=(",", ":")))
         return 0
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
         print(f"USB profile unavailable: {error}", file=sys.stderr)
         return 1
 

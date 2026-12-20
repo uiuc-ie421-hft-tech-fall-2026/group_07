@@ -1,6 +1,8 @@
 """USB profile changes against a disposable ConfigFS-shaped directory."""
 
 import importlib.util
+import io
+import json
 from contextlib import ExitStack
 from pathlib import Path
 import tempfile
@@ -285,6 +287,95 @@ class UsbProfilesTest(unittest.TestCase):
         self.assertIn("manual USB gadget recovery", str(raised.exception))
         self.assertEqual(len(attempts), 2)
         self.assert_profile("kvm")
+
+    def capable_controller(self, **endpoints):
+        values = {"interrupt_in": 4, "bulk_in": 3, "bulk_out": 3}
+        values.update(endpoints)
+        return {"endpoints": values, "functions": {profiles.ACM_FUNCTION: True}}
+
+    def test_acm_preview_is_disabled_read_only_and_preserves_original_profile(self):
+        before = self.links()
+        (self.root / "functions" / profiles.ACM_FUNCTION).mkdir()
+        result = profiles.acm_assessment(self.root, self.capable_controller())
+        self.assertFalse(result["enabled"])
+        self.assertFalse(result["apply_supported"])
+        self.assertEqual(result["decision"], "preview_feasible_hardware_unverified")
+        self.assertEqual(result["endpoint_budget"]["required"],
+                         {"interrupt_in": 4, "bulk_in": 3, "bulk_out": 3})
+        self.assertEqual(result["endpoint_budget"]["pressure"],
+                         {"interrupt_in": "4/4", "bulk_in": "3/3", "bulk_out": "3/3"})
+        self.assertEqual(result["endpoint_budget"]["result"], "sufficient")
+        self.assertFalse(result["console_ownership"]["shell_attached"])
+        self.assertFalse(result["console_ownership"]["hub_shell_attached"])
+        self.assertIn("never BMC SOL evidence", result["console_ownership"]["evidence_boundary"])
+        acm = next(row for row in result["descriptor_plan"] if row["function"] == profiles.ACM_FUNCTION)
+        self.assertEqual(acm["endpoints"], {"interrupt_in": 1, "bulk_in": 1, "bulk_out": 1})
+        self.assertIn("no login service", acm["interfaces"])
+        self.assertEqual(result["current_profile"], "kvm")
+        self.assertTrue(result["original_profile_preserved"])
+        self.assertFalse(result["rollback_required"])
+        self.assertEqual(result["rollback_plan"]["restore_profile"], "kvm")
+        self.assertEqual(result["rollback_plan"]["restore_functions"], before)
+        self.assertEqual(result["rollback_plan"]["restore_udc"], "test-udc")
+        self.assertFalse(result["rollback_plan"]["executed"])
+        self.assertEqual(result["serial_login_services"], "unchanged_not_inspected")
+        self.assertEqual(self.links(), before)
+        self.assertFalse((self.root / "configs/c.1" / profiles.ACM_FUNCTION).exists())
+        self.assertEqual((self.root / "UDC").read_text(), "test-udc")
+        for profile in profiles.FUNCTIONS:
+            self.assertIn(profile, result["function_table"])
+
+    def test_acm_preview_blocks_an_insufficient_endpoint_fixture_without_mutation(self):
+        before = self.links()
+        controller = self.capable_controller(interrupt_in=3)
+        result = profiles.acm_assessment(self.root, controller)
+        self.assertEqual(result["decision"], "infeasible_insufficient_endpoints")
+        self.assertEqual(result["endpoint_budget"]["result"], "insufficient")
+        self.assertEqual(result["endpoint_budget"]["shortfalls"], ["interrupt_in"])
+        self.assertEqual(self.links(), before)
+        self.assertEqual((self.root / "UDC").read_text(), "test-udc")
+
+    def test_acm_preview_blocks_an_unsupported_function_without_mutation(self):
+        before = self.links()
+        controller = self.capable_controller()
+        controller["functions"][profiles.ACM_FUNCTION] = False
+        result = profiles.acm_assessment(self.root, controller)
+        self.assertEqual(result["decision"], "unsupported_function")
+        self.assertEqual(result["function_state"], "unsupported")
+        self.assertFalse(result["enabled"])
+        self.assertEqual(self.links(), before)
+
+    def test_acm_preview_reports_missing_controller_and_function_data_as_unknown(self):
+        result = profiles.acm_assessment(self.root)
+        self.assertEqual(result["decision"], "unknown_hardware_capability")
+        self.assertEqual(result["function_state"], "unknown")
+        self.assertEqual(result["endpoint_budget"]["result"], "unknown")
+        self.assertEqual(result["endpoint_budget"]["pressure"]["interrupt_in"], "4/unknown")
+
+    def test_acm_preview_after_netboot_needs_no_original_profile_rollback(self):
+        profiles.apply(self.root, "netboot", modprobe=lambda: None)
+        before = self.links()
+        result = profiles.acm_assessment(self.root, self.capable_controller())
+        self.assertEqual(result["current_profile"], "netboot")
+        self.assertEqual(result["rollback_state"], "not_applicable_preview_is_read_only")
+        self.assertEqual(self.links(), before)
+        self.assert_profile("netboot")
+
+    def test_acm_apply_and_cli_plan_are_explicitly_separated(self):
+        with patch("sys.stderr", new=io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as raised:
+                profiles.main([profiles.ACM_PROFILE, "--apply", "--root", str(self.root)])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("disabled read-only assessment", stderr.getvalue())
+        fixture = self.root / "controller.json"
+        fixture.write_text(json.dumps(self.capable_controller()))
+        (self.root / "functions" / profiles.ACM_FUNCTION).mkdir(exist_ok=True)
+        with patch("sys.stdout", new=io.StringIO()) as stdout:
+            self.assertEqual(profiles.main([profiles.ACM_PROFILE, "--root", str(self.root),
+                                            "--controller-json", str(fixture)]), 0)
+        result = json.loads(stdout.getvalue())
+        self.assertEqual(result["profile"], profiles.ACM_PROFILE)
+        self.assertFalse(result["enabled"])
 
     def test_caller_owned_descriptor_reopen_is_explicit(self):
         result = profiles.apply(self.root, "netboot", modprobe=lambda: None)
