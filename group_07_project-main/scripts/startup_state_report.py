@@ -5,6 +5,42 @@ The report is intentionally narrow: systemd values are parsed through an allowli
 systemctl stderr is discarded, unit command lines and environment are never emitted,
 and filesystem paths supplied by the caller are used only for reading state.  stdout is
 JSON so it can be copied into a handoff without first redacting operational noise.
+
+Release residency
+-----------------
+Each service record also carries a ``release_residency`` object: whether the unit's
+running processes still reference a release tree other than the installed one.  The
+mechanism mirrors the read-only half of ``activate_release.sh``'s pruning guard —
+processes are found through the unit's reported main pid and its cgroup's
+``cgroup.procs`` entries, then each process's ``/proc/<pid>/cwd`` and ``exe`` symlink
+text is classified lexically against the releases directory.  Nothing is resolved
+strictly, because a dangling target is exactly what this report exists to surface, and
+nothing is written, restarted or signalled.  The per-service ``state`` is one of:
+
+- ``current_release`` — every release-tree reference points into the installed release
+- ``previous_release`` — some reference points into the release ``releases/previous``
+  names (the normal shape right after a selective-restart deploy)
+- ``old_release`` — some reference points into a release that is neither current nor
+  previous but still on disk
+- ``missing_release`` — some reference points into a release tree that is deleted or
+  dangling (including the kernel's own `` (deleted)`` link marker); the process is
+  running on borrowed time and a restart moves it onto the installed release
+- ``runtime_only`` — running, but no cwd/exe reference lands inside any release tree
+  (for example ``/run`` or a virtualenv interpreter); not a staleness signal by itself
+- ``not_running`` — the unit has no running process, so nothing can reside anywhere
+- ``unknown`` — the unit appears non-idle but process membership or the proc links
+  could not be read; lack of visibility is never reported as clean residency
+
+``releases`` names only the non-current releases referenced (release names are already
+part of the report contract) and ``kinds`` which of ``cwd``/``exe`` carry those
+references.  ``processes`` counts the unit's processes at least one of whose links
+could be read — evidence of how much of the unit was visible, never a pid or a path.
+The summary's ``stale_release_residents`` list is the restart-hint
+counterpart of ``restart_risks``: disjoint from it, since ``restart_risk`` means
+"running but disabled at boot" while a stale resident means "running now, but from a
+release tree other than the installed one".  ``unverified_release_residents`` lists
+units whose residency is ``unknown``.  Residency never changes the startup-intent
+``classification`` or ``health`` axes; it is additive observability only.
 """
 
 import argparse
@@ -13,7 +49,7 @@ from datetime import datetime
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import stat
 import subprocess
@@ -52,6 +88,11 @@ SERVICE_PROPERTIES = {
     "ActiveState": "active_state",
     "SubState": "sub_state",
     "Result": "result",
+    # MainPID and ControlGroup are internal plumbing for release-residency inspection:
+    # they are validated here, consumed by service_residency, and stripped before the
+    # record is emitted (see format_unit_record).
+    "MainPID": "main_pid",
+    "ControlGroup": "control_group",
 }
 TIMER_PROPERTIES = {
     **SERVICE_PROPERTIES,
@@ -93,6 +134,11 @@ ACTIVE_OR_RELOADING_STATES = frozenset({"active", "reloading", "refreshing"})
 
 UNIT_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}\.(?:service|timer)")
 RELEASE_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
+MAIN_PID_RE = re.compile(r"[0-9]{1,10}")
+# systemd control-group paths are unit names under slices: no whitespace, no control
+# characters, no relative components.  Anything else is dropped rather than trusted.
+CONTROL_GROUP_RE = re.compile(r"/[A-Za-z0-9_/.@:+-]{0,255}")
+DELETED_SUFFIX = " (deleted)"
 INSTALLED_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.+Z-]{6,56}")
 USEC_RE = re.compile(r"[0-9]{1,20}")
 UNIX_TIMESTAMP_RE = re.compile(r"@([0-9]{1,16})(?:\.([0-9]{1,6}))?")
@@ -199,6 +245,29 @@ def _unit_value(value):
     return value if valid_unit_name(value, ".service") else None
 
 
+def _main_pid_value(value):
+    """A numeric main pid, or None when absent or malformed.  0 means no main process."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return int(value) if MAIN_PID_RE.fullmatch(value) else None
+
+
+def _control_group_value(value):
+    """A systemd control-group path used only to locate cgroup.procs; never emitted."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    if not CONTROL_GROUP_RE.fullmatch(value):
+        return None
+    parts = value.split("/")
+    if ".." in parts or value == "/":
+        return None
+    return value
+
+
 def blank_record(kind):
     """An all-unknown service or timer record with exactly the allowlisted keys."""
     keys = SERVICE_PROPERTIES.values() if kind == "service" else TIMER_PROPERTIES.values()
@@ -237,6 +306,10 @@ def parse_systemctl_show(output, kind):
             record[out_key] = _timespan_value(value)
         elif key == "Unit":
             record[out_key] = _unit_value(value)
+        elif key == "MainPID":
+            record[out_key] = _main_pid_value(value)
+        elif key == "ControlGroup":
+            record[out_key] = _control_group_value(value)
     return record
 
 
@@ -450,6 +523,201 @@ def read_release_metadata(pikvm_link, releases_dir):
     return metadata
 
 
+def cgroup_members(group):
+    """All pids in one cgroup directory tree, or None when any part is unreadable.
+
+    Mirrors the membership half of activate_release.sh's release_references: a partial
+    answer is worse than none, so any malformed line or unreadable level fails the whole
+    enumeration instead of silently truncating it.
+    """
+    try:
+        procs = (group / "cgroup.procs").read_text()
+    except (OSError, ValueError):
+        return None
+    members = []
+    for raw in procs.splitlines():
+        if not raw.isdecimal() or int(raw) <= 0:
+            return None
+        members.append(int(raw))
+    try:
+        children = list(group.iterdir())
+    except OSError:
+        return None
+    for child in children:
+        try:
+            if not child.is_dir():
+                continue
+        except OSError:
+            return None
+        nested = cgroup_members(child)
+        if nested is None:
+            return None
+        members.extend(nested)
+    return members
+
+
+def process_link_target(proc_root, pid, kind):
+    """(text, outcome) for one /proc/<pid>/<kind> symlink; outcome is ok/exited/unreadable.
+
+    A process that exits between membership enumeration and inspection no longer holds
+    anything, so its absence is a benign race rather than a visibility gap.  A link that
+    is missing or unreadable under a still-present process is a gap.
+    """
+    link = Path(proc_root) / str(pid) / kind
+    try:
+        return os.readlink(link), "ok"
+    except FileNotFoundError:
+        try:
+            if not (Path(proc_root) / str(pid)).is_dir():
+                return None, "exited"
+        except OSError:
+            pass
+        return None, "unreadable"
+    except (OSError, ValueError):
+        return None, "unreadable"
+
+
+def reference_state(target, releases_root, current, previous):
+    """(state, release_name) for one cwd/exe symlink target text.
+
+    The comparison is lexical against the resolved releases root, the same shape the
+    kernel writes into proc links.  Strict resolution is deliberately avoided: a target
+    inside a deleted release is the finding this report exists for, and the kernel's own
+    " (deleted)" suffix is positive evidence rather than noise.
+    """
+    if not isinstance(target, str) or len(target) > 1024 or not target.startswith("/"):
+        return "unknown", None
+    deleted = target.endswith(DELETED_SUFFIX)
+    text = target[:-len(DELETED_SUFFIX)] if deleted else target
+    try:
+        relative = PurePosixPath(text).relative_to(PurePosixPath(releases_root))
+    except ValueError:
+        return "runtime", None
+    if not relative.parts:
+        return "runtime", None
+    name = relative.parts[0]
+    if not valid_release_name(name):
+        return "runtime", None
+    if deleted:
+        return "missing_release", name
+    try:
+        info = os.stat(os.path.join(releases_root, name))
+    except FileNotFoundError:
+        return "missing_release", name
+    except NotADirectoryError:
+        return "missing_release", name
+    except OSError:
+        # Existence itself cannot be confirmed; never invent either a clean or a stale verdict.
+        return "unknown", None
+    if not stat.S_ISDIR(info.st_mode):
+        return "missing_release", name
+    if current is not None and name == current:
+        return "current_release", name
+    if previous is not None and name == previous:
+        return "previous_release", name
+    if current is None:
+        # Without the installed release's name, current and old cannot be told apart.
+        return "unknown", None
+    return "old_release", name
+
+
+# Positive findings dominate uncertainty (a known stale reference is true no matter what
+# else is unreadable); uncertainty dominates the clean states (blindness is never clean).
+RESIDENCY_RANK = {
+    "missing_release": 5,
+    "old_release": 4,
+    "previous_release": 3,
+    "unknown": 2,
+    "current_release": 1,
+    "runtime": 0,
+}
+
+
+def service_residency(record, proc_root, cgroup_root, releases_root, current, previous):
+    """Sanitized release-tree residency for the running processes of one service.
+
+    Returns (residency, errors): the residency dict carries only a state word, release
+    names, reference kinds and a process count; errors are collection-error words for
+    the report's existing error list.  Read-only throughout.
+    """
+    residency = {"state": "unknown", "releases": [], "kinds": [], "processes": 0}
+    errors = []
+    active = record.get("active_state")
+    if active is None:
+        # systemctl collection already failed or the record is empty; that error says why.
+        return residency, errors
+    idle = active in ("inactive", "failed") or (active, record.get("sub_state")) == ("active", "exited")
+
+    pids = set()
+    incomplete = False
+    main_pid = record.get("main_pid")
+    if isinstance(main_pid, int) and not isinstance(main_pid, bool) and main_pid > 0:
+        pids.add(main_pid)
+    group = record.get("control_group")
+    if group:
+        members = cgroup_members(Path(cgroup_root) / group.lstrip("/"))
+        if members is None:
+            # For an idle unit the cgroup being gone is the normal shape of "nothing
+            # running"; for a non-idle one it means helpers cannot be enumerated.
+            if not idle:
+                incomplete = True
+        else:
+            # cgroup.procs is read even for an exited oneshot, as activation does: a
+            # helper the main process left behind still pins whatever release it runs from.
+            pids.update(members)
+    elif not idle:
+        # Without the control group only the main pid is visible; helpers stay invisible.
+        incomplete = True
+    if idle and not pids:
+        residency["state"] = "not_running"
+        return residency, errors
+    if incomplete:
+        errors.append("membership_incomplete")
+    if not pids:
+        # A non-idle unit with no visible process is a visibility gap, not a clean service.
+        return residency, errors
+
+    references = []
+    unreadable = False
+    inspected = 0
+    if not Path(proc_root).is_dir():
+        unreadable = True
+    else:
+        for pid in sorted(pids):
+            seen = False
+            for kind in ("cwd", "exe"):
+                text, outcome = process_link_target(proc_root, pid, kind)
+                if outcome == "exited":
+                    continue
+                if outcome == "unreadable":
+                    unreadable = True
+                    continue
+                seen = True
+                state, name = reference_state(text, releases_root, current, previous)
+                references.append((kind, state, name))
+            if seen:
+                inspected += 1
+    if unreadable:
+        errors.append("reference_unreadable")
+    # Unknown slots keep incomplete membership or unreadable links from certifying a
+    # clean state; positive findings still outrank them in RESIDENCY_RANK.
+    unknown_slots = int(unreadable) + int(incomplete)
+    references.extend((None, "unknown", None) for _ in range(unknown_slots))
+
+    if not references:
+        return residency, errors
+    worst = max(RESIDENCY_RANK.get(state, 2) for _kind, state, _name in references)
+    by_rank = {rank: state for state, rank in RESIDENCY_RANK.items()}
+    state = by_rank[worst]
+    residency["state"] = "runtime_only" if state == "runtime" else state
+    stale = [(kind, name) for kind, state, name in references
+             if state in ("missing_release", "old_release", "previous_release") and name]
+    residency["releases"] = sorted({name for _kind, name in stale})
+    residency["kinds"] = sorted({kind for kind, _name in stale})
+    residency["processes"] = inspected
+    return residency, errors
+
+
 def heartbeat_status(expected, heartbeat_path, max_age, now, errors):
     """Report heartbeat existence and mtime freshness without opening the file."""
     result = {
@@ -593,6 +861,10 @@ def health_for(classification):
 
 def format_unit_record(record, info, classification, timer_job=False):
     formatted = dict(record)
+    # Process membership plumbing feeds release-residency inspection only; pids and
+    # control-group paths are not part of the sanitized output contract.
+    formatted.pop("main_pid", None)
+    formatted.pop("control_group", None)
     formatted.update({
         "optional": bool(info.get("optional")),
         "expectation": info.get("expectation", "timer"),
@@ -628,6 +900,16 @@ def summarize(service_records, timer_records, collection_errors, timer_job_names
     attention = sorted({name for name, record in entries
                         if record.get("health") in ("attention", "unknown")})
 
+    def residency_state(record):
+        residency = record.get("release_residency")
+        return residency.get("state") if isinstance(residency, dict) else None
+
+    stale_residents = sorted({name for name, record in entries
+                              if residency_state(record) in ("previous_release", "old_release",
+                                                             "missing_release")})
+    unverified_residents = sorted({name for name, record in entries
+                                   if residency_state(record) == "unknown"})
+
     rank = {"ok": 0, "optional_off": 1, "optional_missing": 1,
             "attention": 2, "unknown": 3, "failed": 4}
     worst = 0
@@ -654,6 +936,8 @@ def summarize(service_records, timer_records, collection_errors, timer_job_names
         "missing_required_units": missing_required,
         "disabled_optional_units": optional_disabled,
         "units_requiring_attention": attention,
+        "stale_release_residents": stale_residents,
+        "unverified_release_residents": unverified_residents,
         "collection_errors": collection_errors,
     }
 
@@ -668,11 +952,13 @@ def clean_max_age(value):
 
 def collect(*, project_root=None, pikvm_link="/opt/pikvm", releases_dir="/opt/pikvm-releases",
             heartbeat_path=None, heartbeat_max_age=DEFAULT_HEARTBEAT_MAX_AGE_S,
-            systemctl=None, show=None, now=None):
+            systemctl=None, show=None, now=None, proc_root=None, cgroup_root=None):
     """Collect the complete sanitized report.
 
     show is a test hook taking a unit name and returning CommandResult (or a tuple).  It is
     invoked once for each timer and separately for that timer's triggered service.
+    proc_root and cgroup_root are test hooks for release-residency inspection; the real
+    /proc and /sys/fs/cgroup are the operational defaults and nothing is ever written.
     """
     root = Path(project_root) if project_root is not None else Path(__file__).resolve().parents[1]
     link = Path(pikvm_link)
@@ -680,6 +966,12 @@ def collect(*, project_root=None, pikvm_link="/opt/pikvm", releases_dir="/opt/pi
     heartbeat_file = Path(heartbeat_path or os.environ.get("KVM_FRAME_HEARTBEAT", DEFAULT_HEARTBEAT))
     max_age = clean_max_age(heartbeat_max_age)
     timestamp = time.time() if now is None else float(now)
+    proc = Path(proc_root or os.environ.get("KVM_PROC_ROOT", "/proc"))
+    cgroups = Path(cgroup_root or os.environ.get("KVM_CGROUP_ROOT", "/sys/fs/cgroup"))
+    # The kernel resolves every symlink in a process's cwd, so the comparison root is the
+    # resolved releases path.  The resolution is non-strict on purpose: references into a
+    # deleted tree must still classify lexically, as missing rather than as absent data.
+    releases_root = os.path.realpath(str(releases))
     if show is None:
         command = systemctl or os.environ.get("SYSTEMCTL", "systemctl")
 
@@ -691,6 +983,15 @@ def collect(*, project_root=None, pikvm_link="/opt/pikvm", releases_dir="/opt/pi
     collection_errors.extend(inventory_errors)
     heartbeat = heartbeat_status("kvm-stream.service" in service_info, heartbeat_file, max_age,
                                  timestamp, collection_errors)
+    release_metadata = read_release_metadata(link, releases)
+
+    def add_residency(name, raw, record):
+        residency, residency_errors = service_residency(
+            raw, proc, cgroups, releases_root,
+            release_metadata.get("current"), release_metadata.get("previous"))
+        for error in residency_errors:
+            _collection_error(collection_errors, "residency", error, name)
+        record["release_residency"] = residency
 
     timer_jobs = {info["unit"] for info in timer_info.values()}
     service_records = {}
@@ -698,7 +999,9 @@ def collect(*, project_root=None, pikvm_link="/opt/pikvm", releases_dir="/opt/pi
         info = service_info[name]
         raw = query_unit(name, "service", show, collection_errors, "service")
         classification = classify_service(name, raw, info, heartbeat)
-        service_records[name] = format_unit_record(raw, info, classification)
+        record = format_unit_record(raw, info, classification)
+        add_residency(name, raw, record)
+        service_records[name] = record
 
     timer_records = {}
     timer_job_names = {}
@@ -717,6 +1020,8 @@ def collect(*, project_root=None, pikvm_link="/opt/pikvm", releases_dir="/opt/pi
         raw_job = query_unit(job_name, "service", show, collection_errors, "timer-service")
         job_classification = classify_timer_job(raw_job, job_info["optional"])
         job_record = format_unit_record(raw_job, job_info, job_classification, timer_job=True)
+        # A timer's oneshot job is a service too: while it runs, its residency is evidence.
+        add_residency(job_name, raw_job, job_record)
 
         timer_classification = classify_timer(raw_timer, bool(info.get("optional")))
         timer_shell_info = {"optional": bool(info.get("optional")), "expectation": "timer"}
@@ -739,7 +1044,7 @@ def collect(*, project_root=None, pikvm_link="/opt/pikvm", releases_dir="/opt/pi
     return {
         "schema": SCHEMA,
         "generated_at_unix": int(timestamp),
-        "release": read_release_metadata(link, releases),
+        "release": release_metadata,
         "heartbeat": heartbeat,
         "services": service_records,
         "timers": timer_records,
@@ -766,6 +1071,8 @@ def minimal_error_report():
             "missing_required_units": [],
             "disabled_optional_units": [],
             "units_requiring_attention": [],
+            "stale_release_residents": [],
+            "unverified_release_residents": [],
             "collection_errors": [{"scope": "report", "error": "collection_failed"}],
         },
     }
@@ -798,6 +1105,10 @@ def main(argv=None):
                         help="freshness threshold in seconds")
     parser.add_argument("--systemctl", default=os.environ.get("SYSTEMCTL", "systemctl"),
                         help="systemctl executable used for read-only show queries")
+    parser.add_argument("--proc-root", default=os.environ.get("KVM_PROC_ROOT", "/proc"),
+                        help="proc root for read-only residency links; the path is not reported")
+    parser.add_argument("--cgroup-root", default=os.environ.get("KVM_CGROUP_ROOT", "/sys/fs/cgroup"),
+                        help="cgroup root for read-only membership; the path is not reported")
     args = parser.parse_args(argv)
 
     try:
@@ -808,6 +1119,8 @@ def main(argv=None):
             heartbeat_path=args.heartbeat_file,
             heartbeat_max_age=args.heartbeat_max_age,
             systemctl=args.systemctl,
+            proc_root=args.proc_root,
+            cgroup_root=args.cgroup_root,
         )
     except Exception:
         # Operational paths and exception text can carry local sensitive detail.  The JSON

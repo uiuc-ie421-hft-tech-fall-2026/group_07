@@ -291,7 +291,8 @@ class StartupStateReportTest(unittest.TestCase):
         self.assertEqual(parsed["active_state"], "active")
         self.assertEqual(parsed["sub_state"], "running")
         self.assertEqual(parsed["result"], "success")
-        self.assertEqual(set(parsed), {"load_state", "unit_file_state", "active_state", "sub_state", "result"})
+        self.assertEqual(set(parsed), {"load_state", "unit_file_state", "active_state", "sub_state",
+                                       "result", "main_pid", "control_group"})
         self.assertNotIn(self.SENTINEL, json.dumps(parsed))
 
         poisoned_values = (
@@ -302,6 +303,30 @@ class StartupStateReportTest(unittest.TestCase):
         self.assertIsNone(poisoned["sub_state"])
         self.assertIsNone(poisoned["result"])
         self.assertNotIn(self.SENTINEL, json.dumps(poisoned))
+
+    def test_process_membership_properties_validate_but_never_reach_the_output(self):
+        text = self.systemctl_text(unit_file="enabled", active="active", sub="running")
+        text += f"MainPID=4321\nControlGroup=/system.slice/kvm-bmc.service\n"
+        parsed = startup_state_report.parse_systemctl_show(text, "service")
+        self.assertEqual(parsed["main_pid"], 4321)
+        self.assertEqual(parsed["control_group"], "/system.slice/kvm-bmc.service")
+        formatted = startup_state_report.format_unit_record(parsed, {"optional": False}, "running_enabled")
+        self.assertNotIn("main_pid", formatted)
+        self.assertNotIn("control_group", formatted)
+
+        # Shape-invalid values are dropped: whitespace, relative paths, dotdot components.
+        for bad in (f"MainPID={self.SENTINEL}\n", "MainPID=12 34\n"):
+            self.assertIsNone(startup_state_report.parse_systemctl_show(bad, "service")["main_pid"])
+        for bad in ("ControlGroup=relative/no-root\n", "ControlGroup=/system.slice/../x.service\n",
+                    "ControlGroup=/system.slice/has space\n"):
+            self.assertIsNone(startup_state_report.parse_systemctl_show(bad, "service")["control_group"])
+        # A shape-valid control group still never reaches the output even when an attacker
+        # controls its text: format_unit_record strips the plumbing keys entirely.
+        sneaky = startup_state_report.parse_systemctl_show(
+            f"ControlGroup=/system.slice/{self.SENTINEL}.service\n", "service")
+        self.assertIsNotNone(sneaky["control_group"])
+        formatted = startup_state_report.format_unit_record(sneaky, {"optional": False}, "running_enabled")
+        self.assertNotIn(self.SENTINEL, json.dumps(formatted))
 
     def test_systemctl_timer_timestamps_accept_numeric_unix_and_utc_text_forms(self):
         timer = startup_state_report.parse_systemctl_show(
@@ -491,6 +516,449 @@ class StartupStateReportTest(unittest.TestCase):
                         "kvm-web.service\nLoadState=loaded", "kvm-web"):
             with self.subTest(invalid=invalid):
                 self.assertFalse(startup_state_report.valid_unit_name(invalid))
+
+
+class ReleaseResidencyTest(unittest.TestCase):
+    """startup_state_report release residency: which release tree a running process still uses.
+
+    Every fixture uses a fake proc root and a fake cgroup root; no test ever inspects the
+    host's real processes.  Symlink targets are built from the realpath of the fake
+    releases root because the report compares lexically the way the kernel resolves cwd.
+    """
+
+    SENTINEL = "S3cr3t-residency-token-7d31"
+
+    def setUp(self):
+        outer = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outer, True)
+        # The sentinel-named layout directory proves operational paths never reach the JSON.
+        self.tmp = outer / f"private-{self.SENTINEL}-layout"
+        self.tmp.mkdir()
+        self.releases = self.tmp / "releases"
+        self.releases.mkdir()
+        for name in ("cur", "prev", "old"):
+            tree = self.releases / name
+            tree.mkdir()
+            (tree / ".release").write_text(f"name={name}\nseq=1\ninstalled=2026-12-19T00:00:00+00:00\n")
+        (self.releases / "previous").write_text(str(self.releases / "prev") + "\n")
+        os.symlink(self.releases / "cur", self.tmp / "pikvm")
+        system = self.cur / "system"
+        system.mkdir()
+        for name, text in {
+            "kvm-web.service": "[Service]\nType=simple\n",
+            "kvm-stream.service": "[Service]\nType=simple\n",
+            "kvm-bmc.service": "[Service]\nType=simple\n",
+            "kvm-usb.service": "[Service]\nType=oneshot\nRemainAfterExit=yes\n",
+            "kvm-routine.service": "[Service]\nType=oneshot\n",
+            "kvm-routine.timer": "[Timer]\nUnit=kvm-routine.service\n",
+        }.items():
+            (system / name).write_text(text)
+        self.proc = self.tmp / "proc"
+        self.proc.mkdir()
+        self.cgroups = self.tmp / "cgroups"
+        self.cgroups.mkdir()
+        self.heartbeat = self.tmp / "last_frame"
+        self.now = 1_700_000_000.0
+        self.rroot = os.path.realpath(str(self.releases))
+
+    @property
+    def cur(self):
+        return self.releases / "cur"
+
+    def in_release(self, release, *parts):
+        return str(os.path.join(self.rroot, release, *parts))
+
+    def fake_cgroup(self, unit, pids):
+        group = self.cgroups / "system.slice" / unit
+        group.mkdir(parents=True, exist_ok=True)
+        (group / "cgroup.procs").write_text("".join(f"{pid}\n" for pid in pids))
+        return group
+
+    def fake_proc(self, pid, cwd=None, exe=None):
+        directory = self.proc / str(pid)
+        directory.mkdir(parents=True, exist_ok=True)
+        if cwd is not None:
+            (directory / "cwd").symlink_to(str(cwd))
+        if exe is not None:
+            (directory / "exe").symlink_to(str(exe))
+        return directory
+
+    def service_text(self, unit, pid=None, active="active", sub="running",
+                     unit_file="enabled", result="success", cgroup=True):
+        lines = [
+            "LoadState=loaded",
+            f"UnitFileState={unit_file}",
+            f"ActiveState={active}",
+            f"SubState={sub}",
+            f"Result={result}",
+            f"ExecStart=/opt/example/run --token={self.SENTINEL}",
+        ]
+        if pid is not None:
+            lines.append(f"MainPID={pid}")
+        if cgroup:
+            lines.append(f"ControlGroup=/system.slice/{unit}")
+        return "\n".join(lines) + "\n"
+
+    def timer_text(self, job):
+        return (f"LoadState=loaded\nUnitFileState=enabled\nActiveState=active\nSubState=waiting\n"
+                f"Result=success\nNextElapseUSecRealtime=0\nNextElapseUSecMonotonic=0\n"
+                f"LastTriggerUSec=0\nUnit={job}\n")
+
+    def not_found_text(self):
+        return "LoadState=not-found\nUnitFileState=\nActiveState=inactive\nSubState=dead\nResult=\n"
+
+    def collect_fixture(self, records, **overrides):
+        def show(unit):
+            return startup_state_report.CommandResult(0, records.get(unit, self.not_found_text()), "")
+        options = dict(project_root=self.cur, pikvm_link=self.tmp / "pikvm",
+                       releases_dir=self.releases, heartbeat_path=self.heartbeat,
+                       show=show, now=self.now, proc_root=self.proc, cgroup_root=self.cgroups)
+        options.update(overrides)
+        return startup_state_report.collect(**options)
+
+    def quiet_records(self):
+        """Everything inactive except what a test explicitly makes run."""
+        records = {}
+        for unit in ("kvm-web.service", "kvm-stream.service", "kvm-bmc.service"):
+            records[unit] = self.service_text(unit, active="inactive", sub="dead")
+        records["kvm-usb.service"] = self.service_text(unit="kvm-usb.service", active="active",
+                                                       sub="exited", cgroup=False)
+        records["kvm-routine.service"] = self.service_text(unit="kvm-routine.service", active="inactive",
+                                                           sub="dead", cgroup=False)
+        records["kvm-routine.timer"] = self.timer_text("kvm-routine.service")
+        return records
+
+    def test_current_release_residency_is_clean_and_sanitized(self):
+        records = self.quiet_records()
+        records["kvm-web.service"] = self.service_text("kvm-web.service", pid=100)
+        self.fake_cgroup("kvm-web.service", [100])
+        self.fake_proc(100, cwd=self.in_release("cur"), exe=self.in_release("cur", "build", "kvm-web"))
+        report = self.collect_fixture(records)
+        residency = report["services"]["kvm-web.service"]["release_residency"]
+        self.assertEqual(residency, {"state": "current_release", "releases": [], "kinds": [], "processes": 1})
+        self.assertEqual(report["summary"]["stale_release_residents"], [])
+        self.assertNotIn("kvm-web.service", report["summary"]["unverified_release_residents"])
+        self.assertEqual(report["summary"]["collection_errors"], [])
+        encoded = json.dumps(report)
+        self.assertNotIn(self.SENTINEL, encoded)
+        self.assertNotIn(str(self.tmp), encoded)
+        self.assertNotIn("/proc", encoded)
+        self.assertNotIn("system.slice", encoded)
+
+    def test_previous_and_old_release_residency_are_distinguished(self):
+        records = self.quiet_records()
+        records["kvm-web.service"] = self.service_text("kvm-web.service", pid=100)
+        records["kvm-stream.service"] = self.service_text("kvm-stream.service", pid=200)
+        self.fake_cgroup("kvm-web.service", [100])
+        self.fake_cgroup("kvm-stream.service", [200])
+        self.fake_proc(100, cwd=self.in_release("prev"), exe="/usr/bin/python3")
+        # Mixed references aggregate worst-first: exe in an old release outranks the
+        # current-release cwd even though both belong to the same process.
+        self.fake_proc(200, cwd=self.in_release("cur"), exe=self.in_release("old", "bin", "mediamtx"))
+        report = self.collect_fixture(records)
+        web = report["services"]["kvm-web.service"]["release_residency"]
+        self.assertEqual(web["state"], "previous_release")
+        self.assertEqual(web["releases"], ["prev"])
+        self.assertEqual(web["kinds"], ["cwd"])
+        stream = report["services"]["kvm-stream.service"]["release_residency"]
+        self.assertEqual(stream["state"], "old_release")
+        self.assertEqual(stream["releases"], ["old"])
+        self.assertEqual(stream["kinds"], ["exe"])
+        stale = report["summary"]["stale_release_residents"]
+        self.assertIn("kvm-web.service", stale)
+        self.assertIn("kvm-stream.service", stale)
+
+    def test_missing_and_kernel_deleted_release_references_are_the_headline_case(self):
+        records = self.quiet_records()
+        records["kvm-stream.service"] = self.service_text("kvm-stream.service", pid=200)
+        records["kvm-web.service"] = self.service_text("kvm-web.service", pid=100)
+        self.fake_cgroup("kvm-stream.service", [200])
+        self.fake_cgroup("kvm-web.service", [100])
+        # The production observation: a working directory inside a release tree that no
+        # longer exists on disk at all.
+        self.fake_proc(200, cwd=self.in_release("gone-release", "scripts"),
+                       exe=self.in_release("gone-release", "bin", "mediamtx"))
+        # The kernel's own deleted marker is evidence even when the release directory
+        # itself still exists: the exact backing file is gone.
+        self.fake_proc(100, cwd=self.in_release("cur") + " (deleted)", exe="/usr/bin/python3")
+        report = self.collect_fixture(records)
+        stream = report["services"]["kvm-stream.service"]["release_residency"]
+        self.assertEqual(stream["state"], "missing_release")
+        self.assertEqual(stream["releases"], ["gone-release"])
+        self.assertEqual(stream["kinds"], ["cwd", "exe"])
+        web = report["services"]["kvm-web.service"]["release_residency"]
+        self.assertEqual(web["state"], "missing_release")
+        self.assertEqual(web["releases"], ["cur"])
+        self.assertEqual(web["kinds"], ["cwd"])
+        stale = report["summary"]["stale_release_residents"]
+        self.assertIn("kvm-stream.service", stale)
+        self.assertIn("kvm-web.service", stale)
+
+    def test_multiple_workers_in_one_cgroup_aggregate_worst_first(self):
+        records = self.quiet_records()
+        records["kvm-stream.service"] = self.service_text("kvm-stream.service", pid=200)
+        self.fake_cgroup("kvm-stream.service", [200, 201])
+        self.fake_proc(200, cwd=self.in_release("cur"), exe="/bin/bash")
+        # A helper process whose binary still comes from an old release makes the whole
+        # service an old-release resident, exactly what activation pruning protects.
+        self.fake_proc(201, cwd="/run/kvm", exe=self.in_release("old", "bin", "mediamtx"))
+        report = self.collect_fixture(records)
+        residency = report["services"]["kvm-stream.service"]["release_residency"]
+        self.assertEqual(residency["state"], "old_release")
+        self.assertEqual(residency["processes"], 2)
+        self.assertEqual(residency["releases"], ["old"])
+
+    def test_nested_cgroup_membership_is_enumerated_like_activation_does(self):
+        records = self.quiet_records()
+        records["kvm-stream.service"] = self.service_text("kvm-stream.service", pid=200)
+        group = self.fake_cgroup("kvm-stream.service", [200])
+        # systemd can place service helpers in a sub-cgroup; activation's membership walk
+        # recurses, so the report does the same rather than certifying from the main pid.
+        nested = group / "helper"
+        nested.mkdir()
+        (nested / "cgroup.procs").write_text("202\n")
+        self.fake_proc(200, cwd=self.in_release("cur"), exe="/bin/bash")
+        self.fake_proc(202, cwd=self.in_release("prev"), exe="/bin/bash")
+        report = self.collect_fixture(records)
+        residency = report["services"]["kvm-stream.service"]["release_residency"]
+        self.assertEqual(residency["state"], "previous_release")
+        self.assertEqual(residency["processes"], 2)
+        self.assertEqual(residency["releases"], ["prev"])
+
+    def test_malformed_cgroup_procs_fails_membership_rather_than_truncating(self):
+        records = self.quiet_records()
+        records["kvm-stream.service"] = self.service_text("kvm-stream.service", pid=200)
+        group = self.fake_cgroup("kvm-stream.service", [200])
+        # A line that is not a positive decimal pid means the membership snapshot cannot
+        # be trusted complete; a clean main pid must not certify the service anyway.
+        (group / "cgroup.procs").write_text(f"200\n0xnotapid{self.SENTINEL}\n")
+        self.fake_proc(200, cwd=self.in_release("cur"), exe=self.in_release("cur", "bin", "mediamtx"))
+        report = self.collect_fixture(records)
+        residency = report["services"]["kvm-stream.service"]["release_residency"]
+        self.assertEqual(residency["state"], "unknown")
+        self.assertIn("kvm-stream.service", report["summary"]["unverified_release_residents"])
+        self.assertNotIn(self.SENTINEL, json.dumps(report))
+
+    def test_runtime_only_references_are_not_flagged(self):
+        records = self.quiet_records()
+        records["kvm-web.service"] = self.service_text("kvm-web.service", pid=100)
+        self.fake_cgroup("kvm-web.service", [100])
+        # A virtualenv interpreter and a runtime-directory cwd are ordinary operational
+        # state outside release trees, not staleness evidence.
+        self.fake_proc(100, cwd="/run/kvm", exe="/var/lib/kvm/hub-venv/bin/python3")
+        report = self.collect_fixture(records)
+        residency = report["services"]["kvm-web.service"]["release_residency"]
+        self.assertEqual(residency["state"], "runtime_only")
+        self.assertEqual(residency["releases"], [])
+        self.assertEqual(report["summary"]["stale_release_residents"], [])
+        self.assertNotIn("kvm-web.service", report["summary"]["unverified_release_residents"])
+
+    def test_inactive_and_exited_units_have_no_running_process(self):
+        report = self.collect_fixture(self.quiet_records())
+        services = report["services"]
+        self.assertEqual(services["kvm-web.service"]["release_residency"]["state"], "not_running")
+        self.assertEqual(services["kvm-usb.service"]["release_residency"]["state"], "not_running")
+        self.assertEqual(services["kvm-fancontrol.service"]["release_residency"]["state"], "not_running")
+        self.assertEqual(report["summary"]["collection_errors"], [])
+        self.assertEqual(report["summary"]["unverified_release_residents"], [])
+
+    def test_exited_oneshot_lingering_helper_still_pins_its_release(self):
+        records = self.quiet_records()
+        # kvm-usb's oneshot exits, but a cgroup helper it spawned keeps running from the
+        # tree it started in — the same membership evidence activation pruning protects.
+        records["kvm-usb.service"] = self.service_text("kvm-usb.service", pid=None, active="active",
+                                                       sub="exited", cgroup=True)
+        self.fake_cgroup("kvm-usb.service", [501])
+        self.fake_proc(501, cwd=self.in_release("old"), exe="/bin/bash")
+        report = self.collect_fixture(records)
+        residency = report["services"]["kvm-usb.service"]["release_residency"]
+        self.assertEqual(residency["state"], "old_release")
+        self.assertEqual(residency["releases"], ["old"])
+        self.assertIn("kvm-usb.service", report["summary"]["stale_release_residents"])
+
+    def test_unreadable_proc_links_and_missing_proc_root_are_unknown_never_clean(self):
+        records = self.quiet_records()
+        records["kvm-web.service"] = self.service_text("kvm-web.service", pid=100)
+        self.fake_cgroup("kvm-web.service", [100])
+        # The process exists but neither link can be read: visibility gap, not cleanliness.
+        (self.proc / "100").mkdir()
+        report = self.collect_fixture(records)
+        residency = report["services"]["kvm-web.service"]["release_residency"]
+        self.assertEqual(residency["state"], "unknown")
+        self.assertIn("kvm-web.service", report["summary"]["unverified_release_residents"])
+        errors = report["summary"]["collection_errors"]
+        self.assertTrue(any(e["error"] == "reference_unreadable" and e.get("unit") == "kvm-web.service"
+                            for e in errors), errors)
+
+        # A missing proc root entirely is the same kind of gap, on every running unit.
+        missing_proc = self.collect_fixture(records, proc_root=self.tmp / "no-such-proc")
+        residency = missing_proc["services"]["kvm-web.service"]["release_residency"]
+        self.assertEqual(residency["state"], "unknown")
+        self.assertIn("kvm-web.service", missing_proc["summary"]["unverified_release_residents"])
+
+    def test_unreadable_cgroup_is_incomplete_but_positive_findings_still_report(self):
+        records = self.quiet_records()
+        records["kvm-web.service"] = self.service_text("kvm-web.service", pid=100)
+        records["kvm-stream.service"] = self.service_text("kvm-stream.service", pid=200)
+        # No cgroup directories at all: helpers cannot be enumerated, so a clean main
+        # process cannot certify the service; a positive missing-release find still stands.
+        self.fake_proc(100, cwd=self.in_release("cur"), exe=self.in_release("cur", "build", "kvm-web"))
+        self.fake_proc(200, cwd=self.in_release("gone-release"), exe="/bin/bash")
+        report = self.collect_fixture(records)
+        web = report["services"]["kvm-web.service"]["release_residency"]
+        self.assertEqual(web["state"], "unknown")
+        stream = report["services"]["kvm-stream.service"]["release_residency"]
+        self.assertEqual(stream["state"], "missing_release")
+        self.assertEqual(stream["releases"], ["gone-release"])
+        errors = report["summary"]["collection_errors"]
+        self.assertTrue(any(e["error"] == "membership_incomplete" and e.get("unit") == "kvm-web.service"
+                            for e in errors), errors)
+        self.assertIn("kvm-stream.service", report["summary"]["stale_release_residents"])
+        self.assertNotIn("kvm-stream.service", report["summary"]["unverified_release_residents"])
+
+    def test_missing_main_pid_and_control_group_properties_are_incomplete(self):
+        records = self.quiet_records()
+        # A running unit whose systemctl output carries no process membership at all.
+        records["kvm-web.service"] = ("LoadState=loaded\nUnitFileState=enabled\nActiveState=active\n"
+                                      "SubState=running\nResult=success\n")
+        report = self.collect_fixture(records)
+        residency = report["services"]["kvm-web.service"]["release_residency"]
+        self.assertEqual(residency["state"], "unknown")
+        self.assertEqual(residency["processes"], 0)
+        self.assertIn("kvm-web.service", report["summary"]["unverified_release_residents"])
+        # Nothing outside the fake roots was consulted: the fixture proc root stays empty.
+        self.assertEqual([p.name for p in self.proc.iterdir()], [])
+
+    def test_process_exit_race_is_benign_when_remaining_processes_are_current(self):
+        records = self.quiet_records()
+        records["kvm-stream.service"] = self.service_text("kvm-stream.service", pid=200)
+        self.fake_cgroup("kvm-stream.service", [200, 299])
+        self.fake_proc(200, cwd=self.in_release("cur"), exe=self.in_release("cur", "bin", "mediamtx"))
+        # pid 299 exited between membership enumeration and inspection: no proc entry at
+        # all.  It holds nothing anymore, so it is neither a finding nor an error.
+        report = self.collect_fixture(records)
+        residency = report["services"]["kvm-stream.service"]["release_residency"]
+        self.assertEqual(residency["state"], "current_release")
+        self.assertEqual(residency["processes"], 1)
+        self.assertEqual(report["summary"]["collection_errors"], [])
+
+    def test_optional_and_required_services_get_uniform_residency_vocabulary(self):
+        records = self.quiet_records()
+        # kvm-bmc is the inventory's optional service; kvm-web is required.  Running stale
+        # is the same fact for both: optional only governs missing-unit severity.
+        records["kvm-bmc.service"] = self.service_text("kvm-bmc.service", pid=300, unit_file="disabled")
+        records["kvm-web.service"] = self.service_text("kvm-web.service", pid=100)
+        self.fake_cgroup("kvm-bmc.service", [300])
+        self.fake_cgroup("kvm-web.service", [100])
+        self.fake_proc(300, cwd=self.in_release("gone-release"), exe="/usr/bin/python3")
+        self.fake_proc(100, cwd=self.in_release("gone-release"), exe="/usr/bin/python3")
+        report = self.collect_fixture(records)
+        for unit in ("kvm-bmc.service", "kvm-web.service"):
+            with self.subTest(unit=unit):
+                self.assertEqual(report["services"][unit]["release_residency"]["state"], "missing_release")
+        stale = report["summary"]["stale_release_residents"]
+        self.assertIn("kvm-bmc.service", stale)
+        self.assertIn("kvm-web.service", stale)
+        # The stale-resident list is disjoint from restart_risks even though the optional
+        # BMC sidecar is also active-but-disabled here.
+        self.assertIn("kvm-bmc.service", report["summary"]["restart_risks"])
+        self.assertNotIn("kvm-web.service", report["summary"]["restart_risks"])
+        self.assertNotIn("kvm-bmc.service", report["summary"]["unverified_release_residents"])
+
+    def test_timer_job_residency_is_reported_while_the_timer_itself_has_none(self):
+        records = self.quiet_records()
+        # A oneshot timer job caught mid-run still references whatever it started from.
+        records["kvm-routine.service"] = self.service_text("kvm-routine.service", pid=400, cgroup=True)
+        self.fake_cgroup("kvm-routine.service", [400])
+        self.fake_proc(400, cwd=self.in_release("old"), exe="/usr/bin/python3")
+        report = self.collect_fixture(records)
+        timer = report["timers"]["kvm-routine.timer"]
+        # The timer unit itself runs no process, so it carries no residency record at all.
+        self.assertNotIn("release_residency", timer)
+        job = timer["job"]["release_residency"]
+        self.assertEqual(job["state"], "old_release")
+        self.assertEqual(job["releases"], ["old"])
+        self.assertIn("kvm-routine.service", report["summary"]["stale_release_residents"])
+
+    def test_summary_propagates_stale_and_unverified_as_disjoint_sorted_lists(self):
+        records = self.quiet_records()
+        records["kvm-web.service"] = self.service_text("kvm-web.service", pid=100)
+        records["kvm-stream.service"] = self.service_text("kvm-stream.service", pid=200)
+        records["kvm-bmc.service"] = self.service_text("kvm-bmc.service", pid=300)
+        self.fake_cgroup("kvm-web.service", [100])
+        self.fake_cgroup("kvm-stream.service", [200])
+        self.fake_proc(100, cwd=self.in_release("cur"), exe=self.in_release("cur", "build", "kvm-web"))
+        self.fake_proc(200, cwd=self.in_release("prev"), exe="/bin/bash")
+        # kvm-bmc has no cgroup directory: membership incomplete, so unverified.
+        self.fake_proc(300, cwd=self.in_release("cur"), exe="/usr/bin/python3")
+        report = self.collect_fixture(records)
+        summary = report["summary"]
+        self.assertEqual(summary["stale_release_residents"], ["kvm-stream.service"])
+        self.assertEqual(summary["unverified_release_residents"], ["kvm-bmc.service"])
+        self.assertNotIn("kvm-web.service", summary["stale_release_residents"])
+        self.assertNotIn("kvm-web.service", summary["unverified_release_residents"])
+
+    def test_reference_state_unit_edges(self):
+        root = self.rroot
+        ref = startup_state_report.reference_state
+        self.assertEqual(ref("/elsewhere/entirely", root, "cur", "prev"), ("runtime", None))
+        self.assertEqual(ref("relative/path", root, "cur", "prev"), ("unknown", None))
+        self.assertEqual(ref("", root, "cur", "prev"), ("unknown", None))
+        self.assertEqual(ref(None, root, "cur", "prev"), ("unknown", None))
+        self.assertEqual(ref(root, root, "cur", "prev"), ("runtime", None))
+        self.assertEqual(ref(self.in_release("cur", "x"), root, "cur", "prev"), ("current_release", "cur"))
+        self.assertEqual(ref(self.in_release("prev"), root, "cur", "prev"), ("previous_release", "prev"))
+        self.assertEqual(ref(self.in_release("old"), root, "cur", "prev"), ("old_release", "old"))
+        self.assertEqual(ref(self.in_release("vanished"), root, "cur", "prev"), ("missing_release", "vanished"))
+        self.assertEqual(ref(self.in_release("cur") + " (deleted)", root, "cur", "prev"),
+                         ("missing_release", "cur"))
+        # Without the installed release's name, existing trees cannot be told current from old.
+        self.assertEqual(ref(self.in_release("cur"), root, None, "prev"), ("unknown", None))
+        self.assertEqual(ref(self.in_release("prev"), root, None, "prev"), ("previous_release", "prev"))
+        # A reference into the releases root that is not a release-shaped name pins nothing.
+        self.assertEqual(ref(os.path.join(root, "not a release!"), root, "cur", "prev"), ("runtime", None))
+        encoded = json.dumps(startup_state_report.reference_state(
+            f"/home/operator/{self.SENTINEL}/checkout", root, "cur", "prev"))
+        self.assertNotIn(self.SENTINEL, encoded)
+
+    def test_cli_end_to_end_with_fake_proc_and_cgroup_roots_leaks_no_paths(self):
+        records = self.quiet_records()
+        records["kvm-stream.service"] = self.service_text("kvm-stream.service", pid=200)
+        self.fake_cgroup("kvm-stream.service", [200])
+        self.fake_proc(200, cwd=self.in_release("gone-release"), exe=self.in_release("gone-release", "bin", "m"))
+        fake = self.tmp / "systemctl"
+        fake.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            f"records = {records!r}\n"
+            f"not_found = {self.not_found_text()!r}\n"
+            "sys.stdout.write(records.get(sys.argv[-1], not_found))\n"
+        )
+        fake.chmod(0o755)
+        environment = dict(os.environ)
+        environment["KVM_PROC_ROOT"] = str(self.proc)
+        environment["KVM_CGROUP_ROOT"] = str(self.cgroups)
+        result = subprocess.run(
+            [sys.executable, str(STARTUP_SCRIPT),
+             "--project-root", str(self.cur),
+             "--pikvm-link", str(self.tmp / "pikvm"),
+             "--releases-dir", str(self.releases),
+             "--heartbeat-file", str(self.heartbeat),
+             "--systemctl", str(fake)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20, env=environment)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        report = json.loads(result.stdout)
+        residency = report["services"]["kvm-stream.service"]["release_residency"]
+        self.assertEqual(residency["state"], "missing_release")
+        self.assertEqual(residency["releases"], ["gone-release"])
+        self.assertIn("kvm-stream.service", report["summary"]["stale_release_residents"])
+        combined = result.stdout + result.stderr
+        self.assertNotIn(self.SENTINEL, combined)
+        self.assertNotIn(str(self.tmp), combined)
+        self.assertNotIn(str(self.proc), combined)
+        self.assertNotIn("system.slice", combined)
+        self.assertNotIn("/proc/", combined)
 
 
 if __name__ == "__main__":
