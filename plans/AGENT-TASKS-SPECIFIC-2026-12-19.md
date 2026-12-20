@@ -274,7 +274,7 @@
 
 <a id="ui05"></a>
 
-- [ ] **UI05 · Exercise signed WHEP from the browser path** · P1 · After [UI01](#ui01)
+- [x] **UI05 · Exercise signed WHEP from the browser path** · P1 · After [UI01](#ui01)
   - **Open** — [`src/auth.cpp`](../group_07_project-main/src/auth.cpp) → `video_token_allows` · [`tests/test_kvm_api.py`](../group_07_project-main/tests/test_kvm_api.py) → `KvmApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#ui05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_kvm_api.KvmApiTest`
   - **Implement** — Use `config/Caddyfile`, `src/auth.cpp` and `tests/test_kvm_api.py` to build an isolated proxy-to-fixture test with a real generated token. Handle query forwarding, short expiry and cookie precedence without recording token text.
