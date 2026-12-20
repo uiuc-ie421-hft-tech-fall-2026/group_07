@@ -1,0 +1,47 @@
+name: Grafana server metrics
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/grafana.yml
+      - group_07_project-main/monitoring/grafana/**
+      - group_07_project-main/tests/test_grafana_dashboard.py
+  pull_request:
+    paths:
+      - .github/workflows/grafana.yml
+      - group_07_project-main/monitoring/grafana/**
+      - group_07_project-main/tests/test_grafana_dashboard.py
+
+permissions:
+  contents: read
+
+jobs:
+  dashboard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: group_07_project-main
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and compare the import file
+        run: |
+          python monitoring/grafana/build.py --output "$RUNNER_TEMP/server-metrics.json"
+          cmp monitoring/grafana/server-metrics.json "$RUNNER_TEMP/server-metrics.json"
+          python tests/test_grafana_dashboard.py -v
+      - name: Evaluate dashboard queries against synthetic time series
+        run: |
+          python tests/test_grafana_dashboard.py --promtool > "$RUNNER_TEMP/checks.yml"
+          docker run --rm --network none --entrypoint /bin/promtool \
+            -v "$RUNNER_TEMP/checks.yml:/checks.yml:ro" prom/prometheus:v3.5.1 test rules /checks.yml
+      - name: Verify import and Prometheus binding in isolated Grafana
+        run: python monitoring/grafana/test_import.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grafana-server-metrics
+          path: ${{ runner.temp }}/server-metrics.json
+          if-no-files-found: error
