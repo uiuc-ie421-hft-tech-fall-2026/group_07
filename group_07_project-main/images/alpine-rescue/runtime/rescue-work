@@ -9,7 +9,7 @@ fail() {
 }
 
 usage() {
-    printf 'Usage: rescue-work mount | status | inventory | edac | clock | probe-write TOKEN | probe-check TOKEN\n' >&2
+    printf 'Usage: rescue-work mount | status | inventory | edac | clock | export | probe-write TOKEN | probe-check TOKEN\n' >&2
     exit 2
 }
 
@@ -161,7 +161,7 @@ fi
 
 command=${1:-}
 case "$command" in
-    mount | status | inventory | edac | clock) [ "$#" -eq 1 ] || usage ;;
+    mount | status | inventory | edac | clock | export) [ "$#" -eq 1 ] || usage ;;
     probe-write | probe-check)
         [ "$#" -eq 2 ] || usage
         TOKEN=$2
@@ -426,6 +426,34 @@ marker_contents() {
         "$NFS_SERVER" "$NFS_EXPORT" "$TARGET_ID" "$TOKEN"
 }
 
+# Convert the collectors' fixed UTC timestamp shape without depending on one
+# date implementation. The rescue image and the Linux test shell both provide
+# POSIX arithmetic, sed and expr.
+iso_epoch() {
+    split=$(printf '%s' "$1" | sed -n 's/^\([0-9][0-9][0-9][0-9]\)-\([0-9][0-9]\)-\([0-9][0-9]\)T\([0-9][0-9]\):\([0-9][0-9]\):\([0-9][0-9]\)Z$/\1 \2 \3 \4 \5 \6/p')
+    [ -n "$split" ] || return 1
+    set -- $split
+    [ "$#" -eq 6 ] || return 1
+    year=$(expr "$1" + 0)
+    month=$(expr "$2" + 0)
+    day=$(expr "$3" + 0)
+    hour=$(expr "$4" + 0)
+    minute=$(expr "$5" + 0)
+    second=$(expr "$6" + 0)
+    [ "$year" -ge 1 ] && [ "$month" -ge 1 ] && [ "$month" -le 12 ] || return 1
+    [ "$day" -ge 1 ] && [ "$day" -le 31 ] || return 1
+    [ "$hour" -le 23 ] && [ "$minute" -le 59 ] && [ "$second" -le 59 ] || return 1
+    adjusted_year=$year
+    [ "$month" -gt 2 ] || adjusted_year=$((adjusted_year - 1))
+    if [ "$adjusted_year" -ge 0 ]; then era=$((adjusted_year / 400)); else era=$(((adjusted_year - 399) / 400)); fi
+    year_of_era=$((adjusted_year - era * 400))
+    month_prime=$(((month + 9) % 12))
+    day_of_year=$(((153 * month_prime + 2) / 5 + day - 1))
+    day_of_era=$((year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year))
+    days=$((era * 146097 + day_of_era - 719468))
+    printf '%s\n' $((days * 86400 + hour * 3600 + minute * 60 + second))
+}
+
 if [ "$command" = mount ]; then
     check_no_symlinks "$WORK_DIR"
     if verify_mount; then
@@ -481,6 +509,42 @@ fi
 [ -d "$TARGET_ID" ] && [ ! -L "$TARGET_ID" ] || fail "Missing or unsafe target directory"
 cd -P "$TARGET_ID" || fail "Cannot enter target directory"
 [ "$(pwd -P)" = "$target_dir" ] || fail "Target directory resolved outside work storage"
+if [ "$command" = export ]; then
+    [ -n "$ISCSI_IQN" ] || fail "Manual transfer requires verified iSCSI work storage"
+    # Only the three atomic collector outputs may leave /work. Freeze them in
+    # RAM before emitting anything. The receiver validates their full schemas.
+    umask 077
+    scratch=$(mktemp -d /tmp/rescue-export.XXXXXXXX) || fail "Cannot prepare export"
+    trap 'rm -rf -- "$scratch"' EXIT
+    trap 'exit 1' HUP INT TERM
+    printf '{"format":"rescue-iscsi-v1","machine_id":"%s","files":[' "$TARGET_ID" > "$scratch/manifest"
+    separator=
+    oldest=
+    newest=
+    for file in inventory.json edac.json clock.json; do
+        require_mount
+        [ -f "$file" ] && [ ! -L "$file" ] && [ "$(stat -c %h "$file")" = 1 ] || fail "Missing or unsafe $file"
+        copy=$scratch/$file
+        head -c 8193 "$file" > "$copy" || fail "Cannot read $file"
+        size=$(wc -c < "$copy")
+        [ "$size" -le 8192 ] && [ "$(wc -l < "$copy")" -eq 1 ] || fail "Invalid size or incomplete $file"
+        observed=$(sed -n 's/^{"machine_id":"'"$TARGET_ID"'","source":"[a-z_]*","observed_at":"\([0-9TZ:-]*\)",.*}$/\1/p' "$copy")
+        [ "${#observed}" -eq 20 ] || fail "Invalid target or incomplete $file"
+        epoch=$(iso_epoch "$observed") || fail "Invalid observation time in $file"
+        if [ -z "$oldest" ] || [ "$epoch" -lt "$oldest" ]; then oldest=$epoch; fi
+        if [ -z "$newest" ] || [ "$epoch" -gt "$newest" ]; then newest=$epoch; fi
+        digest=$(sha256sum "$copy") || fail "Cannot checksum $file"
+        printf '%s{"name":"%s","observed_at":"%s","size":%s,"sha256":"%s"}' \
+            "$separator" "$file" "$observed" "$size" "${digest%% *}" >> "$scratch/manifest"
+        separator=,
+    done
+    [ $((newest - oldest)) -le 900 ] || fail "Reports are more than 15 minutes apart; collect all three in one session"
+    printf ']}\n' >> "$scratch/manifest"
+    require_mount
+    cat "$scratch/manifest" "$scratch/inventory.json" "$scratch/edac.json" "$scratch/clock.json"
+    exit 0
+fi
+
 if [ "$command" = inventory ] || [ "$command" = edac ] || [ "$command" = clock ]; then
     if [ "$command" = inventory ]; then
         output=inventory.json

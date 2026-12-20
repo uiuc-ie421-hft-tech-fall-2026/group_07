@@ -264,3 +264,11 @@ A newly created empty LUN needs separate provisioning. The helper never formats 
    /work before a scheduled reboot. Mount again and run `rescue-work probe-check trial1`.
    Retain both outputs and the target identity. A verified marker on the actual target
    is still required for hardware acceptance.
+
+### Return completed iSCSI reports
+
+With this bundle on the sole mounted rescue client, follow the
+[private transfer procedure](../../docs/INVENTORY.md#manual-iscsi-report-transfer).
+`rescue-work export` sends the three completed collector outputs and a manifest
+to standard output. Redirect it to private RAM storage and transfer it before
+reboot. The hub never needs a second mount.

@@ -84,7 +84,18 @@ Every commit takes minutes. Run commits in the background and meanwhile do other
 
 Required environment for `git commit` to work correctly with the hook (git-bash):
 
+**CRITICAL — the exports must be evaluated at the worktree ROOT (the directory containing
+`group_07_project-main/`), never inside the application directory.** If `$(pwd -W)` resolves to
+`.../group_07_project-main`, the relative `.githooks` path no longer resolves and git commits
+with NO hook at all — silently, with a clean-looking two-line log. It happened: three untested
+commits, one of which also recorded mass tree deletions because `git add` ran under the wrong
+`GIT_WORK_TREE`. Stage all files BEFORE exporting anything; never run `git add`/`git rm` under
+the exported env. After committing, verify the hook actually ran: the output must contain
+"Running the full regression suite against staged files" and be large (~150 KB). A commit log of
+a few lines means the hook was bypassed — do not push it.
+
 ```bash
+cd <worktree-root>   # the dir with group_07_project-main/ in it — REQUIRED
 export MSYS_NO_PATHCONV=1
 export GIT_DIR=$(cygpath -m "$(git rev-parse --git-dir)") GIT_WORK_TREE=$(pwd -W)
 export CPATH=/root/.cache/kvm-dev/argon/root/usr/include \

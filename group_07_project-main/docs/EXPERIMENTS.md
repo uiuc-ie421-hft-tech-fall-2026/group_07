@@ -56,9 +56,6 @@ whether trying again even makes sense.
 
 ## What is not built yet
 
-- The netboot write now has its service grant: kvm-web writes a scoped service token for exactly
-  the menu writes and the orchestrator carries it — but until that code is deployed, production
-  still refuses the write and the refusal aborts the boot attempt with the exact reason recorded.
 - Experiments bind to the single fan-controlled server. Multi-server experiments need per-server
   telemetry first.
 - The validation outcome of a measured tuning suggestion is readable in the plan through the API;
