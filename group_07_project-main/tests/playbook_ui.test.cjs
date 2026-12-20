@@ -295,3 +295,95 @@ test("takeover cancels a pending follow-up response instead of applying it", asy
   assert.doesNotMatch(h.nodes["playbook-status"].textContent, /read_bmc_events: observed/);
   assert.equal(h.nodes["playbook-continue"].hidden, true);
 });
+
+test("CMOS proposal renders inertly, links the review, actuates nothing, and goes obsolete on target change", async () => {
+  const nodes = { "playbook-start": element("button"), "playbook-continue": element("button"),
+                  "playbook-verify": element("button"), "playbook-inspect-image": element("button"),
+                  "playbook-takeover": element("button"), "playbook-status": element(),
+                  "playbook-cmos-proposal": element("button"), "playbook-cmos": element("p"),
+                  "playbook-cmos-review-line": element("p"), "playbook-cmos-review": element("a") };
+  const calls = [];
+  const document = documentDouble(nodes);
+  const location = { hash: "#console=lab-a", replace() {} };
+  const windowListeners = {};
+  const proposal = {
+    status: "proposal",
+    server: "lab-a", endpoint_revision: "rev1",
+    proposal: { server: "lab-a", controller_machine: "lab-a", mapping_revision: "rev1",
+                layout_version: 3, power_state: "off", sampled_at: "2026-12-20T03:00:00Z",
+                reason: "reason text", manual_recovery: "manual recovery text" },
+  };
+  vm.runInNewContext(script, { document, CustomEvent: CustomEventDouble, location,
+    window: { addEventListener(name, handler) { windowListeners[name] = handler; } },
+    fetch: async (url, options) => {
+      calls.push([url, options]);
+      if (url.includes("cmos-proposal")) return { ok: true, json: async () => proposal };
+      return { ok: true, json: async () => ({ session: null }) };
+    },
+  });
+  await document.ready();
+  await settle();
+
+  await nodes["playbook-cmos-proposal"].listeners.click();
+  await settle();
+  const proposalCalls = calls.filter(([url]) => url.includes("cmos-proposal"));
+  assert.equal(proposalCalls.length, 1);
+  assert.equal(proposalCalls[0][0], "/hub/api/agent/playbook/cmos-proposal?server=lab-a");
+  // Zero actuation: every call in the whole flow is a GET; no body, no token anywhere.
+  assert.equal(calls.every(([, options]) => !options || !options.method || options.method === "GET"), true);
+  assert.equal(calls.every(([, options]) => !options || !options.body), true);
+  assert.match(nodes["playbook-cmos"].textContent, /pins reach lab-a/);
+  assert.match(nodes["playbook-cmos"].textContent, /power off/);
+  assert.match(nodes["playbook-cmos"].textContent, /mapping revision rev1/);
+  assert.match(nodes["playbook-cmos"].textContent, /manual recovery text/);
+  assert.equal(nodes["playbook-cmos"].hidden, false);
+  assert.equal(nodes["playbook-cmos-review-line"].hidden, false);
+  assert.equal(nodes["playbook-cmos-review"].href, "#console=lab-a");
+  assert.match(nodes["playbook-cmos-review"].textContent, /lab-a/);
+
+  // Changing the displayed machine obsoletes the rendered proposal immediately.
+  location.hash = "#console=lab-b";
+  windowListeners.hashchange();
+  await settle();
+  assert.equal(nodes["playbook-cmos"].hidden, true);
+  assert.equal(nodes["playbook-cmos"].textContent, "");
+  assert.equal(nodes["playbook-cmos-review-line"].hidden, true);
+});
+
+test("a denied CMOS proposal shows the refusal and offers no review link", async () => {
+  const nodes = { "playbook-start": element("button"), "playbook-continue": element("button"),
+                  "playbook-verify": element("button"), "playbook-inspect-image": element("button"),
+                  "playbook-takeover": element("button"), "playbook-status": element(),
+                  "playbook-cmos-proposal": element("button"), "playbook-cmos": element("p"),
+                  "playbook-cmos-review-line": element("p"), "playbook-cmos-review": element("a") };
+  const calls = [];
+  const document = documentDouble(nodes);
+  const location = { hash: "#console=lab-a", replace() {} };
+  const windowListeners = {};
+  vm.runInNewContext(script, { document, CustomEvent: CustomEventDouble, location,
+    window: { addEventListener(name, handler) { windowListeners[name] = handler; } },
+    fetch: async (url, options) => {
+      calls.push([url, options]);
+      if (url.includes("cmos-proposal")) {
+        return { ok: true, json: async () => ({ status: "denied", reason: "power_not_off",
+          detail: "CMOS clear refused as a proposal: 'lab-a' reports power 'on', not off." }) };
+      }
+      return { ok: true, json: async () => ({ session: null }) };
+    },
+  });
+  await document.ready();
+  await settle();
+  await nodes["playbook-cmos-proposal"].listeners.click();
+  await settle();
+  assert.match(nodes["playbook-cmos"].textContent, /refused/);
+  assert.equal(nodes["playbook-cmos-review-line"].hidden, true);
+  // No selection at all: not even a fetch is attempted.
+  location.hash = "";
+  windowListeners.hashchange();
+  await settle();
+  calls.length = 0;
+  await nodes["playbook-cmos-proposal"].listeners.click();
+  await settle();
+  assert.equal(calls.filter(([url]) => url.includes("cmos-proposal")).length, 0);
+  assert.match(nodes["playbook-cmos"].textContent, /Select a server/);
+});

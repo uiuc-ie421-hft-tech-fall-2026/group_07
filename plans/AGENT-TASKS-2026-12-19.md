@@ -96,10 +96,11 @@
 
 <a id="rel07"></a>
 
-- [ ] **REL07 · Exercise an upgrade across the current gap** · P1 · After [REL03](#rel03)
+- [x] **REL07 · Exercise an upgrade across the current gap** · P1 · After [REL03](#rel03)
   - **Implement** — Extend `tests/test_release_deploy.py` with old/new fake trees based on `a19176d14592` and main. Include the new camera unit, stream config, MCP and web changes. Preserve local drop-ins, explicit disable choices and rollback retirement rules.
   - **Verify** — `make test-release-deploy test-install-scripts`. Check failed Caddy refresh, new unit rollback, preserved local override, disabled uplink and pass-through of unchanged boot services.
   - **Write up** — Before/after restart matrix and rollback assertions.
+  - **Result · 2026-12-19** — [#121](https://github.com/ShadoHax/ie421fa26/issues/121) adds integrated old/new activation fixtures for the `a19176d14592`-to-main gap. Forward activation and rollback restart exactly `kvm-web`, `kvm-stream`, `kvm-hub`, `kvm-bmc` and `kvm-bmc-video`; unchanged boot jobs and USB stay untouched, a deliberately disabled uplink stays stopped, the new optional camera unit is installed but not enabled, local drop-ins survive, and the storage timer is not re-enabled. Failed Caddy refresh returns the original pointer/config; automatic rollback now restores a pre-existing unit overwritten by the failed activation and retires only an unmodified new unit first installed by that activation, using exact matches to preserve independent administrator edits. `make test-release-deploy` passed 52 tests and `make test-install-scripts`/`test_system_units` passed 43 tests. Fake systemd/release trees only; no deployment or live rollback is claimed.
   - [Specific instructions for REL07](AGENT-TASKS-SPECIFIC-2026-12-19.md#rel07)
 
 <a id="rel08"></a>
@@ -182,10 +183,11 @@
 
 <a id="ui02"></a>
 
-- [ ] **UI02 · Enforce a revoked role in an open page** · P0 · After [UI01](#ui01)
+- [x] **UI02 · Enforce a revoked role in an open page** · P0 · After [UI01](#ui01)
   - **Implement** — Extend `web/console_status.js` and `web/power_controls.js` only where stale actions remain enabled. Refresh role on session change, stop pending actions on 401/403 and discard late responses from the prior identity. Server authorization remains authoritative.
   - **Verify** — `make test-frontend test-system`. Simulate logout, demotion while a confirmation is open and delayed success from a previous session. Confirm no follow-up action or misleading enabled control.
   - **Write up** — Role transition table and outstanding browser checks.
+  - **Result · 2026-12-19** — [#125](https://github.com/ShadoHax/ie421fa26/issues/125) re-reads `/api/auth/me` on slow and requested refreshes without the short shared cache, serializes overlapping identity answers, and publishes identity generation/refresh evidence. Power controls capture that generation when a confirmation opens, close it on user/role change, fail closed after 401/403, require a fresh identity answer before re-enabling after 403, and discard late mutation success from the prior identity. [`docs/CONSOLE.md`](../group_07_project-main/docs/CONSOLE.md) now carries the role-transition table and real-browser gaps. `make test-frontend` passed 367/367 and `make test-system` 37/37; DOM/fake-server evidence only, with no live browser or hardware acceptance claimed.
   - [Specific instructions for UI02](AGENT-TASKS-SPECIFIC-2026-12-19.md#ui02)
 
 <a id="ui03"></a>
@@ -279,10 +281,11 @@
 
 <a id="con06"></a>
 
-- [ ] **CON06 · Check server power independently of the sidecar** · P1 · After [UI01](#ui01)
+- [x] **CON06 · Check server power independently of the sidecar** · P1 · After [UI01](#ui01)
   - **Implement** — Test `bmc/<server>/power` handling in `services/kvm-hub/hub.py` and selected controls in `web/servers.js`. Confirm target identity, fresh role, exact typed name and access before dispatch. Keep sidecar permission independent.
   - **Verify** — `make test-hub-gateway` and `node --test tests/servers_focus_ui.test.cjs`. Use swapped endpoints, target read-only, revoked actor, stale confirmation and a lost reply. Verify one dispatch at most and accurate audit.
   - **Write up** — Per-target versus sidecar results. No live actuation.
+  - **Result · 2026-12-19** — [#103](https://github.com/ShadoHax/ie421fa26/issues/103) requires the Servers-page operator to type the exact target name before power dispatch, keeps `{server, host, action, endpoint}` bound to the current target and proves explicit per-target access independent of the legacy sidecar. Offline fixtures cover a wrong typed name, a stale role, read-only target A, a swapped endpoint, authorized target B and a lost reply: no negative case invokes the driver, while the success and lost reply are audited with actor, target and outcome and without credentials. `make test-hub-gateway` passed 169 tests and `node --test tests/servers_focus_ui.test.cjs` passed 16. No live actuation.
   - [Specific instructions for CON06](AGENT-TASKS-SPECIFIC-2026-12-19.md#con06)
 
 <a id="vid"></a>
@@ -293,15 +296,16 @@
 
 <a id="vid01"></a>
 
-- [ ] **VID01 · Distinguish remote video from local camera discovery** · P1 · No preceding task
+- [x] **VID01 · Distinguish remote video from local camera discovery** · P1 · No preceding task
   - **Implement** — In `src/main.cpp` preserve `capture_device` as the local hardware observation. Add an explicit configured capture mode and independently report heartbeat freshness. Use a trusted setting available to the web process, with a documented unknown state. Update the API contract.
   - **Verify** — `make test-agent-observation test-video-health test-video-snapshot`. Remote fresh with zero local devices, local device with zero frames, missing config and stale heartbeat must be distinguishable.
   - **Write up** — JSON fixtures, config source and compatibility behavior.
+  - **Result · 2026-12-19** — [#100](https://github.com/ShadoHax/ie421fa26/issues/100) adds `capture_mode`/`capture_mode_state` and `frame_freshness` to video health while preserving the boolean `ok`, number-or-null `last_frame_age_s` and boolean `hardware.capture_device`. The trusted mode comes from `KVM_CAPTURE_MODE` or `/etc/kvm/capture-hub.env`; missing or invalid configuration is explicit `unknown`. Offline fixtures distinguish fresh remote frames with no local device, a local device with missing or stale heartbeat, missing/invalid configuration and untrusted frame age. `make test-agent-observation test-video-health test-video-snapshot` passed 2+2+1 tests. No deployment or live capture acceptance is claimed.
   - [Specific instructions for VID01](AGENT-TASKS-SPECIFIC-2026-12-19.md#vid01)
 
 <a id="vid02"></a>
 
-- [ ] **VID02 · Keep valid remote capture selectable** · P1 · After [VID01](#vid01), [UI04](#ui04)
+- [x] **VID02 · Keep valid remote capture selectable** · P1 · After [VID01](#vid01), [UI04](#ui04)
   - **Implement** — In `web/app.js`, `web/overview.js` and `web/console_status.js` replace use of local device absence as proof that all capture is absent. Preserve explicit BMC selection and refuse HID for an unrelated mapped host.
   - **Verify** — `make test-frontend` with two BMCs and remote-only capture. Show fresh, stale, recovering, unlinked and unavailable states without a misleading no-camera warning.
   - **Write up** — Picker and fallback behavior across all five states.
@@ -597,7 +601,7 @@
 
 <a id="pin03"></a>
 
-- [ ] **PIN03 · Add a supervised CMOS proposal boundary** · P1 · After [PIN02](#pin02), [AG02](#ag02)
+- [x] **PIN03 · Add a supervised CMOS proposal boundary** · P1 · After [PIN02](#pin02), [AG02](#ag02)
   - **Implement** — Specify a target-bound proposal in `services/kvm-hub/playbook.py` and `web/playbook.js`. Bind physical mapping and fresh off evidence to the reviewed plan. Keep the actual confirmation in the existing admin flow. Never expose automatic CMOS actuation or persist a confirmation token.
   - **Verify** — `make test-playbook test-hub-gateway test-frontend`. Deny unknown mapping, on state, stale approval, actor change and replay. A simulated admin handoff must still require the product interlock.
   - **Write up** — Exact manual boundary and attended-only T5/T11 proof.
@@ -652,10 +656,11 @@
 
 <a id="inv06"></a>
 
-- [ ] **INV06 · Separate expected PSU redundancy from installed count** · P2 · No preceding task
+- [x] **INV06 · Separate expected PSU redundancy from installed count** · P2 · No preceding task
   - **Implement** — In `services/kvm-hub/hardware_profile.py` and `services/kvm-mcp/psu.py` propose an optional reviewed desired count. Keep actual bays and presence independent. Update `web/hardware_ui.js` only after the shape is agreed.
   - **Verify** — `make test-hardware-profile` and `node --test tests/hardware_ui.test.cjs`. Test intentional single, missing required second, stale profile, numbering disagreement, input lost and clear. Live faults always take precedence.
   - **Write up** — Expectation, presence and severity table.
+  - **Result · 2026-12-19** — [#98](https://github.com/ShadoHax/ie421fa26/issues/98) separates `psu_desired` (reviewed intended installed count) from `psu_expected`/`bay_count` (chassis capacity), `installed`/`detected` presence and per-supply health. Offline fixtures cover lost redundancy, intentional single supply, failed supply precedence, unknown intent, stale profile rejection, non-contiguous numbering, input lost and clear, and atomic rejection of intended counts above known bays. `make test-hardware-profile` passed 55 tests; `node --test tests/hardware_ui.test.cjs` passed 12 tests. No deployment or live power-supply acceptance is claimed.
   - [Specific instructions for INV06](AGENT-TASKS-SPECIFIC-2026-12-19.md#inv06)
 
 <a id="inv07"></a>
@@ -1041,10 +1046,11 @@
 
 <a id="par04"></a>
 
-- [ ] **PAR04 · Normalize BMC clock and event destinations** · P1 · After [PAR02](#par02)
+- [x] **PAR04 · Normalize BMC clock and event destinations** · P1 · After [PAR02](#par02)
   - **Implement** — Add focused read models for time, timezone, NTP and syslog in a new MCP module. Preserve raw clock provenance, distinguish local time from UTC and keep destination details restricted.
   - **Verify** — Test unknown zone, clock skew, disabled NTP, empty destinations, multiple destinations and inconsistent firmware flags. Do not change time.
   - **Write up** — Parsed examples and impact on event correlation.
+  - **Result · 2026-12-20** — [Issue #137](https://github.com/ShadoHax/ie421fa26/issues/137) adds `clock_inventory.py` and a PAR02 `clock_event_destinations` read. Redfish Manager clock/NTP inventory preserves local time, explicit offsets, UTC qualification and skew; syslog/NTP endpoint details are restricted while counts and enablement stay visible. Fixtures cover unknown/conflicting zones, skew, disabled NTP, empty/multiple destinations, inconsistent flags, redaction, policy denial, capability absence and missing clock data. `make test-bmc-mcp` passed 202/202. See [BMC-CLOCK-INVENTORY.md](../group_07_project-main/docs/BMC-CLOCK-INVENTORY.md); no clock/destination write, deployment or live status is claimed.
   - [Specific instructions for PAR04](AGENT-TASKS-SPECIFIC-2026-12-19.md#par04)
 
 <a id="par05"></a>
@@ -1057,10 +1063,11 @@
 
 <a id="par06"></a>
 
-- [ ] **PAR06 · Inspect service availability and session policy** · P1 · After [PAR02](#par02)
+- [x] **PAR06 · Inspect service availability and session policy** · P1 · After [PAR02](#par02)
   - **Implement** — Add read models for HTTP/HTTPS, SSH, iKVM, remote storage, WSMAN, SNMP, web timeout, mouse mode and attach mode. Keep each field independent. Do not add input actions.
   - **Verify** — Fixture tests for disabled service with retained port, unknown enum, absent session page and inconsistent attach state. Ensure no connection secrets reach the UI.
   - **Write up** — Firmware availability and unsupported controls.
+  - **Result · 2026-12-20** — [Issue #141](https://github.com/ShadoHax/ie421fa26/issues/141) adds `service_inventory.py` and a PAR02 `service_session_policy` read. HTTP/HTTPS/SSH/iKVM/remote-storage/WSMAN/SNMP keep independent present/enabled/port triples; disabled services retain their port and absent pages erase nothing. Web-session timeout carries its source; mouse/attach modes are observational only and unknown enums grant no input, attach or viewer permission. SNMP communities and unreviewed fields never pass the allowlist. Fixtures cover the disabled-with-port, absent-page, unknown-enum and secret-redaction cases plus policy denial and capability absence. See [BMC-SERVICE-INVENTORY.md](../group_07_project-main/docs/BMC-SERVICE-INVENTORY.md); no write, deployment or Live status is claimed.
   - [Specific instructions for PAR06](AGENT-TASKS-SPECIFIC-2026-12-19.md#par06)
 
 <a id="par07"></a>
@@ -1074,18 +1081,20 @@
 
 <a id="par08"></a>
 
-- [ ] **PAR08 · Read external identity and access policy safely** · P2 · After [PAR02](#par02)
+- [x] **PAR08 · Read external identity and access policy safely** · P2 · After [PAR02](#par02)
   - **Implement** — Create a redacted model for LDAP, AD, RADIUS, IP access rules, SNMP and dynamic DNS enablement. Represent configured sources and rule ordering, never bind credentials, shared secrets or full private records.
   - **Verify** — Verify admin-only access, unknown provider, disabled settings, ordered allow/deny rules and redaction on exception. Fixture inventory only.
   - **Write up** — Non-secret fields and settings requiring separate owner review.
   - [Specific instructions for PAR08](AGENT-TASKS-SPECIFIC-2026-12-19.md#par08)
+  - **Result · 2026-12-19** — [Issue #155](https://github.com/ShadoHax/ie421fa26/issues/155): `services/kvm-mcp/identity_policy.py` models external providers (type/enablement/server count only), ordered IP access rules and SNMP/dynamic-DNS enablement through the PAR02 boundary. Unknown providers surface `understood: false` and are never read as disabled; secrets at any depth never reach the model. Offline `test_bmc_fallbacks` + `ReadAdapterTest` passed; fixture-only evidence.
 
 <a id="par09"></a>
 
-- [ ] **PAR09 · Fill system, sensor, storage and power detail** · P2 · After [PAR02](#par02)
+- [x] **PAR09 · Fill system, sensor, storage and power detail** · P2 · After [PAR02](#par02)
   - **Implement** — Add small independent parsers under `services/kvm-mcp/` for thresholds, PMBus/power consumption, storage/RAID and POST codes. Start with one missing domain per claim. Preserve original unit, source, history and unsupported state.
   - **Verify** — Compare fixtures with a missing controller, valid zero, inactive drive, missing threshold and out-of-order POST sequence. Keep BMC storage separate from hub SMART.
   - **Write up** — One result table per implemented domain.
+  - **Result · 2026-12-20 (thresholds slice)** — [Issue #144](https://github.com/ShadoHax/ie421fa26/issues/144) adds `threshold_inventory.py` and the PAR02 `sensor_thresholds` read. Each threshold preserves sensor identifier, kind, unit, source and firmware timestamp; zero stays numeric while missing stays absent, and the measured value never replaces the threshold. Fixtures cover zero-vs-missing, the newer Sensors collection, legacy Thermal/Power and a sensorless board reporting unsupported. Storage/RAID, PMBus power and POST sequences split into [PAR16](#par16), [PAR17](#par17) and [PAR18](#par18). See [BMC-THRESHOLD-INVENTORY.md](../group_07_project-main/docs/BMC-THRESHOLD-INVENTORY.md); no write, deployment or Live status is claimed.
   - [Specific instructions for PAR09](AGENT-TASKS-SPECIFIC-2026-12-19.md#par09)
 
 <a id="par10"></a>
@@ -1122,7 +1131,7 @@
 
 <a id="par14"></a>
 
-- [ ] **PAR14 · Offer per-target fan visibility and guarded mode controls** · P1 · After [PAR11](#par11), [FAN02](#fan02)
+- [x] **PAR14 · Offer per-target fan visibility and guarded mode controls** · P1 · After [PAR11](#par11), [FAN02](#fan02)
   - **Implement** — Integrate `get_fan_status` in the selected server view. Label readback versus last requested. Gate proposed mode/duty actions on supported driver, ownership, thermal evidence and operator policy. Avoid a competing writer when the controller owns a zone.
   - **Verify** — Test refused X9 writes, unknown duties, X10 matching/mismatched sidecar, stale sensors and actor loss with fakes. Do not lower real duties.
   - **Write up** — Read/write eligibility matrix and reasons controls are blocked.
@@ -1135,6 +1144,33 @@
   - **Verify** — Test duplicated pages, late entries, malformed times, unsupported acknowledgement and stale clear proposal. Verify filtering never mutates the underlying log.
   - **Write up** — Timeline and exported-field whitelist.
   - [Specific instructions for PAR15](AGENT-TASKS-SPECIFIC-2026-12-19.md#par15)
+
+<a id="par16"></a>
+
+- [x] **PAR16 · Model BMC storage and RAID inventory** · P2 · After [PAR02](#par02)
+  - **Implement** — Add a small independent parser under `services/kvm-mcp/` for storage controllers, RAID volumes and drives. Distinguish a missing controller from an empty inventory and an inactive drive from an absent one. Keep BMC storage separate from hub SMART; never join them by label.
+  - **Verify** — Fixtures with a missing controller, valid zero capacity, inactive drive and empty volume list. Preserve original unit, source and unsupported state.
+  - **Write up** — Result table for the storage domain.
+  - **Result · 2026-12-20** — [Issue #146](https://github.com/ShadoHax/ie421fa26/issues/146) adds `storage_inventory.py` and the PAR02 `storage_inventory` read. Controllers, volumes and drives are independent families preserving firmware identity, original units and source paths. Zero capacity stays numeric zero while unknown stays null; an inactive drive keeps its record with `active: false`; a missing storage surface is unsupported rather than an empty inventory, while an empty collection is honestly empty. BMC storage is never joined to hub SMART. See [BMC-STORAGE-INVENTORY.md](../group_07_project-main/docs/BMC-STORAGE-INVENTORY.md); no write, deployment or Live status is claimed.
+  - [Specific instructions for PAR16](AGENT-TASKS-SPECIFIC-2026-12-19.md#par16)
+
+<a id="par17"></a>
+
+- [x] **PAR17 · Model PMBus and power-consumption detail** · P2 · After [PAR02](#par02)
+  - **Implement** — Add a small independent parser under `services/kvm-mcp/` for power-supply input/output rails, PMBus readings and consumption history. Preserve original unit, source, history and unsupported state.
+  - **Verify** — Fixtures with a missing rail, valid zero reading and inactive supply. Do not merge with the existing flat power sensors.
+  - **Write up** — Result table for the power domain.
+  - **Result · 2026-12-20** — [Issue #150](https://github.com/ShadoHax/ie421fa26/issues/150) adds `power_inventory.py` and the PAR02 `power_inventory` read. Supplies and consumption are independent families: published zero watts/volts stay numeric zero while unpublished values stay null with explicit `_known` flags; inactive supplies keep records with `active: false`; firmware aggregate history keeps its interval; a powerless board is unsupported rather than empty. Serials never pass the allowlist. See [BMC-POWER-INVENTORY.md](../group_07_project-main/docs/BMC-POWER-INVENTORY.md); no write, deployment or Live status is claimed.
+  - [Specific instructions for PAR17](AGENT-TASKS-SPECIFIC-2026-12-19.md#par17)
+
+<a id="par18"></a>
+
+- [x] **PAR18 · Model POST code sequences** · P2 · After [PAR02](#par02)
+  - **Implement** — Add a small independent parser under `services/kvm-mcp/` for BIOS POST codes preserving sequence order and original timestamps. Repeated codes with different sequence numbers stay distinct.
+  - **Verify** — Fixtures with out-of-order sequence numbers, repeated codes and an absent POST source. Never reorder or deduplicate by code value.
+  - **Write up** — Result table for the POST domain.
+  - [Specific instructions for PAR18](AGENT-TASKS-SPECIFIC-2026-12-19.md#par18)
+  - **Result · 2026-12-19** — [Issue #160](https://github.com/ShadoHax/ie421fa26/issues/160): `services/kvm-mcp/post_codes.py` preserves published entry order and original timestamps; repeated codes stay distinct, out-of-order sequences are reported as published, absent POST surface is unsupported. Offline `test_bmc_fallbacks` + `ReadAdapterTest` passed; fixture-only evidence.
 
 <a id="adm"></a>
 

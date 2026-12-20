@@ -1,7 +1,7 @@
 // Power supplies and hardware profiles on the Servers page (servers.html), with servers.js.
 //
-// Each server card gets a power supply line ("Power supplies: 1 of 2 detected · 1 OK, 1 not
-// detected", each supply's state underneath) and, when the hub has open questions about the
+// Each server card gets a power supply line ("Power supplies: 1 of 2 intended supplies present ·
+// 1 OK, 1 not detected", each supply's state underneath) and, when the hub has open questions about the
 // server's hardware, an "info needed" triangle. The triangle is drawn in the accent colour, not
 // the warning or fault colours: a missing answer is not a hardware fault. It opens the "Fill in
 // server info" panel: the open questions (confirm the guess, enter a value, or skip), the whole
@@ -28,23 +28,41 @@
     return label;
   }
 
-  // "Power supplies: 1 of 2 detected · 1 OK, 1 not detected", with where the expected count came from
-  // when it is not a known fact.
+  function hasDesired(ps) {
+    return ps && ps.desired !== undefined && ps.desired !== null;
+  }
+
+  function psuDesired(ps) {
+    return hasDesired(ps) ? ps.desired : ps && ps.expected;
+  }
+
+  function psuDesiredSource(ps) {
+    return hasDesired(ps) ? ps.desired_source : ps && ps.expected_source;
+  }
+
+  function psuDesiredConfirmed(ps) {
+    return hasDesired(ps) ? ps.desired_confirmed : ps && ps.expected_confirmed;
+  }
+
+  // "Power supplies: 1 of 2 intended supplies present · 1 OK, 1 not detected", with where the
+  // intended count came from when it is not a known fact.
   function psuText(ps) {
     if (!ps) return "";
     if (ps.error) return "Power supplies: not readable (" + ps.error + ")";
     let text = "Power supplies: " + (ps.text || plural(ps.detected || 0, "detected", "detected"));
-    if (ps.expected !== null && ps.expected !== undefined && ps.expected_confirmed === false) {
-      text += " (expected count: " + (ps.expected_source === "ai" ? "AI guess" : SOURCES[ps.expected_source] ||
-        ps.expected_source) + ", unconfirmed)";
+    if (psuDesired(ps) !== null && psuDesired(ps) !== undefined && psuDesiredConfirmed(ps) === false) {
+      text += " (intended count: " + (psuDesiredSource(ps) === "ai" ? "AI guess" : SOURCES[psuDesiredSource(ps)] ||
+        psuDesiredSource(ps)) + ", unconfirmed)";
     }
+    if (ps.assessment === "intentional_single") text += " (intentional single supply)";
     return text;
   }
 
   function psuTone(ps) {
     if (!ps || ps.error) return "unknown";
     if (ps.fault) return "fault";
-    if (ps.warning || (ps.expected !== null && ps.expected !== undefined && (ps.detected || 0) < ps.expected)) return "warn";
+    if (ps.warning || (psuDesired(ps) !== null && psuDesired(ps) !== undefined &&
+        (ps.detected || 0) < psuDesired(ps))) return "warn";
     if (ps.ok) return "ok";
     return "unknown";
   }
@@ -61,7 +79,7 @@
     if (power.servers_with_fault) parts.push(plural(power.servers_with_fault, "server", "servers") +
       " with a power supply fault");
     if (power.servers_short) parts.push(plural(power.servers_short, "server", "servers") +
-      " with fewer power supplies than expected");
+      " with fewer power supplies than intended");
     if (data && data.info_needed) parts.push(plural(data.info_needed, "server needs", "servers need") +
       " info from an admin");
     return parts.join(" · ");
@@ -174,8 +192,8 @@
           supply.status === "ok" ? "ok" : "unknown" },
       supply.name + ": " + [STATUS_LABELS[supply.status] || supply.status, supply.model,
         supply.capacity_w && supply.capacity_w + " W"].filter(Boolean).join(" · ") + (supply.detail ? " · " + supply.detail : ""))));
-      if (ps.expected === null || ps.expected === undefined) {
-        list.appendChild(el("li", { class: "psu-hint" }, "How many there should be is not known: answer it in Server info."));
+      if (psuDesired(ps) === null || psuDesired(ps) === undefined) {
+        list.appendChild(el("li", { class: "psu-hint" }, "The reviewed intended supply count is not known: answer it in Server info."));
       }
       details.appendChild(list);
       block.appendChild(details);
@@ -281,6 +299,7 @@
 
   function input(field) {
     const id = "hw-" + panel.server + "-" + field.field;
+    const initial = field.value === null || field.value === undefined ? "" : String(field.value);
     let control;
     if (field.type === "choice") {
       control = el("select", { id });
@@ -292,9 +311,10 @@
       });
     } else {
       control = el("input", { id, type: field.type === "int" ? "number" : "text", min: field.min, max: field.max,
-        spellcheck: "false", value: field.value === null || field.value === undefined ? "" : String(field.value) });
+        spellcheck: "false", value: initial, placeholder: field.placeholder });
     }
     control.dataset.field = field.field;
+    control.dataset.initial = initial;
     const label = el("label", { class: "hw-field", for: id });
     label.appendChild(el("span", {}, field.label));
     label.appendChild(control);
@@ -305,7 +325,7 @@
     const values = {};
     container.querySelectorAll("[data-field]").forEach((control) => {
       const raw = control.value.trim();
-      if (raw === "") return;
+      if (raw === "" || raw === (control.dataset.initial || "")) return;
       values[control.dataset.field] = control.getAttribute("type") === "number" ? Number(raw) : raw;
     });
     return values;
@@ -321,7 +341,9 @@
     const fields = el("div", { class: "hw-fields" });
     question.fields.forEach((field) => {
       const shown = Object.assign({}, field);
-      if (question.id === "psu_expected" && shown.value === null && question.suggested) shown.value = question.suggested;
+      if (field.field === "psu_expected" && shown.value === null && question.suggested) {
+        shown.placeholder = String(question.suggested);
+      }
       fields.appendChild(input(shown));
     });
     box.appendChild(fields);

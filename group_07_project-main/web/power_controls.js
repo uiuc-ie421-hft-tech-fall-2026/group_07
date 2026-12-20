@@ -92,6 +92,11 @@ if (typeof document !== "undefined") {
     let gpioReady = true;
     let powerState = "unknown";
     let role = null;
+    let identityGeneration = 0;
+    let identityKey;
+    let highestPublishedGeneration = 0;
+    let latestIdentityRefresh = 0;
+    let identityExpiredAtRefresh = 0;
 
     // Resolves true only when the operator accepts (and types the phrase, if required).
     function confirmAction({ title, body, confirmLabel, danger = false, requireText = "" }) {
@@ -129,6 +134,50 @@ if (typeof document !== "undefined") {
       });
     }
 
+    function closePendingDialog() {
+      if (dialog && dialog.open && typeof dialog.close === "function") dialog.close("cancel");
+    }
+
+    // console_status increments its published generation for each accepted user/role transition
+    // and identityRefresh for every fresh answer. Actions use a local monotonic generation:
+    // it changes when identity changes and when a 401/403 makes the current answer unusable.
+    // A lower published generation is a late poll response and may update power state, but never identity.
+    function noteIdentity(me, publishedGeneration, refresh = 0) {
+      if (typeof publishedGeneration === "number") {
+        if (publishedGeneration < highestPublishedGeneration) return;
+        highestPublishedGeneration = publishedGeneration;
+      }
+      if (refresh < latestIdentityRefresh) return;
+      latestIdentityRefresh = refresh;
+      const user = typeof me?.user === "string" ? me.user : "";
+      const nextRole = typeof me?.role === "string" ? me.role : null;
+      const key = `${user}\0${nextRole || ""}`;
+      const keyChanged = identityKey !== key;
+      identityKey = key;
+      if (keyChanged) {
+        identityGeneration += 1;
+        closePendingDialog();
+      }
+      if (identityExpiredAtRefresh && refresh > identityExpiredAtRefresh) identityExpiredAtRefresh = 0;
+      role = identityExpiredAtRefresh ? null : nextRole;
+    }
+
+    function staleIdentityError() {
+      const error = new Error("The session or role changed before the action finished.");
+      error.identityStale = true;
+      return error;
+    }
+
+    function expireIdentity() {
+      identityGeneration += 1;
+      identityExpiredAtRefresh = latestIdentityRefresh;
+      role = null;
+      closePendingDialog();
+      report("Your session or role changed. Permissions are being refreshed.", "fault");
+      render();
+      document.dispatchEvent(new CustomEvent("console:refresh"));
+    }
+
     function render() {
       const available = powerActionAvailability(powerState, viaBmc);
       for (const button of buttons) {
@@ -136,8 +185,8 @@ if (typeof document !== "undefined") {
           (!viaBmc && !gpioReady) || (button.dataset.powerAction === "pulse" && !gpioReady);
         if (button.dataset.powerAction === "force_off") button.hidden = !viaBmc;
       }
-      // A viewer may not press anything; the server refuses it either way.
-      if (role === "viewer") for (const button of buttons) button.disabled = true;
+      // Only an operator or admin may press anything; the server refuses others either way.
+      if (role !== "operator" && role !== "admin") for (const button of buttons) button.disabled = true;
       if (cmosButton) cmosButton.disabled = busy || role !== "admin" || !gpioReady;
       if (badge) {
         badge.textContent = powerState === "on" ? "On" : powerState === "off" ? "Off" : "Unknown";
@@ -157,11 +206,13 @@ if (typeof document !== "undefined") {
         body: JSON.stringify(body),
       });
       if (response.status === 401) {
+        expireIdentity();
         location.replace("/login.html?next=/");
         throw new Error("Signed out.");
       }
       let payload = null;
       try { payload = await response.json(); } catch (error) { payload = null; }
+      if (response.status === 403) expireIdentity();
       if (!response.ok) throw new Error(describeApiError(response.status, payload));
       return payload;
     }
@@ -171,19 +222,21 @@ if (typeof document !== "undefined") {
       setTimeout(() => document.dispatchEvent(new CustomEvent("console:refresh")), 2500);
     }
 
-    async function run(label, work, done) {
+    async function run(label, work, done, generation = identityGeneration) {
+      if (generation !== identityGeneration) return;
       busy = true;
       render();
       report(`${label}…`, "unknown");
       try {
         await work();
+        if (generation !== identityGeneration) return;  // late success belongs to the prior identity
         report(done, "ok");
       } catch (error) {
-        report(error.message, "fault");
+        if (!error.identityStale && generation === identityGeneration) report(error.message, "fault");
       } finally {
         busy = false;
         render();
-        refreshSoon();
+        if (generation === identityGeneration) refreshSoon();
       }
     }
 
@@ -192,27 +245,30 @@ if (typeof document !== "undefined") {
         const action = POWER_ACTIONS[button.dataset.powerAction];
         const request = powerRequest(button.dataset.powerAction, viaBmc);
         if (!action || !request || busy) return;
+        const generation = identityGeneration;
         const accepted = await confirmAction({ title: action.title, body: action.body,
                                                confirmLabel: action.label, danger: action.danger });
-        if (!accepted) return;
-        await run(action.label, () => post(request.path, request.body), action.done);
+        if (!accepted || generation !== identityGeneration) return;
+        await run(action.label, () => post(request.path, request.body), action.done, generation);
       });
     }
 
     if (cmosButton) {
       cmosButton.addEventListener("click", async () => {
         if (busy) return;
+        const generation = identityGeneration;
         const accepted = await confirmAction({
           title: "Clear CMOS on the target?",
           body: "Firmware settings return to defaults, including boot order and any tuning. The server refuses unless the power LED shows the target is off.",
           confirmLabel: "Clear CMOS", danger: true, requireText: "CLEAR CMOS",
         });
-        if (!accepted) return;
+        if (!accepted || generation !== identityGeneration) return;
         await run("Clearing CMOS", async () => {
           const grant = await post("/api/auth/confirm", { action: "cmos_clear" });
+          if (generation !== identityGeneration) throw staleIdentityError();
           if (!grant || typeof grant.confirm_token !== "string") throw new Error("The server did not issue a confirmation.");
           await post("/api/cmos-clear", { confirm_token: grant.confirm_token });
-        }, "CMOS clear pulse sent. Firmware settings are at defaults.");
+        }, "CMOS clear pulse sent. Firmware settings are at defaults.", generation);
       });
     }
 
@@ -231,7 +287,7 @@ if (typeof document !== "undefined") {
         : fleet?.state !== "unreachable" && (fleet?.power === "on" || fleet?.power === "off")
           ? { state: fleet.power, source: "ipmi" } : observed;
       powerState = power?.state === "on" || power?.state === "off" ? power.state : "unknown";
-      role = state.me?.role || null;
+      noteIdentity(state.me, state.identityGeneration, state.identityRefresh);
       if (note) {
         note.textContent = viaBmc
           ? `Power actions go through the BMC, which reports the target is ${powerState}. The power button press and CMOS clear still use the hub's pins.`

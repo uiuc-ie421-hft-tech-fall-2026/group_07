@@ -1,0 +1,36 @@
+{
+  "description": "Synthetic scrubbed X10 sensor-threshold read; no real host, credential, serial or network secret.",
+  "operation": "sensor_thresholds",
+  "server": "x10-lab",
+  "driver": "supermicro",
+  "source": "driver.threshold_inventory",
+  "raw": {
+    "record_count": 2,
+    "present_count": 1,
+    "zero_count": 1,
+    "sources": ["Chassis/Thermal+Power"],
+    "records": [
+      {"sensor_id": "t0", "sensor_name": "Inlet", "kind": "upper_critical", "present": true,
+       "value": 0, "unit": "degrees C", "source": "Chassis/Temperatures",
+       "firmware_time": "2026-11-21T09:30:00+00:00", "measured_value": 24},
+      {"sensor_id": "t0", "sensor_name": "Inlet", "kind": "upper_non_critical", "present": false,
+       "value": null, "unit": "degrees C", "source": "Chassis/Temperatures",
+       "firmware_time": "2026-11-21T09:30:00+00:00", "measured_value": 24,
+       "board_serial": "fixture-secret"}
+    ]
+  },
+  "expected_fields": {
+    "record_count": 2,
+    "present_count": 1,
+    "zero_count": 1,
+    "sources": ["Chassis/Thermal+Power"],
+    "records": [
+      {"sensor_id": "t0", "sensor_name": "Inlet", "kind": "upper_critical", "present": true,
+       "value": 0, "unit": "degrees C", "source": "Chassis/Temperatures",
+       "firmware_time": "2026-11-21T09:30:00+00:00", "measured_value": 24},
+      {"sensor_id": "t0", "sensor_name": "Inlet", "kind": "upper_non_critical", "present": false,
+       "value": null, "unit": "degrees C", "source": "Chassis/Temperatures",
+       "firmware_time": "2026-11-21T09:30:00+00:00", "measured_value": 24}
+    ]
+  }
+}

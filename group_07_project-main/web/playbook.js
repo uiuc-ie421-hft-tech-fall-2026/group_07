@@ -9,6 +9,10 @@ document.addEventListener("DOMContentLoaded", () => {
   const status = document.getElementById("playbook-status");
   const action = document.getElementById("playbook-action");
   const actionNote = document.getElementById("playbook-action-note");
+  const cmosButton = document.getElementById("playbook-cmos-proposal");
+  const cmosNote = document.getElementById("playbook-cmos");
+  const cmosReviewLine = document.getElementById("playbook-cmos-review-line");
+  const cmosReview = document.getElementById("playbook-cmos-review");
   const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
   let current = null;
   let expectedTest = null;
@@ -150,6 +154,7 @@ document.addEventListener("DOMContentLoaded", () => {
     previewRevision = null;
     selectionNotice = next ? `Server changed to ${next}; wait for its fresh preview.` :
       "Server selection changed; wait for a fresh preview.";
+    clearCmosProposal();
     render(current);
   }
   if (typeof window !== "undefined") window.addEventListener("hashchange", selectionChanged);
@@ -210,6 +215,66 @@ document.addEventListener("DOMContentLoaded", () => {
     if (button) button.disabled = false;
     if (session) actionNote.value = "";
   });
+  function clearCmosProposal() {
+    if (cmosNote) { cmosNote.hidden = true; cmosNote.textContent = ""; }
+    if (cmosReviewLine) cmosReviewLine.hidden = true;
+  }
+
+  cmosButton?.addEventListener("click", async () => {
+    if (!selected) {
+      if (cmosNote) {
+        cmosNote.hidden = false;
+        cmosNote.textContent = "Select a server in the console before preparing a CMOS-clear proposal.";
+      }
+      if (cmosReviewLine) cmosReviewLine.hidden = true;
+      return;
+    }
+    const serial = ++actionSerial;
+    const targetAtStart = selected;
+    cmosButton.disabled = true;
+    try {
+      // Read-only GET: the answer is evidence and wording only. Nothing is posted, no token
+      // exists anywhere in this flow, and the review link only opens the existing admin page.
+      const response = await fetch(`/hub/api/agent/playbook/cmos-proposal?server=${encodeURIComponent(selected)}`,
+        { credentials: "same-origin" });
+      const answer = await response.json();
+      if (!response.ok) throw new Error(answer.error || `HTTP ${response.status}`);
+      if (serial !== actionSerial || selected !== targetAtStart) return;
+      if (answer?.status === "proposal" && answer.proposal?.server === selected) {
+        const proposal = answer.proposal;
+        cmosNote.hidden = false;
+        cmosNote.textContent =
+          `CMOS-clear proposal for ${proposal.server}: the console's pins reach ${proposal.controller_machine}, ` +
+          `power ${proposal.power_state} sampled ${timeText(proposal.sampled_at)} (mapping revision ` +
+          `${proposal.mapping_revision}, layout v${proposal.layout_version}). ${proposal.reason} ` +
+          `${proposal.manual_recovery}`;
+        cmosReview.href = `#console=${encodeURIComponent(selected)}`;
+        cmosReview.textContent = `Open the console review for ${selected}`;
+        cmosReviewLine.hidden = false;
+        if (!cmosReview.dataset.bound) {
+          cmosReview.dataset.bound = "1";
+          cmosReview.addEventListener("click", () => {
+            // The CMOS decision lives in the Control tab; a bare hash change leaves it hidden.
+            const tab = document.querySelector?.('[data-tab-button="control"]');
+            if (tab && typeof tab.click === "function") tab.click();
+          });
+        }
+      } else {
+        cmosNote.hidden = false;
+        cmosNote.textContent = answer?.detail || "The CMOS-clear proposal was refused.";
+        cmosReviewLine.hidden = true;
+      }
+    } catch (error) {
+      if (serial === actionSerial && selected === targetAtStart) {
+        cmosNote.hidden = false;
+        cmosNote.textContent = error.message;
+        cmosReviewLine.hidden = true;
+      }
+    } finally {
+      if (serial === actionSerial) cmosButton.disabled = false;
+    }
+  });
+
   const initialSerial = actionSerial;
   request("").then((session) => {
     if (actionSerial === initialSerial) render(session);

@@ -161,7 +161,7 @@ Browser calls under `/api/bmc` go to kvm-web (auth), which proxies to `kvm-bmc` 
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/hub/api/bmc/:server/power` | The selected server card calls kvm-hub with JSON `{action, confirm: {server, host, endpoint, action}}`. Operators and admins with target access control or full can request `on`, `soft`, `reset`, `cycle` or `off`. A mismatched confirmation returns 409. The audited power tool returns the prior state and BMC reply. |
+| POST | `/hub/api/bmc/:server/power` | The selected server card makes the operator type the exact target name, then calls kvm-hub with JSON `{action, confirm: {server, host, endpoint, action}}`. Operators and admins with target access control or full can request `on`, `soft`, `reset`, `cycle` or `off`. A mismatched confirmation returns 409. The audited power tool returns the prior state and BMC reply. |
 | POST | `/hub/api/bmc/:server/serial` | JSON `{host, endpoint}` plus at most one of `key` or `text`. Any signed-in role may read the bounded serial screen where target access permits; sending a key or text needs operator/admin and target access control/full. Input text is printable ASCII without a leading tilde; busy sessions return 409 and the browser has no takeover path. |
 | POST | `/hub/api/memtest` | `{machine_id, transcript}` from one memtest run. Any signed-in role. Parses explicit evidence and, only for a unique locator matching the reviewed component map, returns a draft finding form; it records nothing. |
 | GET | `/api/bmc/health` | Loopback sidecar cache via authenticated kvm-web proxy; includes `configured`, `reachable`, `stale`, `observed_at`, power and firmware. |
@@ -290,7 +290,7 @@ Plan states: `awaiting_approval`, `declined`, `expired` (4 h, or a hub restart),
 
 ### Power supplies and hardware profiles
 
-Served by kvm-hub with the console's sign-in (**exists**; see `docs/HARDWARE-PROFILES.md`). Stored in the hub's state directory as `hardware-profiles.json`. The power supply summary is in each `GET /hub/api/fleet` server as `power_supplies {expected, expected_source, expected_confirmed?, detected, ok, fault, warning, not_detected, unknown, text, source, supplies[{name, status, detail, state}]}`, with `info_needed {open, questions[]}`; the fleet adds `power_supplies {servers_with_fault, servers_short, faults, warnings, expected_unknown}` and `info_needed` (servers with open questions). A supply in fault, or fewer detected than expected, is added to the server's `attention` list.
+Served by kvm-hub with the console's sign-in (**exists**; see `docs/HARDWARE-PROFILES.md`). Stored in the hub's state directory as `hardware-profiles.json`. The power supply summary is in each `GET /hub/api/fleet` server as `power_supplies {desired, desired_source, desired_confirmed?, expected, expected_source, expected_confirmed?, bay_count, bay_count_source, bay_count_confirmed?, detected, installed, assessment, numbering_disagreement, ok, fault, warning, not_detected, unknown, text, source, supplies[{name, status, detail, state}]}`, with `info_needed {open, questions[]}`. `desired` is the reviewed intended installed count (`psu_desired`), independent of physical `bay_count`; the `expected` fields are compatibility aliases; `installed`/`detected` is observed presence and `supplies[]` keeps per-bay presence and health. The fleet adds `power_supplies {servers_with_fault, servers_short, faults, warnings, expected_unknown}` and `info_needed` (servers with open questions). A supply in fault, or fewer installed than the reviewed intent, is added to the server's `attention` list.
 
 | Method | Path | Notes |
 |---|---|---|
@@ -340,9 +340,9 @@ Not a kvm-web JSON API, but part of the contract:
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/api/video/token` | `{url, token, expires_in}` for players that struggle with cookies. Any signed-in role. 60 s, reusable for the HDMI WHEP offer and its session resource (`?token=` appended); `/api/auth/verify` accepts it only for those paths in Caddy's `X-Forwarded-Uri`. The separate webcam viewer requires a signed-in browser session. Bound to the issuing session (ends at sign-out or role change); ≤ 8 per session. (**exists**; see `docs/AUTH.md`) |
-| GET | `/api/video/health` | `{ok, last_frame_age_s}` based on tee mtime |
+| GET | `/api/video/health` | `{ok, last_frame_age_s, capture_mode, capture_mode_state, frame_freshness}`; `ok`/`last_frame_age_s` keep their old boolean/number-or-null types, while mode and freshness separately report trusted capture configuration and heartbeat age (see `docs/VIDEO-HEALTH.md`) |
 | GET | `/api/agent/snapshot` | Authenticated JPEG still from the existing capture process; 503 if missing or older than 3 seconds. |
-| GET | `/api/agent/observation` | Authenticated read-only power LED state and video heartbeat with observation time, input status, `action_in_progress` and the latest memory finding; no BMC inference. |
+| GET | `/api/agent/observation` | Authenticated read-only power LED state and the same video health object with observation time, input status, `action_in_progress` and the latest memory finding; `hardware.capture_device` remains only the local `/dev/video*` probe, with no BMC or remote-capture inference. |
 
 Stall signal for UI: if `last_frame_age_s > 2.5`, show stall banner (replaces guessing from MediaMTX alone).
 

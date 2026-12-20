@@ -37,6 +37,83 @@ several of them is the control role because the global method gate cannot tell t
    server.py, which validates the caller cap and the target's configured access level, picks the
    driver for `x9-lab`, and reads the BMC. Read-level calls are not audited.
 
+### Named BMC reads: `GET /hub/api/bmc/x9-lab/(boot-device|users|network)`
+
+1. Same edge path as the sensor read: `forward_auth`, hub re-resolution, then the route.
+2. Each named read maps to exactly one read-only kvm-mcp tool with a fixed argument set —
+   there is no way to pass a tool name, channel or extra arguments from the browser.
+   `boot-device` follows the sensor rule (any signed-in role); `network` requires operator
+   and `users` requires admin, both enforced with `need()` before any target resolution or
+   driver invocation, so a viewer probing a missing server learns nothing about which
+   servers exist (403, not 404).
+3. The reply is filtered to a fixed field list per route; driver keys outside the reviewed
+   schema never cross the browser boundary. If the result's `server` field does not echo
+   the requested target — a driver or endpoint mixup — the reply is 503, so a read issued
+   against one machine can never deliver another machine's data.
+
+### A timed physical mutation: `POST /hub/api/bmc/x9-lab/identify` with `{"seconds": 15, "confirm": {...}}`
+
+1. Same edge and fresh session path as power — the route ends in `/identify`, so a revoked
+   operator dies at re-check before anything else.
+2. `need("operator")` first; unknown server 404, non-JSON 415. `seconds` must be an integer
+   0–255 — 0 is the honest LED-off request; there is no way to reach the driver's forced
+   continuous mode because the handler always passes `force: false`.
+3. The confirmation echoes `{server, host, seconds, endpoint}` exactly as presented, where
+   endpoint derives from the current target config. Anything else is 409, so a stale page
+   cannot blink a re-aimed machine.
+4. Only then `hub.call("identify_led", ..., caller={"access": "control"})` runs; the control
+   level means a read-only target refuses even an admin, and the call is audited with the
+   operator's console identity. The physical LED itself is outside what software can confirm —
+   the page keeps "LED seen blinking" as a separate human observation field.
+
+### Reviewed-state editing: `POST /hub/api/bmc/x9-lab/boot-device`
+
+1. Fresh session, `need("operator")`, 404/415 ordering as with power. The device must be one
+   of the canonical names (`none` is the clear), `persistent` and `efi` real booleans —
+   separating one-time from persistent and legacy from EFI at the schema, not in prose.
+2. Two independent confirmations. `confirm` echoes server, host, endpoint and the exact
+   requested tuple, derived from the current target config. `reviewed` echoes the override
+   the operator was shown; the hub then re-reads the live override under the shared boot
+   lock (the same lock virtual-media boots serialize on, so an edit cannot interleave with
+   a media boot) and answers 409 with the current state when it no longer matches.
+3. Only then one `set_boot_device` call, an immediate re-read through the same driver, and
+   a reply carrying before/readback. The route never calls power — the response states that
+   the override only arms the next boot. Control-level: read-only targets refuse even an
+   admin before any setter runs; the mutation is audited.
+
+### Per-target fan visibility: `GET /hub/api/bmc/x9-lab/fan-status` and guarded writes `POST .../fan-mode` / `POST .../fan-duty` (PAR14)
+
+1. The read follows the named-read rule: any signed-in role, fixed tool (`get_fan_status`),
+   fixed field list, server echo enforced. On top of the driver read the gateway probes the
+   fan-control sidecar and adds two computed blocks: `ownership` — three-valued `controlled`
+   (true/false/unknown, where an unreachable sidecar is *unknown*, never permission) — and
+   `writes`, the gateway's own eligibility verdict with every blocking reason stated. The
+   panel's dead controls render exactly these reasons, so what is offered and what the hub
+   would accept can never drift apart.
+2. Ownership matching is by target host: a sidecar engaged on a *different* machine is no
+   claim on this one, and a damaged ownership record (`ownership_blocked`) blocks everything.
+   "Avoid a competing writer" means an engaged controller on this target refuses manual
+   mode/duty writes with 409 before any driver write.
+3. The writes mirror reviewed-state editing: fresh session, `need("operator")` before target
+   resolution, 404/415 ordering, exact target-bound `confirm` echo, and a `reviewed` echo of
+   the displayed mode and zone duties re-checked against a fresh `get_fan_status` read under
+   the per-server fan lock. Thermal evidence is a hard gate: the re-read forces fresh samples
+   (`max_age` 0, not the panel's 30-second display cache), an empty or all-unreadable sensor
+   list is no evidence, and the write never runs without it — a duty change without telemetry
+   is flying blind. The mode must be a verified readback: BMCs that cannot report their mode
+   at all (iDRAC 7/8) say so with a driver note, and that note blocks writes rather than
+   letting a cached or never-read value pose as the current setting. Ownership is matched by
+   numeric address, not literal host string, so a DNS-named fleet target and the sidecar's
+   literal IPv4 cannot look like different machines — and an unresolvable name is ambiguous,
+   never a clean bill. Because the sidecar's automatic loop shares no lock with this gateway,
+   ownership is re-probed under the fan lock immediately before the write; a change since the
+   admitting probe is a 409.
+4. Only then one control-level write (`set_fan_mode` / `set_fan_duty`), audited once, and a
+   readback. X9 boards that refuse duty writes answer 409 unsupported (permanent, not a
+   retryable 503). The reply's note repeats what the driver already says: a duty write is an
+   acknowledged command, and on X9 the "duty" readback is only the last value this hub
+   requested — the panel labels it "last requested, not readback".
+
 ### A confirmed mutation: `POST /hub/api/bmc/x9-lab/power` with `{"action": "soft", "confirm": {...}}`
 
 1. Same edge path as the read: `forward_auth`, then the hub.
@@ -45,14 +122,17 @@ several of them is the control role because the global method gate cannot tell t
    open page.
 3. `need("operator")` refuses viewers with 403 before anything else. Unknown server is 404,
    non-JSON is 415, an action outside the five known verbs is 400 — all before any actuator.
-4. The confirmation boundary: the body must echo exactly `{server, host, action, endpoint}` as
-   the fleet view presented them, where endpoint is derived from the *current* target config.
-   Anything else is 409, so a stale or malicious page cannot replay a click onto a re-aimed
-   server.
+4. The confirmation boundary: the Servers page makes the operator type the target's exact name,
+   and the body must echo exactly `{server, host, action, endpoint}` as the fleet view presented
+   them, where endpoint is derived from the *current* target config. Anything else is 409, so a
+   stale or malicious page cannot replay a click onto a re-aimed server.
 5. Only then `hub.call("power", ..., caller={"access": "control"})` runs. kvm-mcp checks the
    caller cap *and* the target's configured access: a target configured `access = read` refuses
    even an admin with 403, and the fake actuator in the tests shows zero invocations (pinned by
-   `test_allowed_global_role_on_read_only_target_is_denied_without_actuator_calls`).
+   `test_allowed_global_role_on_read_only_target_is_denied_without_actuator_calls`). When a
+   `bmc-targets.ini` exists it is the sole source of these per-target levels; the legacy sidecar's
+   `POWER_ACTIONS` setting only shapes the fallback `default` target when no target file exists,
+   so it neither widens a read-only server nor narrows a controllable one.
 6. Because power is a control-level tool, the call — success or post-dispatch failure — is
    written to the hub audit log with the actor's console identity.
 
