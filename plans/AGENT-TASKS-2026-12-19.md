@@ -1027,7 +1027,8 @@
 
 <a id="del04"></a>
 
-- [ ] **DEL04 · Model exclusive reservations and crash recovery** · P3 · After [DEL03](#del03)
+- [x] **DEL04 · Model exclusive reservations and crash recovery** · P3 · After [DEL03](#del03)
+  - **2026-12-20** [DEL04 #251](https://github.com/ShadoHax/ie421fa26/issues/251) · Offline on `codex/251-reservation-recovery`. A simulated identify step shares target locks with manual operations and reconciles uncertain outcomes by reading only. R14 and separate action approvals remain open. [Module](../group_07_project-main/services/kvm-hub/delegation_reservations.py) · [Tests](../group_07_project-main/tests/test_delegation_reservations.py) · [Offline contract](../group_07_project-main/docs/DELEGATION.md)
   - **Implement** — Prototype transactional step IDs, target leases, budget reservations and audit intent with a fake executor. Include manual operation contention, cancellation and restart after dispatch. Limit examples to a timed identify LED and separately reviewed planned-start design.
   - **Verify** — Test competing run, audit unavailable, lost reply, stale shutdown record, takeover and actor demotion. Unknown outcome triggers reconciliation reads only. Keep production dispatch disconnected.
   - **Write up** — Concurrency trace and separate owner gates for each future action.
