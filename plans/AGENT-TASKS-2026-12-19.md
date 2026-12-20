@@ -302,7 +302,7 @@
 
 <a id="vid02"></a>
 
-- [ ] **VID02 · Keep valid remote capture selectable** · P1 · After [VID01](#vid01), [UI04](#ui04)
+- [x] **VID02 · Keep valid remote capture selectable** · P1 · After [VID01](#vid01), [UI04](#ui04)
   - **Implement** — In `web/app.js`, `web/overview.js` and `web/console_status.js` replace use of local device absence as proof that all capture is absent. Preserve explicit BMC selection and refuse HID for an unrelated mapped host.
   - **Verify** — `make test-frontend` with two BMCs and remote-only capture. Show fresh, stale, recovering, unlinked and unavailable states without a misleading no-camera warning.
   - **Write up** — Picker and fallback behavior across all five states.

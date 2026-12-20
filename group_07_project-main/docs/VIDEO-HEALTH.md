@@ -55,3 +55,33 @@ with a stand-in producer, so the timeline below is pinned offline rather than as
 
 Measuring the resulting stale interval against the real hardware timing budget (T6) remains a
 manual acceptance step; the offline fixture proves ordering and exclusivity, not real-time latency.
+
+## Console picker and fallback behavior (VID02)
+
+`web/capture_eligibility.js` holds the single pure eligibility function; the picker in
+`web/app.js`, the overview badge in `web/overview.js` and the alerts in
+`web/console_status.js` all read capture availability through it. The local device probe
+(`hardware.capture_device`) is never treated as proof that capture is absent: in remote mode
+there is no local device by design, and in webcam mode the pipeline is the room camera, never
+server capture. Across the five states:
+
+- **fresh** — frames arriving: capture stays selectable, the stage reports the connection.
+- **stale** — frames arrived but are old: capture stays selectable; freshness is the heartbeat's
+  own answer and outranks the device probe even in local mode.
+- **recovering** — a configured pipeline (local or remote) with no trustworthy heartbeat yet:
+  capture stays selectable because the pipeline may be starting; the stage blames the pipeline
+  ("has not written a frame"), never a missing camera.
+- **unavailable** — nothing configured, an invalid mode, a webcam-only pipeline, or local mode
+  with no device (the one case where the probe is evidence): the picker drops the hub-capture
+  choice and the stage says why. With several BMCs and no default the picker asks for a server
+  instead of calling BMC video unavailable.
+- **unknown** — video health not read yet (startup): capture is not ruled out, stays selectable
+  while evidence arrives.
+
+Explicit server selection is preserved throughout: a `#console=<server>` choice is never
+rewritten by capture evidence, and a target the capture hardware is not cabled to (the rack
+layout's machine mapping) still gets no capture video or HID — eligibility answers whether the
+pipeline exists, the mapping answers which machine it shows. HID input remains refused for any
+target other than the mapped machine. A backend older than VID01 carries neither capture_mode
+nor frame_freshness; eligibility then reads the legacy shape exactly the way the old client did,
+except that arrived frames still outrank the probe.

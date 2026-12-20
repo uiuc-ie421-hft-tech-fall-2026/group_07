@@ -400,7 +400,7 @@
 
 <a id="vid02"></a>
 
-- [ ] **VID02 · Keep valid remote capture selectable** · P1 · After [VID01](#vid01), [UI04](#ui04)
+- [x] **VID02 · Keep valid remote capture selectable** · P1 · After [VID01](#vid01), [UI04](#ui04)
   - **Open** — [`web/video_link.js`](../group_07_project-main/web/video_link.js) · [`tests/frontend/app.test.cjs`](../group_07_project-main/tests/frontend/app.test.cjs) · [Short card](AGENT-TASKS-2026-12-19.md#vid02)
   - **Baseline** — `node --test tests/frontend/app.test.cjs`
   - **Implement** — In `web/app.js`, `web/overview.js` and `web/console_status.js` replace use of local device absence as proof that all capture is absent. Preserve explicit BMC selection and refuse HID for an unrelated mapped host.
