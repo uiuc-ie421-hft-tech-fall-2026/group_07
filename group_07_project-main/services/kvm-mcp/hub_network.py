@@ -847,7 +847,7 @@ def apply(config, runner=default_runner, execute=True):
 # production change. The CLI requires both --lab and a roles file containing "lab": true.
 
 ISOLATION_RULE_COMMENT = "kvm-hub-isolation"
-ISOLATION_SCHEMA = "kvm-hub-isolation-v1"
+ISOLATION_SCHEMA = "kvm-hub-isolation-v2"
 ISOLATION_COMMANDS = {"ipv4": "iptables", "ipv6": "ip6tables"}
 ROLE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 
@@ -865,15 +865,29 @@ def netfilter(family, *args):
 
 
 def forward_entries(output):
-    """FORWARD rules from `iptables -S FORWARD` as token lists, in chain order."""
+    """FORWARD rules from `iptables -S FORWARD` as token lists, in chain order.
+
+    The command's output has a fixed shape: one `-P FORWARD <target>` policy line followed by
+    nonempty `-A FORWARD` rule lines. Anything else is evidence that the input is not the chain
+    dump rollback believes it is interpreting, so it is rejected rather than silently ignored.
+    """
     entries = []
-    for line in (output or "").splitlines():
+    lines = (output or "").splitlines()
+    if not lines:
+        raise NetworkError("netfilter rule output has no -P FORWARD policy line")
+    for line_number, line in enumerate(lines, 1):
         try:
             tokens = shlex.split(line)
-        except ValueError:
+        except ValueError as error:
+            raise NetworkError(f"netfilter rule output has an unparseable line: {line[:120]!r}") from error
+        if line_number == 1:
+            if len(tokens) != 3 or tokens[:2] != ["-P", "FORWARD"] or not tokens[2]:
+                raise NetworkError("netfilter rule output has no -P FORWARD policy line")
             continue
-        if tokens[:2] == ["-A", "FORWARD"]:
+        if len(tokens) > 2 and tokens[:2] == ["-A", "FORWARD"]:
             entries.append(tokens[2:])
+            continue
+        raise NetworkError(f"netfilter rule output has an unexpected line: {line[:120]!r}")
     return entries
 
 
@@ -898,6 +912,11 @@ def parse_isolation_entries(entries):
             continue
         owned.append(dict(rule, position=position, unrelated_before=unrelated_before))
     return owned
+
+
+def unrelated_entries(entries):
+    """The complete ordered subsequence of rules rollback must not reinterpret or move."""
+    return [list(tokens) for tokens in entries if isolation_rule(tokens) is None]
 
 
 def isolation_spec(key):
@@ -1038,8 +1057,69 @@ def _isolation_snapshot(entries_by_family):
             previous.append({"ordinal": ordinal, "unrelated_before": item["unrelated_before"],
                              "key": list(item["key"]) if item["key"] else None,
                              "spec": list(item["spec"])})
-        families[family] = {"previous": previous}
+        families[family] = {"previous": previous, "unrelated": unrelated_entries(entries)}
     return {"schema": ISOLATION_SCHEMA, "families": families}
+
+
+def _valid_state_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def validate_isolation_state(state, path):
+    """Fully validate both families and every recorded entry before netfilter is touched.
+
+    Rollback deletes the current owned rules before interpreting the previous entries, so any
+    defect in the snapshot must be caught here — a state missing a family, a malformed ordinal,
+    an inconsistent key/spec pair, a malformed unrelated-rule sequence or a non-string spec token
+    must never survive past the first mutation. Legacy schema versions fail closed here rather
+    than being interpreted as if their positional information had the v2 meaning.
+    """
+    label = f"isolation state {path}"
+    if not isinstance(state, dict) or state.get("schema") != ISOLATION_SCHEMA \
+            or not isinstance(state.get("families"), dict):
+        raise NetworkError(f"{label} is not a {ISOLATION_SCHEMA} snapshot")
+    families = state["families"]
+    for family in ("ipv4", "ipv6"):
+        table = families.get(family)
+        if not isinstance(table, dict) or not isinstance(table.get("previous"), list) \
+                or not isinstance(table.get("unrelated"), list):
+            raise NetworkError(f"{label} has no valid {family} previous/unrelated-rule table")
+        unrelated = table["unrelated"]
+        for index, spec in enumerate(unrelated):
+            where = f"{label} {family} unrelated entry {index}"
+            if not isinstance(spec, list) or not spec \
+                    or any(not isinstance(token, str) or not token for token in spec):
+                raise NetworkError(f"{where} has no valid spec")
+            if isolation_rule(spec) is not None:
+                raise NetworkError(f"{where} is not an unrelated rule")
+        ordinals = []
+        for index, item in enumerate(table["previous"]):
+            where = f"{label} {family} entry {index}"
+            if not isinstance(item, dict):
+                raise NetworkError(f"{where} is not an object")
+            if not _valid_state_int(item.get("ordinal")):
+                raise NetworkError(f"{where} has no valid ordinal")
+            if not _valid_state_int(item.get("unrelated_before")):
+                raise NetworkError(f"{where} has no valid unrelated_before")
+            if item["unrelated_before"] > len(unrelated):
+                raise NetworkError(f"{where} unrelated_before exceeds the recorded unrelated rules")
+            spec = item.get("spec")
+            if not isinstance(spec, list) or not spec \
+                    or any(not isinstance(token, str) or not token for token in spec):
+                raise NetworkError(f"{where} has no valid spec")
+            parsed = isolation_rule(spec)
+            if parsed is None or not parsed["well_formed"]:
+                raise NetworkError(f"{where} spec is not a well-formed owned isolation rule")
+            if item.get("key") != list(parsed["key"]):
+                raise NetworkError(f"{where} key does not exactly match its spec")
+            ordinals.append(item["ordinal"])
+        if sorted(ordinals) != list(range(len(ordinals))):
+            raise NetworkError(f"{label} {family} ordinals are not a contiguous ordering from zero")
+        ordered = sorted(table["previous"], key=lambda item: item["ordinal"])
+        if any(left["unrelated_before"] > right["unrelated_before"]
+               for left, right in zip(ordered, ordered[1:])):
+            raise NetworkError(f"{label} {family} unrelated_before counts are not in chain order")
+    return state
 
 
 def load_isolation_state(path):
@@ -1047,10 +1127,36 @@ def load_isolation_state(path):
         state = json.loads(Path(path).read_text())
     except (OSError, ValueError) as error:
         raise NetworkError(f"isolation state {path}: {error}") from error
-    if not isinstance(state, dict) or state.get("schema") != ISOLATION_SCHEMA \
-            or not isinstance(state.get("families"), dict):
-        raise NetworkError(f"isolation state {path} is not a {ISOLATION_SCHEMA} snapshot")
-    return state
+    return validate_isolation_state(state, path)
+
+
+def _write_isolation_state(path, state, label):
+    """Write one snapshot with file and directory synchronization before it is relied upon."""
+    path = Path(path)
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with temporary.open("w", encoding="utf-8") as output:
+            output.write(json.dumps(state, indent=1, sort_keys=True) + "\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    except OSError as error:
+        raise NetworkError(f"{label}: {error}") from error
+    # The directory entry is crash state too. This is best-effort because some platforms and
+    # filesystems do not permit opening or fsyncing a directory; the replace itself has already
+    # succeeded by this point and must not be retroactively treated as a write failure.
+    try:
+        directory_fd = os.open(str(path.parent), os.O_RDONLY)
+    except (AttributeError, OSError):
+        return
+    try:
+        try:
+            os.fsync(directory_fd)
+        except OSError:
+            pass
+    finally:
+        os.close(directory_fd)
 
 
 def prepare_isolation_state(path, entries_by_family):
@@ -1061,21 +1167,16 @@ def prepare_isolation_state(path, entries_by_family):
     except NetworkError:
         if path.exists():
             raise
-    state = _isolation_snapshot(entries_by_family)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(path.name + ".tmp")
-        temporary.write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
-        os.replace(temporary, path)
-    except OSError as error:
-        raise NetworkError(f"isolation state {path}: {error}") from error
+    state = validate_isolation_state(_isolation_snapshot(entries_by_family), path)
+    _write_isolation_state(path, state, f"isolation state {path}")
     return state, True
 
 
 def _delete_owned_rules(family, entries, run):
+    """Delete owned rules by their exact specifications, never by a stale numbered position."""
     owned = parse_isolation_entries(entries)
     for item in sorted(owned, key=lambda rule: rule["position"], reverse=True):
-        run(family, "-D", "FORWARD", str(item["position"] + 1))
+        run(family, "-D", "FORWARD", *item["spec"])
 
 
 def _replace_owned_rules(family, entries, keys, run):
@@ -1118,29 +1219,62 @@ def apply_isolation_policy(role_interfaces, found, state_path, run=netfilter):
             "errors": verification["errors"]}
 
 
-def rollback_isolation_policy(state_path, run=netfilter):
-    """Restore the owned rules recorded before apply while leaving every unrelated rule alone."""
+def rollback_isolation_policy(state_path, run=netfilter, journal_path=None):
+    """Restore the owned rules recorded before apply while leaving every unrelated rule alone.
+
+    The snapshot is validated in full — both families, every entry's shape, types, key/spec
+    consistency, integer ordering and unrelated-rule sequence — and both current chains are read
+    before the first mutation, so a malformed or incomplete state and an unreadable family are
+    refused with zero netfilter changes. The current unrelated subsequence must then exactly
+    equal the snapshot's ordered unrelated sequence. If it was reordered, replaced, extended or
+    truncated, rollback refuses before journaling or mutating because the recorded positions no
+    longer denote the same chain. A malformed current owned rule is likewise refused because a
+    v2 snapshot cannot represent it as a well-formed previous rule. The pre-rollback chains are
+    journaled next to the state file before mutating, so a rollback that fails halfway can itself
+    be undone with `--state <journal>`.
+
+    Current owned rules are deleted by exact rule specification rather than numbered chain
+    position, so position shifts among owned rules cannot cause an unrelated rule at a stale
+    number to be deleted. Rollback is nevertheless not atomic: within each family the current
+    owned rules are deleted before the recorded ones are inserted, a failure in between leaves
+    the family partially restored, and a concurrent external writer can still interleave after
+    the premutation equality check. The journal is the recovery boundary; there is no
+    transactional netfilter primitive or cross-writer locking here.
+    """
     state = load_isolation_state(state_path)
-    changed = {}
+    entries_by_family, before_by_family = {}, {}
     for family in ("ipv4", "ipv6"):
         try:
             output = run(family, "-S", "FORWARD")
         except NetworkError as error:
             raise NetworkError(f"{family} FORWARD rules are unreadable during rollback: {error}") from error
-        entries = forward_entries(output)
-        before = [" ".join(item["spec"]) for item in parse_isolation_entries(entries)]
-        _delete_owned_rules(family, entries, run)
-        previous = sorted(state["families"].get(family, {}).get("previous", []),
-                          key=lambda item: item["ordinal"])
+        entries_by_family[family] = forward_entries(output)
+        before_by_family[family] = [" ".join(item["spec"])
+                                    for item in parse_isolation_entries(entries_by_family[family])]
+    for family in ("ipv4", "ipv6"):
+        expected = state["families"][family]["unrelated"]
+        current = unrelated_entries(entries_by_family[family])
+        if current != expected:
+            raise NetworkError(f"{family} FORWARD unrelated rules changed since isolation state {state_path}; "
+                               "refusing rollback because recorded positions are no longer exact")
+    journal = Path(journal_path) if journal_path else Path(str(state_path) + ".before-rollback")
+    # The recovery journal is itself a rollback input. Validate the generated snapshot before
+    # writing it so an unrepresentable current chain (for example a malformed owned rule) fails
+    # closed here rather than leaving a journal that a later recovery would refuse.
+    journal_state = validate_isolation_state(_isolation_snapshot(entries_by_family), journal)
+    _write_isolation_state(journal, journal_state, f"isolation rollback journal {journal}")
+    changed = {}
+    for family in ("ipv4", "ipv6"):
+        _delete_owned_rules(family, entries_by_family[family], run)
+        previous = sorted(state["families"][family]["previous"], key=lambda item: item["ordinal"])
         for item in previous:
-            position = int(item["unrelated_before"]) + int(item["ordinal"]) + 1
-            spec = [str(token) for token in item["spec"]]
-            run(family, "-I", "FORWARD", str(position), *spec)
+            position = item["unrelated_before"] + item["ordinal"] + 1
+            run(family, "-I", "FORWARD", str(position), *item["spec"])
         after_output = run(family, "-S", "FORWARD")
         after = [" ".join(item["spec"]) for item in parse_isolation_entries(forward_entries(after_output))]
-        changed[family] = before != after
+        changed[family] = before_by_family[family] != after
     return {"action": "rollback", "schema": ISOLATION_SCHEMA, "state": str(state_path),
-            "changed": changed}
+            "journal": str(journal), "changed": changed}
 
 
 def load_isolation_roles(path):
