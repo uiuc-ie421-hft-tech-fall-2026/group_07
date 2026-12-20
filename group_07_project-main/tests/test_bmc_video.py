@@ -1653,12 +1653,15 @@ class ReloadTest(BridgeCase):
         return json.loads(text)
 
     async def test_zero_eligible_targets_idle_with_an_empty_list_and_http_refusals(self):
+        incompatible = await FakeBmc().start(self, "192.0.2.4")
         _, process_request = await self.serve_ini(target_ini("dell", "192.0.2.4", driver="dell"))
         self.assertEqual(await self.servers(process_request), {"servers": [], "default": None})
         for path in ("/bmc-video-ready", "/bmc-vnc", "/bmc-vnc?server=dell"):
             with self.subTest(path=path):
                 self.assertEqual(await process_request(FakeConnection(), request(path)),
                                  (404, "No BMC server supports the ATEN web console"))
+        self.assertEqual(self.logins, [], "an incompatible driver must not start an ATEN login")
+        self.assertEqual(incompatible.sessions, [], "an incompatible driver must not receive ATEN traffic")
 
     async def test_a_target_added_after_startup_is_served_without_a_restart(self):
         handler, process_request = await self.serve_ini(None)  # the INI is absent at first

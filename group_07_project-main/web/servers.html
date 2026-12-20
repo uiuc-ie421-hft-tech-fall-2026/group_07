@@ -4,16 +4,18 @@
     <meta charset="utf-8" />
     <title>Servers · Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <script src="ui_prefs.js?v=screen1"></script>
-    <link rel="stylesheet" href="styles.css?v=wake1" />
+    <script src="ui_prefs.js?v=temp1"></script>
+    <link rel="stylesheet" href="styles.css?v=vitals1" />
     <script src="poll.js?v=snap2" defer></script>
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <script src="ai_banner.js?v=psu1" defer></script>
     <script src="hardware_ui.js?v=smbios1" defer></script>
     <script src="page_controls.js?v=layout1" defer></script>
-    <script src="servers.js?v=memtest1" defer></script>
+    <script src="server_vitals.js?v=vitals1" defer></script>
+    <script src="servers.js?v=vitals1" defer></script>
     <script src="serial.js?v=2" defer></script>
     <script src="routine.js?v=layout1" defer></script>
+    <script src="server_info.js?v=par11-1" defer></script>
     <script src="vmedia_boot_evidence.js?v=boot2" defer></script>
     <script src="vmedia.js?v=boot2" defer></script>
     <script src="screen_read.js?v=screen1" defer></script>
@@ -168,7 +170,9 @@
           <h1 id="selected-heading" tabindex="-1">Selected server</h1>
           <a id="show-all-servers" href="/servers.html" class="fleet-topbar-link">Show all servers</a>
         </div>
+        <dl id="selected-vitals" class="vitals-strip" aria-label="Selected server vitals" aria-live="polite" hidden></dl>
         <div id="selected-card" aria-live="polite"></div>
+        <div id="server-info-panel" class="server-info-panel" aria-label="Server information" hidden></div>
         <details id="serial-panel" class="summary-card">
           <summary>Serial over LAN</summary>
           <p class="summary-meta">Each request opens a short IPMI session. Enable serial redirection in BIOS first.</p>

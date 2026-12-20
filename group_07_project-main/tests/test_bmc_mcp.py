@@ -28,11 +28,18 @@ SERVICE = ROOT / "services/kvm-mcp"
 FAKE_IPMITOOL = Path(__file__).resolve().parent / "fixtures/fake_ipmitool.py"
 sys.path.insert(0, str(SERVICE))
 
+import clock_inventory  # noqa: E402
 import alert_inventory  # noqa: E402
 import detect  # noqa: E402
 import ipmi  # noqa: E402
 import network_inventory  # noqa: E402
 import read_adapter  # noqa: E402
+import service_inventory  # noqa: E402
+import identity_policy
+import post_codes
+import power_inventory  # noqa: E402
+import storage_inventory  # noqa: E402
+import threshold_inventory  # noqa: E402
 import server  # noqa: E402
 import sol  # noqa: E402
 import supermicro  # noqa: E402
@@ -581,6 +588,226 @@ class ReadAdapterTest(unittest.TestCase):
                 raise self.value
             return self.value
 
+    class ThresholdDriver:
+        def __init__(self, value):
+            self.value = value
+            self.calls = 0
+
+        def threshold_inventory(self):
+            self.calls += 1
+            if isinstance(self.value, Exception):
+                raise self.value
+            return self.value
+
+    def test_x10_threshold_fixture_is_supported_allowlisted_and_secret_free(self):
+        fixture = self.fixture("x10-thresholds.json")
+        driver = self.ThresholdDriver(fixture["raw"])
+        result = threshold_inventory.read_threshold_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], clock=lambda: 1700000000.25)
+        output = result.as_dict()
+        self.assert_exact_result_shape(output)
+        self.assertEqual(output["status"], "supported")
+        self.assertEqual(output["operation"], fixture["operation"])
+        self.assertEqual(output["fields"], fixture["expected_fields"])
+        self.assertNotIn("fixture-secret", json.dumps(output))
+        self.assertEqual(driver.calls, 1)
+
+    def test_threshold_policy_denial_and_capability_absence_are_bounded(self):
+        fixture = self.fixture("x10-thresholds.json")
+        driver = self.ThresholdDriver(fixture["raw"])
+        denied = threshold_inventory.read_threshold_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], permitted=False,
+            clock=lambda: 1700000000.25)
+        self.assertEqual((denied.status, denied.reason), ("denied", "policy_denied"))
+        absent = threshold_inventory.read_threshold_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], supported=False,
+            clock=lambda: 1700000000.25)
+        self.assertEqual((absent.status, absent.reason), ("unsupported", "capability_absent"))
+        self.assertEqual(driver.calls, 0)
+
+    class StorageDriver:
+        def __init__(self, value):
+            self.value = value
+            self.calls = 0
+
+        def storage_inventory(self):
+            self.calls += 1
+            if isinstance(self.value, Exception):
+                raise self.value
+            return self.value
+
+    def test_x10_storage_fixture_is_supported_allowlisted_and_secret_free(self):
+        fixture = self.fixture("x10-storage.json")
+        driver = self.StorageDriver(fixture["raw"])
+        result = storage_inventory.read_storage_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], clock=lambda: 1700000000.25)
+        output = result.as_dict()
+        self.assert_exact_result_shape(output)
+        self.assertEqual(output["status"], "supported")
+        self.assertEqual(output["operation"], fixture["operation"])
+        self.assertEqual(output["fields"], fixture["expected_fields"])
+        self.assertNotIn("fixture-secret", json.dumps(output))
+        self.assertEqual(driver.calls, 1)
+
+    def test_storage_policy_denial_and_capability_absence_are_bounded(self):
+        fixture = self.fixture("x10-storage.json")
+        driver = self.StorageDriver(fixture["raw"])
+        denied = storage_inventory.read_storage_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], permitted=False,
+            clock=lambda: 1700000000.25)
+        self.assertEqual((denied.status, denied.reason), ("denied", "policy_denied"))
+        absent = storage_inventory.read_storage_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], supported=False,
+            clock=lambda: 1700000000.25)
+        self.assertEqual((absent.status, absent.reason), ("unsupported", "capability_absent"))
+        self.assertEqual(driver.calls, 0)
+
+    class PowerInventoryDriver:
+        def __init__(self, value):
+            self.value = value
+            self.calls = 0
+
+        def power_inventory(self):
+            self.calls += 1
+            if isinstance(self.value, Exception):
+                raise self.value
+            return self.value
+
+    def test_x10_power_inventory_fixture_is_supported_allowlisted_and_secret_free(self):
+        fixture = self.fixture("x10-power-inventory.json")
+        driver = self.PowerInventoryDriver(fixture["raw"])
+        result = power_inventory.read_power_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], clock=lambda: 1700000000.25)
+        output = result.as_dict()
+        self.assert_exact_result_shape(output)
+        self.assertEqual(output["status"], "supported")
+        self.assertEqual(output["operation"], fixture["operation"])
+        self.assertEqual(output["fields"], fixture["expected_fields"])
+        self.assertNotIn("fixture-secret", json.dumps(output))
+        self.assertEqual(driver.calls, 1)
+
+    def test_power_inventory_policy_denial_and_capability_absence_are_bounded(self):
+        fixture = self.fixture("x10-power-inventory.json")
+        driver = self.PowerInventoryDriver(fixture["raw"])
+        denied = power_inventory.read_power_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], permitted=False,
+            clock=lambda: 1700000000.25)
+        self.assertEqual((denied.status, denied.reason), ("denied", "policy_denied"))
+        absent = power_inventory.read_power_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], supported=False,
+            clock=lambda: 1700000000.25)
+        self.assertEqual((absent.status, absent.reason), ("unsupported", "capability_absent"))
+        self.assertEqual(driver.calls, 0)
+
+    class IdentityPolicyDriver:
+        def __init__(self, value):
+            self.value = value
+            self.calls = 0
+
+        def identity_policy(self):
+            self.calls += 1
+            if isinstance(self.value, Exception):
+                raise self.value
+            return self.value
+
+    def test_x10_identity_policy_fixture_is_supported_allowlisted_and_secret_free(self):
+        fixture = self.fixture("x10-identity-policy.json")
+        driver = self.IdentityPolicyDriver(fixture["raw"])
+        result = identity_policy.read_identity_policy(
+            driver, server=fixture["server"], driver_family=fixture["driver"], clock=lambda: 1700000000.25)
+        output = result.as_dict()
+        self.assert_exact_result_shape(output)
+        self.assertEqual(output["status"], "supported")
+        self.assertEqual(output["operation"], fixture["operation"])
+        self.assertEqual(output["fields"], fixture["expected_fields"])
+        self.assertNotIn("fixture-secret", json.dumps(output))
+        self.assertEqual(driver.calls, 1)
+
+    def test_identity_policy_denial_and_capability_absence_are_bounded(self):
+        fixture = self.fixture("x10-identity-policy.json")
+        driver = self.IdentityPolicyDriver(fixture["raw"])
+        denied = identity_policy.read_identity_policy(
+            driver, server=fixture["server"], driver_family=fixture["driver"], permitted=False,
+            clock=lambda: 1700000000.25)
+        self.assertEqual((denied.status, denied.reason), ("denied", "policy_denied"))
+        absent = identity_policy.read_identity_policy(
+            driver, server=fixture["server"], driver_family=fixture["driver"], supported=False,
+            clock=lambda: 1700000000.25)
+        self.assertEqual((absent.status, absent.reason), ("unsupported", "capability_absent"))
+        self.assertEqual(driver.calls, 0)
+
+    class PostCodesDriver:
+        def __init__(self, value):
+            self.value = value
+            self.calls = 0
+
+        def post_codes(self):
+            self.calls += 1
+            if isinstance(self.value, Exception):
+                raise self.value
+            return self.value
+
+    def test_x10_post_codes_fixture_is_supported_and_allowlisted(self):
+        fixture = self.fixture("x10-post-codes.json")
+        driver = self.PostCodesDriver(fixture["raw"])
+        result = post_codes.read_post_codes(
+            driver, server=fixture["server"], driver_family=fixture["driver"], clock=lambda: 1700000000.25)
+        output = result.as_dict()
+        self.assert_exact_result_shape(output)
+        self.assertEqual(output["status"], "supported")
+        self.assertEqual(output["fields"], fixture["expected_fields"])
+        self.assertEqual(driver.calls, 1)
+
+    def test_post_codes_denial_and_capability_absence_are_bounded(self):
+        fixture = self.fixture("x10-post-codes.json")
+        driver = self.PostCodesDriver(fixture["raw"])
+        denied = post_codes.read_post_codes(
+            driver, server=fixture["server"], driver_family=fixture["driver"], permitted=False,
+            clock=lambda: 1700000000.25)
+        self.assertEqual((denied.status, denied.reason), ("denied", "policy_denied"))
+        absent = post_codes.read_post_codes(
+            driver, server=fixture["server"], driver_family=fixture["driver"], supported=False,
+            clock=lambda: 1700000000.25)
+        self.assertEqual((absent.status, absent.reason), ("unsupported", "capability_absent"))
+        self.assertEqual(driver.calls, 0)
+
+    class ServiceDriver:
+        def __init__(self, value):
+            self.value = value
+            self.calls = 0
+
+        def service_inventory(self):
+            self.calls += 1
+            if isinstance(self.value, Exception):
+                raise self.value
+            return self.value
+
+    def test_x10_service_fixture_is_supported_allowlisted_and_secret_free(self):
+        fixture = self.fixture("x10-services.json")
+        driver = self.ServiceDriver(fixture["raw"])
+        result = service_inventory.read_service_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], clock=lambda: 1700000000.25)
+        output = result.as_dict()
+        self.assert_exact_result_shape(output)
+        self.assertEqual(output["status"], "supported")
+        self.assertEqual(output["operation"], fixture["operation"])
+        self.assertEqual(output["fields"], fixture["expected_fields"])
+        self.assertNotIn("fixture-secret", json.dumps(output))
+        self.assertEqual(driver.calls, 1)
+
+    def test_service_inventory_policy_denial_and_capability_absence_are_bounded(self):
+        fixture = self.fixture("x10-services.json")
+        driver = self.ServiceDriver(fixture["raw"])
+        denied = service_inventory.read_service_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], permitted=False,
+            clock=lambda: 1700000000.25)
+        self.assertEqual((denied.status, denied.reason), ("denied", "policy_denied"))
+        absent = service_inventory.read_service_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], supported=False,
+            clock=lambda: 1700000000.25)
+        self.assertEqual((absent.status, absent.reason), ("unsupported", "capability_absent"))
+        self.assertEqual(driver.calls, 0)
+
     def fixture(self, name):
         return json.loads((self.FIXTURES / name).read_text())
 
@@ -644,6 +871,69 @@ class ReadAdapterTest(unittest.TestCase):
         fixture = self.fixture("x9-power.json")
         result, driver = self.power_result(fixture, permitted=False)
         self.assertEqual((result.status, result.reason), ("denied", "policy_denied"))
+        self.assertEqual(driver.calls, 0)
+
+
+    class ClockDriver:
+        def __init__(self, payload):
+            self.payload = payload
+            self.calls = 0
+
+        def clock_inventory(self, include_details=False):
+            self.calls += 1
+            return self.payload
+
+    def clock_result(self, fixture, **overrides):
+        driver = self.ClockDriver(fixture["raw"])
+        result = clock_inventory.read_clock_inventory(
+            driver,
+            server=fixture["server"],
+            driver_family=fixture["driver"],
+            clock=lambda: 1700000000.25,
+            **overrides,
+        )
+        return result, driver
+
+    def test_x10_clock_fixture_is_supported_and_allowlisted(self):
+        fixture = self.fixture("x10-clock.json")
+        result, driver = self.clock_result(fixture)
+        output = result.as_dict()
+        self.assert_exact_result_shape(output)
+        self.assertEqual(output["status"], "supported")
+        self.assertEqual(output["fields"], fixture["expected_fields"])
+        self.assertEqual(driver.calls, 1)
+        self.assertNotIn("fixture-secret", json.dumps(output))
+
+    def test_clock_policy_denial_and_missing_clock_are_bounded(self):
+        fixture = self.fixture("x10-clock.json")
+        result, driver = self.clock_result(fixture, permitted=False)
+        self.assertEqual((result.status, result.reason), ("denied", "policy_denied"))
+        self.assertEqual(driver.calls, 0)
+
+        payload = json.loads(json.dumps(fixture["raw"]))
+        payload["clock"].pop("local_time")
+        result = clock_inventory.read_clock_inventory(
+            self.ClockDriver(payload), server=fixture["server"], driver_family=fixture["driver"],
+            clock=lambda: 1700000000.25)
+        output = result.as_dict()
+        self.assertEqual((output["status"], output["reason"]), ("partial", "missing_fields"))
+        self.assertEqual(output["missing"], ["clock.local_time"])
+        self.assertNotIn("fixture-secret", json.dumps(output))
+
+    def test_clock_inventory_capability_absent_invokes_no_driver(self):
+        fixture = self.fixture("x10-clock.json")
+        result, driver = self.clock_result(fixture, supported=False)
+        self.assertEqual((result.status, result.reason), ("unsupported", "capability_absent"))
+        self.assertEqual(driver.calls, 0)
+
+
+    def test_clock_capability_report_is_honored_before_driver_invocation(self):
+        fixture = self.fixture("x10-clock.json")
+        driver = self.ClockDriver(fixture["raw"])
+        driver.capabilities = lambda: {"clock_inventory": False}
+        result = clock_inventory.read_clock_inventory(
+            driver, server=fixture["server"], driver_family=fixture["driver"], clock=lambda: 1700000000.25)
+        self.assertEqual((result.status, result.reason), ("unsupported", "capability_absent"))
         self.assertEqual(driver.calls, 0)
 
     def test_missing_required_property_is_partial_and_preserves_safe_fields(self):

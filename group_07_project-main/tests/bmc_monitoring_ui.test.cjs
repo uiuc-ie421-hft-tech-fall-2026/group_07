@@ -153,9 +153,90 @@ test("DIMM view surfaces stale health and tolerates duplicate and unparseable se
   assert.match(h.health.textContent, /reachable.*stale.*observed 2026-11-15T12:00:00Z/);
   assert.equal(h.health.dataset.tone, "warn");
   assert.equal(h.dimms.children.length, 2);
-  assert.match(text(h.dimms.children[0]), /CPU0_DIMM_A1 · Memory Temperature.*52 Cel.*warning/);
-  assert.match(text(h.dimms.children[1]), /CPU0_DIMM_A1 · Memory Temperature.*47 Cel.*ok/);
+  assert.match(text(h.dimms.children[0]), /CPU0_DIMM_A1 · Memory Temperature.*52 Cel.*warning.*stale/);
+  assert.match(text(h.dimms.children[1]), /CPU0_DIMM_A1 · Memory Temperature.*47 Cel.*ok.*stale/);
+  assert.equal(h.dimms.children[0].dataset.stale, "true");
+  assert.equal(h.sensors.children[0].dataset.stale, "true");
   assert.equal(h.sensors.children.length, 8);
+});
+
+test("absent sensors render unavailable and exclude bogus DIMM readings", async () => {
+  const h = await harness(true, { "/api/bmc/sensors": { sensors: [
+    { id: "dimm-a1", name: "Memory Temperature", locator: "CPU0_DIMM_A1", value: 47, unit: "Cel", status: "ok" },
+    { id: "dimm-b1", name: "Memory Temperature", locator: "CPU0_DIMM_B1", value: null, unit: "Cel", status: "unknown", state: "absent" },
+    { id: "dimm-b2", name: "Memory Temperature", locator: "CPU0_DIMM_B2", value: 99, unit: "Cel", status: "unknown", state: "absent" },
+    { id: "exhaust", name: "Exhaust", value: 30, unit: "Cel", status: "unavailable" },
+    { name: "PS1 Status", value: null, status: "ok" },
+  ] } });
+  assert.equal(h.dimms.children.length, 1);
+  assert.match(text(h.dimms.children[0]), /CPU0_DIMM_A1 · Memory Temperature.*47 Cel.*ok/);
+  assert.equal(text(h.sensors.children[1]), "Memory Temperature | unavailable | absent");
+  assert.equal(h.sensors.children[1].dataset.tone, "unknown");
+  assert.equal(text(h.sensors.children[2]), "Memory Temperature | unavailable | absent");
+  assert.equal(text(h.sensors.children[3]), "Exhaust | unavailable | unavailable");
+  assert.equal(text(h.sensors.children[4]), "PS1 Status | — | ok");
+});
+
+test("per-row stale badge turns on when health.stale is true and clears when false", async () => {
+  const tab = { hidden: false };
+  const panel = { hidden: false };
+  const nodes = { "bmc-health": element(), "bmc-sensors": element("ul"),
+                  "bmc-dimm-temps": element("ul"), "bmc-events": element("ul") };
+  const document = documentDouble(nodes, {
+    querySelector: (selector) => selector.includes("data-panel-tab") ? panel : tab,
+  });
+  let tick;
+  const healthReply = { reachable: true, stale: false, observed_at: "2026-11-15T12:00:00Z", power: { state: "on" } };
+  const sensorsReply = { sensors: [
+    { id: "dimm-a1", name: "Memory Temperature", locator: "CPU0_DIMM_A1", value: 47, unit: "Cel", status: "ok" },
+    { id: "fan1", name: "FAN1", value: 1800, unit: "RPM", status: "ok" },
+  ] };
+  vm.runInNewContext(script, {
+    document, CustomEvent: CustomEventDouble,
+    setInterval: (handler) => { tick = handler; },
+    fetch: async (url) => {
+      const values = {
+        "/api/capabilities": { bmc: true },
+        "/api/bmc/health": healthReply,
+        "/api/bmc/sensors": sensorsReply,
+        "/api/bmc/events": { events: [] },
+        "/api/bmc/history": { interval_s: 30, series: [] },
+        "/hub/api/fan-labels?server=%40bmc": { server: "@bmc", labels: { FAN1: "Front intake" }, can_edit: false },
+      };
+      return { ok: true, json: async () => values[url] };
+    },
+  });
+  await document.ready();
+  await settle();
+
+  assert.equal(nodes["bmc-dimm-temps"].children[0].dataset.stale, undefined);
+  assert.equal(nodes["bmc-sensors"].children[1].dataset.stale, undefined);
+  assert.doesNotMatch(text(nodes["bmc-dimm-temps"].children[0]), /stale/i);
+  assert.equal(text(nodes["bmc-sensors"].children[1]), "Front intake (FAN1) | 1800 RPM | ok");
+
+  // Same sensors become stale: both lists mark every row stale while keeping #108 fan labels.
+  healthReply.stale = true;
+  tick();
+  await settle();
+  assert.equal(nodes["bmc-dimm-temps"].children[0].dataset.stale, "true");
+  assert.equal(nodes["bmc-sensors"].children[0].dataset.stale, "true");
+  assert.equal(nodes["bmc-sensors"].children[1].dataset.stale, "true");
+  assert.match(text(nodes["bmc-dimm-temps"].children[0]), /CPU0_DIMM_A1.*47 Cel.*ok.*stale/);
+  assert.equal(text(nodes["bmc-sensors"].children[1]), "Front intake (FAN1) | 1800 RPM | ok | stale");
+  const staleBadge = nodes["bmc-sensors"].children[1].children[3].children[1];
+  assert.equal(staleBadge.className, "sensor-stale");
+  assert.equal(staleBadge.getAttribute("aria-label"), "stale reading");
+
+  // Fresh poll with identical sensors clears the per-row stale marker.
+  healthReply.stale = false;
+  tick();
+  await settle();
+  assert.equal(nodes["bmc-dimm-temps"].children[0].dataset.stale, undefined);
+  assert.equal(nodes["bmc-sensors"].children[0].dataset.stale, undefined);
+  assert.equal(nodes["bmc-sensors"].children[1].dataset.stale, undefined);
+  assert.doesNotMatch(text(nodes["bmc-dimm-temps"].children[0]), /stale/i);
+  assert.equal(text(nodes["bmc-sensors"].children[1]), "Front intake (FAN1) | 1800 RPM | ok");
+  assert.equal(nodes["bmc-sensors"].children[1].children[3].children.length, 0);
 });
 
 test("sensor trends draw from history, skip gaps and tolerate missing history", async () => {

@@ -31,7 +31,7 @@ cabled to a different machine, it cannot serve as a fallback for this server.
 
 | File | Role |
 |---|---|
-| `console_status.js` | The one status poller. Reads `/api/agent/observation` every 3 s and `/api/netboot`, `/api/netdisk/status`, `/api/inventory`, `/api/audit?limit=1` and (when verified) `/api/bmc/health` every 15 s, then publishes a `console:status` event. Other views request an immediate refresh with a `console:refresh` event. |
+| `console_status.js` | The one status poller. Reads `/api/agent/observation` every 3 s and `/api/auth/me`, `/api/netboot`, `/api/netdisk/status`, `/api/inventory`, `/api/audit?limit=1` and (when verified) `/api/bmc/health` every 15 s, then publishes a `console:status` event. Identity reads bypass the short shared cache and out-of-order older answers are discarded. Other views request an immediate refresh with a `console:refresh` event. |
 | `overview.js` | Renders the Overview rows, the triage card and the rescue storage checks from `console:status`. |
 | `triage_rules.js` | The console copy of `agent/triage.py`. Both are tested against `agent/triage-cases.json`. |
 | `power_controls.js` | Control tab actions and the shared confirmation dialog. |
@@ -51,7 +51,7 @@ The console is meant to run all day on a modest laptop or next to the video stre
 - Mouse motion is batched to one message per 8 ms (see `docs/HID-LINK.md`), in absolute pointer mode too. The lock-key note in the video bar and the absolute pointer option come from the observation the poller already reads.
 - On the hub, the polled endpoints stay cheap as data grows: `/api/audit` reads backwards from the end of the log and stops once it has enough entries, and the log rotates at 16 MiB (`KVM_AUDIT_MAX_BYTES`). `/api/inventory` reuses its parsed snapshot until the file changes.
 
-With the console idle on Overview this is about 44 requests a minute, down from about 116 (the BMC view used to poll its four endpoints every 5 s from any tab, and video health had its own 3 s poll).
+With the console idle on Overview this is about 48 requests a minute, down from about 116 (the BMC view used to poll its four endpoints every 5 s from any tab, and video health had its own 3 s poll).
 
 ## Power and CMOS
 
@@ -61,6 +61,22 @@ Every action opens a confirmation dialog before any request is sent. Power on, s
 
 CMOS clear is offered to administrators only. The operator types `CLEAR CMOS`, the console requests a one-time token from `POST /api/auth/confirm`, and sends it to `POST /api/cmos-clear`. The server remains the authority: it checks the role, the token and that the power LED reads off.
 
+### Role changes while the page is open
+
+The browser generation is only a staleness guard; it never grants authority. `console_status.js` re-reads `/api/auth/me` with the slow status refresh and `power_controls.js` captures the current generation when a confirmation opens.
+
+| Transition or late answer | Console behavior |
+|---|---|
+| No current identity answer | Power controls stay disabled; CMOS clear stays disabled. |
+| Admin/operator becomes viewer, or the signed-in user changes | The generation changes, any open confirmation closes as cancelled, no captured confirmation can dispatch, and every power control disables. |
+| Viewer becomes operator/admin again | Only a fresh `/api/auth/me` answer repaints the controls for that role. |
+| A mutation receives 401 | The pending generation expires, the dialog closes, controls disable, and the page goes to login. |
+| A mutation receives 403 | The pending generation expires, the dialog closes, controls disable, and a status refresh re-reads `/api/auth/me`; they remain disabled until that fresh answer proves a control role. |
+| A mutation succeeds late after the identity changed | The answer is discarded: no success repaint, follow-up mutation or stale refresh is dispatched. |
+| An older overlapping identity poll succeeds after a newer one | The older answer is ignored and cannot restore the prior role. |
+
+Outstanding browser checks: repeat sign-out, demotion and delayed-answer cases in a real browser against the deployed product path; the offline suite uses DOM doubles and does not exercise modal-focus behavior or real network timing.
+
 ## What the console does not claim
 
 - An empty attention list means no fault was observed, not that the machine is healthy. The list is computed in the browser from the latest poll. Notifications to people who do not have the console open come from the hub monitor (`docs/MONITOR.md`); the Overview's Monitor row says whether it is running and whether its last delivery worked, and a confident memory finding stays listed until it is resolved on the Diagnose tab.
@@ -69,6 +85,42 @@ CMOS clear is offered to administrators only. The operator types `CLEAR CMOS`, t
 - The suggested first test is a deterministic rule result. Nothing is run automatically.
 - Rescue storage rows are preparation checks on the Pi. Target mount and persistence are never shown as verified by the console.
 - A memory finding is recorded evidence. An EDAC draft is capped below certainty and is only recorded when the operator submits the form.
+
+## How one viewer's identity follows it from selection to takeover or expiry
+
+BMC video moves through three hands — the dashboard (`web/app.js`), the console
+page (`web/bmc-console.html`) and the frame sharing (`web/console_frames.js`) —
+and each hand re-validates who it is acting for before consuming anything:
+
+- **Selection.** `app.js` keeps a monotonic `selection` counter, captured before
+  every asynchronous step. A readiness answer that arrives after the picker
+  moved on is discarded unread: it keyed its result under the server it asked
+  about, so a late 200 for one server can never open — or close — another's
+  console. A recheck timer fires only while the selection it was scheduled for
+  is still current.
+- **Load generation.** Each load of the console page carries a number in its
+  URL fragment. The dashboard consumes a `bmc-video` report only when its load
+  is the current one and it came from the frame's own window at the same
+  origin, so an unloaded page's late "connected" or "busy" changes nothing.
+- **Viewer handle.** Inside the console page every callback — connect, first
+  frame, screen-off, invalidation, close — first checks `viewer !== current`:
+  a replaced viewer's dying events cannot end or corrupt its successor. Only a
+  page's first connection asks the bridge for a takeover; a retry never does,
+  so a newcomer refused by the incumbent's bridge does not displace it.
+- **Frame sharing.** A frame is uploaded only under the server the console was
+  showing when encoding began. If the operator switched servers, reloaded the
+  same console, or the canvas was invalidated (display asleep, session dropped,
+  another viewer took over) before the JPEG finished, the encoded bytes are
+  dropped and reach neither server's endpoint. The close-time copy is the one
+  exception: captured atomically as the console leaves, it is still sent under
+  the server it showed. The hub's 403 ends sharing for the page entirely.
+
+`tests/frontend/console_frames.test.cjs` exercises the sharing hand end to end
+(server switch, same-server reload, invalidation, expiry, refusal, overlapping
+ticks); `tests/frontend/app.test.cjs` covers the selection hand (late readiness
+after a picker switch, two eligible servers with no default) and
+`tests/frontend/bmc_console.test.cjs` the viewer hand (first-attempt takeover,
+denied newcomer, handle validation on every callback).
 
 ## Testing
 

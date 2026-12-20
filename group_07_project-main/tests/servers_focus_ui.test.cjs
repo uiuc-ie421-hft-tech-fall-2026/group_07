@@ -119,13 +119,13 @@ async function openPage(hash, summary, canControl = false, power = "on") {
   for (const [id, node] of Object.entries(nodes)) node.id = id;
   nodes["servers-main"].children = SECTIONS.map((id) => nodes[id]);
   nodes["summary-title"].textContent = "Fleet summary";
-  const document = documentDouble(nodes, { body: { dataset: { page: "servers" } },
+  const document = documentDouble(nodes, { body: { dataset: { page: "servers" } }, readyState: "loading",
     createTextNode: (value) => ({ textContent: value, children: [] }) });
   const location = { hash, search: "", pathname: "/servers.html" };
   const pushed = [];
   const events = {};
   const fleet = { can_control: canControl, total: 2, counts: { attention: 2 }, poll_seconds: 120, agent: { provider: "anthropic" },
-    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" }, access: "control", state: "attention", power, attention: ["VBAT is non-recoverable"] },
+    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443", driver: "supermicro-x9" }, access: "control", state: "attention", power, attention: ["VBAT is non-recoverable"] },
       { name: "x9-lab", host: "192.0.2.9", access: "read", state: "attention", power: "off", attention: ["FAN2 is warning"] }],
     summary: summary || { ...SUMMARY, servers: { ...SUMMARY.servers, x10: "<b>On</b>; VBAT is non-recoverable" } } };
   const context = vm.createContext({
@@ -423,8 +423,8 @@ test("power buttons disable inapplicable actions; power itself is the card's dot
   // The attention badge names its severity.
   assert.match(text(findIn(onCard, (node) => node.className === "status-badge")), /CRITICAL - needs attention/);
   assert.deepEqual(shown.buttons.map(button => button.textContent),
-    ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off"]);
-  assert.deepEqual(shown.buttons.map(button => button.disabled), [true, false, false, false, false]);
+    ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off", "Blink identify LED (15 s)"]);
+  assert.deepEqual(shown.buttons.map(button => button.disabled), [true, false, false, false, false, false]);
   assert.equal(shown.buttons[0].title, "The server is already on.");
   assert.match(text(shown.group), /Hard reset keeps power applied; power cycle removes power first/);
 
@@ -434,7 +434,7 @@ test("power buttons disable inapplicable actions; power itself is the card's dot
   const offCard = off.nodes["selected-card"].children[0];
   assert.equal(findIn(offCard, (node) => node.className === "fleet-dot").attributes["data-power"], "off");
   assert.equal(findIn(offCard, (node) => node.className === "fleet-dot-note"), undefined);
-  assert.deepEqual(shown.buttons.map(button => button.disabled), [false, true, true, true, true]);
+  assert.deepEqual(shown.buttons.map(button => button.disabled), [false, true, true, true, true, false]);
   assert.equal(shown.buttons[1].title, "The server is already off.");
   assert.match(text(shown.group), /Only Power on is available while the server is off/);
 
@@ -447,7 +447,7 @@ test("power buttons disable inapplicable actions; power itself is the card's dot
   assert.equal(unknownDot.attributes["aria-label"], "Power unknown");
   // Only now does the note appear next to the dot: the dot alone cannot say why.
   assert.equal(findIn(unknownCard, (node) => node.className === "fleet-dot-note").textContent, "Power unknown");
-  assert.deepEqual(shown.buttons.map(button => button.disabled), [true, true, true, true, true]);
+  assert.deepEqual(shown.buttons.map(button => button.disabled), [true, true, true, true, true, false]);
   assert.equal(shown.buttons[0].title, "The BMC has not reported whether the server is on or off.");
   assert.match(text(shown.group), /until the BMC reports whether the server is on or off/);
 });
@@ -462,7 +462,48 @@ test("power actions are for the selected writable BMC only and require confirmat
   const hardReset = () => buttons().find(button => button.textContent === "Hard reset");
   assert.match(text(selected), /BMC · 192.0.2.10/);
   assert.deepEqual(buttons().map(item => item.textContent),
-    ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off"]);
+    ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off", "Blink identify LED (15 s)"]);
+  const requests = [];
+  const original = context.fetch;
+  context.fetch = async (url, options) => {
+    if (options?.method === "POST") requests.push([url, JSON.parse(options.body)]);
+    return original(url, options);
+  };
+  const prompts = [];
+  context.prompt = message => {
+    prompts.push(message);
+    assert.match(message, /Hard reset x10 .*192.0.2.10.*6623.*bmc:8443/);
+    assert.match(message, /without cutting power/);
+    assert.match(message, /Unsaved data/);
+    assert.match(message, /Type x10 to confirm/);
+    return "x9-lab";
+  };
+  await hardReset().listeners.click();
+  assert.equal(requests.length, 0);
+  assert.equal(prompts.length, 1);
+  context.prompt = () => "x10 ";
+  await hardReset().listeners.click();
+  assert.equal(requests.length, 0);
+  context.prompt = () => "x10";
+  const sent = hardReset().listeners.click();
+  assert.ok(hardReset().disabled);
+  await sent;
+  await settle();
+  assert.deepEqual(requests, [["/hub/api/bmc/x10/power",
+    { action: "reset", confirm: { action: "reset", server: "x10", host: "192.0.2.10",
+      endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443", driver: "supermicro-x9" } } }],
+    ["/hub/api/fleet/refresh", { server: "x10" }]]);
+  assert.match(text(selected), /Hard reset sent/);
+  location.hash = "#server-x9-lab";
+  events.hashchange();
+  assert.equal(controls(), undefined);
+  assert.doesNotMatch(text(selected), /Hard reset sent/);
+});
+
+test("the identify request is timed, target-bound and single-submission", async () => {
+  const { nodes, context } = await openPage("#server-x10", null, true);
+  const selected = nodes["selected-card"];
+  const identify = () => powerControls(nodes).buttons.find(button => /identify LED/.test(button.textContent));
   const requests = [];
   const original = context.fetch;
   context.fetch = async (url, options) => {
@@ -470,26 +511,39 @@ test("power actions are for the selected writable BMC only and require confirmat
     return original(url, options);
   };
   context.confirm = message => {
-    assert.match(message, /Hard reset x10 .*192.0.2.10.*6623.*bmc:8443/);
-    assert.match(message, /without cutting power/);
-    assert.match(message, /Unsaved data/);
-    return false;
+    assert.match(message, /identify LED of x10 .*192.0.2.10/);
+    return true;
   };
-  await hardReset().listeners.click();
-  assert.equal(requests.length, 0);
-  context.confirm = () => true;
-  const sent = hardReset().listeners.click();
-  assert.ok(hardReset().disabled);
+  const sent = identify().listeners.click();
+  assert.ok(identify().disabled);  // a second click while pending cannot submit again
   await sent;
   await settle();
-  assert.deepEqual(requests, [["/hub/api/bmc/x10/power",
-    { action: "reset", confirm: { action: "reset", server: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" } } }],
-    ["/hub/api/fleet/refresh", { server: "x10" }]]);
-  assert.match(text(selected), /Hard reset sent/);
-  location.hash = "#server-x9-lab";
-  events.hashchange();
-  assert.equal(controls(), undefined);
-  assert.doesNotMatch(text(selected), /Hard reset sent/);
+  assert.deepEqual(requests, [["/hub/api/bmc/x10/identify",
+    { seconds: 15, confirm: { seconds: 15, server: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" } } }]]);
+  assert.match(text(selected), /Identify request accepted/);
+  // the physical observation stays a separate, unfilled field — the page cannot see the LED
+  assert.match(text(selected), /LED seen blinking: not observed/);
+  // a driver note (Redfish: no timed blink) replaces the automatic-shutoff promise
+  const noted = await openPage("#server-x10", null, true);
+  const notedIdentify = () => powerControls(noted.nodes).buttons.find(button => /identify LED/.test(button.textContent));
+  const originalNoted = noted.context.fetch;
+  noted.context.fetch = async (url, options) => {
+    if (options?.method === "POST" && url.includes("/identify")) {
+      return { ok: true, status: 200, json: async () => ({ note: "Redfish has no timed blink; the LED stays on until turned off (seconds=0)" }) };
+    }
+    return originalNoted(url, options);
+  };
+  noted.context.confirm = () => true;
+  await notedIdentify().listeners.click();
+  await settle();
+  const notedText = text(noted.nodes["selected-card"]);
+  assert.match(notedText, /stays on until turned off/);
+  assert.doesNotMatch(notedText, /The LED blinks for 15 seconds\."/);
+  // declined confirmation sends nothing
+  context.confirm = () => false;
+  requests.length = 0;
+  await identify().listeners.click();
+  assert.equal(requests.length, 0);
 });
 
 const MEMTEST_ISO = "smb://192.0.2.5/vmedia/memtest86plus.iso";
@@ -506,7 +560,7 @@ async function openMemtestPage({ power = "on", memtestImage = MEMTEST_ISO, canCo
   const nodes = Object.fromEntries([...HTML.matchAll(/id="([^"]+)"/g)].map(m => [m[1], element()]));
   for (const [id, node] of Object.entries(nodes)) node.id = id;
   nodes["servers-main"].children = SECTIONS.map((id) => nodes[id]);
-  const document = documentDouble(nodes, { body: { dataset: { page: "servers" } },
+  const document = documentDouble(nodes, { body: { dataset: { page: "servers" } }, readyState: "loading",
     createTextNode: (value) => ({ textContent: value, children: [] }) });
   const location = { hash, search: "", pathname: "/servers.html" };
   const requests = [];
@@ -647,4 +701,171 @@ test("Run memtest on a powered-off server confirms, submits once, and surfaces 4
   assert.equal(failed.message.attributes.role, "alert");
   assert.match(failed.message.textContent, /power down this server first/);
   assert.equal(conflicted.requests.length, 2, "triggers refresh after 409 rejection");
+});
+
+const { selectHottestTemp, serverVitalsModel, formatUptime } = require("../web/server_vitals.js");
+
+function vitalsById(container) {
+  return Object.fromEntries(container.children.map((row) => [row.dataset.vital, row]));
+}
+
+async function openVitalsPage({ serverOverrides = {}, recovery = null, hash = "#server-x10", nowMs = 1_800_000_000_000 } = {}) {
+  const nodes = Object.fromEntries([...HTML.matchAll(/id="([^"]+)"/g)].map((m) => [m[1], element()]));
+  for (const [id, node] of Object.entries(nodes)) node.id = id;
+  delete nodes["ui-settings-btn"];
+  nodes["servers-main"].children = SECTIONS.map((id) => nodes[id]);
+  const document = documentDouble(nodes, { body: { dataset: { page: "servers" } }, readyState: "loading",
+    createTextNode: (value) => ({ textContent: value, children: [] }) });
+  const location = { hash, search: "", pathname: "/servers.html" };
+  const fleet = {
+    can_control: false, total: 2, counts: { ok: 2 }, poll_seconds: 120, agent: { provider: "off" },
+    servers: [
+      {
+        name: "x10", host: "192.0.2.10", access: "read", state: "ok", power: "on", attention: [],
+        hottest: { name: "CPU1 Temp", value: 47, status: "ok" },
+        checked_epoch: nowMs / 1000 - 15,
+        ...serverOverrides,
+      },
+      { name: "x9-lab", host: "192.0.2.9", access: "read", state: "ok", power: "off", attention: [] },
+    ],
+    summary: null,
+  };
+  const storageData = new Map();
+  const localStorage = {
+    getItem: (key) => (storageData.has(key) ? storageData.get(key) : null),
+    setItem: (key, value) => storageData.set(key, String(value)),
+    removeItem: (key) => storageData.delete(key),
+  };
+  const events = {};
+  const FakeDate = Object.assign(function () { return new Date(nowMs); }, { now: () => nowMs, parse: Date.parse });
+  const context = vm.createContext({
+    document, location, localStorage, URLSearchParams, CustomEvent: CustomEventDouble, Date: FakeDate,
+    setTimeout() {}, clearTimeout() {},
+    history: { pushState(state, title, url) { location.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; } },
+    fetch: async (url) => {
+      if (url === "/hub/api/agent/recovery") {
+        return recovery ? { ok: true, status: 200, json: async () => recovery }
+          : { ok: false, status: 404, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => (url === "/hub/api/routine" ? ROUTINE : fleet) };
+    },
+    addEventListener(type, callback) { events[type] = callback; },
+  });
+  context.window = context;
+  for (const name of ["ui_prefs.js", "page_controls.js", "server_vitals.js", "servers.js", "routine.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../web", name), "utf8"), context);
+  }
+  await document.ready();
+  await settle();
+  return { nodes, document, context, location, events };
+}
+
+test("selected server vitals strip shows real hottest temp, OS check, honest Not reported metrics, and switches C/F live", async () => {
+  const { nodes, context, location, events } = await openVitalsPage({
+    recovery: {
+      monitor: {
+        x10: { os_check: "ssh:192.0.2.10:22", last_check: { ok: true, detail: "SSH-2.0-OpenSSH", latency_ms: 12 } },
+      },
+    },
+  });
+  const strip = nodes["selected-vitals"];
+  assert.equal(strip.hidden, false);
+  let rows = vitalsById(strip);
+  assert.deepEqual(Object.keys(rows), ["cpu", "memory", "storage", "hottest", "os", "uptime"]);
+  assert.match(text(rows.cpu), /CPU usage.*Not reported.*No OS agent/);
+  assert.match(text(rows.memory), /Memory usage.*Not reported.*No OS agent/);
+  assert.match(text(rows.storage), /Storage usage.*Not reported.*No OS agent/);
+  assert.match(text(rows.hottest), /47 °C.*CPU1 Temp · just now/);
+  assert.match(text(rows.os), /Not reported.*OS check: OK · 12 ms/);
+  assert.match(text(rows.uptime), /Uptime.*Not reported.*No OS agent/);
+  // No power dot duplicated inside the vitals strip.
+  assert.equal(findIn(strip, (node) => node.className === "fleet-dot"), undefined);
+
+  // Switch temperature unit to Fahrenheit via uiPrefs: live kvm-temp-unit update re-renders 47 °C -> 116.6 °F.
+  context.uiPrefs.set("tempUnit", "F");
+  rows = vitalsById(strip);
+  assert.match(text(rows.hottest), /116\.6 °F/);
+  assert.doesNotMatch(text(rows.hottest), /47 °C/);
+
+  // Switching to an unconfigured server shows OS check: Not configured and No temp reported.
+  location.hash = "#server-x9-lab";
+  events.hashchange();
+  rows = vitalsById(strip);
+  assert.match(text(rows.hottest), /No temp reported/);
+  assert.match(text(rows.os), /Not reported.*OS check: Not configured/);
+
+  // Returning to no focus hides the selected vitals strip.
+  location.hash = "";
+  events.hashchange();
+  assert.equal(strip.hidden, true);
+});
+
+test("vitals strip formats reported target usage as used/max without duplicate total rows and renders XSS safely", () => {
+  const nowS = 1_800_000_000;
+  const server = {
+    name: "x10",
+    hottest: { name: "CPU1 Temp", value: 47, status: "ok" },
+    checked_epoch: nowS - 600,  // stale (> 300 s)
+    os_name: "<script>alert(1)</script> Debian 12",
+    usage: {
+      cpu: { used: 3.5, max: 16, unit: "cores" },
+      memory: { used_bytes: 16 * 1024 ** 3, total_bytes: 64 * 1024 ** 3 },
+      storage: { used_bytes: 100 * 1024 ** 3, total_bytes: 500 * 1024 ** 3 },
+      uptime_s: 90120,
+    },
+  };
+  assert.equal(formatUptime(90120), "1d 1h 2m");
+  const items = serverVitalsModel(server, { tempUnit: "C", nowS, pollSeconds: 120 });
+  const byId = Object.fromEntries(items.map((item) => [item.id, item]));
+  assert.deepEqual(items.map((item) => item.id), ["cpu", "memory", "storage", "hottest", "os", "uptime"]);
+  assert.equal(byId.cpu.value, "3.5 / 16 cores (22%)");
+  assert.equal(byId.memory.value, "16.0 / 64.0 GiB (25%)");
+  assert.equal(byId.storage.value, "100 / 500 GiB (20%)");
+  assert.equal(byId.hottest.badge, "stale");
+  assert.equal(byId.hottest.tone, "warn");
+  assert.equal(byId.os.value, "<script>alert(1)</script> Debian 12");
+  assert.equal(byId.uptime.value, "1d 1h 2m");
+});
+
+test("hottest sensor rejects non-Celsius, malformed, and unavailable readings and escapes labels", async () => {
+  const nowS = 1_800_000_000;
+  // Raw sensor arrays must have explicit Celsius units; F/missing/NaN/bool/unavailable are ignored.
+  assert.equal(selectHottestTemp({ name: "x10" }, {
+    nowS,
+    sensors: [
+      { name: "HotF", value: 180, unit: "F", status: "ok" },
+      { name: "HotDegF", value: 160, unit: "°F", status: "ok" },
+      { name: "Kelvin", value: 330, unit: "K", status: "ok" },
+      { name: "NoUnit", value: 200 },
+      { name: "NaN", value: NaN, unit: "C" },
+      { name: "Bool", value: true, unit: "C" },
+      { name: "Unavail", value: 99, unit: "C", status: "unavailable" },
+    ],
+  }), null);
+  // Explicit non-Celsius unit on legacy server.hottest is rejected too.
+  assert.equal(selectHottestTemp({ name: "x10", hottest: { name: "HotF", value: 180, unit: "F" } }, { nowS }), null);
+
+  // Valid Celsius sensor beats hotter-numbered F sensor; XSS label is kept literal as text.
+  const picked = selectHottestTemp({ name: "x10" }, {
+    nowS,
+    observedAt: nowS - 10,
+    sensors: [
+      { name: "HotF", value: 180, unit: "F", status: "ok" },
+      { name: "<img src=x onerror=1>", value: 42, unit: "degrees C", status: "warning" },
+    ],
+  });
+  assert.equal(picked.name, "<img src=x onerror=1>");
+  assert.equal(picked.valueC, 42);
+  assert.equal(picked.unit, "C");
+  assert.equal(picked.status, "warning");
+  assert.equal(picked.stale, false);
+
+  const xss = await openVitalsPage({
+    serverOverrides: { hottest: { name: "<img src=x>", value: 42, status: "warning" }, checked_epoch: nowS - 900 },
+    nowMs: nowS * 1000,
+  });
+  const hottestRow = vitalsById(xss.nodes["selected-vitals"]).hottest;
+  assert.equal(hottestRow.dataset.tone, "warn");
+  assert.match(text(hottestRow), /<img src=x>/);
+  assert.match(text(hottestRow), /stale/);
 });

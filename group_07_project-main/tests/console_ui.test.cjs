@@ -11,6 +11,9 @@ const web = (name) => fs.readFileSync(path.join(__dirname, "../web", name), "utf
 // functions are defined, the way the browser shares globals between them.
 function pure(...names) {
   const context = vm.createContext({ Number, Array, Math, JSON });
+  // capture_eligibility.js defines only the pure function and is loaded first on the page;
+  // mirroring that here keeps console_status.js and overview.js resolvable.
+  vm.runInContext(web("capture_eligibility.js"), context);
   for (const name of names) vm.runInContext(web(name), context);
   return context;
 }
@@ -522,12 +525,13 @@ function powerHarness({ role = "admin", respond }) {
   };
   const document = documentDouble(nodes, { querySelectorAll: () => buttons });
   const calls = [];
+  const location = { replace(url) { this.next = url; } };
   vm.runInNewContext(web("power_controls.js"), {
     document, JSON, CustomEvent: CustomEventDouble, setTimeout: () => {}, Boolean,
-    location: { replace() {} },
+    location,
     fetch: async (url, options) => {
       calls.push([url, options]);
-      const reply = respond(url, JSON.parse(options.body));
+      const reply = await respond(url, JSON.parse(options.body));
       return { ok: reply.status < 400, status: reply.status, json: async () => reply.body };
     },
   });
@@ -541,7 +545,7 @@ function powerHarness({ role = "admin", respond }) {
     dialog.close("accept");
     return true;
   };
-  return { document, dialog, nodes, calls, setPower, button, accept };
+  return { document, dialog, nodes, calls, setPower, button, accept, location };
 }
 
 test("power actions require confirmation and only offer what the state allows", async () => {
@@ -614,6 +618,92 @@ test("with BMC power control, actions go through the BMC and follow its power st
   h.accept();
   await pressed;
   assert.equal(h.calls.at(-1)[0], "/api/reset");
+});
+
+test("demotion closes a deferred confirmation and a stale identity poll cannot re-enable power", async () => {
+  const h = powerHarness({ respond: () => ({ status: 200, body: { status: "ok" } }) });
+  await h.document.ready();
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 1 });
+  assert.equal(h.button("off").disabled, false);
+
+  const pressed = h.button("off").listeners.click();
+  await settle();
+  assert.equal(h.dialog.open, true);
+
+  // The role changes while the confirmation is still undecided: the dialog is cancelled,
+  // so accepting that old confirmation can never dispatch its mutation.
+  h.setPower("on", { me: { user: "root", role: "viewer" }, identityGeneration: 2 });
+  await pressed;
+  assert.equal(h.dialog.open, false);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.button("off").disabled, true);
+
+  // A delayed successful poll from before the demotion must not restore the old identity.
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 1 });
+  assert.equal(h.button("off").disabled, true);
+  assert.equal(h.calls.length, 0);
+
+  // Only a fresh authorized session re-enables the control.
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 3 });
+  assert.equal(h.button("off").disabled, false);
+});
+
+test("a late mutation success from the prior identity is discarded", async () => {
+  let release;
+  const gated = new Promise((resolve) => { release = resolve; });
+  const h = powerHarness({
+    respond: (url) => url === "/api/power" ? gated : { status: 200, body: { status: "ok" } },
+  });
+  await h.document.ready();
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 1 });
+
+  const pressed = h.button("off").listeners.click();
+  await settle();
+  h.accept();
+  await settle();
+  assert.equal(h.calls.length, 1);
+
+  h.setPower("on", { me: { user: "root", role: "viewer" }, identityGeneration: 2 });
+  release({ status: 200, body: { status: "ok" } });
+  await pressed;
+  assert.notEqual(h.nodes["power-status"].dataset.tone, "ok");
+  assert.equal(h.button("off").disabled, true);
+  assert.ok(!h.document.events.some((event) => event.type === "console:refresh"));
+});
+
+test("a signed-out mutation closes pending authority and sends the page to login", async () => {
+  const h = powerHarness({ respond: () => ({ status: 401, body: { error: "unauthorized" } }) });
+  await h.document.ready();
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 1 });
+  const pressed = h.button("off").listeners.click();
+  await settle();
+  h.accept();
+  await pressed;
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.location.next, "/login.html?next=/");
+  assert.equal(h.button("off").disabled, true);
+  assert.match(h.nodes["power-status"].textContent, /session or role changed/);
+});
+
+test("a forbidden mutation expires the identity and requests a fresh role", async () => {
+  const h = powerHarness({ respond: () => ({ status: 403, body: { error: "forbidden" } }) });
+  await h.document.ready();
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 1, identityRefresh: 1 });
+  const pressed = h.button("off").listeners.click();
+  await settle();
+  h.accept();
+  await pressed;
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.button("off").disabled, true);
+  assert.match(h.nodes["power-status"].textContent, /session or role changed/);
+  assert.ok(h.document.events.some((event) => event.type === "console:refresh"));
+
+  // A fast status repaint carrying the old answer is not enough. Once /api/auth/me completes
+  // again and still proves the operator role, the ordinary controls come back.
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 1, identityRefresh: 1 });
+  assert.equal(h.button("off").disabled, true);
+  h.setPower("on", { me: { user: "root", role: "admin" }, identityGeneration: 1, identityRefresh: 2 });
+  assert.equal(h.button("off").disabled, false);
 });
 
 test("a refused reset shows the server reason and restores the controls", async () => {
@@ -763,6 +853,52 @@ test("console alerts agree with the hub monitor's shared cases", () => {
     const got = consoleAlerts(item.state).map((alert) => [alert.id, alert.severity, alert.title, alert.detail]);
     assert.deepEqual(JSON.parse(JSON.stringify(got)), item.expected, item.name);
   }
+});
+
+test("captureEligibility reads mode, freshness and the local probe as separate evidence", () => {
+  const { captureEligibility } = pure("console_status.js");
+  const video = (capture_mode, capture_mode_state, frame_freshness) =>
+    ({ ok: frame_freshness === "fresh", capture_mode, capture_mode_state, frame_freshness });
+  const noDevice = { capture_device: false };
+
+  // Five states, remote-only capture (the X10 has no cable to the hub, the device probe is empty by design).
+  assert.equal(captureEligibility(video("remote", "configured", "fresh"), noDevice).state, "fresh");
+  assert.equal(captureEligibility(video("remote", "configured", "stale"), noDevice).state, "stale");
+  assert.equal(captureEligibility(video("remote", "configured", "missing"), noDevice).state, "recovering");
+  assert.equal(captureEligibility(video("unknown", "missing", "missing"), noDevice).state, "unavailable");
+  assert.equal(captureEligibility(null, null).state, "unknown");
+
+  // The bug VID02 removes: remote capture with no local device must never read as absent.
+  for (const freshness of ["fresh", "stale", "missing"]) {
+    const got = captureEligibility(video("remote", "configured", freshness), noDevice);
+    assert.equal(got.available, true, "remote capture does not need a local device");
+    assert.doesNotMatch(got.detail, /No video capture device/);
+  }
+  // Local mode is the one place the probe is evidence.
+  assert.equal(captureEligibility(video("local", "configured", "missing"), noDevice).state, "unavailable");
+  assert.match(captureEligibility(video("local", "configured", "missing"), noDevice).detail, /No video capture device/);
+  // Webcam is never server capture, whatever the frames do.
+  assert.equal(captureEligibility(video("webcam", "configured", "fresh"), noDevice).state, "unavailable");
+  assert.match(captureEligibility(video("webcam", "configured", "fresh"), noDevice).detail, /room camera/);
+  // Invalid configuration is unavailable, not recovering.
+  assert.equal(captureEligibility(video("hdmi", "invalid", "missing"), noDevice).state, "unavailable");
+  // Pre-VID01 backends carry neither field: the probe is all they ever had.
+  assert.equal(captureEligibility({ ok: false }, noDevice).state, "unavailable");
+  assert.equal(captureEligibility({ ok: true }, noDevice).state, "fresh");
+  assert.equal(captureEligibility({ ok: false, last_frame_age_s: 120 }, {}).state, "stale");
+});
+
+test("the no-fresh-video alert stops blaming a missing camera on remote pipelines", () => {
+  const { consoleAlerts } = pure("console_status.js");
+  const alertFor = (video) => consoleAlerts({
+    bmcVideoSource: null,
+    observation: { power: { state: "on" }, video_health: video, hardware: { capture_device: false } },
+  }).find((alert) => alert.id === "video_stale");
+  const remote = alertFor({ ok: false, capture_mode: "remote", capture_mode_state: "configured", frame_freshness: "missing" });
+  assert.ok(remote, "power on with no frames is still a warning");
+  assert.doesNotMatch(remote.detail, /No video capture device/, "the probe is not evidence in remote mode");
+  const local = alertFor({ ok: false, capture_mode: "local", capture_mode_state: "configured", frame_freshness: "missing" });
+  assert.match(local.detail, /No video capture device/, "in local mode the probe is evidence");
 });
 
 test("monitor status keeps polling, destination and delivery evidence separate", () => {
@@ -1109,6 +1245,49 @@ test("a closing console sends a copy of its last picture, and the dashboard hear
   assert.deepEqual(events.map((event) => [event.type, event.detail.server]), [["console:frame-shared", "x9-lab"]]);
 });
 
+test("identity polling refreshes roles and discards an older overlapping answer", async () => {
+  const document = documentDouble({});
+  const intervals = [];
+  const authRequests = [];
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble, location: { replace() {} },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    fetch: (url) => {
+      if (url === "/api/auth/me") {
+        return new Promise((resolve) => authRequests.push(resolve));
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 10; i++) await settle();
+  assert.equal(authRequests.length, 1);
+  const answer = (index, role) => authRequests[index]({
+    ok: true, status: 200, json: async () => ({ user: "root", role }),
+  });
+  answer(0, "admin");
+  for (let i = 0; i < 10; i++) await settle();
+  let statuses = document.events.filter((event) => event.type === "console:status");
+  assert.equal(statuses.at(-1).detail.me.role, "admin");
+  assert.equal(statuses.at(-1).detail.identityGeneration, 1);
+
+  // Start two overlapping refreshes. The newer viewer answer lands first; the older admin
+  // answer is successful but stale and must not overwrite it.
+  const slow = intervals.find((entry) => entry.delay === 15000).handler;
+  const first = slow();
+  const second = slow();
+  await settle();
+  assert.equal(authRequests.length, 3);
+  answer(2, "viewer");
+  await second;
+  answer(1, "admin");
+  await first;
+  for (let i = 0; i < 10; i++) await settle();
+  statuses = document.events.filter((event) => event.type === "console:status");
+  assert.equal(statuses.at(-1).detail.me.role, "viewer");
+  assert.equal(statuses.at(-1).detail.identityGeneration, 2);
+});
+
 test("a failed capabilities check is retried, and BMC health is polled once it answers", async () => {
   const document = documentDouble({});
   const calls = [];
@@ -1139,10 +1318,135 @@ test("a failed capabilities check is retried, and BMC health is polled once it a
   const latest = document.events.filter((event) => event.type === "console:status").at(-1);
   assert.equal(latest.detail.capabilities.bmc, true);
 
-  // Once known, capabilities are not asked for again.
+  // Known capabilities are still re-read every slow cycle (UI04): settings and profile
+  // changes must reach the panels without a page reload.
   await intervals.find((entry) => entry.delay === 15000).handler();
   for (let i = 0; i < 5; i++) await settle();
-  assert.equal(calls.filter((url) => url === "/api/capabilities").length, 3);
+  assert.equal(calls.filter((url) => url === "/api/capabilities").length, 4);
+});
+
+test("a flipped-off capability clears its evidence in the same tab, and a stale reply cannot re-enable it", async () => {
+  const document = documentDouble({});
+  const intervals = [];
+  let bmcFlag = true;
+  const pending = [];
+  let holdFirst = false;
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble, location: { replace() {} },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    setTimeout: (handler) => handler(),
+    window: { addEventListener() {} },
+    fetch: async (url) => {
+      if (url === "/api/capabilities") {
+        if (holdFirst) {
+          return new Promise((resolve) => pending.push(resolve));
+        }
+        return { ok: true, status: 200, json: async () => ({ bmc: bmcFlag, gpio: false }) };
+      }
+      if (url === "/api/bmc/health") return { ok: true, status: 200, json: async () => ({ reachable: true, stale: false, power: { state: "on" } }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 5; i++) await settle();
+  let latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.capabilities.bmc, true);
+  assert.ok(latest.detail.bmc && latest.detail.bmc.reachable === true);
+
+  // The flag flips off: BMC health evidence from the earlier configuration clears immediately,
+  // and the health endpoints are no longer polled.
+  bmcFlag = false;
+  const healthCallsBefore = 0;
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.capabilities.bmc, false);
+  assert.equal(latest.detail.bmc, undefined);
+
+  // A slow older reply (feature still enabled) resolving after the newer disabled answer
+  // must leave the newer state unchanged.
+  bmcFlag = false;
+  holdFirst = true;
+  const slow = intervals.find((entry) => entry.delay === 15000).handler();  // starts the held A reply
+  for (let i = 0; i < 3; i++) await settle();
+  holdFirst = false;
+  await intervals.find((entry) => entry.delay === 15000).handler();  // B completes with bmc false
+  for (let i = 0; i < 5; i++) await settle();
+  // now resolve the held older reply with bmc TRUE — it is stale and must be dropped
+  for (const resolve of pending.splice(0)) resolve({ ok: true, status: 200, json: async () => ({ bmc: true, gpio: false }) });
+  await slow;
+  for (let i = 0; i < 5; i++) await settle();
+  latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.capabilities.bmc, false);
+  assert.equal(latest.detail.bmc, undefined);
+});
+
+test("a committed capability flip banners instead of reloading and publishes the live flag", async () => {
+  const document = documentDouble({}, { body: element("body") });
+  const intervals = [];
+  let bmcFlag = true;
+  let reloads = 0;
+  const window = { addEventListener() {} };
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble,
+    location: { replace() {}, reload() { reloads += 1; } },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    window,
+    fetch: async (url) => {
+      if (url === "/api/capabilities") return { ok: true, status: 200, json: async () => ({ bmc: bmcFlag, gpio: false }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(reloads, 0);  // never a forced reload: unsaved-edit protection must not be fought
+  assert.equal(window.kvmBmcVerified, true);
+  bmcFlag = false;
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(reloads, 0);
+  assert.equal(window.kvmBmcVerified, false);  // write paths read this and refuse dead writes
+  const banner = document.body.children.find((child) => child.id === "capability-flip-banner");
+  assert.ok(banner, "the flip surfaces as a banner offering an explicit reload");
+  assert.ok(banner.children.some((child) => child.tag === "button" && typeof child.listeners.click === "function"));
+  // dismissing acknowledges this flip: later polls must not recreate the banner unchanged
+  const dismiss = banner.children.filter((child) => child.tag === "button").pop();
+  dismiss.listeners.click();
+  const before = document.body.children.length;
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(document.body.children.length, before);
+  assert.ok(!document.body.children.some((child) => child.id === "capability-flip-banner" && !child.hidden));
+});
+
+test("a failed capability refresh keeps the setup-reachable unknown state instead of stale truth", async () => {
+  const document = documentDouble({});
+  const intervals = [];
+  let fail = false;
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble, location: { replace() {} },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    window: { addEventListener() {} },
+    fetch: async (url) => {
+      if (url === "/api/capabilities") {
+        if (fail) return { ok: false, status: 503, json: async () => ({}) };
+        return { ok: true, status: 200, json: async () => ({ bmc: true, gpio: false }) };
+      }
+      if (url === "/api/bmc/health") return { ok: true, status: 200, json: async () => ({ reachable: true, stale: false }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(document.events.filter((event) => event.type === "console:status").at(-1).detail.capabilities.bmc, true);
+  fail = true;
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  const latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  // the failed read is unknown, not last-known-true: no panel may act as if BMC were verified
+  assert.equal(latest.detail.capabilities, null);
+  assert.equal(latest.detail.failed.capabilities, true);
+  assert.equal(latest.detail.bmc, undefined);
 });
 
 test("power controls wait for the hub to say what it can do", async () => {
@@ -1157,4 +1461,150 @@ test("power controls wait for the hub to say what it can do", async () => {
   assert.equal(h.nodes["cmos-clear-btn"].disabled, true);
   h.setPower("on", { capabilities: { bmc: false, gpio: true } });
   assert.equal(h.button("off").disabled, false);
+});
+
+test("overview vitals strip separates Hub storage from target storage, avoids redundant rows, and updates C/F live", async () => {
+  const nowMs = 1_800_000_000_000;
+  const nowS = nowMs / 1000;
+  const storageData = new Map();
+  const localStorage = {
+    getItem: (key) => (storageData.has(key) ? storageData.get(key) : null),
+    setItem: (key, value) => storageData.set(key, String(value)),
+    removeItem: (key) => storageData.delete(key),
+  };
+  const nodes = {
+    "overview-vitals-section": element("section"),
+    "overview-vitals": element("dl"),
+    "overview-status": element("dl"),
+    "overview-updated": element(),
+    "triage-card": element(),
+    "triage-hypothesis": element(),
+    "triage-test": element(),
+    "triage-uncertainty": element(),
+    "rescue-status": element(),
+    "rescue-checks": element("dl"),
+    "attention-list": element("ul"),
+    "attention-meta": element(),
+  };
+  const document = documentDouble(nodes, { querySelector: () => null });
+  const FakeDate = Object.assign(function () { return new Date(nowMs); }, { now: () => nowMs, parse: Date.parse });
+  const context = vm.createContext({
+    document, localStorage, Number, Array, Math, JSON, Date: FakeDate, String,
+    fetch: async () => ({ ok: false, status: 503 }), setInterval() {}, addEventListener() {},
+    CustomEvent: CustomEventDouble, location: { hash: "", replace() {} },
+  });
+  context.window = context;
+  for (const name of ["ui_prefs.js", "triage_rules.js", "console_status.js", "server_vitals.js", "overview.js"]) {
+    vm.runInContext(web(name), context);
+  }
+  await document.ready();
+  const state = {
+    ...healthy,
+    updatedAt: nowMs,
+    bmc: { reachable: true, stale: false, observed_at: new Date((nowS - 20) * 1000).toISOString(), power: { state: "on" } },
+    bmcSensors: {
+      sensors: [
+        { name: "FakeF", value: 190, unit: "F", status: "ok" },
+        { name: "<img src=x> Board", value: 47, unit: "Cel", status: "ok" },
+      ],
+    },
+    hubStorage: {
+      ok: true,
+      collected_at_unix: nowS - 10,
+      max_age_seconds: 300,
+      capacity: { state: "ok", used_bytes: 16 * 1024 ** 3, total_bytes: 64 * 1024 ** 3 },
+    },
+    recovery: { monitor: {} },
+  };
+  document.dispatchEvent(new CustomEventDouble("console:status", { detail: state }));
+  assert.equal(nodes["overview-vitals-section"].hidden, false);
+  const byId = () => Object.fromEntries(nodes["overview-vitals"].children.map((row) => [row.dataset.vital, row]));
+  let rows = byId();
+  assert.deepEqual(Object.keys(rows), ["cpu", "memory", "storage", "hottest", "os", "uptime", "hub-storage"]);
+  // Target storage stays Not reported; Hub storage is strictly separate and labeled Hub.
+  assert.match(text(rows.storage), /Not reported.*No OS agent/);
+  assert.match(text(rows["hub-storage"]), /Hub storage.*Hub.*16\.0 \/ 64\.0 GiB \(25%\)/);
+  // No power dot or BMC reachability row duplicated in the vitals strip.
+  assert.equal(rows.power, undefined);
+  assert.equal(rows.bmc, undefined);
+  assert.equal(nodes["overview-status"].children.length, 11);
+  // Board hottest ignores FakeF (190 F) and safely renders XSS sentinel as text.
+  assert.match(text(rows.hottest), /47 °C.*<img src=x> Board/);
+  assert.doesNotMatch(text(rows.hottest), /FakeF/);
+
+  // Live toggle to Fahrenheit via uiPrefs updates Overview immediately.
+  context.uiPrefs.set("tempUnit", "F");
+  rows = byId();
+  assert.match(text(rows.hottest), /116\.6 °F/);
+  assert.doesNotMatch(text(rows.hottest), /47 °C/);
+
+  // Stale Hub storage and multiple un-selected fleet servers hide target tiles while keeping Hub storage labeled Hub · stale.
+  document.dispatchEvent(new CustomEventDouble("console:status", {
+    detail: {
+      capabilities: { bmc: false },
+      fleet: { servers: [{ name: "x9", state: "ok" }, { name: "x10", state: "ok" }] },
+      hubStorage: { ...state.hubStorage, collected_at_unix: nowS - 900 },
+      updatedAt: nowMs,
+    },
+  }));
+  rows = byId();
+  assert.deepEqual(Object.keys(rows), ["hub-storage"]);
+  assert.match(text(rows["hub-storage"]), /Hub · stale/);
+});
+
+
+test("playbook preview follows the displayed server and drops an older target reply", async () => {
+  const document = documentDouble({});
+  const calls = [];
+  const intervals = [];
+  const windowListeners = {};
+  const location = { hash: "#console=lab-a", replace() {} };
+  const pendingPreview = new Map();
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble, location,
+    window: { addEventListener(name, handler) { windowListeners[name] = handler; } },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    fetch: async (url) => {
+      calls.push(url);
+      if (url.startsWith("/hub/api/agent/playbook/preview")) {
+        return { ok: true, status: 200, json: () => new Promise((resolve) => pendingPreview.set(url, resolve)) };
+      }
+      const body = url === "/api/capabilities" ? { bmc: false, gpio: false } : {};
+      return { ok: true, status: 200, json: async () => body };
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 5; i++) await settle();
+  const first = "/hub/api/agent/playbook/preview?server=lab-a";
+  assert.ok(calls.includes(first));
+
+  location.hash = "#console=lab-b";
+  windowListeners.hashchange();
+  for (let i = 0; i < 5; i++) await settle();
+  const second = "/hub/api/agent/playbook/preview?server=lab-b";
+  assert.ok(calls.includes(second));
+  pendingPreview.get(first)({ next_test: { id: "read_bmc_sensors" },
+    target: { server: "lab-a", endpoint_revision: "old" }, evidence_scope: ["selected-bmc"] });
+  for (let i = 0; i < 5; i++) await settle();
+  let latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.notEqual(latest.detail.triagePreview?.target?.server, "lab-a");
+
+  pendingPreview.get(second)({ next_test: { id: "read_bmc_events" },
+    target: { server: "lab-b", endpoint_revision: "new" }, evidence_scope: ["selected-bmc"] });
+  for (let i = 0; i < 5; i++) await settle();
+  latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.triagePreview?.target?.server, "lab-b");
+  assert.equal(latest.detail.triagePreview?.next_test?.id, "read_bmc_events");
+
+  location.hash = "#console";
+  windowListeners.hashchange();
+  for (let i = 0; i < 5; i++) await settle();
+  const bare = "/hub/api/agent/playbook/preview";
+  assert.ok(calls.includes(bare));
+  assert.equal(document.events.filter((event) => event.type === "console:status").at(-1).detail.triagePreview, null);
+  pendingPreview.get(bare)({ next_test: { id: "read_bmc_sensors" },
+    target: { server: "lab-a", endpoint_revision: "legacy" }, evidence_scope: ["selected-bmc"] });
+  for (let i = 0; i < 5; i++) await settle();
+  latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.triagePreview?.target?.server, "lab-a");
 });

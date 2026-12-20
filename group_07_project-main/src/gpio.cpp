@@ -10,11 +10,13 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 
 #if __has_include(<linux/gpio.h>)
 #include <linux/gpio.h>
@@ -43,10 +45,12 @@ std::string chip_path(const std::string &value) {
   return "/dev/" + bare;
 }
 
-// Parse one pin value; false leaves *out unconfigured and the caller logs it.
+// Parse one pin value. Empty values are malformed here: an omitted key is the
+// backward-compatible disabled form, and -1 is the explicit disabled form.
 bool parse_pin(const std::string &value, GpioPin *out) {
   *out = GpioPin{};
-  if (value.empty() || value == "-1") return true;
+  if (value.empty()) return false;
+  if (value == "-1") return true;
   if (all_digits(value)) {
     if (value.size() > 6) return false;
     out->line = std::stoi(value);
@@ -61,12 +65,37 @@ bool parse_pin(const std::string &value, GpioPin *out) {
     out->line = std::stoi(line);
     return true;
   }
+  // A bare chip name is a truncated chip:line reference, not a line name to
+  // look up. Refusing it prevents a typo from selecting a different line.
+  if (!chip_path(value).empty()) return false;
   if (value.size() >= 32) return false;  // kernel line names are at most 31 characters
   for (char ch : value)
     if (!std::isalnum(static_cast<unsigned char>(ch)) && ch != '_' && ch != '-' && ch != '.')
       return false;
   out->name = value;
   return true;
+}
+
+bool parse_pulse_ms(const std::string &value, int *out) {
+  if (!all_digits(value) || value.size() > 4) return false;
+  int parsed = std::stoi(value);
+  if (parsed < 1 || parsed > 5000) return false;
+  *out = parsed;
+  return true;
+}
+
+bool parse_bool(const std::string &value, bool *out) {
+  std::string lower;
+  for (char ch : value) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+  if (lower == "1" || lower == "true") {
+    *out = true;
+    return true;
+  }
+  if (lower == "0" || lower == "false") {
+    *out = false;
+    return true;
+  }
+  return false;
 }
 
 bool on_path(const char *tool) {
@@ -259,6 +288,27 @@ bool chardev_find(const std::string &name, std::string *chip_out, int *line_out)
   return false;
 }
 
+// Numeric forms still have to identify a line that exists. Line-info lookup is
+// read-only: unlike an output request, it cannot arm or drive anything while the
+// rest of the mapping is still being validated.
+bool chardev_line_exists(const std::string &chip, int line) {
+  int chip_fd = open(chip.c_str(), O_RDWR | O_CLOEXEC);
+  if (chip_fd < 0) {
+    std::cerr << "gpio: cannot open " << chip << ": " << std::strerror(errno) << std::endl;
+    return false;
+  }
+  struct gpio_v2_line_info info;
+  std::memset(&info, 0, sizeof info);
+  info.offset = static_cast<__u32>(line);
+  bool exists = ioctl(chip_fd, GPIO_V2_GET_LINEINFO_IOCTL, &info) == 0;
+  int saved = errno;
+  close(chip_fd);
+  if (!exists)
+    std::cerr << "gpio: " << chip << " line " << line << " does not exist: "
+              << std::strerror(saved) << std::endl;
+  return exists;
+}
+
 #else  // kernel headers without the GPIO v2 interface (before Linux 5.10)
 
 int chardev_request(const std::string &chip, int line, bool) {
@@ -272,11 +322,71 @@ bool chardev_find(const std::string &name, std::string *, int *) {
   std::cerr << "gpio: built without GPIO v2 kernel headers; cannot look up " << name << std::endl;
   return false;
 }
+bool chardev_line_exists(const std::string &chip, int line) {
+  std::cerr << "gpio: built without GPIO v2 kernel headers; cannot validate " << chip
+            << " line " << line << std::endl;
+  return false;
+}
 
 #endif
 
 std::string chardev_chip(const GpioConfig &cfg, const GpioPin &pin) {
   return pin.chip.empty() ? cfg.default_chip : pin.chip;
+}
+
+void disable_all_gpio_pins(GpioConfig &cfg) {
+  cfg.power_pin = GpioPin{};
+  cfg.reset_pin = GpioPin{};
+  cfg.cmos_pin = GpioPin{};
+  cfg.power_led_pin = GpioPin{};
+}
+
+// Every configured role must be compatible with the selected backend and name
+// a distinct electrical line. This validation is deliberately independent of
+// whether a role is an input or an output: sharing one line would make a
+// harmless-looking LED sense change the meaning of a button line, and sharing
+// power with reset would actuate the wrong control.
+bool valid_gpio_mapping(const GpioConfig &cfg) {
+  const std::pair<const GpioPin *, const char *> roles[] = {
+      {&cfg.power_pin, "POWER_PIN"},
+      {&cfg.reset_pin, "RESET_PIN"},
+      {&cfg.cmos_pin, "CMOS_CLEAR_PIN"},
+      {&cfg.power_led_pin, "POWER_LED_PIN"},
+  };
+  std::map<std::string, const char *> owners;
+  for (const auto &entry : roles) {
+    const GpioPin &pin = *entry.first;
+    const char *role = entry.second;
+    if (!pin.configured()) continue;
+    std::string identity;
+    if (cfg.backend == GpioBackend::Pinctrl) {
+      if (!pin.chip.empty() || !pin.name.empty()) {
+        std::cerr << "GPIO config error: " << role << "=" << pin.describe()
+                  << " is incompatible with GPIO_BACKEND=pinctrl (BCM numbers only)" << std::endl;
+        return false;
+      }
+      if (pin.line < 0) {
+        std::cerr << "GPIO config error: " << role << " has no usable BCM number" << std::endl;
+        return false;
+      }
+      identity = "pinctrl:" + std::to_string(pin.line);
+    } else {
+      if (pin.line < 0) {
+        std::cerr << "GPIO config error: " << role << "=" << pin.describe()
+                  << " could not be resolved to one line" << std::endl;
+        return false;
+      }
+      identity = chardev_chip(cfg, pin) + ":" + std::to_string(pin.line);
+    }
+    auto owner = owners.find(identity);
+    if (owner != owners.end()) {
+      std::cerr << "GPIO config error: " << role << " duplicates the line already assigned to "
+                << owner->second << " (" << identity << ")" << std::endl;
+      return false;
+    }
+    owners[identity] = role;
+  }
+  return true;
 }
 
 // The held request for this line, made now if there is none yet.
@@ -354,83 +464,169 @@ const char *gpio_backend_name(GpioBackend backend) {
 bool gpio_load_config(const char *path, GpioConfig *out) {
   if (!out) return false;
   *out = GpioConfig{};
+  GpioConfig parsed;
   std::string backend = "auto";
   std::ifstream infile(path);
-  bool opened = infile.is_open();
-  if (!opened) {
-    std::cerr << "Warning: Could not open " << path << ". No GPIO pins are configured." << std::endl;
+  if (!infile.is_open()) {
+    std::cerr << "GPIO config error: could not open " << path << std::endl;
+    return false;
   }
 
+  bool valid = true;
+  int line_number = 0;
+  std::set<std::string> seen;
+  auto error = [&](int number, const std::string &message) {
+    valid = false;
+    std::cerr << "GPIO config error: " << path << ":" << number << ": " << message << std::endl;
+  };
+
   std::string line;
-  while (opened && std::getline(infile, line)) {
+  while (std::getline(infile, line)) {
+    ++line_number;
     line = trim(line);
     if (line.empty() || line[0] == '#') continue;
     auto eq = line.find('=');
-    if (eq == std::string::npos) continue;
-    std::string key = trim(line.substr(0, eq));
-    std::string value = trim(line.substr(eq + 1));
-    GpioPin *pin = nullptr;
-    if (key == "POWER_PIN") pin = &out->power_pin;
-    else if (key == "RESET_PIN") pin = &out->reset_pin;
-    else if (key == "CMOS_CLEAR_PIN") pin = &out->cmos_pin;
-    else if (key == "POWER_LED_PIN") pin = &out->power_led_pin;
-    if (pin) {
-      if (!parse_pin(value, pin))
-        std::cerr << "Config Error: invalid pin for " << key << ": " << value << std::endl;
+    if (eq == std::string::npos) {
+      error(line_number, "expected KEY=VALUE");
       continue;
     }
-    try {
-      if (key == "GPIO_BACKEND") {
-        if (value == "auto" || value == "pinctrl" || value == "chardev") backend = value;
-        else std::cerr << "Config Error: GPIO_BACKEND must be auto, pinctrl or chardev" << std::endl;
-      } else if (key == "GPIO_CHIP") {
-        std::string chip = chip_path(value);
-        if (chip.empty()) std::cerr << "Config Error: invalid GPIO_CHIP: " << value << std::endl;
-        else out->default_chip = chip;
-      } else if (key == "POWER_LED_ACTIVE_HIGH")
-        out->power_led_active_high = (value == "1" || value == "true" || value == "TRUE");
-      else if (key == "POWER_PRESS_MS") out->power_press_ms = std::stoi(value);
-      else if (key == "RESET_PULSE_MS") out->reset_pulse_ms = std::stoi(value);
-      else if (key == "CMOS_PULSE_MS") out->cmos_pulse_ms = std::stoi(value);
-    } catch (...) {
-      std::cerr << "Config Error: invalid value for " << key << ": " << value << std::endl;
+    std::string key = trim(line.substr(0, eq));
+    std::string value = trim(line.substr(eq + 1));
+    if (key.empty()) {
+      error(line_number, "empty key");
+      continue;
+    }
+    if (value.empty()) {
+      error(line_number, key + " has no value (omit the key or use -1 for a disabled pin)");
+      continue;
+    }
+
+    const bool pin_key = key == "POWER_PIN" || key == "RESET_PIN" ||
+                         key == "CMOS_CLEAR_PIN" || key == "POWER_LED_PIN";
+    const bool scalar_key = key == "GPIO_BACKEND" || key == "GPIO_CHIP" ||
+                            key == "POWER_LED_ACTIVE_HIGH" || key == "POWER_PRESS_MS" ||
+                            key == "RESET_PULSE_MS" || key == "CMOS_PULSE_MS";
+    if (!pin_key && !scalar_key) {
+      error(line_number, "unknown key " + key);
+      continue;
+    }
+    if (!seen.insert(key).second) {
+      error(line_number, "duplicate key " + key);
+      continue;
+    }
+
+    if (pin_key) {
+      GpioPin *pin = nullptr;
+      if (key == "POWER_PIN") pin = &parsed.power_pin;
+      else if (key == "RESET_PIN") pin = &parsed.reset_pin;
+      else if (key == "CMOS_CLEAR_PIN") pin = &parsed.cmos_pin;
+      else pin = &parsed.power_led_pin;
+      if (!parse_pin(value, pin)) error(line_number, "invalid pin for " + key + ": " + value);
+      continue;
+    }
+
+    if (key == "GPIO_BACKEND") {
+      if (value == "auto" || value == "pinctrl" || value == "chardev") backend = value;
+      else error(line_number, "GPIO_BACKEND must be auto, pinctrl or chardev");
+    } else if (key == "GPIO_CHIP") {
+      std::string chip = chip_path(value);
+      if (chip.empty()) error(line_number, "invalid GPIO_CHIP: " + value);
+      else parsed.default_chip = chip;
+    } else if (key == "POWER_LED_ACTIVE_HIGH") {
+      bool enabled = true;
+      if (!parse_bool(value, &enabled))
+        error(line_number, "POWER_LED_ACTIVE_HIGH must be 0, 1, false or true");
+      else parsed.power_led_active_high = enabled;
+    } else {
+      int pulse_ms = 0;
+      if (!parse_pulse_ms(value, &pulse_ms)) {
+        error(line_number, key + " must be a whole number from 1 to 5000 milliseconds");
+      } else if (key == "POWER_PRESS_MS") {
+        parsed.power_press_ms = pulse_ms;
+      } else if (key == "RESET_PULSE_MS") {
+        parsed.reset_pulse_ms = pulse_ms;
+      } else {
+        parsed.cmos_pulse_ms = pulse_ms;
+      }
     }
   }
+  if (infile.bad()) {
+    valid = false;
+    std::cerr << "GPIO config error: could not finish reading " << path << std::endl;
+  }
+  if (!valid) {
+    std::cerr << "GPIO config error: " << path
+              << " rejected; no line from it will be activated" << std::endl;
+    return false;
+  }
 
-  if (backend == "pinctrl") out->backend = GpioBackend::Pinctrl;
-  else if (backend == "chardev") out->backend = GpioBackend::Chardev;
-  else out->backend = on_path("pinctrl") ? GpioBackend::Pinctrl : GpioBackend::Chardev;
+  if (backend == "pinctrl") parsed.backend = GpioBackend::Pinctrl;
+  else if (backend == "chardev") parsed.backend = GpioBackend::Chardev;
+  else parsed.backend = on_path("pinctrl") ? GpioBackend::Pinctrl : GpioBackend::Chardev;
 
-  std::cout << "GPIO config (" << gpio_backend_name(out->backend) << "): POWER="
-            << out->power_pin.describe() << " RESET=" << out->reset_pin.describe()
-            << " CMOS=" << out->cmos_pin.describe() << " LED=" << out->power_led_pin.describe()
-            << " (active_high=" << (out->power_led_active_high ? 1 : 0) << ")" << std::endl;
-  return opened;
+  std::cout << "GPIO config (" << gpio_backend_name(parsed.backend) << "): POWER="
+            << parsed.power_pin.describe() << " RESET=" << parsed.reset_pin.describe()
+            << " CMOS=" << parsed.cmos_pin.describe() << " LED=" << parsed.power_led_pin.describe()
+            << " (active_high=" << (parsed.power_led_active_high ? 1 : 0) << ")" << std::endl;
+  *out = parsed;
+  return true;
 }
 
 void gpio_init_pins(GpioConfig &cfg) {
+  auto reject_mapping = [&cfg] {
+    disable_all_gpio_pins(cfg);
+    std::cerr << "GPIO config error: mapping rejected; every GPIO control is disabled" << std::endl;
+  };
+
   if (cfg.backend == GpioBackend::Pinctrl) {
+    if (!valid_gpio_mapping(cfg)) {
+      reject_mapping();
+      return;
+    }
     // Outputs: driven high = button released (fail-safe idle)
     auto init_out = [](const GpioPin &pin, const char *what) {
-      if (!pin.configured() || !pinctrl_pin(pin)) return;
+      if (!pin.configured()) return;
       run_cmd("pinctrl set " + std::to_string(pin.line) + " op dh");
       std::cout << "GPIO: " << what << " pin " << pin.line << " set output high (idle)\n";
     };
     init_out(cfg.power_pin, "POWER");
     init_out(cfg.reset_pin, "RESET");
     init_out(cfg.cmos_pin, "CMOS");
-    if (cfg.power_led_pin.configured() && pinctrl_pin(cfg.power_led_pin)) {
+    if (cfg.power_led_pin.configured()) {
       run_cmd("pinctrl set " + std::to_string(cfg.power_led_pin.line) + " ip");
       std::cout << "GPIO: POWER_LED pin " << cfg.power_led_pin.line << " set input\n";
     }
     return;
   }
 
-  // Named pins are looked up once. One that is not found stays configured but
-  // unusable: its actions fail with an error instead of reporting "not wired".
+  // Resolve every named pin before requesting even one output. If the hardware
+  // no longer matches the chosen mapping, nothing from that mapping is armed.
+  bool resolved = true;
   for (GpioPin *pin : {&cfg.power_pin, &cfg.reset_pin, &cfg.cmos_pin, &cfg.power_led_pin}) {
-    if (!pin->name.empty() && pin->line < 0) chardev_find(pin->name, &pin->chip, &pin->line);
+    if (!pin->name.empty() && pin->line < 0 && !chardev_find(pin->name, &pin->chip, &pin->line))
+      resolved = false;
   }
+  if (!resolved) {
+    std::cerr << "GPIO config error: a named line was missing or ambiguous" << std::endl;
+    reject_mapping();
+    return;
+  }
+  if (!valid_gpio_mapping(cfg)) {
+    reject_mapping();
+    return;
+  }
+
+  bool lines_exist = true;
+  for (const GpioPin *pin : {&cfg.power_pin, &cfg.reset_pin, &cfg.cmos_pin, &cfg.power_led_pin}) {
+    if (pin->configured() && !chardev_line_exists(chardev_chip(cfg, *pin), pin->line))
+      lines_exist = false;
+  }
+  if (!lines_exist) {
+    std::cerr << "GPIO config error: a numbered line was missing" << std::endl;
+    reject_mapping();
+    return;
+  }
+
   auto init_out = [&cfg](const GpioPin &pin, const char *what) {
     if (!pin.configured()) return;
     if (chardev_line(cfg, pin, true) >= 0)
