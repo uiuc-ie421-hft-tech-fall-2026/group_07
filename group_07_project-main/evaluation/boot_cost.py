@@ -113,7 +113,9 @@ def reduce_run(rows):
         by_artifact = {artifact: None for artifact in sorted(ARTIFACTS)}
     transferred = sum(by_artifact.values()) if bytes_known else None
     transfer_end = boundaries["transfer_complete"]
-    if transfer_end is None:
+    if transfer_end is None or (last_transfer is not None and last_transfer > transfer_end):
+        # SAN/data artifacts can legitimately continue after the boot-image completion
+        # boundary; since their bytes are counted, the rate window must include them.
         transfer_end = last_transfer
     transfer_window = None
     if first_transfer is not None and transfer_end is not None:

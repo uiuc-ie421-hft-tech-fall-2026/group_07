@@ -164,6 +164,9 @@ class BootCostTest(unittest.TestCase):
         self.assertEqual(rows["disk"]["boot_type"], "data-disk")
         self.assertEqual(rows["san"]["boot_type"], "san-root")
         self.assertEqual(rows["san"]["bytes"]["data"], 300)
+        self.assertEqual(rows["san"]["durations"]["transfer_window_seconds"], 5)
+        self.assertEqual(rows["san"]["bytes"]["total"], 2860)
+        self.assertEqual(rows["san"]["rates"]["transfer_bytes_per_second"], 572)
         self.assertEqual(rows["disk"]["bytes"]["data"], 0)
 
     def test_cli_writes_a_report_once(self):
