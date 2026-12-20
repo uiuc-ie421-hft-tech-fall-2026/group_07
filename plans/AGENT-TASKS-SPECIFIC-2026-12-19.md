@@ -191,7 +191,7 @@
 
 <a id="net03"></a>
 
-- [ ] **NET03 · Make the isolation policy reproducible** · P1 · After [NET02](#net02)
+- [x] **NET03 · Make the isolation policy reproducible** · P1 · After [NET02](#net02)
   - **Open** — [`services/kvm-mcp/hub_network.py`](../group_07_project-main/services/kvm-mcp/hub_network.py) → `plan` · [`services/kvm-mcp/hub_network.py`](../group_07_project-main/services/kvm-mcp/hub_network.py) → `apply` · [Short card](AGENT-TASKS-2026-12-19.md#net03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hub_lan_guard.LanGuardTest`
   - **Implement** — Use `docs/HUB-NETWORK.md` and the network helper to define explicit role-scoped rules or a blocked configuration for unsafe combinations. Preserve overlay access and unrelated rules. Add preview, idempotent apply and rollback in the lab only.
@@ -266,7 +266,7 @@
 
 <a id="ui04"></a>
 
-- [ ] **UI04 · Refresh capability-driven controls** · P1 · After [UI02](#ui02), [UI03](#ui03)
+- [x] **UI04 · Refresh capability-driven controls** · P1 · After [UI02](#ui02), [UI03](#ui03)
   - **Open** — [`web/console_status.js`](../group_07_project-main/web/console_status.js) → `refreshSlow` · [`tests/console_ui.test.cjs`](../group_07_project-main/tests/console_ui.test.cjs) · [Short card](AGENT-TASKS-2026-12-19.md#ui04)
   - **Baseline** — `node --test tests/console_ui.test.cjs`
   - **Implement** — Wire the missing consumers from UI03 in `web/console_status.js`, `web/overview.js` and the relevant panel module. Re-read after profile/settings change and on page return. Do not imply physical enumeration or a valid tunnel from configuration alone.
@@ -289,7 +289,7 @@
 
 <a id="ui06"></a>
 
-- [ ] **UI06 · Run a realistic recovery walkthrough** · P1 · No preceding task
+- [x] **UI06 · Run a realistic recovery walkthrough** · P1 · No preceding task
   - **Open** — [`lab/README.md`](../group_07_project-main/lab/README.md) · [`tests/frontend/app.test.cjs`](../group_07_project-main/tests/frontend/app.test.cjs) · [Short card](AGENT-TASKS-2026-12-19.md#ui06)
   - **Baseline** — `node --test tests/frontend/app.test.cjs`
   - **Implement** — Use `lab/README.md` and a browser against the disposable lab. Add a reproducible fixture walkthrough under `lab/` for login, two-server focus, boot selection, diagnosis, Activity and logout. Disable external providers and physical side effects.
@@ -417,7 +417,7 @@
 
 <a id="vid03"></a>
 
-- [ ] **VID03 · Remove accidental open publishing in remote mode** · P1 · No preceding task
+- [x] **VID03 · Remove accidental open publishing in remote mode** · P1 · No preceding task
   - **Open** — [`scripts/start_stream.sh`](../group_07_project-main/scripts/start_stream.sh) · [`tests/test_capture_receiver.py`](../group_07_project-main/tests/test_capture_receiver.py) → `StartScriptTest` · [Short card](AGENT-TASKS-2026-12-19.md#vid03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_capture_receiver.StartScriptTest`
   - **Implement** — Review `config/mediamtx-remote.yml`, `config/capture-hub.env.example` and `scripts/start_stream.sh`. Propose an explicit allowlist requirement with a migration note. Keep local mode unchanged. Validate input before starting the remote receiver.
@@ -644,7 +644,7 @@
 
 <a id="disk06"></a>
 
-- [ ] **DISK06 · Preserve provenance across rescue backends** · P1 · After [DISK05](#disk05)
+- [x] **DISK06 · Preserve provenance across rescue backends** · P1 · After [DISK05](#disk05)
   - **Open** — [`scripts/import_rescue_edac.py`](../group_07_project-main/scripts/import_rescue_edac.py) · [`scripts/import_rescue_clock.py`](../group_07_project-main/scripts/import_rescue_clock.py) · [`tests/test_rescue_t9_pipeline.py`](../group_07_project-main/tests/test_rescue_t9_pipeline.py) → `T9Pipeline` · [Short card](AGENT-TASKS-2026-12-19.md#disk06)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_rescue_t9_pipeline.T9Pipeline`
   - **Implement** — Add a validated source distinction in the three importers and downstream readers. Preserve existing `rescue_nfs` history and recognize the approved DISK05 transport explicitly. Extend `tests/test_rescue_t9_pipeline.py` rather than treating an iSCSI image as an NFS directory.
@@ -717,7 +717,7 @@
 
 <a id="usb03"></a>
 
-- [ ] **USB03 · Verify the drive workflow with actual downloadable clients** · P1 · After [REL04](#rel04)
+- [x] **USB03 · Verify the drive workflow with actual downloadable clients** · P1 · After [REL04](#rel04)
   - **Open** — [`client/clientside_usb.cpp`](../group_07_project-main/client/clientside_usb.cpp) · [`tests/test_kvm_api.py`](../group_07_project-main/tests/test_kvm_api.py) → `NetworkDriveSessionTest`, `RevokedDriveTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb03)
   - **Baseline** — `make build/kvm-web-test && PYTHONPATH=tests python3 -m unittest -v test_kvm_api.NetworkDriveSessionTest test_kvm_api.RevokedDriveTest`. The [#201](https://github.com/ShadoHax/ie421fa26/issues/201) fixture reads one sector from a disposable image. Confirm control loss alone preserves the mount, revoking its token ejects before disconnect, and a replacement keeps its own inventory. See [drive lifetime](../group_07_project-main/docs/AUTH.md#network-drive-lifetime-usb03-201).
   - **Implement** — Extend the disposable lab with the WSS auth path through `config/Caddyfile` and a temporary image via the Linux and Windows clients. Test token revocation and alternate IPv6 callback address. Do not offer real host disks.
@@ -854,7 +854,7 @@
 
 <a id="inv04"></a>
 
-- [ ] **INV04 · Build the supervised memory workflow** · P2 · After [INV03](#inv03), [AG02](#ag02), [BOOT02](#boot02)
+- [x] **INV04 · Build the supervised memory workflow** · P2 · After [INV03](#inv03), [AG02](#ag02), [BOOT02](#boot02)
   - **Open** — [`services/kvm-hub/playbook.py`](../group_07_project-main/services/kvm-hub/playbook.py) → `continue_test` · [`services/kvm-mcp/memtest.py`](../group_07_project-main/services/kvm-mcp/memtest.py) → `analyze` · [Short card](AGENT-TASKS-2026-12-19.md#inv04)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_playbook.PlaybookTest test_memtest.MemtestTest`
   - **Implement** — Add a small state machine beside `services/kvm-hub/playbook.py` for selecting the approved diagnostic entry, pausing for the separately approved boot, accepting a bounded transcript and invoking `analyze_memtest`. Include cancel and return-to-normal instructions. Never accept arbitrary shell steps.
@@ -1015,7 +1015,7 @@
 
 <a id="fan03"></a>
 
-- [ ] **FAN03 · Resolve quiet-profile permission consistency** · P1 · After [UI01](#ui01)
+- [x] **FAN03 · Resolve quiet-profile permission consistency** · P1 · After [UI01](#ui01)
   - **Owner decision (2026-12-19)**: [#194](https://github.com/ShadoHax/ie421fa26/issues/194) allows operators and admins to select `quiet` through both APIs. Automatic takeover and above-default temperature targets require an admin.
   - **Open** — [`src/bmc_proxy.cpp`](../group_07_project-main/src/bmc_proxy.cpp) · [`web/fan_control.js`](../group_07_project-main/web/fan_control.js) · [`tests/test_bmc_proxy.py`](../group_07_project-main/tests/test_bmc_proxy.py) → `BmcProxyTest` · [Short card](AGENT-TASKS-2026-12-19.md#fan03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_proxy.BmcProxyTest`
@@ -1472,7 +1472,7 @@
 
 <a id="par10"></a>
 
-- [ ] **PAR10 · Expose supported reads through a narrow gateway** · P1 · After [PAR02](#par02)
+- [x] **PAR10 · Expose supported reads through a narrow gateway** · P1 · After [PAR02](#par02)
   - **Open** — [`services/kvm-mcp/server.py`](../group_07_project-main/services/kvm-mcp/server.py) → `tool_get_boot_device` · [`services/kvm-hub/hub.py`](../group_07_project-main/services/kvm-hub/hub.py) → `dispatch` · [`tests/test_hub_gateway.py`](../group_07_project-main/tests/test_hub_gateway.py) → `HubApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#par10)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hub_gateway.HubApiTest`
   - **Implement** — Register the PAR02 adapters incrementally in `services/kvm-mcp/server.py` and `services/kvm-hub/hub.py`. Start with existing `get_boot_device`, `get_bmc_users` and `get_bmc_network`. Require named, endpoint-bound, role-appropriate reads. Give user and network details a deliberate role policy.
@@ -1483,7 +1483,7 @@
 
 <a id="par11"></a>
 
-- [ ] **PAR11 · Build the server information section** · P1 · After [PAR10](#par10)
+- [x] **PAR11 · Build the server information section** · P1 · After [PAR10](#par10)
   - **Open** — [`web/servers.js`](../group_07_project-main/web/servers.js) → `selectServer` · [`web/servers.html`](../group_07_project-main/web/servers.html) · [Short card](AGENT-TASKS-2026-12-19.md#par11)
   - **Baseline** — `make test-frontend`
   - **Implement** — Add an isolated panel module beside `web/servers.js` and one mount point in `web/servers.html`. Display available system, management, users, boot and fan data without exposing credentials. Include source, age, refresh and partial-error states.
@@ -1494,7 +1494,7 @@
 
 <a id="par12"></a>
 
-- [ ] **PAR12 · Expose controlled boot-device editing** · P1 · After [PAR11](#par11), [MED01](#med01)
+- [x] **PAR12 · Expose controlled boot-device editing** · P1 · After [PAR11](#par11), [MED01](#med01)
   - **Open** — [`services/kvm-mcp/server.py`](../group_07_project-main/services/kvm-mcp/server.py) → `tool_set_boot_device` · [`services/kvm-mcp/ipmi.py`](../group_07_project-main/services/kvm-mcp/ipmi.py) → `parse_boot_flags` · [`tests/test_bmc_mcp.py`](../group_07_project-main/tests/test_bmc_mcp.py) → `X9DriverTest` · [Short card](AGENT-TASKS-2026-12-19.md#par12)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_mcp.X9DriverTest`
   - **Implement** — Use canonical `get_boot_device` and `set_boot_device` through an explicitly authorized target route and new boot panel. Separate one-time and persistent, legacy and EFI, clear and set. Require current-state review and readback. Never implicitly restart.
@@ -1505,7 +1505,7 @@
 
 <a id="par13"></a>
 
-- [ ] **PAR13 · Expose bounded chassis identification** · P1 · After [PAR11](#par11)
+- [x] **PAR13 · Expose bounded chassis identification** · P1 · After [PAR11](#par11)
   - **Open** — [`services/kvm-mcp/server.py`](../group_07_project-main/services/kvm-mcp/server.py) → `tool_identify_led` · [`web/servers.js`](../group_07_project-main/web/servers.js) → `powerControls` · [Short card](AGENT-TASKS-2026-12-19.md#par13)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_mcp.X9DriverTest`
   - **Implement** — Wrap `identify_led` in a separate named server route. Limit the initial UI to a timed identify request with exact target and access confirmation. Disable on unsupported drivers and do not offer forced continuous mode.
