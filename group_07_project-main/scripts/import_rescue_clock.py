@@ -91,14 +91,17 @@ def import_snapshots(export, store, provenance="rescue_nfs"):
         try:
             if not stat.S_ISREG(os.fstat(store_fd).st_mode):
                 raise ValueError("clock store is not a regular file")
-            latest = {}
+            # Idempotent re-import is keyed on the exact observation, not on "newer than stored":
+            # snapshots arriving out of order are still history, and dropping them would leave
+            # gaps a count-delta reader cannot distinguish from missing samples.
+            seen = set()
             with os.fdopen(os.dup(store_fd), "r", encoding="utf-8", errors="replace") as stream:
                 for line in stream:
                     try:
                         record = json.loads(line)
                         name, observed = record.get("machine_id"), record.get("observed_at")
                         if isinstance(name, str) and isinstance(observed, str) and observed <= limit:
-                            latest[name] = max(observed, latest.get(name, ""))
+                            seen.add((name, observed))
                     except (ValueError, AttributeError):
                         continue
             imported = 0
@@ -114,8 +117,8 @@ def import_snapshots(export, store, provenance="rescue_nfs"):
                     print(f"Skipping {name}: observed_at {record['observed_at']} is more than a day ahead "
                           "of this hub's clock", file=sys.stderr)
                     continue
-                if record["observed_at"] <= latest.get(name, ""):
-                    print(f"Skipping {name}: not newer than stored", file=sys.stderr)
+                if (name, record["observed_at"]) in seen:
+                    print(f"Skipping {name}: already imported", file=sys.stderr)
                     continue
                 record.update(recorded_at=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                               recorded_by=provenance)
@@ -123,7 +126,7 @@ def import_snapshots(export, store, provenance="rescue_nfs"):
                 if os.write(store_fd, line) != len(line):
                     raise OSError("short clock store write")
                 os.fsync(store_fd)
-                latest[name] = record["observed_at"]
+                seen.add((name, record["observed_at"]))
                 imported += 1
             return imported
         finally:

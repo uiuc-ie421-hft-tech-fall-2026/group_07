@@ -213,6 +213,24 @@ std::string memory_findings_latest_json() {
     return latest;
 }
 
+// Capture-time ordering for imported observations. Lines arrive in import order, and a snapshot
+// transferred late is older than what follows it in the file; observed_at is an ISO UTC string,
+// so plain string comparison is chronological. Records without a valid time sort oldest.
+std::string observed_at_of(const std::string &line) {
+    cJSON *parsed = cJSON_ParseWithLength(line.data(), line.size());
+    std::string value;
+    const cJSON *item = parsed ? cJSON_GetObjectItemCaseSensitive(parsed, "observed_at") : nullptr;
+    if (cJSON_IsString(item) && item->valuestring) value = item->valuestring;
+    cJSON_Delete(parsed);
+    return value;
+}
+
+void sort_by_observed_at(std::vector<std::string> &records) {
+    std::stable_sort(records.begin(), records.end(), [](const std::string &a, const std::string &b) {
+        return observed_at_of(a) < observed_at_of(b);
+    });
+}
+
 bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message *hm,
                                  const std::string &user) {
     std::string uri(hm->uri.buf, hm->uri.len);
@@ -227,8 +245,9 @@ bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message
         uri == "/api/diagnostics/clock/latest" || uri == "/api/diagnostics/clock/history") {
         if (!get) { error(c, 405, "method_not_allowed"); return true; }
         const bool clock = uri.find("/clock/") != std::string::npos;
-        const auto observations = read_jsonl_records(clock ? clock_store_path() : edac_store_path(),
-                                                     16384, 20, clock ? "linux_ptp_sysfs" : "linux_edac");
+        auto observations = read_jsonl_records(clock ? clock_store_path() : edac_store_path(),
+                                               16384, 20, clock ? "linux_ptp_sysfs" : "linux_edac");
+        sort_by_observed_at(observations);
         if (uri.find("/latest") != std::string::npos) {
             mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n", "%s\n",
                           observations.empty() ? "null" : observations.back().c_str());

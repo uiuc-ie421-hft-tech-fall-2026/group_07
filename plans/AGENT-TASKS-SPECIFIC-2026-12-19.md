@@ -851,7 +851,7 @@
 
 <a id="inv05"></a>
 
-- [ ] **INV05 · Reconcile time and error observation history** · P1 · After [DISK06](#disk06)
+- [x] **INV05 · Reconcile time and error observation history** · P1 · After [DISK06](#disk06)
   - **Open** — [`web/clock_observations_ui.js`](../group_07_project-main/web/clock_observations_ui.js) · [`web/edac_finding.js`](../group_07_project-main/web/edac_finding.js) · [`tests/test_clock_api.py`](../group_07_project-main/tests/test_clock_api.py) · [Short card](AGENT-TASKS-2026-12-19.md#inv05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_clock_api`
   - **Implement** — Use `web/clock_observations_ui.js`, `web/edac_finding.js`, `tests/test_clock_api.py` and `tests/test_edac_api.py`. Keep unavailable PTP distinct from a measured offset and historical errors distinct from a new count increase. Prevent silent source switching.
