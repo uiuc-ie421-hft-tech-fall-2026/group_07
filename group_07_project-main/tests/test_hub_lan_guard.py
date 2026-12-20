@@ -298,6 +298,174 @@ class ForwardingPolicyTest(unittest.TestCase):
         self.assertTrue(any("overlaps the management network" in line for line in item["basis"]), item)
 
 
+class FakeNetfilter:
+    """Small in-memory iptables/ip6tables FORWARD chains for NET03 policy tests."""
+
+    def __init__(self, ipv4_rules=(), ipv6_rules=(), fail_on_mutation=None):
+        self.rules = {"ipv4": [list(rule) for rule in ipv4_rules],
+                      "ipv6": [list(rule) for rule in ipv6_rules]}
+        self.fail_on_mutation = fail_on_mutation
+        self.calls = []
+        self.mutations = []
+
+    def __call__(self, family, *args):
+        args = [str(part) for part in args]
+        self.calls.append((family, args))
+        if args[:2] == ["-S", "FORWARD"]:
+            lines = ["-P FORWARD ACCEPT"]
+            lines += [" ".join(["-A", "FORWARD", *rule]) for rule in self.rules[family]]
+            return "\n".join(lines) + "\n"
+        mutation_number = len(self.mutations) + 1
+        if mutation_number == self.fail_on_mutation:
+            self.fail_on_mutation = None
+            raise hub_network.NetworkError(f"injected failure at mutation {mutation_number}")
+        if args[:2] == ["-D", "FORWARD"] and len(args) == 3 and args[2].isdigit():
+            index = int(args[2]) - 1
+            if not 0 <= index < len(self.rules[family]):
+                raise hub_network.NetworkError("bad numbered delete")
+            del self.rules[family][index]
+        elif args[:2] == ["-I", "FORWARD"] and len(args) >= 4 and args[2].isdigit():
+            index = int(args[2]) - 1
+            if not 0 <= index <= len(self.rules[family]):
+                raise hub_network.NetworkError("bad numbered insert")
+            self.rules[family].insert(index, list(args[3:]))
+        else:
+            raise hub_network.NetworkError("unsupported fake netfilter operation " + " ".join(args))
+        self.mutations.append((family, args))
+        return ""
+
+
+ISOLATION_ROLES = {
+    "uplink": "end0",
+    "management": "enx1",
+    "boot": "enx2",
+    "capture": "enx3",
+}
+ISOLATION_FOUND = [
+    policy_link("end0", ("192.0.2.1/24",), ("2001:db8:1::1/64",)),
+    policy_link("enx1", ("198.51.100.1/24",), ("2001:db8:2::1/64",)),
+    policy_link("enx2", ("203.0.113.1/24",), ("2001:db8:3::1/64",)),
+    policy_link("enx3", ("10.67.1.1/24",), ("2001:db8:4::1/64",)),
+]
+OVERLAY_SENTINEL = ["-i", "end0", "-o", "tailscale0", "-j", "ACCEPT"]
+UNRELATED_SENTINEL = ["-s", "203.0.113.99/32", "-j", "DROP"]
+OBSOLETE_OWNED = ["-i", "old0", "-o", "old1", "-m", "comment", "--comment",
+                  "kvm-hub-isolation", "-j", "DROP"]
+
+
+def desired_isolation_specs():
+    return [hub_network.isolation_spec(key) for key in hub_network.desired_isolation_keys(ISOLATION_ROLES)]
+
+
+class IsolationPolicyTest(unittest.TestCase):
+    def test_cli_requires_both_lab_markers_before_touching_netfilter(self):
+        with tempfile.TemporaryDirectory() as temp:
+            roles = Path(temp) / "roles.json"
+            roles.write_text(json.dumps({"lab": True, "roles": dict(ISOLATION_ROLES)}))
+            without_flag = subprocess.run(
+                [sys.executable, str(SCRIPT), "isolation-policy", "preview", "--roles", str(roles)],
+                capture_output=True, text=True, timeout=10)
+            self.assertEqual(without_flag.returncode, 2)
+            self.assertIn("requires --lab", without_flag.stderr)
+
+            roles.write_text(json.dumps({"lab": False, "roles": dict(ISOLATION_ROLES)}))
+            nonlab = subprocess.run(
+                [sys.executable, str(SCRIPT), "isolation-policy", "preview", "--lab", "--roles", str(roles)],
+                capture_output=True, text=True, timeout=10)
+            self.assertEqual(nonlab.returncode, 2)
+            self.assertIn("outside a disposable lab", nonlab.stderr)
+
+    def test_preview_renders_the_net02_role_table_without_mutating_or_adding_a_broad_accept(self):
+        fake = FakeNetfilter([OVERLAY_SENTINEL], [OVERLAY_SENTINEL])
+        report = hub_network.preview_isolation_policy(ISOLATION_ROLES, ISOLATION_FOUND, fake)
+        self.assertEqual(report["errors"], [])
+        self.assertTrue(report["apply_safe"])
+        self.assertEqual(fake.mutations, [])
+        desired = desired_isolation_specs()
+        self.assertEqual(len(desired), 12)
+        for family in ("ipv4", "ipv6"):
+            self.assertEqual(len(report["families"][family]["desired"]), 12)
+            self.assertEqual(len(report["families"][family]["add"]), 12)
+        for spec in desired:
+            text = " ".join(spec)
+            self.assertIn("--comment kvm-hub-isolation", text)
+            self.assertTrue(text.endswith("-j DROP"), text)
+            self.assertNotIn(" -i +", text)
+            self.assertNotIn(" -o +", text)
+            self.assertNotIn("-j ACCEPT", text)
+
+    def test_missing_interface_and_overlap_are_blocked_before_any_mutation(self):
+        missing = FakeNetfilter()
+        roles = dict(ISOLATION_ROLES, management="missing0")
+        report = hub_network.preview_isolation_policy(roles, ISOLATION_FOUND, missing)
+        self.assertFalse(report["apply_safe"])
+        self.assertTrue(any("missing0 is not present" in error for error in report["errors"]))
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaises(hub_network.NetworkError):
+                hub_network.apply_isolation_policy(roles, ISOLATION_FOUND, Path(temp) / "state.json", missing)
+        self.assertEqual(missing.mutations, [])
+
+        overlapping_found = [dict(ISOLATION_FOUND[0]),
+                             policy_link("enx1", ("192.0.2.20/24",), ("2001:db8:1::2/64",)),
+                             *ISOLATION_FOUND[2:]]
+        overlap = FakeNetfilter()
+        report = hub_network.preview_isolation_policy(ISOLATION_ROLES, overlapping_found, overlap)
+        self.assertFalse(report["apply_safe"])
+        self.assertTrue(any("overlap" in error for error in report["errors"]))
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaises(hub_network.NetworkError):
+                hub_network.apply_isolation_policy(ISOLATION_ROLES, overlapping_found,
+                                                   Path(temp) / "state.json", overlap)
+        self.assertEqual(overlap.mutations, [])
+
+    def test_apply_is_idempotent_and_rollback_restores_the_previous_owned_policy(self):
+        initial = [OVERLAY_SENTINEL, OBSOLETE_OWNED, UNRELATED_SENTINEL]
+        fake = FakeNetfilter(initial, list(initial))
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "isolation-state.json"
+            result = hub_network.apply_isolation_policy(ISOLATION_ROLES, ISOLATION_FOUND, state, fake)
+            self.assertEqual(result["changed"], {"ipv4": True, "ipv6": True})
+            self.assertTrue(result["state_created"])
+            self.assertTrue(state.exists())
+            desired = desired_isolation_specs()
+            for family in ("ipv4", "ipv6"):
+                self.assertEqual(fake.rules[family][:len(desired)], desired)
+                self.assertIn(OVERLAY_SENTINEL, fake.rules[family])
+                self.assertIn(UNRELATED_SENTINEL, fake.rules[family])
+                self.assertNotIn(OBSOLETE_OWNED, fake.rules[family])
+            normalized = [list(rule) for rule in fake.rules["ipv4"]]
+            mutation_count = len(fake.mutations)
+
+            second = hub_network.apply_isolation_policy(ISOLATION_ROLES, ISOLATION_FOUND, state, fake)
+            self.assertEqual(second["changed"], {"ipv4": False, "ipv6": False})
+            self.assertEqual(len(fake.mutations), mutation_count)
+            self.assertEqual(fake.rules["ipv4"], normalized)
+
+            rollback = hub_network.rollback_isolation_policy(state, fake)
+            self.assertEqual(rollback["changed"], {"ipv4": True, "ipv6": True})
+            for family in ("ipv4", "ipv6"):
+                self.assertEqual(fake.rules[family], initial)
+
+    def test_partial_install_rolls_back_to_the_exact_previous_chain(self):
+        initial = [OVERLAY_SENTINEL, OBSOLETE_OWNED, UNRELATED_SENTINEL]
+        # Mutation one inserts the first replacement ahead of the old policy and mutation two
+        # fails before the rest of the rendered policy exists.
+        fake = FakeNetfilter(initial, list(initial), fail_on_mutation=2)
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "isolation-state.json"
+            with self.assertRaises(hub_network.NetworkError):
+                hub_network.apply_isolation_policy(ISOLATION_ROLES, ISOLATION_FOUND, state, fake)
+            self.assertTrue(state.exists(), "the pre-mutation snapshot must survive a partial install")
+            owned_after_failure = [rule for rule in fake.rules["ipv4"]
+                                   if hub_network.isolation_rule(rule)]
+            self.assertEqual(len(owned_after_failure), 2)
+            self.assertIn(OBSOLETE_OWNED, fake.rules["ipv4"])
+
+            hub_network.rollback_isolation_policy(state, fake)
+            self.assertEqual(fake.rules["ipv4"], initial)
+            self.assertEqual(fake.rules["ipv6"], initial)
+
+
 class LanGuardTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="kvm-lan-guard-")

@@ -145,9 +145,9 @@
 <a id="net03"></a>
 
 - [x] **NET03 · Make the isolation policy reproducible** · P1 · After [NET02](#net02)
-  - **Implement** — Use `docs/HUB-NETWORK.md` and the network helper to define explicit role-scoped rules or a blocked configuration for unsafe combinations. Preserve overlay access and unrelated rules. Add preview, idempotent apply and rollback in the lab only.
-  - **Verify** — Run NET02 before and after apply twice, then undo. Simulate missing interface, overlap and partial install. Baseline routes must survive and no broad forwarding exception may appear.
-  - **Write up** — Policy diff with recovery procedure and tested topologies.
+  - **Implement** — Done: `hub_network.py isolation-policy` renders explicit interface-scoped DROP rules for every ordered pair of distinct lab roles in IPv4 and IPv6. Preview is read-only; apply is idempotent, writes a previous-policy snapshot before the first mutation and is blocked for missing interfaces, shared interfaces, overlapping role networks, unreadable firewall state or unsupported owned rules; rollback restores the recorded owned rules without flushing unrelated rules. Both the CLI flag and roles file must acknowledge a disposable lab.
+  - **Verify** — Done offline on Ubuntu 22.04 Linux: `sudo make test-uplink` passed 24/24, including NET02's 10/10 namespace tests with no fixture skip; the two NET03 cases applied twice, compared normalized rules, kept forwarding enabled while cross-zone traffic stayed denied, preserved mediated traffic, sentinel overlay/unrelated rules and baseline routes, then restored positive control after rollback. `PYTHONPATH=tests python3 -m unittest -v test_hub_lan_guard` passed 28/28, including missing-interface, overlap, idempotency and injected partial-install rollback fixtures. `make test-repo` passed 8/8.
+  - **Write up** — [`docs/HUB-NETWORK.md`](../group_07_project-main/docs/HUB-NETWORK.md) records the policy shape, lab role JSON, preview/apply/rollback commands and recovery boundary. Production policy installation, physical adapters, real DHCP/PXE/nfsd behavior and operator acceptance remain open.
   - [Specific instructions for NET03](AGENT-TASKS-SPECIFIC-2026-12-19.md#net03)
 
 <a id="net04"></a>
