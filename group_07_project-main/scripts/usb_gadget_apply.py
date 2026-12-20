@@ -92,7 +92,8 @@ def acm_assessment(root, controller=None):
     config = root / "configs/c.1"
     udc = root / "UDC"
     gadget_available = config.is_dir() and udc.is_file()
-    current = sorted(name for name in MANAGED if (config / name).is_symlink()) if gadget_available else []
+    current = sorted(child.name for child in config.iterdir() if child.is_symlink()) if gadget_available else []
+    unmanaged = sorted(name for name in current if name not in MANAGED)
     required = endpoint_requirements()
     capacity, declared = _controller_capabilities(controller or {})
     acm_exists = (root / "functions" / ACM_FUNCTION).is_dir()
@@ -127,11 +128,13 @@ def acm_assessment(root, controller=None):
     if gadget_available:
         rollback_plan = {"restore_profile": current_profile, "restore_functions": current,
                          "restore_udc": udc.read_text().strip(), "executed": False,
+                         "unmanaged_functions": unmanaged, "inventory_complete": not unmanaged,
                          "required_after_any_future_apply": True}
     return {"profile": ACM_PROFILE, "enabled": False, "apply_supported": False,
             "decision": decision, "function_state": function_state,
             "gadget_available": gadget_available,
             "current_profile": current_profile, "current": current,
+            "unmanaged_functions": unmanaged,
             "original_profile_preserved": True, "rollback_required": False,
             "rollback_state": "not_applicable_preview_is_read_only",
             "rollback_plan": rollback_plan,

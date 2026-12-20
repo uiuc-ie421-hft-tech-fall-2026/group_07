@@ -325,6 +325,21 @@ class UsbProfilesTest(unittest.TestCase):
         for profile in profiles.FUNCTIONS:
             self.assertIn(profile, result["function_table"])
 
+    def test_acm_preview_preserves_unmanaged_functions_in_rollback_inventory(self):
+        profiles.apply(self.root, "full", modprobe=lambda: None)
+        acm_function = self.root / "functions" / profiles.ACM_FUNCTION
+        acm_function.mkdir()
+        (self.root / "configs/c.1" / profiles.ACM_FUNCTION).symlink_to(acm_function)
+        result = profiles.acm_assessment(self.root, self.capable_controller())
+        expected = sorted(profiles.FUNCTIONS["full"] + (profiles.ACM_FUNCTION,))
+        self.assertEqual(result["current"], expected)
+        self.assertEqual(result["current_profile"], "custom")
+        self.assertEqual(result["unmanaged_functions"], [profiles.ACM_FUNCTION])
+        self.assertEqual(result["rollback_plan"]["restore_profile"], "custom")
+        self.assertEqual(result["rollback_plan"]["restore_functions"], expected)
+        self.assertEqual(result["rollback_plan"]["unmanaged_functions"], [profiles.ACM_FUNCTION])
+        self.assertFalse(result["rollback_plan"]["inventory_complete"])
+
     def test_acm_preview_with_a_controller_fixture_does_not_require_a_configured_gadget(self):
         missing = Path(self.temp.name) / "no-such-gadget"
         result = profiles.acm_assessment(missing, self.capable_controller())
