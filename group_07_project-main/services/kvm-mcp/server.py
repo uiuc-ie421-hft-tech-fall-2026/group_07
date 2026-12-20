@@ -554,8 +554,11 @@ class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTool
             bad = [sensor for sensor in sensors if sensor["status"] not in ("ok", "unavailable")]
             temps = [s for s in sensors if s["kind"] == "temperature" and isinstance(s["value"], (int, float))]
             hottest = max(temps, key=lambda s: s["value"]) if temps else None
+            readings_compact = [{key: sensor.get(key) for key in ("name", "kind", "value", "units", "status")}
+                                for sensor in sensors]
             return {"count": len(sensors), "problems": bad,
-                    "hottest": hottest and {"name": hottest["name"], "value": hottest["value"]}}
+                    "hottest": hottest and {"name": hottest["name"], "value": hottest["value"]},
+                    "readings": readings_compact}
         section("sensors", problem_sensors)
         if events:
             section("recent_events", lambda: driver.event_log(events))
