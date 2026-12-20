@@ -353,6 +353,54 @@ class UsbGadgetScriptTest(unittest.TestCase):
         self.udc.mkdir()
         (self.udc / "fe980000.usb").touch()
 
+    def configfs_fixture_env(self):
+        """PATH with an rmdir shim that models configfs object lifetime.
+
+        Plain directories are not configfs: in configfs, removing a function or
+        object also removes its kernel-owned attribute files and default child
+        objects, while explicitly created child objects must first be removed.
+        The shim models that narrow behavior so reinitialization tests exercise
+        the script's real teardown ordering instead of a plain-filesystem false
+        failure.
+        """
+        bindir = self.tmp / "configfs-bin"
+        if not (bindir / "rmdir").exists():
+            bindir.mkdir(exist_ok=True)
+            shim = bindir / "rmdir"
+            shim.write_text("""#!/bin/bash
+set -euo pipefail
+path="${!#}"
+if [[ "$path" == functions/mass_storage.usb0 ]]; then
+    if compgen -G "$path/lun.[1-9]*" >/dev/null; then
+        echo "configfs fixture: additional LUNs must be removed first" >&2
+        exit 1
+    fi
+    rm -rf -- "$path"
+    exit 0
+fi
+if [[ "$path" == functions/* ]]; then
+    rm -rf -- "$path"
+    exit 0
+fi
+if [[ "$path" == configs/* || "$path" == strings/* || "$path" == pikvm ]]; then
+    # Plain directories leave empty default-group parents behind; configfs owns
+    # those lifecycle objects and removes them with the parent.
+    /usr/bin/rmdir "$path/strings" 2>/dev/null || true
+    if [[ "$path" == pikvm ]]; then
+        /usr/bin/rmdir "$path/functions" "$path/configs" 2>/dev/null || true
+    fi
+    if find "$path" -mindepth 1 \( -type d -o -type l \) -print -quit | grep -q .; then
+        echo "configfs fixture: child objects remain in $path" >&2
+        exit 1
+    fi
+    rm -rf -- "$path"
+    exit 0
+fi
+exec /usr/bin/rmdir "$@"
+""")
+            shim.chmod(0o755)
+        return {"PATH": str(bindir) + os.pathsep + os.environ.get("PATH", "")}
+
     def test_default_storage_profile_remains_single_lun(self):
         self.make_configfs()
         result = self.run_gadget()
@@ -373,6 +421,76 @@ class UsbGadgetScriptTest(unittest.TestCase):
             self.assertEqual((lun / "removable").read_text(), "1\n")
             self.assertEqual((lun / "cdrom").read_text(), "0\n")
             self.assertEqual((lun / "file").read_text(), "\n")
+
+    def test_dual_to_dual_reinitialization_does_not_reuse_stale_luns(self):
+        self.make_configfs()
+        env = self.configfs_fixture_env()
+        first = self.run_gadget(USB_GADGET_STORAGE_PROFILE="dual", **env)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        function = self.gadgets / "pikvm" / "functions/mass_storage.usb0"
+        (function / "lun.0/file").write_text("/stale-a.iso")
+        (function / "lun.1/file").write_text("/stale-b.iso")
+        (function / "lun.1/ro").write_text("0")
+        second = self.run_gadget(USB_GADGET_STORAGE_PROFILE="dual", **env)
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertEqual((function / "lun.0/file").read_text(), "\n")
+        self.assertEqual((function / "lun.1/file").read_text(), "\n")
+        self.assertEqual((function / "lun.1/ro").read_text(), "1\n")
+
+    def test_dual_to_single_reinitialization_removes_the_second_lun(self):
+        self.make_configfs()
+        env = self.configfs_fixture_env()
+        first = self.run_gadget(USB_GADGET_STORAGE_PROFILE="dual", **env)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        function = self.gadgets / "pikvm" / "functions/mass_storage.usb0"
+        self.assertTrue((function / "lun.1").is_dir())
+        second = self.run_gadget(USB_GADGET_STORAGE_PROFILE="single", **env)
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertFalse((function / "lun.1").exists())
+        self.assertEqual((function / "lun.0/ro").read_text(), "0\n")
+
+    def test_reinitialization_tolerates_an_already_unbound_gadget(self):
+        self.make_configfs()
+        env = self.configfs_fixture_env()
+        first = self.run_gadget(**env)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        udc = self.gadgets / "pikvm" / "UDC"
+        udc.write_text("")
+        udc.chmod(0o444)
+        second = self.run_gadget(**env)
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertEqual(udc.read_text(), "fe980000.usb\n")
+
+    def test_failed_teardown_stops_before_reusing_stale_functions(self):
+        self.make_configfs()
+        env = self.configfs_fixture_env()
+        first = self.run_gadget(USB_GADGET_STORAGE_PROFILE="dual", **env)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        function = self.gadgets / "pikvm" / "functions/mass_storage.usb0"
+        subprocess.run(["chmod", "-R", "a-w", str(function)], check=True)
+        try:
+            second = self.run_gadget(USB_GADGET_STORAGE_PROFILE="dual", **env)
+        finally:
+            subprocess.run(["chmod", "-R", "u+w", str(function)], check=True)
+        self.assertNotEqual(second.returncode, 0)
+        self.assertNotIn("configured successfully", second.stdout)
+        self.assertTrue((function / "lun.1").is_dir())
+        self.assertEqual((function / "lun.1/ro").read_text(), "1\n")
+
+    def test_reinitialization_removes_an_unmanaged_active_function(self):
+        self.make_configfs()
+        env = self.configfs_fixture_env()
+        first = self.run_gadget(**env)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        gadget = self.gadgets / "pikvm"
+        acm = gadget / "functions/acm.usb0"
+        acm.mkdir()
+        (gadget / "configs/c.1/acm.usb0").symlink_to(acm)
+        second = self.run_gadget(**env)
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertFalse((gadget / "configs/c.1/acm.usb0").exists())
+        self.assertFalse((gadget / "functions/acm.usb0").exists())
+        self.assertTrue((gadget / "configs/c.1/hid.usb0").is_symlink())
 
     def test_unknown_storage_profile_fails_before_creating_the_gadget(self):
         self.make_configfs()

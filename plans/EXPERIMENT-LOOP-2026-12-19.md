@@ -148,6 +148,9 @@ orchestration or UI control of its own.
   `uncertain`; the analyzer does not guess which record is the wrong one. Admitted-run summaries
   carry the runner and workload echoes, and an experiment result's source carries the bench image
   when the record provides it, so a dated acceptance record never depends on implicit context.
+  Admission still uses the exact board/serial/GUID binding internally, but the emitted machine echo
+  carries only manufacturer/board/target context plus which strong identity keys were present; the
+  unique serial and GUID values themselves never enter the canonical acceptance JSON.
 
 ### Admission integrity beyond EXP01 validation
 
@@ -171,7 +174,10 @@ temperature, maximum temperature and target/limit pressure, and power where expo
 reports each admitted run's extracted value, the median, minimum/maximum and peak-to-peak spread.
 Power absent from every run is explicit `no-data` and normal on hardware without power telemetry;
 it is never a failure. Partial metric coverage is `uncertain` or `insufficient_data` by count,
-rather than being silently averaged away.
+rather than being silently averaged away. Fan and temperature evidence are not optional in the
+same way: they are the thermal-control measurements this study exists to calibrate. If any admitted
+run/phase has neither fan duty nor RPM, or has no temperature value, the overall study is `uncertain`
+with `core_metric_incomplete` even when throughput and power still look clean.
 
 The noise-floor margin is deliberately the same composition the comparison engine already uses:
 
@@ -216,9 +222,10 @@ Both return schema `experiment-noop-variance/1`, deterministic JSON through `can
 one overall outcome:
 
 - `measured` — at least four complete admissible repetitions, cross-checked timing, no blocking
-  integrity uncertainty, and no throughput evidence past the not-repeatable tripwire. Only this
-  outcome has `usable_for_comparison: true`. It certifies the noise-floor evidence's usability, not
-  that every catalog duration was adequate: read each phase's thermal-settling status separately.
+  integrity/core-telemetry uncertainty, and no throughput evidence past the not-repeatable
+  tripwire. Only this outcome has `usable_for_comparison: true`. It certifies the noise-floor
+  evidence's usability, not that every catalog duration was adequate: read each phase's
+  thermal-settling status separately.
 - `uncertain` — enough runs exist, but a blocking validity/provenance issue means the margins are
   not acceptance-grade noise floors.
 - `insufficient_data` — fewer than four admitted runs. Individual metric rows carry their own

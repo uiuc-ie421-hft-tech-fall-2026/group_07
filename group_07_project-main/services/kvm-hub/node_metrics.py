@@ -315,9 +315,10 @@ def extract_sample(parsed, prev_cpu=None, now_s=None):
 class NodeMetrics:
     """Periodic poller for targets configured with `metrics_url`."""
 
-    def __init__(self, hub, fetcher=None, clock=time.time):
+    def __init__(self, hub, fetcher=None, clock=time.time, recorder=None):
         self.hub = hub
         self.clock = clock
+        self._recorder = recorder
         hub_cfg = (hub.config or {}).get("hub") or {}
         self.interval_s = _clamp_int(hub_cfg.get("metrics_seconds"), DEFAULT_INTERVAL_S, MIN_INTERVAL_S, MAX_INTERVAL_S)
         self.timeout_s = _clamp_int(hub_cfg.get("metrics_timeout_s"), DEFAULT_TIMEOUT_S, MIN_TIMEOUT_S, MAX_TIMEOUT_S)
@@ -369,6 +370,12 @@ class NodeMetrics:
             if next_cpu is not None:
                 self._prev_cpu[name] = next_cpu
             self._samples[name] = record
+        if self._recorder is not None:
+            try:
+                self._recorder(name, {"cpu": sample["cpu"], "memory": sample["memory"],
+                                      "storage": sample["storage"]}, now_s)
+            except Exception:
+                pass  # history recording must never break the scrape loop
         return dict(record)
 
     def refresh(self, names=None, wait=True):

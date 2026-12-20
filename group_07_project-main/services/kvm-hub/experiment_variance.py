@@ -91,11 +91,21 @@ def _problem(code, detail):
 
 
 def _machine_echo(machine):
-    """The identity facts needed in an acceptance record, without host/address operational detail."""
+    """Non-secret identity facts for an acceptance record; exact serials/GUIDs never leave the hub.
+
+    Admission uses the full identity internally. The emitted record only needs to show which strong
+    identity keys were available and which human-facing model/target context was studied: copying
+    the unique values would add no cryptographic proof to an operator-attested acceptance record.
+    """
     if not isinstance(machine, dict):
         return None
-    return {key: machine[key].strip() for key in ("manufacturer", "board", "serial", "guid", "target")
-            if isinstance(machine.get(key), str) and machine[key].strip()} or None
+    echo = {key: machine[key].strip() for key in ("manufacturer", "board", "target")
+            if isinstance(machine.get(key), str) and machine[key].strip()}
+    strong = [key for key in ("guid", "serial")
+              if isinstance(machine.get(key), str) and machine[key].strip()]
+    if strong:
+        echo["strong_identity"] = strong
+    return echo or None
 
 
 def _phase_definitions(definition):
@@ -672,11 +682,41 @@ def _start_key(entry):
     return (min(starts) if starts else float("inf"), entry["input_index"])
 
 
+def _core_metric_uncertainties(admitted, definition):
+    """Blocking gaps in the fan/thermal measurements a variance study exists to calibrate.
+
+    Power is optional hardware telemetry and throughput has its own repeatability check. Fan and
+    temperature evidence are different: without them there is no thermal-control noise floor to
+    measure. A run can still be admitted so the gap remains visible, but the study is uncertain.
+    """
+    parts = []
+    for phase in _phase_definitions(definition):
+        kind = phase["kind"]
+        incomplete = []
+        for entry in admitted:
+            metrics = domain.run_metrics(entry["run"]).get(kind) or {}
+            missing = []
+            if not metrics.get("temperature"):
+                missing.append("temperature")
+            if not (metrics.get("fan_duty") or metrics.get("fan_rpm")):
+                missing.append("fan duty/rpm")
+            if missing:
+                incomplete.append(f"run {entry['input_index']} missing {' and '.join(missing)}")
+        if incomplete:
+            parts.append(f"{kind}: " + ", ".join(incomplete))
+    if not parts:
+        return []
+    return [{"scope": "analysis", "code": "core_metric_incomplete", "blocking": True,
+             "detail": "core fan/thermal telemetry is incomplete (" + "; ".join(parts) +
+                       "); thermal-control noise cannot be acceptance-measured from this population"}]
+
+
 def _analyze(candidates, machine, workload, definition, catalog, source, excluded_attempts=(),
              initial_uncertainties=()):
     result = _base_result(source, machine, workload, definition, "insufficient_data")
     admitted, excluded, uncertainties = _admit(candidates, machine, workload, definition, catalog)
-    uncertainties = list(initial_uncertainties) + uncertainties + _provenance_uncertainties(admitted)
+    uncertainties = (list(initial_uncertainties) + uncertainties + _provenance_uncertainties(admitted)
+                     + _core_metric_uncertainties(admitted, definition))
     admitted.sort(key=_start_key)
     result["run_counts"] = {"input": len(candidates) + len(excluded_attempts),
                             "candidates": len(candidates), "admitted": len(admitted),

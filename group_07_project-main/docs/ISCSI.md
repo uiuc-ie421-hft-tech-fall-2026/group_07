@@ -170,35 +170,55 @@ The hub supports two distinct recovery/boot patterns that must never be conflate
 | --- | --- | --- |
 | Root filesystem | In-memory (`tmpfs` / HTTP-loaded Alpine bundle) | Persistent block device over iSCSI (`root` LUN) |
 | Initramfs initiator | Not needed; starts after userspace boot | Required (`open-iscsi` reading iBFT or explicit target params) |
-| Installer LUN | Not used | Distinct disposable ISO/image (e.g. `iqn.2026-12.lan.example:installer-iso`) |
-| Root LUN | Not used | Dedicated OS root (e.g. `iqn.2026-12.lan.example:guest-root`) |
-| Optional work LUN | Separate ext4 data disk (e.g. `iqn.2026-12.lan.example:work-data`) | Optional separate data LUN (never shares the `root` or `installer` IQN) |
+| Installer LUN | Not used | Distinct disposable ISO/image (for example `iqn.2026-12.kvm-lab.invalid:installer-iso` as a pseudonym) |
+| Root LUN | Not used | Dedicated OS root (for example `iqn.2026-12.kvm-lab.invalid:guest-root` as a pseudonym) |
+| Optional work LUN | Separate ext4 data disk (for example `iqn.2026-12.kvm-lab.invalid:work-data` as a pseudonym) | Optional separate data LUN (never shares the `root` or `installer` IQN) |
 | Acceptance pass | RAM boots and mounts `work-data` across reboot | Root device itself resolves to the `guest-root` iSCSI session on **two boots** |
 
 > A RAM root with an attached data LUN **fails** the SAN-root criterion. Keep `installer`, `root`, and `work` LUNs on separate IQNs and backing files.
 
 ### Disposable iBFT-aware guest recipe (lab VM only)
 
-This recipe uses synthetic identifiers and a disposable `tgt` export in an isolated lab network. Do not run it against a production target or existing LUN.
+This recipe is the evidence gate for a future DISK09 lab-VM trial. It is documentation and offline validation only: merging or running the validator does **not** perform the lab trial, does **not** satisfy the live lab-VM/hardware gate, and does not make SAN root Live. Do not use production hub state, X9/X10 or any other real server for it. Use a disposable VM, disposable backing/export and an isolated lab network, with owner approval for the lab window.
 
-1. **Firmware mode selection** — Record whether the guest boots in **UEFI** (`OVMF` / iPXE `.efi`) or **Legacy BIOS** (`iPXE .kpxe`). Do not mix firmware modes between Boot 1 and Boot 2.
-2. **Pre-provision three distinct identifiers**:
-   - Installer source: `http://<LAB_BOOT_HOST>/boot-images/debian-installer.iso` (HTTP/ISO, read-only; not exported as `guest-root`).
-   - Root LUN: `iscsi:<LAB_PORTAL>:::1:iqn.2026-12.lan.example:guest-root` (blank sparse file, single allowed initiator).
-   - Optional work LUN: `iscsi:<LAB_PORTAL>:::1:iqn.2026-12.lan.example:guest-work` (separate file and IQN).
-3. **Install onto `guest-root` via iBFT**:
-   - In the guest's iPXE shell: `dhcp`, `sanhook iscsi:<LAB_PORTAL>:::1:iqn.2026-12.lan.example:guest-root`, then boot the installer ISO.
-   - Confirm the installer sees the hooked iBFT target and installs `open-iscsi` into the initramfs so it reconnects after the pivot to Linux.
-4. **Boot timeline and handoff checks** (record for both Boot 1 and Boot 2):
-   - **Firmware selection** → UEFI or Legacy BIOS confirmed.
-   - **iPXE / iBFT discovery** → iBFT table populated with `guest-root` portal and IQN (not `guest-work`).
-   - **Loader-only boundary** → Reaching the bootloader or kernel prompt alone is **partial** and does not pass SAN-root handoff.
-   - **Initramfs login & reconnect** → Initramfs logs into `guest-root` and exposes the iSCSI block device before mounting `/`.
-   - **Root mount** → Verify `/` resolves to the `guest-root` iSCSI session (`findmnt -n -o SOURCE /` + `lsblk -o NAME,TRAN,MOUNTPOINT`).
-   - **Active-session delete guard** → While the guest is booted from `guest-root`, attempting deletion must fail (`409` / open I_T nexus).
-   - **Marker persistence** → Write a unique marker file on `/` in Boot 1, cleanly shut down, reboot into Boot 2 using the same firmware mode, and verify the exact marker is present on `guest-root`.
-   - **Link-loss fail-closed behavior** → Dropping the iSCSI link must stall/fail I/O rather than silently redirecting writes to RAM or an unrelated local disk.
-5. **Failure-phase handling** — If any phase fails, stop and record the exact failing phase (`firmware`, `ibft`, `loader`, `initramfs-login`, `root-mount`, `delete-guard`, `marker-boot2`, or `link-loss`). Leave the physical-server SAN-boot path closed until the lab VM passes both boots cleanly.
+Use synthetic identifiers and keep the private mapping outside the repository. Do not copy real portal addresses, hostnames, serials, credentials or unredacted console captures into the JSON. Redacted IQN pseudonyms must use the reserved `.invalid` suffix in normal DNS order, for example `iqn.2026-12.kvm-lab.invalid:os-root-a`; `iqn.2026-12.invalid.kvm-lab:...` is **not** a reserved `.invalid` name.
+
+The quick hybrid-ISO test above is not OS-root evidence. It can prove that a loader started from a LUN, but a loader-only or installer-only boot is partial evidence even when iPXE output looks successful.
+
+#### Identities that must remain distinct
+
+| Artifact | Intended role | Must not become |
+| --- | --- | --- |
+| Installer ISO/image, usually HTTP or virtual optical media | Temporary installation source | The OS root LUN, or evidence that the installed system boots from SAN |
+| OS-root iSCSI LUN | The disposable VM's installed `/` filesystem | The installer image, RAM rescue root, or a work-data mount |
+| Optional work-data iSCSI LUN | A separately mounted data disk | The OS root simply because it is attached to the same guest |
+| Alpine RAM-rescue work disk | Persistence for a RAM-root rescue workflow | SAN-root evidence; its root is still RAM |
+
+If a work LUN is present, give it a different synthetic backing identifier and a different target/LUN tuple from the OS root. The validator treats shared identifiers or tuples as contradictions, not as convenience aliases.
+
+#### Firmware matrix
+
+Run the recipe once per firmware mode. A UEFI result says nothing about legacy BIOS, and a legacy result says nothing about UEFI. Record `uefi` or `legacy`; `unknown` is never success. Both rows must have their own complete evidence document before firmware-matrix support is claimed.
+
+| Row | Firmware selection | Required distinct observations |
+| --- | --- | --- |
+| UEFI | UEFI firmware entry/iPXE invocation used for the trial | iBFT discovery, initramfs iSCSI login, initramfs reconnect/handoff, root mount, later runtime |
+| Legacy | Legacy/BIOS firmware entry/iPXE invocation used for the trial | Same phases, independently recorded |
+
+#### Guest procedure
+
+1. Create a new disposable VM on the isolated lab network. Give it no meaningful local disk; a throwaway installer scratch disk must be labeled separately and must never be accepted as root evidence.
+2. Create or select a disposable OS-root LUN and optionally a separate work-data LUN. Restrict access to the one lab guest. The backing must be disposable and not shared with any production or rescue workflow.
+3. Boot the VM into the approved iPXE path in the selected firmware mode. Hook the intended root with a command of the form `sanhook iscsi:<lab-portal>:::1:<root-iqn>`, then boot the separate installer image (the existing hub recipe uses an HTTP installer ISO after `dhcp`). Use an iBFT-aware installer, such as the Debian installer, and let it configure open-iscsi and the initramfs in the installed guest.
+4. Install to the hooked root LUN only. Do not write the installer ISO into the root LUN and then mistake that hybrid image for an installed OS. Shut down or reboot cleanly as the installer instructs.
+5. Boot the same VM from the root LUN twice. Capture the firmware selection, iBFT discovery, initramfs login, initramfs reconnect/handoff, root mount and later runtime as separate timestamped phases. Use one normalized UTC clock or record the clock correction explicitly. Do not mix firmware modes between the two boots.
+6. Inside each boot, record redacted evidence resolving `/` to the intended portal/session/target IQN/LUN/backing identity (for example correlated `findmnt`, sysfs and open-iscsi output, kept privately). Root in RAM, an installer image, a local disk, the work-data LUN or an unrelated disk is a failure; an unreadable or uncorrelated answer is unknown/partial.
+7. On boot 1 write a small unique marker whose token starts with the trial identifier, sync it, and record its exact bytes, byte length and SHA-256. On boot 2 read the same path and record the exact bytes again. The marker is synthetic and small, so the redacted document carries its hex bytes rather than relying on an operator assertion.
+8. While exactly one root session is active, attempt the normal product-path delete for that root object in the disposable lab. The attempt must be refused because of the active second-boot session, and the same object identity must remain afterward. Do not force deletion or bypass the guard.
+9. Interrupt and restore the disposable lab link. Attempt a distinct write probe while the link is down. After recovery, prove that the root session is the same pre-loss session and the same intended portal/IQN/LUN/backing identity. A write is acceptable evidence only when it failed or remained absent, or when its bytes are byte-identical after that same-identity reconnect. Different bytes, different backing or a different session are failures; missing reconnect or byte evidence is partial.
+10. Perform and verify a post-reconnect write on the same session/identity, then shut down the disposable VM and retire the lab backing according to the approved lab plan.
+
+If boot stops after the loader or installer, record exactly how far it went and stop. That is useful partial evidence, not a failed validator run and not SAN-root success. Preserve the failure phase (`firmware`, `ibft`, `loader`, `initramfs-login`, `root-mount`, `delete-guard`, `marker-boot2`, or `link-loss`) and leave the physical-server SAN-boot path closed until the lab VM passes both boots cleanly.
 
 ### Guest trial record template
 
@@ -214,6 +234,34 @@ Keep completed records private; publish only a redacted summary and tested firmw
 | Active session blocked delete (`yes`/`no`) | | |
 | Marker written / verified | | |
 | Failure phase (if any) | | |
+
+### Redacted offline evidence validation
+
+Print the structurally complete machine-readable template with:
+
+```sh
+python3 scripts/iscsi_sanboot_evidence.py --template
+```
+
+Fill every field even when the truthful value is `unknown`. Missing fields are malformed; `unknown` or `not_reached` values are partial. Complete the redacted document within one hour of trial completion. The validator rejects stale, internally time-inconsistent, contradictory, duplicate-key, oversized or redaction-breaking documents. Keep raw console logs and the private pseudonym mapping outside the repository.
+
+| Section | Required operator record |
+| --- | --- |
+| Capture/trial | Complete/partial capture state, normalized capture timestamp, redacted operator/reference, trial id, start/completion, explicit `uefi` or `legacy`, and explicit yes/no evidence that VM, backing and network are disposable/lab-isolated |
+| Artifact identities | Distinct synthetic ids for installer, OS root and optional work data; installer kind; root/work portal pseudonym, `.invalid` IQN pseudonym and LUN |
+| Boot 1 and boot 2 timelines | Independent status, UTC timestamp and private evidence reference for firmware selection, iBFT discovery, initramfs login, initramfs reconnect, root mount and runtime |
+| Boot 1 and boot 2 root resolution | Source class plus portal/session/IQN/LUN/backing evidence; boot sessions must not be copied from one boot to the other |
+| Repeat marker | Boot 1 write status, sync state, unique token, exact hex bytes, byte length, SHA-256 and evidence reference; boot 2 readback of exactly the same byte values |
+| Delete guard | Timestamp, object/session identity, exactly-one-session count, attempted delete, refusal reason, surviving object identity and evidence reference |
+| Link loss | Down/up timestamps, distinct write-probe bytes and system result, post-reconnect byte state, reconnect session/target/backing evidence, and verified post-reconnect write |
+
+Validate the finished redacted document offline:
+
+```sh
+python3 scripts/iscsi_sanboot_evidence.py redacted-sanboot-evidence.json
+```
+
+The output is one JSON object with per-check `pass`, `partial` or `fail` states and precise reasons. Exit status is `0` only for a complete internally consistent document, `2` for partial/unknown evidence, and `1` for malformed or contradictory/failing evidence. The validator is read-only: it does not contact a target, inspect iSCSI state, mount anything, alter power or touch the host system. A pass means only that the redacted document is complete and internally consistent enough to review as DISK09 evidence; the actual disposable lab VM trial and operator evidence review remain open gates.
 
 ## Still to verify on hardware
 

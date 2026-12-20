@@ -165,7 +165,7 @@ test-bmc-video:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_video
 
 test-hub-gateway:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_serial_api test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings test_fan_labels test_delegation_policy test_delegation_store test_delegation_queue test_delegation_reservations test_node_metrics test_change_review
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_serial_api test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings test_fan_labels test_delegation_policy test_delegation_store test_delegation_queue test_delegation_reservations test_node_metrics test_change_review test_telemetry_history
 
 # Role/route coverage: the static matrix diff and its negative controls are platform-independent;
 # the runtime probes reuse the hub gateway fixture and need the test binary for kvm-web.
@@ -193,9 +193,10 @@ test-netboot-control: $(BUILD_DIR)/kvm-web-test
 test-netboot-toggle: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_netboot_toggle_api
 
-# iSCSI LUNs: the root helper against a fake tgtadm, and the kvm-web routes that run it.
+# iSCSI LUNs: the root helper against a fake tgtadm, the kvm-web routes that run it,
+# and the offline SAN-boot evidence validator.
 test-iscsi: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_iscsi_luns test_iscsi_api
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_iscsi_luns test_iscsi_api test_iscsi_sanboot_evidence
 
 test-video-health: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_video_health

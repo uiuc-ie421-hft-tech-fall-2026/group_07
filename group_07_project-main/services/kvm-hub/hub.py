@@ -1212,6 +1212,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, service.hub.tool_list_servers())
             if path == "fleet" and method == "GET":
                 return self.send_json(200, dict(service.fleet.status(), can_control=rank >= ROLE_RANK["operator"]))
+            match = re.fullmatch(r"telemetry/([A-Za-z0-9_.-]{1,64})", path)
+            if match and method == "GET":
+                server = match.group(1)
+                if server not in service.hub.targets:
+                    return self.send_json(404, {"error": "server not found"})
+                return self.send_json(200, service.fleet.telemetry.snapshot(server))
             if path == "racks":
                 return self.racks_api(method, name, rank, need)
             if path == "memtest" and method == "POST":
