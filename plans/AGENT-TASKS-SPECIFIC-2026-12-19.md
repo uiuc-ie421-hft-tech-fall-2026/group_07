@@ -751,14 +751,15 @@
 
 <a id="usb06"></a>
 
-- [ ] **USB06 · Prototype dual gadget LUNs** · P3 · After [USB05](#usb05)
-  - **Open** — [`scripts/usb_gadget.sh`](../group_07_project-main/scripts/usb_gadget.sh) · [`tests/test_usb_profile_api.py`](../group_07_project-main/tests/test_usb_profile_api.py) → `UsbProfileApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb06)
+- [x] **USB06 · Prototype dual gadget LUNs** · P3 · After [USB05](#usb05)
+  - **Open** — [`scripts/usb_gadget.sh`](../group_07_project-main/scripts/usb_gadget.sh) · [`scripts/usb_gadget_apply.py`](../group_07_project-main/scripts/usb_gadget_apply.py) → `plan_lun_media` · [Short card](AGENT-TASKS-2026-12-19.md#usb06)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_usb_profile_api.UsbProfileApiTest`
   - **Implement** — In a new opt-in ConfigFS profile extend `scripts/usb_gadget.sh` and the profile helper for two independent read-only fixtures. Make LUN selection explicit, keep the default single LUN and reject aliases or live rebinds.
   - **First step** — Start with a ConfigFS directory double containing one read-only LUN. Make the optional second LUN independently addressable and resolve both backing identities before binding. Keep single-LUN requests backward compatible.
   - **Check the result** — Attach A and B, eject A and check B's identity and flags. Refuse two names resolving to one file, a missing index on an ambiguous operation and a hot profile change. No live USB controller is needed for this card.
   - **Verify** — `make test-usb-ncm test-kvm-api` with a fake config tree. Check each eject, simultaneous use, absent medium and restoration. Require real endpoint evidence before enabling.
   - **Write up** — Descriptor differences, remaining UI work and T2 acceptance.
+  - **Offline result · 2026-12-20** — [Issue #238](https://github.com/ShadoHax/ie421fa26/issues/238) at `c31baf3` implements the dual storage layout behind `USB_GADGET_STORAGE_PROFILE=dual` and the helper-side LUN planner/fixture applier. A scalar request remains valid only for one-LUN gadgets; dual requests use explicit indexes. Fixture coverage attaches A and B, ejects A while preserving B's identity and `ro`/`removable`/`cdrom` flags, rejects aliases before writing, rejects absent media atomically, refuses bound-gadget writes, and blocks a profile transition with media in LUN 1. `make test-usb-ncm` passed 44 tests and `make test-kvm-api` passed 83 tests; `UsbGadgetScriptTest` also covers default single, dual initialization and invalid profile selection. No live USB controller was touched. Endpoint pressure is unchanged in the descriptor model, but enabling still requires real endpoint, kernel, firmware and R07/T2 evidence.
 
 <a id="usb07"></a>
 
