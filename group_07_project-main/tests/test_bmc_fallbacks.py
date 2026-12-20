@@ -610,10 +610,12 @@ class RedfishDriverTests(unittest.TestCase):
             "Id": "POST", "Name": "POST Code Log",
             "Entries": {"@odata.id": "/redfish/v1/Systems/1/LogServices/POST/Entries"}}
         tree["/redfish/v1/Systems/1/LogServices/POST/Entries"] = {
-            "Members": [{"@odata.id": "/redfish/v1/Systems/1/LogServices/POST/Entries/1"},
-                        {"@odata.id": "/redfish/v1/Systems/1/LogServices/POST/Entries/2"}]}
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/LogServices/POST/Entries/1"}],
+            "Members@odata.nextLink": "/redfish/v1/Systems/1/LogServices/POST/Entries?page=2"}
+        tree["/redfish/v1/Systems/1/LogServices/POST/Entries?page=2"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/LogServices/POST/Entries/2"}]}
         tree["/redfish/v1/Systems/1/LogServices/POST/Entries/1"] = {
-            "Message": "Memory initialization", "EntryCode": "0x32", "Created": "2026-12-19T08:00:01Z"}
+            "Message": "BIOS POST Code", "MessageArgs": ["0x32"], "Created": "2026-12-19T08:00:01Z"}
         tree["/redfish/v1/Systems/1/LogServices/POST/Entries/2"] = {
             "Message": "USB device detection", "EntryCode": "0xB4", "Created": "2026-12-19T08:00:03Z"}
         result = redfish.RedfishDriver(TARGET, client=client(tree)).post_codes()

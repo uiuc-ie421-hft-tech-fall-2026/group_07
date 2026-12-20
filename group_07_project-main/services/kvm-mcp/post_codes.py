@@ -75,10 +75,11 @@ def normalize(system_resources, log_entries=()):
     for source, raw_entries in log_entries:
         for position, entry in enumerate(raw_entries, start=len(entries) + 1):
             entry = _obj(entry)
+            args = [_text(item) for item in _items(entry.get("MessageArgs"))]
             entries.append({
                 "position": position,
                 "sequence": None,
-                "code": _text(entry.get("EntryCode")),
+                "code": _text(entry.get("EntryCode")) or (args[0] if args and args[0] else None),
                 "code_hex": None,
                 "description": _text(entry.get("Message")),
                 "timestamp": _text(entry.get("Created")),
@@ -108,20 +109,27 @@ def _post_log_entries(client, system, max_age, max_entries=64):
         entries_link = _obj(service.get("Entries")).get("@odata.id")
         if not (isinstance(entries_link, str) and entries_link.startswith("/")):
             continue
-        collection = None
-        try:
-            collection = client.get(entries_link, max_age)
-        except IpmiError as error:
-            if error.kind == "unsupported":
-                continue
-            raise
         entries = []
-        for reference in _items(_obj(collection).get("Members"))[:max_entries]:
-            path = _obj(reference).get("@odata.id")
-            if not (isinstance(path, str) and path.startswith("/")):
+        references = []
+        page = entries_link
+        for _page in range(8):
+            if len(references) >= max_entries:
+                break
+            try:
+                collection = client.get(page, max_age)
+            except IpmiError as error:
+                if error.kind == "unsupported":
+                    break
+                raise
+            references += [_obj(member).get("@odata.id") for member in _items(_obj(collection).get("Members"))]
+            page = _obj(collection).get("Members@odata.nextLink")
+            if not (isinstance(page, str) and page.startswith("/")):
+                break
+        for reference in references[:max_entries]:
+            if not (isinstance(reference, str) and reference.startswith("/")):
                 continue
             try:
-                entry = client.get(path, max_age)
+                entry = client.get(reference, max_age)
             except IpmiError:
                 continue
             if isinstance(entry, dict):
