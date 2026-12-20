@@ -1008,7 +1008,8 @@
 
 <a id="del02"></a>
 
-- [ ] **DEL02 · Persist and preview a grant with no device calls** · P2 · After [DEL01](#del01)
+- [x] **DEL02 · Persist and preview a grant with no device calls** · P2 · After [DEL01](#del01)
+  - **2026-12-20** [DEL02 #232](https://github.com/ShadoHax/ie421fa26/issues/232) · Offline on `codex/232-grant-preview`. Owner grants persist with revision checks, diagnostic previews and takeover pause. Scheduling and execution remain out of scope.
   - **Implement** — Add a versioned store and preview handler in `services/kvm-hub/` separate from chat configuration. Require current admin role for widening and revision checks on replacement. Expose denial reasons in `web/hub.js` with owner-visible pause.
   - **Verify** — `make test-hub-gateway test-frontend`. Test stale saves, expiry, manual takeover, target rename and background chat with broad permissions. Use a spy that fails on any device call.
   - **Write up** — Preview payload, actor restrictions and revocation semantics.

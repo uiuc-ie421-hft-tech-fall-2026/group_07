@@ -1325,7 +1325,8 @@
 
 <a id="del02"></a>
 
-- [ ] **DEL02 · Persist and preview a grant with no device calls** · P2 · After [DEL01](#del01)
+- [x] **DEL02 · Persist and preview a grant with no device calls** · P2 · After [DEL01](#del01)
+  - **2026-12-20** [DEL02 #232](https://github.com/ShadoHax/ie421fa26/issues/232) · Offline on `codex/232-grant-preview`. Owner grants persist with revision checks, diagnostic previews and takeover pause. Scheduling and execution remain out of scope.
   - **Open** — [`services/kvm-hub/agent.py`](../group_07_project-main/services/kvm-hub/agent.py) → `AgentConfig` · [`tests/test_hosted_agent_approvals.py`](../group_07_project-main/tests/test_hosted_agent_approvals.py) → `ScopesTest` · [Short card](AGENT-TASKS-2026-12-19.md#del02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hosted_agent_approvals.ScopesTest`
   - **Implement** — Add a versioned store and preview handler in `services/kvm-hub/` separate from chat configuration. Require current admin role for widening and revision checks on replacement. Expose denial reasons in `web/hub.js` with owner-visible pause.

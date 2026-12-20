@@ -52,6 +52,7 @@ for path in (str(HERE), str(MCP_DIR)):
         sys.path.insert(0, path)
 
 import agent as hosted  # noqa: E402
+from delegation_store import GrantStore
 from fleet import Fleet  # noqa: E402
 import hub_network  # noqa: E402
 import server as mcp  # noqa: E402
@@ -598,6 +599,7 @@ class HubService:
         self.snapshots = Snapshots(hub, self.screen)
         self.thermal = ThermalTuner(hub, agents, agents.state_dir)
         self.experiments = ExperimentOrchestrator(hub, agents, agents.state_dir)
+        self.delegation = GrantStore(agents.state_dir)
         self.racks = rack_layout.RackStore(agents.state_dir)
         # Hub-wide console settings from the Settings menu (console_settings.py).
         self.console_settings = ConsoleSettings(agents.state_dir)
@@ -1129,7 +1131,7 @@ class Handler(BaseHTTPRequestHandler):
     def console_api(self, method, path):
         try:
             # A revoked operator session must not outlive sign-out in the fleet cache.
-            fresh = path.endswith(("/serial", "/power", "/identify")) or path == "agent/decide" \
+            fresh = path.endswith(("/serial", "/power", "/identify")) or path in ("agent/decide", "agent/grants") \
                     or (method == "POST" and path.endswith(("/boot-device", "/fan-mode", "/fan-duty")))
             user = self.service.console_user(self.headers.get("Cookie", ""), fresh=fresh)
         except ConsoleUnavailable:
@@ -1712,6 +1714,19 @@ class Handler(BaseHTTPRequestHandler):
                                             "scopes": hosted.effective_scopes(service.agents.config.load(),
                                                                               service.agent_grants()),
                                             "memory": service.agents.memory.list()})
+            if path == "agent/grants" and method in ("GET", "POST"):
+                if not user.get("user"):
+                    return self.send_json(403, {"error": "named owner required"})
+                if method == "POST" and not need("operator"):
+                    return
+                body = self.read_json() if method == "POST" else None
+                session = service.playbook.current() or {}
+                taken = (session.get("target") or {}).get("server") if session.get("taken_over_by") else None
+                status, view = service.delegation.request(name, user["role"], service.hub.targets, taken, body)
+                if body and status == 200:
+                    service.hub.audit({"tool": "grant_" + body["action"], "actor": name, "ok": True,
+                                       "arguments": {"server": body["server"], "revision": body["revision"] + 1}})
+                return self.send_json(status, view)
             if path == "agent/catalog" and method == "GET":
                 if not need("admin"):
                     return
@@ -1862,6 +1877,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not need("operator"):
                     return
                 session = service.playbook.takeover(self.read_json().get("id"), name)
+                service.delegation.takeover((session.get("target") or {}).get("server"))
                 service.hub.audit({"tool": "playbook_takeover", "actor": name, "ok": True,
                                    "arguments": {"session": session["id"]}})
                 return self.send_json(200, {"session": session})
