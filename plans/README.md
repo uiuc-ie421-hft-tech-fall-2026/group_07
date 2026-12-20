@@ -31,6 +31,7 @@ Read and maintain the affected entries alongside both consolidated status ledger
 | [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md) | The measurement experiment loop design: benchmark runs, noise-aware before/after comparison, and the slices that close BIOS optimization's core gap |
 | [RECOVERY-EVIDENCE-2026-12-19.md](RECOVERY-EVIDENCE-2026-12-19.md) | AG05 fake-clock evidence for incomplete recovery prerequisites and approval-time target drift. |
 | [REL09-HEALTH-CHECK-2026-12-19.md](REL09-HEALTH-CHECK-2026-12-19.md) | Offline core, optional and startup-state fixtures for the proposed post-deploy checklist. |
+| [RELEASE-CANDIDATE-2026-12-20.md](RELEASE-CANDIDATE-2026-12-20.md) | RUN02 candidate-only R02 change sheet for `de1bbb2` to `abd7b40`; activation remains unapproved and live unit state must be prefilled by the operator. |
 | [HARDWARE-TEST-PLAN.md](HARDWARE-TEST-PLAN.md) | Targets vs. what has been tested, a table of every software component and its gaps, a step-by-step hardware test for each untested path, and everything still missing |
 | [SCOPE-VS-IMPLEMENTATION-2026-12-17.md](SCOPE-VS-IMPLEMENTATION-2026-12-17.md) | Every originally intended feature (MVP, platform, direction, stretch, research) mapped to its current degree of implementation |
 | [OUTLINE-VS-IMPLEMENTATION-2026-12-17.md](OUTLINE-VS-IMPLEMENTATION-2026-12-17.md) | The original 13-feature outline scored criterion by criterion, plus goals added after the outline and their status |

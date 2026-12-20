@@ -1788,7 +1788,7 @@
 
 <a id="run02"></a>
 
-- [ ] **RUN02 · Review a release candidate** · P0 · After [REL07](#rel07), [REL04](#rel04)
+- [x] **RUN02 · Review a release candidate** · P0 · After [REL07](#rel07), [REL04](#rel04)
   - **Open** — [`scripts/activate_release.sh`](../group_07_project-main/scripts/activate_release.sh) → `restart_changed` · [`tests/test_release_deploy.py`](../group_07_project-main/tests/test_release_deploy.py) → `ActivateReleaseTest` · [Short card](AGENT-TASKS-2026-12-19.md#run02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_release_deploy.ActivateReleaseTest`
   - **Implement** — Prepare the R02 change sheet with old and proposed hashes, component deltas, sessions affected, active optional services, rollback criteria and preserved local data. Check #4 and late merges. Only an authorized operator performs activation.
@@ -1796,6 +1796,7 @@
   - **Check the result** — Compare the expected restart set to the fake activation log, then check both refs resolve to reviewed commits. With no authorized activation, label the result candidate only. If approved separately compare the operator's observed post-checks with the table.
   - **Verify** — Verify the staged regression log, CI state, expected changed services and post-checks. Compare actual release hashes after an approved R02 or report candidate only.
   - **Write up** — Release decision and a list of still-undeployed features.
+  - **Result 2026-12-20 UTC ([#246](https://github.com/ShadoHax/ie421fa26/issues/246))** — [RELEASE-CANDIDATE-2026-12-20.md](RELEASE-CANDIDATE-2026-12-20.md) compares documented running backport `de1bbb2` with candidate `abd7b40`, maps the 223-file application delta to expected `kvm-web`/`kvm-hub`/`kvm-bmc`/`kvm-bmc-video` restarts, and records browser/session, rollback, preserved-data, storage and optional-service boundaries. `ActivateReleaseTest` passed 52/52, the exact-candidate staged regression finished `RC:0`, and `make test-repo` passed 8/8. Hosted CI remains the billing/`BlobNotFound` no-start failure. The 07:40 UTC read-only product probe showed enabled netboot, absent monitor output, unavailable BMC/fan endpoints and missing video-frame freshness, so activation is held candidate-only pending operator preflight and separate approval. No activation, service action, power action or live-status advance occurred.
 
 <a id="run03"></a>
 
