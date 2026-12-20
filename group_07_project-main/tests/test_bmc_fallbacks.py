@@ -572,6 +572,15 @@ class RedfishDriverTests(unittest.TestCase):
         ps0 = next(s for s in result["supplies"] if s["supply_id"] == "ps0")
         self.assertEqual((ps0["output_watts"], ps0["output_known"]), (None, False))
 
+    def test_null_preferred_power_field_does_not_hide_numeric_fallback(self):
+        tree = resources()
+        tree["/redfish/v1/Chassis/1/Power"]["PowerSupplies"][0] = {
+            "MemberId": "ps0", "Name": "PSU 1", "PowerOutputWatts": None, "OutputWatts": 0,
+            "Status": {"Health": "OK", "State": "Enabled"}}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).power_inventory()
+        ps0 = next(s for s in result["supplies"] if s["supply_id"] == "ps0")
+        self.assertEqual((ps0["output_watts"], ps0["output_known"]), (0, True))
+
     def test_powerless_board_reports_inventory_unsupported(self):
         tree = resources()
         del tree["/redfish/v1/Chassis/1"]["Power"]
