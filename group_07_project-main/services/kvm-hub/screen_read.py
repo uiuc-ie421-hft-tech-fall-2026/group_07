@@ -491,8 +491,9 @@ class ScreenReader:
             pass
 
     def _host_of(self, server):
-        """The chosen host behind a server name, or None when the name is unmapped."""
-        target = (self.hub.targets or {}).get(server) or {}
+        """The chosen host behind a server name, or None when the name is unmapped — or when there
+        is no fleet at all (the offline replay harness builds its reader without one)."""
+        target = ((getattr(self.hub, "targets", None) or {}).get(server) or {}) if self.hub else {}
         return target.get("host")
 
     def last(self, server):
