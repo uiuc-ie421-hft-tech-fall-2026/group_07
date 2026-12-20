@@ -22,7 +22,7 @@ test("boot rows separate device, persistence and consumed overrides", () => {
 
 test("network and users rows are built field by field", () => {
   const network = rowsFor("network", { lan: { ipv4: { address: "192.0.2.10", address_source: "Static Address" },
-    "MAC Address": "00:25:90:aa:bb:cc", gateways: { default_ip: "192.0.2.1" } }, interface_mode: "dedicated",
+    "MAC Address": "00:25:90:aa:bb:cc", gateways: { default_ip: "192.0.2.1" } }, interface_mode: { mode: "dedicated", code: 1 },
     users: [{ name: "should-not-leak" }] });
   assert.deepEqual(network, [
     ["IPv4", "192.0.2.10 (static address)"], ["MAC", "00:25:90:aa:bb:cc"],
@@ -31,7 +31,7 @@ test("network and users rows are built field by field", () => {
   assert.ok(!JSON.stringify(network).includes("should-not-leak"));
   const users = rowsFor("users", { users: [{ id: 2, name: "ADMIN", privilege: "ADMINISTRATOR", callin: true },
     { id: 3, name: "auditor", privilege: "USER", callin: false, password_hash: "never" }] });
-  assert.deepEqual(users, [["ADMIN", "ADMINISTRATOR"], ["auditor", "USER, disabled"]]);
+  assert.deepEqual(users, [["ADMIN", "ADMINISTRATOR"], ["auditor", "USER"]]);
   assert.ok(!JSON.stringify(users).includes("never"));
 });
 
@@ -54,7 +54,11 @@ test("settle explains denials and permanent incapability differently", () => {
   assert.equal(settle(domain("boot"), 503, null).state, "error");
   const empty = settle(domain("system"), 200, {});
   assert.equal(empty.state, "empty");
-  assert.equal(settle(domain("system"), 200, { model: "X9DRi" }).state, "ok");
+  assert.equal(settle(domain("system"), 200, { fru: { "Product Name": "X9DRi" } }).state, "ok");
+  // the inventory shape the driver actually returns: fru and bmc blocks, not top-level keys
+  const system = rowsFor("system", { server: "x9-lab", fru: { "Product Manufacturer": "Supermicro",
+    "Product Name": "X9DRi-LN4+", "Product Serial": "S123456" }, bmc: { "Firmware Revision": "3.91" } });
+  assert.deepEqual(system, [["Machine", "Supermicro X9DRi-LN4+"], ["Serial", "S123456"], ["BMC firmware", "3.91"]]);
 });
 
 test("a slow reply for server A never lands in server B's panel", async () => {
@@ -82,7 +86,7 @@ test("a slow reply for server A never lands in server B's panel", async () => {
 
 test("one failed domain cannot blank the others", async () => {
   const replies = {
-    "inventory/bmc/x9-lab": { status: 200, body: { model: "X9DRi", serial: "S123" } },
+    "inventory/bmc/x9-lab": { status: 200, body: { fru: { "Product Name": "X9DRi", "Product Serial": "S123" } } },
     "bmc/x9-lab/boot-device": { status: 503, body: null },
     "bmc/x9-lab/network": { status: 403, body: null },
     "bmc/x9-lab/users": { status: 403, body: null },

@@ -34,12 +34,20 @@
   function rowsFor(key, body) {
     if (!body || typeof body !== "object") return [];
     if (key === "system") {
+      // get_inventory returns the FRU block under `fru` and BMC firmware under `bmc`;
+      // nothing useful sits at the top level besides `server`.
       const rows = [];
-      if (body.manufacturer || body.model) rows.push(["Machine", [body.manufacturer, body.model].filter(Boolean).join(" ")]);
-      if (body.serial) rows.push(["Serial", String(body.serial)]);
-      if (body.bios) rows.push(["BIOS", String(body.bios)]);
-      if (body.power) rows.push(["Power", String(body.power)]);
-      if (body.health) rows.push(["Health", String(body.health)]);
+      const fru = body.fru && typeof body.fru === "object" ? body.fru : {};
+      const machine = [fru["Product Manufacturer"], fru["Product Name"]].filter(Boolean).join(" ")
+        || fru["Board Product"];
+      if (machine) rows.push(["Machine", String(machine)]);
+      const serial = fru["Product Serial"] || fru["Board Serial"] || fru["Chassis Serial"];
+      if (serial) rows.push(["Serial", String(serial)]);
+      if (fru["Product Asset Tag"]) rows.push(["Asset tag", String(fru["Product Asset Tag"])]);
+      const bmc = body.bmc && typeof body.bmc === "object" ? body.bmc : {};
+      const firmware = bmc["Firmware Revision"] || bmc.firmware;
+      if (firmware) rows.push(["BMC firmware", String(firmware)]);
+      if (body.error) rows.push(["Note", "inventory read incomplete: " + String(body.error)]);
       return rows;
     }
     if (key === "boot") {
@@ -58,15 +66,21 @@
       const mac = lan["MAC Address"];
       if (mac) rows.push(["MAC", String(mac)]);
       if (lan.gateways && lan.gateways.default_ip) rows.push(["Gateway", String(lan.gateways.default_ip)]);
-      if (body.interface_mode) rows.push(["Interface mode", String(body.interface_mode)]);
+      // Supermicro reports the mode as {mode, code}; a bare string is fine too, but an
+      // object must never render as [object Object].
+      const mode = body.interface_mode;
+      if (typeof mode === "string" && mode) rows.push(["Interface mode", mode]);
+      else if (mode && typeof mode === "object" && mode.mode) rows.push(["Interface mode", String(mode.mode)]);
       return rows;
     }
     if (key === "users") {
       // Account metadata only. There are no passwords in the reply; even if a future driver
       // added one, rows here are built field by field, so it could never render.
+      // The IPMI user list carries channel access flags (callin/link auth), not account
+      // enablement — neither is rendered as "disabled" because the BMC does not say that.
       return (Array.isArray(body.users) ? body.users : []).map((user) => [
         user.name || ("user " + user.id),
-        (user.privilege || "unknown privilege") + (user.enabled === false || user.callin === false ? ", disabled" : ""),
+        user.privilege || "unknown privilege",
       ]);
     }
     if (key === "fans") {
