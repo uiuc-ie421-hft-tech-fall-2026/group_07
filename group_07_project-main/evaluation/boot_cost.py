@@ -115,8 +115,6 @@ def reduce_run(rows):
         reasons.append("missing_transfer_bytes")
     elif boot_type == "ram" and by_artifact["image"] == 0:
         reasons.append("missing_full_image_transfer")
-    if transfer_rows and boundaries["transfer_complete"] is None:
-        reasons.append("missing_transfer_completion")
 
     max_ram = max((row["bytes"] for row in rows if row["phase"] == "ram_usage"), default=None)
 

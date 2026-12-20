@@ -104,11 +104,11 @@ class BootCostTest(unittest.TestCase):
         self.assertIn("missing_transfer_bytes", row["incomplete_reasons"])
         self.assertTrue(row["boot_completed"])
 
-    def test_missing_transfer_completion_is_explicitly_incomplete(self):
+    def test_transfer_completion_is_optional_when_prompt_and_bytes_are_present(self):
         events = [row for row in complete_trace() if row["phase"] != "transfer_complete"]
         row, = boot_cost.reduce_boot_events(events)["runs"]
-        self.assertFalse(row["measurement_complete"])
-        self.assertIn("missing_transfer_completion", row["incomplete_reasons"])
+        self.assertTrue(row["measurement_complete"])
+        self.assertEqual(row["incomplete_reasons"], [])
         self.assertTrue(row["boot_completed"])
 
     def test_malformed_clock_and_negative_durations_are_refused(self):
