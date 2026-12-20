@@ -382,7 +382,7 @@ class ParserTest(unittest.TestCase):
             inventory = alert_inventory.build_alert_inventory(
                 info=alert_inventory.parse_pef_info(self.fixture("PEF_INFO")),
                 status=alert_inventory.parse_pef_status(self.fixture("PEF_STATUS")),
-                destinations=alert_inventory.parse_lan_alert_print(self.fixture("LAN_ALERTS")),
+                destinations=alert_inventory.parse_lan_alert_print(self.fixture("LAN_ALERTS"), channel=1),
                 policies=alert_inventory.parse_pef_policy(self.fixture("PEF_POLICY")),
                 filters=alert_inventory.parse_pef_filter_list(self.fixture("PEF_FILTER_LIST")),
                 smtp=alert_inventory.parse_aten_smtp_config(smtp_xml, alert_xml))
@@ -468,13 +468,21 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(serial_policy["ack_timeout"], 10)
         encoded_serial = json.dumps(serial_policy)
         self.assertNotIn("5550100-private", encoded_serial)
+        cross_channel = alert_inventory.build_alert_inventory(
+            destinations=alert_inventory.parse_lan_alert_print(self.fixture("LAN_ALERTS"), channel=2),
+            policies=alert_inventory.parse_pef_policy(self.fixture("PEF_POLICY")))
+        self.assertEqual(cross_channel["references"]["policies_to_destinations"][0]["state"], "unresolved")
+        self.assertEqual(cross_channel["references"]["policies_to_destinations"][0]["candidates"], [])
+        email_only = [{"slot": 9, "configured": True, "ip_address": None, "mac_address": None}]
+        serial_inventory = alert_inventory.build_alert_inventory(destinations=email_only, policies=[serial_policy])
+        self.assertEqual(serial_inventory["references"]["policies_to_destinations"][0]["state"], "unresolved")
         self.assertFalse(hasattr(alert_inventory, "deliver_alert"))
 
     def test_alert_inventory_marks_duplicate_unresolved_unknown_and_disabled_records(self):
         second_block = self.fixture("LAN_ALERTS").split("\n\n", 1)[1]
         duplicate_destination = second_block.replace("192.0.2.20", "192.0.2.21").replace(
             "00:25:90:ff:ff:01", "00:25:90:ff:ff:02")
-        destinations = alert_inventory.parse_lan_alert_print(self.fixture("LAN_ALERTS") + "\n" + duplicate_destination)
+        destinations = alert_inventory.parse_lan_alert_print(self.fixture("LAN_ALERTS") + "\n" + duplicate_destination, channel=1)
         policies = alert_inventory.parse_pef_policy(self.fixture("PEF_POLICY") + " 2 | 1 | disabled | Match-always | 1 | 802.3 LAN | PET | 10 | 3 | 192.0.2.21 | 00:25:90:ff:ff:02\n")
         filter_text = self.fixture("PEF_FILTER_LIST").replace("Non-recoverable", "0x07").replace(
             "Alert | 1", "Alert,Power-off,0x20 | 99")
@@ -523,7 +531,7 @@ class ParserTest(unittest.TestCase):
         inventory = alert_inventory.build_alert_inventory(
             info=alert_inventory.parse_pef_info(self.fixture("PEF_INFO")),
             status=alert_inventory.parse_pef_status(self.fixture("PEF_STATUS")),
-            destinations=alert_inventory.parse_lan_alert_print(self.fixture("LAN_ALERTS")),
+            destinations=alert_inventory.parse_lan_alert_print(self.fixture("LAN_ALERTS"), channel=1),
             policies=alert_inventory.parse_pef_policy(self.fixture("PEF_POLICY")),
             filters=alert_inventory.parse_pef_filter_list(self.fixture("PEF_FILTER_LIST")))
         inventory["smtp"]["password"] = "PAR05_ADAPTER_SECRET"

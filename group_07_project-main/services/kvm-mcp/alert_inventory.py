@@ -48,7 +48,7 @@ def _pipe_rows(text):
             yield parts
 
 
-def parse_lan_alert_print(text):
+def parse_lan_alert_print(text, channel=None):
     """`ipmitool lan alert print` as destination slots keyed by their native IDs."""
     destinations = []
     current = None
@@ -74,9 +74,9 @@ def parse_lan_alert_print(text):
         key, value = key.strip(), value.strip()
         if key == "Alert Destination":
             finish()
-            current = {"slot": _slot(value), "type": None, "acknowledge": None, "retry_interval": None,
-                       "retries": None, "gateway": None, "ip_address": None, "mac_address": None,
-                       "source": "ipmi-lan-alert-print"}
+            current = {"slot": _slot(value), "channel": channel, "type": None, "acknowledge": None,
+                       "retry_interval": None, "retries": None, "gateway": None, "ip_address": None,
+                       "mac_address": None, "source": "ipmi-lan-alert-print"}
         elif current is None:
             continue
         elif key == "Destination Type":
@@ -464,9 +464,21 @@ def _destination_reference(policy, destinations):
     if explicit is not None:
         matches = [destination["slot"] for destination in destinations if destination.get("slot") == explicit]
     else:
-        matches = [destination["slot"] for destination in destinations if destination.get("configured")
-                   and destination.get("ip_address") == policy.get("ip_address")
-                   and destination.get("mac_address") == policy.get("mac_address")]
+        matches = []
+        policy_ip = policy.get("ip_address")
+        policy_mac = policy.get("mac_address")
+        if policy_ip and policy_mac:
+            for destination in destinations:
+                if not destination.get("configured"):
+                    continue
+                if destination.get("ip_address") != policy_ip or destination.get("mac_address") != policy_mac:
+                    continue
+                if policy.get("channel") is not None and destination.get("channel") != policy.get("channel"):
+                    continue
+                if (policy.get("destination_type") and destination.get("type")
+                        and destination.get("type") != policy.get("destination_type")):
+                    continue
+                matches.append(destination["slot"])
     unique = sorted(set(matches))
     if len(unique) == 1:
         state = "resolved"
@@ -575,7 +587,7 @@ ALERT_ALLOWLIST = {
                "last_software_event": True, "last_bmc_event": True, "timestamp": True, "actions_enabled": [True]},
     "smtp": {"state": True, "server": True, "port": True, "ssl_enabled": True, "username_present": True,
              "password_present": True, "sender_configured": True, "recipient_slots": True, "partial": True},
-    "destinations": [{"slot": True, "type": True, "acknowledge": True, "retry_interval": True,
+    "destinations": [{"slot": True, "channel": True, "type": True, "acknowledge": True, "retry_interval": True,
                       "retries": True, "gateway": True, "ip_address": True, "mac_address": True,
                       "web_type": True, "severity": True, "severity_code": True, "severity_unknown": True,
                       "enabled": True, "pet_ip": True, "email_address": True, "subject_configured": True,

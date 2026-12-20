@@ -765,7 +765,7 @@ class IpmiDriver:
         parsers = {
             "pef_info": alert_inventory.parse_pef_info,
             "pef_status": alert_inventory.parse_pef_status,
-            "lan_alert_print": alert_inventory.parse_lan_alert_print,
+            "lan_alert_print": lambda output: alert_inventory.parse_lan_alert_print(output, channel=channel),
             "pef_policy_list": alert_inventory.parse_pef_policy,
             "pef_filter_list": alert_inventory.parse_pef_filter_list,
         }
