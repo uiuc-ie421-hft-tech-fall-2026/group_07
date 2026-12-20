@@ -390,6 +390,21 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(inventory["hub_monitor_notifications"], "separate")
         self.assertEqual(inventory["delivery"], "inventory-only")
         self.assertTrue(inventory["status"]["pef_enabled"])
+        control_only = alert_inventory.parse_pef_status(
+            " 01/01/1970 00:00:00 | 0x0005 | 0xffff | 0x0007 | PEF,PEF event messages\n")
+        self.assertEqual(control_only["last_sel_record"], "0x0005")
+        self.assertEqual(control_only["last_software_event"], "0xffff")
+        self.assertEqual(control_only["last_bmc_event"], "0x0007")
+        self.assertTrue(control_only["pef_enabled"])
+        self.assertEqual(control_only["actions_enabled"], [])
+        scalars_only = alert_inventory.parse_pef_status(
+            " 01/01/1970 00:00:00 | 0x0005 | 0xffff | 0x0007\n")
+        self.assertEqual(scalars_only["last_sel_record"], "0x0005")
+        self.assertIsNone(scalars_only["pef_enabled"])
+        blank_flags = alert_inventory.parse_pef_status(
+            " 01/01/1970 00:00:00 | 0x0005 | 0xffff | 0x0007 |  | Alert\n")
+        self.assertIsNone(blank_flags["pef_enabled"])
+        self.assertEqual(blank_flags["actions_enabled"], ["alert"])
         self.assertTrue(inventory["destinations"][0]["empty"])
         self.assertTrue(inventory["destinations"][1]["configured"])
         acknowledged = alert_inventory.parse_lan_alert_print(

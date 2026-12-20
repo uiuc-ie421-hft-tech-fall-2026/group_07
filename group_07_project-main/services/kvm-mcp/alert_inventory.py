@@ -135,26 +135,21 @@ def parse_pef_status(text):
               "last_software_event": None, "last_bmc_event": None, "timestamp": None,
               "actions_enabled": []}
     for parts in _pipe_rows(text):
-        if len(parts) >= 6:
-            # Current ipmitool: timestamp, last SEL record, last software ID,
-            # last BMC ID, control flags, action flags.
-            result["timestamp"] = _text(parts[0])
-            result["last_sel_record"] = _text(parts[1])
-            result["last_software_event"] = _text(parts[2])
-            result["last_bmc_event"] = _text(parts[3])
-            flags_text = parts[4]
-        elif len(parts) == 5:
-            # A truncated/older five-column report lacks the last SEL record column.
-            result["timestamp"] = _text(parts[0])
-            result["last_software_event"] = _text(parts[1])
-            result["last_bmc_event"] = _text(parts[2])
-            flags_text = parts[3]
-        else:
+        if len(parts) < 4:
             continue
-        flags = [flag.strip().lower() for flag in flags_text.split(",")]
-        result["pef_enabled"] = "pef" in flags
-        result["event_messages_enabled"] = "pef event messages" in flags
-        result["actions_enabled"] = [action["name"] for action in _actions(parts[-1])]
+        # Current ipmitool always orders the four scalar event fields first. The
+        # control and action flag columns are optional trailing columns; do not
+        # shift event IDs left when either trailing column is absent.
+        result["timestamp"] = _text(parts[0])
+        result["last_sel_record"] = _text(parts[1])
+        result["last_software_event"] = _text(parts[2])
+        result["last_bmc_event"] = _text(parts[3])
+        flags_text = parts[4] if len(parts) >= 5 else ""
+        if flags_text:
+            flags = [flag.strip().lower() for flag in flags_text.split(",")]
+            result["pef_enabled"] = "pef" in flags
+            result["event_messages_enabled"] = "pef event messages" in flags
+        result["actions_enabled"] = [action["name"] for action in _actions(parts[5] if len(parts) >= 6 else "")]
         break
     return result
 
