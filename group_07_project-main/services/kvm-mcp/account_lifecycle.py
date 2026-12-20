@@ -97,10 +97,14 @@ def _loses_access(state, transition):
     return False
 
 
-def _verified_alternate(transition):
+def _verified_alternate(transition, exclude=None):
     alt = transition.get("alternate_access")
-    return isinstance(alt, dict) and isinstance(alt.get("account"), str) and \
-        bool(alt["account"].strip()) and alt.get("verified") is True
+    if not (isinstance(alt, dict) and isinstance(alt.get("account"), str) and
+            bool(alt["account"].strip()) and alt.get("verified") is True):
+        return False
+    # The recovery path must survive the change: the account being removed or
+    # weakened can never vouch for itself.
+    return exclude is None or alt["account"] != exclude
 
 
 def preview_transition(state, transition):
@@ -162,10 +166,10 @@ def preview_transition(state, transition):
                 admins = _enabled_admins(state)
                 if slot in admins and len(admins) <= 1:
                     reasons.append("last_administrator")
-                if not _verified_alternate(transition):
+                if not _verified_alternate(transition, exclude=slot.get("name")):
                     reasons.append("alternate_access_required")
                 if actor_name is not None and actor_name == slot.get("name"):
-                    if not _verified_alternate(transition):
+                    if not _verified_alternate(transition, exclude=slot.get("name")):
                         reasons.append("self_lockout")
 
     if reasons:
@@ -201,10 +205,16 @@ def confirm_readback(state, pending, observed_slots):
         return {"decision": "refused", "reasons": accepted["reasons"]}
     if not isinstance(observed_slots, list):
         return {"decision": "unresolved", "reasons": ["readback_missing"], "unresolved": True}
+    # Readbacks come back in firmware order (usually slot order), never in the
+    # model's insertion order — compare content, not position.
+    def ordered(slots):
+        return sorted(slots, key=lambda item: (item.get("slot") is None, item.get("slot")))
     expected = accepted["expected"]
-    same = expected == observed_slots
+    same = ordered(expected) == ordered(observed_slots)
     if same:
+        # An agreeing readback reconciles this step, but it cannot clear a
+        # discrepancy an earlier step left behind.
         return {"decision": "applied", "reasons": [],
-                "slots": observed_slots, "unresolved": False}
+                "slots": observed_slots, "unresolved": bool(state.get("unresolved"))}
     return {"decision": "unresolved", "reasons": ["readback_disagreement"],
             "unresolved": True}
