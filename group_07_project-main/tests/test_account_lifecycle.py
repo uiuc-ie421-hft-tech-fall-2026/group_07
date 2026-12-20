@@ -110,6 +110,14 @@ class PreviewTransitionTest(unittest.TestCase):
         result = al.preview_transition(state(), t)
         self.assertEqual(result["decision"], "accepted")
 
+    def test_target_account_cannot_be_its_own_recovery_path(self):
+        t = transition("disable", 3, actor={"name": "op-b"},
+                       alternate_access={"account": "op-b", "verified": True})
+        result = al.preview_transition(state(), t)
+        self.assertEqual(result["decision"], "refused")
+        self.assertIn("alternate_access_required", result["reasons"])
+        self.assertIn("self_lockout", result["reasons"])
+
     def test_authentication_material_is_refused_anywhere(self):
         t = transition("create", 5, account={"name": "x", "privilege": "user", "password": "hunter2"})
         result = al.preview_transition(state(), t)
@@ -145,6 +153,26 @@ class ReadbackTest(unittest.TestCase):
         self.assertIn("unresolved_prior_step", result["reasons"])
         # But a non-destructive step is still allowed.
         self.assertEqual(al.preview_transition(st, transition("enable", 3))["decision"], "accepted")
+
+    def test_unrelated_readback_does_not_clear_earlier_discrepancy(self):
+        st = state(unresolved=True)
+        st["slots"][2]["enabled"] = False
+        accepted = al.preview_transition(st, transition("enable", 3))
+        result = al.confirm_readback(st, accepted["pending"], accepted["expected"])
+        self.assertEqual(result["decision"], "applied")
+        self.assertTrue(result["unresolved"])
+
+    def test_slot_ordered_readback_matches_after_creation(self):
+        st = state()
+        st["slots"].append({"slot": 6, "name": "aux-d", "enabled": True,
+                            "privilege": "user", "protected": False})
+        # Creation fills the gap at slot 5; the model appends it after slot 6.
+        accepted = al.preview_transition(st, transition("create", 5, account={"name": "new", "privilege": "user"}))
+        self.assertEqual(accepted["expected"][-1]["slot"], 5)
+        # Firmware readback arrives ordered by slot id, not insertion order.
+        observed = sorted(accepted["expected"], key=lambda s: s["slot"])
+        result = al.confirm_readback(st, accepted["pending"], observed)
+        self.assertEqual(result["decision"], "applied")
 
 
 class BoundaryTest(unittest.TestCase):
