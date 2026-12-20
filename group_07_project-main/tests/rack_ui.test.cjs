@@ -635,6 +635,24 @@ test("the layout editor no longer offers the IP-KVM console as an item to place"
   assert.doesNotMatch(source, /value: `server:\$\{RACK_CONSOLE_ID\}`/);
 });
 
+test("the editor and 3D scene reserve explicit rack cells before automatic placement", async () => {
+  const automatic = { id: "rack-auto", name: "Auto", height: 12, items: [] };
+  const explicit = { id: "rack-explicit", name: "Explicit", height: 12, items: [], row: 1, col: 2 };
+  const cells = (racks) => clone(racks.map(({ id, row, col }) => ({ id, row, col })));
+  const expected = [ { id: automatic.id, row: 1, col: 1 }, { id: explicit.id, row: 1, col: 2 } ];
+  for (const racks of [[automatic, explicit], [explicit, automatic]]) {
+    const view = { version: 3, can_edit: true, servers: [], grid: { depth: 1, width: 2 }, racks };
+    const order = racks.map(({ id }) => expected.find((cell) => cell.id === id));
+    const draft = rack.createRackDraft(view);
+    assert.deepEqual(cells(draft.racks), order);
+    assert.deepEqual(draft.problems(), []);
+    assert.equal(draft.dirty(), false);
+    const page = await openRackPage(view);
+    assert.deepEqual(cells(page.scene.rackLayout.racks), order);
+    assert.equal(automatic.row, undefined);
+  }
+});
+
 test("the editor's draft places, moves and removes, and sends a clean layout", () => {
   const draft = rack.createRackDraft({ version: 3, racks: [
     { id: "rack-1", name: "A", height: 12, items: [{ server: "x9-lab", bottom: 1, height: 2 }] }] });

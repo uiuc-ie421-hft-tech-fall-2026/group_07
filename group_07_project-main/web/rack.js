@@ -261,28 +261,48 @@ function rackHashView(hash) {
 
 // --- the editor's draft ------------------------------------------------------------
 
+function firstFreeRackCell(grid, taken) {
+  for (let row = 1; row <= grid.depth; row++) {
+    for (let col = 1; col <= grid.width; col++) {
+      if (!taken.has(`${row},${col}`)) return { row, col };
+    }
+  }
+  return null;
+}
+
+function placeAutomaticRacks(view) {
+  const racks = view?.racks || [];
+  const grid = rackWholeNumber(view?.grid?.depth) && rackWholeNumber(view?.grid?.width)
+    ? { depth: view.grid.depth, width: view.grid.width }
+    : rackDefaultGrid(racks);
+  const explicit = (rack) => rackWholeNumber(rack.row) !== null && rackWholeNumber(rack.col) !== null;
+  // Reserve every configured cell before assigning the automatic racks in list order.
+  const taken = new Set(racks.filter(explicit).map((rack) => `${rack.row},${rack.col}`));
+  return {
+    grid,
+    racks: racks.map((rack) => {
+      if (explicit(rack)) return rack;
+      const cell = firstFreeRackCell(grid, taken);
+      if (!cell) return rack;
+      taken.add(`${cell.row},${cell.col}`);
+      return { ...rack, ...cell };
+    }),
+  };
+}
+
 function createRackDraft(view) {
   let counter = 0;
   const key = (prefix) => `${prefix}${++counter}`;
-  const grid = view?.grid && rackWholeNumber(view.grid.depth) && rackWholeNumber(view.grid.width)
-    ? { depth: view.grid.depth, width: view.grid.width }
-    : rackDefaultGrid(view?.racks || []);
-  const usedCells = new Set();
-  const racks = (view?.racks || []).map((rack, index) => {
-    let row = rackWholeNumber(rack.row);
-    let col = rackWholeNumber(rack.col);
-    if (row === null || col === null) {
-      row = Math.floor(index / grid.width) + 1;
-      col = (index % grid.width) + 1;
-    }
-    usedCells.add(`${row},${col}`);
+  const placement = placeAutomaticRacks(view);
+  const { grid } = placement;
+  const racks = placement.racks.map((rack) => {
     return {
       key: key("r"),
       id: rack.id || null,
       name: rack.name || "",
       height: rack.height,
-      row,
-      col,
+      row: rackWholeNumber(rack.row),
+      col: rackWholeNumber(rack.col),
       items: (rack.items || []).map((item) => ({ ...item, key: key("i") })),
     };
   });
@@ -312,13 +332,7 @@ function createRackDraft(view) {
     return null;
   }
   function nextFreeCell() {
-    const taken = new Set(racks.map((r) => `${r.row},${r.col}`));
-    for (let r = 1; r <= grid.depth; r++) {
-      for (let c = 1; c <= grid.width; c++) {
-        if (!taken.has(`${r},${c}`)) return { row: r, col: c };
-      }
-    }
-    return null;
+    return firstFreeRackCell(grid, new Set(racks.map((rack) => `${rack.row},${rack.col}`)));
   }
   const sort = (rack) => rack.items.sort((a, b) => a.bottom - b.bottom);
   return {
@@ -913,7 +927,8 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
 
   function layoutFor3d() {
     if (!hasConfiguredRacks()) return rackFallbackLayout();
-    const racks = view.racks.map((rack) => ({
+    const placement = placeAutomaticRacks(view);
+    const racks = placement.racks.map((rack) => ({
       ...rack,
       key: rack.id,
       items: (rack.items || []).map((item) => {
@@ -922,9 +937,7 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
           info: info?.infoNeeded || 0 };
       }),
     }));
-    const grid = view.grid && rackWholeNumber(view.grid.depth) && rackWholeNumber(view.grid.width)
-      ? view.grid : rackDefaultGrid(racks);
-    return { configured: true, fallback: false, grid, racks };
+    return { configured: true, fallback: false, grid: placement.grid, racks };
   }
   function announceConsoleMachine() {
     const machine = view ? consoleMachineOf(view) : null;
