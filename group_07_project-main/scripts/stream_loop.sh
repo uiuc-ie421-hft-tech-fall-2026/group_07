@@ -7,6 +7,13 @@ FRAME_SNAPSHOT="${KVM_FRAME_SNAPSHOT:-/run/kvm/last_frame.jpg}"
 LOG_FILE="${KVM_STREAM_LOG:-/dev/shm/ffmpeg_stream.log}"
 RTSP_URL="${KVM_RTSP_PUBLISH_URL:-rtsp://127.0.0.1:${RTSP_PORT:-8554}/${MTX_PATH:-hdmi}}"
 VIDEO_ENCODER="${KVM_VIDEO_ENCODER:-libx264}"
+audio_device=""
+if [[ "${KVM_CAPTURE_MODE:-local}" == webcam ]]; then
+    audio_device="${KVM_AUDIO_DEVICE:-}"
+fi
+# A missing or busy microphone must not make the camera unusable. Retry audio
+# when the webcam is reattached, or when the stream is explicitly restarted.
+audio_failed=0
 
 case "$RTSP_URL" in
     rtsp://*/*) ;;
@@ -34,6 +41,7 @@ trap 'exit 0' INT TERM
 
 while true; do
     if [[ ! -c "$VIDEO_DEVICE" ]]; then
+        audio_failed=0
         echo "Waiting for capture device $VIDEO_DEVICE"
         sleep 2
         continue
@@ -41,11 +49,25 @@ while true; do
 
     # Some HDMI bridges expose DV timings; ordinary USB capture devices do not.
     timeout 1s v4l2-ctl -d "$VIDEO_DEVICE" --set-dv-bt-timings query >/dev/null 2>&1 || true
+    audio_input=()
+    audio_output=()
+    video_queue=()
+    if [[ -n "$audio_device" && $audio_failed == 0 ]]; then
+        video_queue=(-thread_queue_size 256)
+        audio_input=(-thread_queue_size 256 -f alsa -sample_rate "${KVM_AUDIO_SAMPLE_RATE:-16000}" \
+            -channels "${KVM_AUDIO_CHANNELS:-2}" -i "$audio_device")
+        audio_output=(-map 1:a:0 -c:a libopus -ar 48000 -b:a 48k)
+    fi
+    if [[ "${KVM_CAPTURE_MODE:-local}" == webcam ]]; then
+        rm -f "$FRAME_HEARTBEAT" "$FRAME_SNAPSHOT"
+    fi
     echo "Starting capture from $VIDEO_DEVICE to $RTSP_URL"
-    ffmpeg -nostdin -hide_banner -stats_period 1 -f v4l2 \
-        -fflags nobuffer -flags low_delay -i "$VIDEO_DEVICE" \
+    if (( ${#audio_input[@]} )); then echo "Including the configured webcam microphone"; fi
+    start_time=$(date +%s)
+    ffmpeg -nostdin -hide_banner -stats_period 1 "${video_queue[@]}" -f v4l2 \
+        -fflags nobuffer -flags low_delay -i "$VIDEO_DEVICE" "${audio_input[@]}" \
         -filter_complex '[0:v]split=2[stream][still];[stream]format=yuv420p[encoded];[still]fps=1[shot]' \
-        -map '[encoded]' "${encoder_args[@]}" \
+        -map '[encoded]' "${encoder_args[@]}" "${audio_output[@]}" \
         -b:v 2500k -g 30 -bf 0 -rtsp_transport tcp -f rtsp "$RTSP_URL" \
         -map '[shot]' -c:v mjpeg -q:v 5 -f image2 -update 1 -atomic_writing 1 "$FRAME_SNAPSHOT" \
         >"$LOG_FILE" 2>&1 &
@@ -63,10 +85,18 @@ while true; do
                 kill -TERM "$child" 2>/dev/null || true
                 break
             fi
+        elif (( ${#audio_input[@]} && $(date +%s) - start_time > 15 )); then
+            echo "Webcam audio/video startup timed out; retrying video alone"
+            kill -TERM "$child" 2>/dev/null || true
+            break
         fi
     done
     wait "$child" 2>/dev/null || true
     child=""
+    if (( ${#audio_input[@]} )) && [[ ! -f "$FRAME_HEARTBEAT" ]]; then
+        audio_failed=1
+        echo "Webcam microphone did not start; falling back to video only"
+    fi
     rm -f "$FRAME_HEARTBEAT"
     echo "Capture stopped; retrying in 2 seconds"
     sleep 2

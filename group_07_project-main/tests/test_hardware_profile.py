@@ -149,6 +149,66 @@ class InventoryTest(ProfileCase):
         self.now += hw.OBSERVE_EVERY_S
         self.assertEqual(self.profiles.supply_inventory("bare"), ([], None))
 
+    def test_redfish_fallback_inventory_keeps_its_source(self):
+        def call(name, arguments, caller=None):
+            self.assertEqual(name, "get_inventory")
+            return {"server": "x9", "source": "redfish",
+                    "fru": {"Product Manufacturer": "Dell Inc.", "Product Name": "PowerEdge R730xd",
+                            "Product Part Number": "0TEST"}}, []
+
+        self.hub.call = call
+        self.hub.drivers["x9"] = types.SimpleNamespace(family="dell")
+        self.profiles.after_check("x9", {"state": "ok"})
+        field = self.profiles.view("x9")["fields"]["system_model"]
+        self.assertEqual((field["value"], field["source"], field["state"]),
+                         ("PowerEdge R730xd", "redfish", "known"))
+
+    def test_blank_product_name_falls_back_to_the_part_number(self):
+        def call(name, arguments, caller=None):
+            self.assertEqual(name, "get_inventory")
+            return {"server": "x9", "source": "redfish",
+                    "fru": {"Product Name": "  ", "Product Part Number": "0TEST"}}, []
+
+        self.hub.call = call
+        self.profiles.after_check("x9", {"state": "ok"})
+        field = self.profiles.view("x9")["fields"]["system_model"]
+        self.assertEqual((field["value"], field["source"], field["state"]),
+                         ("0TEST", "redfish", "known"))
+
+    def test_redfish_fallback_does_not_relabel_cached_fru_evidence(self):
+        def call(name, arguments, caller=None):
+            self.assertEqual(name, "get_inventory")
+            return {"server": "x9", "source": "redfish",
+                    "fru": {"Product Name": "PowerEdge R730xd", "Product Part Number": "0TEST"}}, []
+
+        self.hub.call = call
+        self.hub.detections["x9"] = {"identity": {
+            "inventory_source": "fru",
+            "fru": {"Board Product": "Cached Board", "Chassis Part Number": "Cached Chassis"}}}
+        self.profiles.after_check("x9", {"state": "ok"})
+        fields = self.profiles.view("x9")["fields"]
+        self.assertEqual((fields["system_model"]["value"], fields["system_model"]["source"]),
+                         ("PowerEdge R730xd", "redfish"))
+        self.assertEqual((fields["board_model"]["value"], fields["board_model"]["source"]),
+                         ("Cached Board", "fru"))
+        self.assertEqual((fields["chassis_model"]["value"], fields["chassis_model"]["source"]),
+                         ("Cached Chassis", "fru"))
+
+    def test_redfish_detection_identity_is_not_a_second_independent_source(self):
+        def call(name, arguments, caller=None):
+            self.assertEqual(name, "get_inventory")
+            return {"server": "x9", "source": "redfish",
+                    "fru": {"Product Name": "PowerEdge R730xd"}}, []
+
+        self.hub.call = call
+        self.hub.detections["x9"] = {"identity": {
+            "inventory_source": "redfish", "fru": {"Product Name": "PowerEdge R730xd"}}}
+        self.profiles.after_check("x9", {"state": "ok"})
+        field = self.profiles.view("x9")["fields"]["system_model"]
+        self.assertEqual((field["value"], field["source"], field["state"]),
+                         ("PowerEdge R730xd", "redfish", "known"))
+        self.assertNotIn("evidence", field)
+
     def test_population_never_sets_slot_limits_and_manual_edits_win(self):
         info = supermicro.parse_smbios(populated_xml())
         self.hub.call = lambda *a, **kw: ({"smbios": info}, [])

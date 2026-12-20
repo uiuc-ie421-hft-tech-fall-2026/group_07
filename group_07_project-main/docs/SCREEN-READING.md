@@ -29,7 +29,7 @@ plus the screen tests in `make test-recovery`, `make test-diagnostic-run`, and `
 | `confidence` | 0 to 1. A local blank check gives 0.95 (dark) or 0.8 (one other colour). |
 | `summary` | At most 300 characters. |
 | `method` | `local` (no model), `model`, or `none` (not read: no model, no vision, rate limited). |
-| `cached` | The same frame bytes were read before by the same model; no new call. |
+| `cached` | The same frame bytes were read before on the same host by the same model; no new call. |
 | `rate_limited`, `stale`, `stale_since` | Over the limit: the server's previous reading, marked stale. |
 | `truncated` | The model's text was cut to the bounds above. |
 | `source` | `bmc preview` (the X9's CGI), `hub browser console` (the frame the console page shared), or `capture`. |
@@ -163,6 +163,26 @@ one JSON list per model and prompt version. Each item has this shape
 [{"sha256":"c9038109bad4bedba78d85d3e522fd52a82b45d11cfe435a7c22acaf6d2a66ed",
   "reply":"{\"state\":\"bios_post\",\"summary\":\"Memory initialization\"}"}]
 ```
+
+Source precedence and the consent boundary (VID06):
+
+- A read resolves the chosen host, the allowed source and the current consent before any cached
+  answer is consulted. Consent is the screen provider being configured at all: with the provider
+  `off` the answer is `unknown` even when a reading of the same frame sits in the cache — a revoked
+  setup never serves what it gathered while it stood.
+- Source precedence: an explicit `capture` source is refused (`unsupported`) for a server not wired
+  to the hub's capture (`capture = 1`); in `auto` the BMC preview wins when the driver takes
+  screenshots, and the capture frame is the fallback only when wired. A capture frame older than
+  `SNAPSHOT_MAX_AGE_S` is no frame at all. An unmapped server name has no screen.
+- The cache binds host, frame bytes and model settings together: a byte-identical frame on another
+  machine is a new model call, and re-pointing a target name at another BMC retires every cached
+  reading and every rate-limited stale fallback the old machine produced. Locally recognised blank
+  frames cost zero provider calls either way, and no image bytes ever enter readings or the audit —
+  only frame metadata (digest, size, mime).
+- Safe R10 sampling: read once per operator action or diagnostic step, respect
+  `SCREEN_MIN_INTERVAL_S`/`SCREEN_MAX_PER_HOUR` rather than polling, treat a stale fallback as
+  evidence about the moment it was taken (its `read_at`), and never sample one server to conclude
+  about another.
 
 Run `python3 evaluation/screen_replay.py --replies replies.json --output report.json`.
 Use a new output path. The runner passes saved reply text through normal
