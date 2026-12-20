@@ -13,7 +13,7 @@ fi
 
 echo "Installing build, password hashing, HTTPS and video capture dependencies..."
 sudo apt-get update
-sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv python3-websockets ipmitool avahi-daemon ffmpeg v4l-utils smartmontools tgt
+sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv python3-websockets python3-cryptography ipmitool avahi-daemon ffmpeg v4l-utils smartmontools tgt
 
 # system/kvm-bmc-video.service runs its bridge with /usr/bin/python3. The package name alone does
 # not promise the websockets 13 API the bridge imports, so check that exact import before building.

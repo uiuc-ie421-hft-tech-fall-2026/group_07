@@ -23,10 +23,24 @@ REASON_CODES = frozenset((
     "malformed_response",
     "malformed_fields",
     "missing_fields",
+    "unsupported_format",
 ))
 
 _DROP = object()
 _SCALARS = (str, int, float, bool, type(None))
+
+
+class ReadFailure(Exception):
+    """A classified read failure whose public state is already bounded."""
+
+    def __init__(self, status, reason):
+        if status not in STATUSES or status == "supported":
+            raise ValueError("a read failure cannot use the supported status")
+        if reason not in REASON_CODES:
+            raise ValueError(f"unknown read reason {reason!r}")
+        super().__init__(reason)
+        self.status = status
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -129,6 +143,8 @@ def _result(status, operation, provenance, observed_at, reason, fields=None, mis
 
 
 def _error_result(error, operation, provenance, observed_at):
+    if isinstance(error, ReadFailure):
+        return _result(error.status, operation, provenance, observed_at, error.reason)
     if isinstance(error, IpmiError):
         if error.kind == "unsupported":
             return _result("unsupported", operation, provenance, observed_at, "driver_unsupported")
@@ -159,7 +175,7 @@ def adapt_read(operation, read, *, server, driver, source, allowlist, required=(
         return _result("unsupported", operation, provenance, clock(), "capability_absent")
     try:
         payload = read()
-    except (IpmiError, TimeoutError, OSError, ValueError) as error:
+    except (ReadFailure, IpmiError, TimeoutError, OSError, ValueError) as error:
         return _error_result(error, operation, provenance, clock())
     if not isinstance(payload, dict):
         return _result("unavailable", operation, provenance, clock(), "malformed_response")
