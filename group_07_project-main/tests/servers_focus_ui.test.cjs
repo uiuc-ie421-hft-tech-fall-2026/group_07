@@ -869,3 +869,43 @@ test("hottest sensor rejects non-Celsius, malformed, and unavailable readings an
   assert.match(text(hottestRow), /<img src=x>/);
   assert.match(text(hottestRow), /stale/);
 });
+
+test("vitals strip reflects node_exporter pending CPU, stale badge, and scrape errors honestly", () => {
+  const pending = serverVitalsModel({
+    name: "x9-lab",
+    os_name: "Ubuntu 24.04",
+    usage: {
+      source: "node_exporter",
+      stale: false,
+      error: null,
+      memory: { used_bytes: 8 * 1024 ** 3, total_bytes: 32 * 1024 ** 3 },
+      uptime_s: 3660,
+    },
+  }, { tempUnit: "C" });
+  const p = Object.fromEntries(pending.map((item) => [item.id, item]));
+  assert.equal(p.cpu.value, "Pending");
+  assert.equal(p.cpu.detail, "Waiting for next sample");
+  assert.equal(p.memory.value, "8.0 / 32.0 GiB (25%)");
+  assert.equal(p.memory.badge, "");
+  assert.equal(p.storage.value, "Not reported");
+  assert.equal(p.storage.detail, "Not in exporter output");
+  assert.equal(p.os.value, "Ubuntu 24.04");
+  assert.equal(p.uptime.value, "1h 1m");
+
+  const stale = serverVitalsModel({
+    name: "x9-lab",
+    usage: {
+      source: "node_exporter",
+      stale: true,
+      error: "timed out",
+      cpu: { percent: 25 },
+    },
+  }, { tempUnit: "C" });
+  const s = Object.fromEntries(stale.map((item) => [item.id, item]));
+  assert.equal(s.cpu.value, "25%");
+  assert.equal(s.cpu.badge, "stale");
+  assert.equal(s.cpu.tone, "warn");
+  assert.equal(s.memory.value, "Not reported");
+  assert.equal(s.memory.detail, "timed out");
+  assert.equal(s.memory.tone, "warn");
+});
