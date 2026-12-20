@@ -1230,6 +1230,40 @@ class Handler(BaseHTTPRequestHandler):
                 except (IpmiError, mcp.ToolError) as error:
                     return self.send_json(503, {"error": str(error)})
                 return self.send_json(200, result)
+            match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/(boot-device|users|network)", path)
+            if match and method == "GET":
+                # PAR10 named reads: fixed route -> fixed tool -> reviewed top-level fields only.
+                # Role is enforced before any target resolution or driver invocation: account
+                # details are admin-only, network configuration operator-only, the boot device
+                # is as harmless as the sensor readings any signed-in role already sees.
+                server, kind = match.groups()
+                tool, minimum, fields = {
+                    "boot-device": ("get_boot_device", None,
+                                    ("server", "device", "device_label", "persistent", "efi", "valid")),
+                    "users": ("get_bmc_users", "admin", ("server", "channel", "count", "users")),
+                    "network": ("get_bmc_network", "operator", ("server", "lan", "interface_mode")),
+                }[kind]
+                if minimum and not need(minimum):
+                    return
+                if server not in service.hub.targets:
+                    return self.send_json(404, {"error": "server not found"})
+                arguments = {"server": server}
+                if kind == "users":
+                    arguments["channel"] = 1
+                try:
+                    result, _ = service.hub.call(tool, arguments,
+                                                 caller={"name": "console:" + name, "access": "read"})
+                except mcp.ToolError as error:
+                    # unsupported is permanent for this driver (a Redfish-only target cannot
+                    # answer an IPMI LAN read); retrying cannot recover it, unlike a timeout.
+                    return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 503),
+                                          {"error": str(error)})
+                except IpmiError as error:
+                    return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
+                if not isinstance(result, dict) or result.get("server") != server:
+                    # Never deliver a payload belonging to another target, whatever the driver did.
+                    return self.send_json(503, {"error": "read result does not match the requested server"})
+                return self.send_json(200, {key: result[key] for key in fields if key in result})
             if path == "fleet/refresh" and method == "POST":
                 # Any signed-in role: it only repeats the read-only BMC checks a viewer already sees
                 # (as GET bmc/<server>/sensors does), and a server already being checked is skipped.
