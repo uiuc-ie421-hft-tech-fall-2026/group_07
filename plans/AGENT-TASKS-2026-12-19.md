@@ -333,7 +333,7 @@
 
 <a id="vid06"></a>
 
-- [ ] **VID06 · Validate consent and source selection for screen reads** · P1 · After [CON03](#con03), [VID05](#vid05)
+- [x] **VID06 · Validate consent and source selection for screen reads** · P1 · After [CON03](#con03), [VID05](#vid05)
   - **Implement** — In `services/kvm-hub/screen_read.py` and `web/screen_read.js` trace the selected server, browser frame, preview and capture fallback. Add fixtures for unlinked capture, stale generation, provider off, blank screen and cached result.
   - **Verify** — `make test-screen-read test-hub-gateway` and `node --test tests/screen_read_ui.test.cjs`. Assert zero provider calls when disallowed and no raw screen text in audit.
   - **Write up** — Source precedence and safe R10 sampling protocol.

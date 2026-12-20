@@ -490,6 +490,11 @@ class ScreenReader:
         except OSError:
             pass
 
+    def _host_of(self, server):
+        """The chosen host behind a server name, or None when the name is unmapped."""
+        target = (self.hub.targets or {}).get(server) or {}
+        return target.get("host")
+
     def last(self, server):
         with self.lock:
             reading = self.readings.get(server)
@@ -603,7 +608,8 @@ class ScreenReader:
                                    "console wakes it."), "method": "local", "cached": False}
         else:
             reading = self.interpret(image, mime, server)
-        reading = dict(reading, server=server, source=info.get("source"), read_at=now_iso(self.clock()))
+        reading = dict(reading, server=server, host=self._host_of(server), source=info.get("source"),
+                       read_at=now_iso(self.clock()))
         if image is not None:
             reading["frame"] = dict({key: value for key, value in info.items() if key != "source"},
                                     sha256=hashlib.sha256(image).hexdigest(), mime=mime, bytes=len(image))
@@ -646,7 +652,10 @@ class ScreenReader:
                            "provider).", method="none", vision=False, provider=provider_name, cached=False,
                            local_check=local_check)
         model_name = role["MODEL"] or self.hosted.DEFAULT_MODELS.get(provider_name, "")
-        key = (digest, provider_name, model_name)
+        # A hit is bound to the chosen host, the frame and the settings: byte-identical frames on
+        # another machine never reuse this reading, and re-pointing the target retires them all.
+        host = self._host_of(server)
+        key = (host, digest, provider_name, model_name)
         limits = screen_settings(values)
         now = self.clock()
         with self.lock:
@@ -673,7 +682,7 @@ class ScreenReader:
                     self.last_call[server] = now
                 self.stats["model_calls"] += 1
         if why:
-            if previous and previous.get("state") != "unknown":
+            if previous and previous.get("state") != "unknown" and previous.get("host") == self._host_of(server):
                 return dict({key: value for key, value in previous.items()
                              if key not in ("server", "source", "read_at", "frame")},
                             cached=True, rate_limited=True, stale=True, stale_since=previous.get("read_at"),

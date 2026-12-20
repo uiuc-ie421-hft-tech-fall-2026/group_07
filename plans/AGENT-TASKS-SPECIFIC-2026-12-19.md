@@ -443,7 +443,7 @@
 
 <a id="vid06"></a>
 
-- [ ] **VID06 · Validate consent and source selection for screen reads** · P1 · After [CON03](#con03), [VID05](#vid05)
+- [x] **VID06 · Validate consent and source selection for screen reads** · P1 · After [CON03](#con03), [VID05](#vid05)
   - **Open** — [`services/kvm-hub/screen_read.py`](../group_07_project-main/services/kvm-hub/screen_read.py) → `grab` · [`web/screen_read.js`](../group_07_project-main/web/screen_read.js) → `readNow` · [Short card](AGENT-TASKS-2026-12-19.md#vid06)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_screen_read`
   - **Implement** — In `services/kvm-hub/screen_read.py` and `web/screen_read.js` trace the selected server, browser frame, preview and capture fallback. Add fixtures for unlinked capture, stale generation, provider off, blank screen and cached result.
