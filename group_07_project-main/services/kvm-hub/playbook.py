@@ -17,6 +17,11 @@ spec = importlib.util.spec_from_file_location("kvm_triage", TRIAGE_PATH)
 triage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(triage)
 
+MEMTEST_PATH = Path(__file__).resolve().parents[1] / "kvm-mcp" / "memtest.py"
+memtest_spec = importlib.util.spec_from_file_location("kvm_memtest_parser", MEMTEST_PATH)
+memtest_parser = importlib.util.module_from_spec(memtest_spec)
+memtest_spec.loader.exec_module(memtest_parser)
+
 # Non-secret connection fields and access policy that identify a configured BMC endpoint.
 # Credentials (password, password_file, vmedia_user, vmedia_password) are never included.
 ENDPOINT_IDENTITY = (
@@ -622,3 +627,450 @@ class Playbook:
             session.pop("outcome", None)
             self._save(session)
             return session
+
+
+MEMORY_TRANSCRIPT_LIMIT = 16384
+MEMORY_DIAGNOSTIC_ENTRIES = {
+    "memtest86plus": {
+        "label": "memtest86+ (x86_64)",
+        "boot_entry": "memtest86plus.ipxe",
+        "boot_instruction": "Use the existing separately approved boot control to boot exactly "
+                            "memtest86plus.ipxe on the bound target. This workflow does not mount "
+                            "media, power, reset or boot the target.",
+        "normal_instruction": "Use the existing separately approved boot control to return the target "
+                              "to its normal local-disk boot, then confirm the expected operating system "
+                              "before closing the incident.",
+    },
+}
+MEMORY_REVIEW_DECISIONS = {
+    "accept-draft": "The operator reviewed the analyzer output and may use it in Diagnose.",
+    "needs-more-evidence": "The operator reviewed the analyzer output and requires more evidence.",
+    "reject": "The operator rejected the analyzer output for this run.",
+}
+
+
+def _memory_actor(actor):
+    if (not isinstance(actor, str) or not 1 <= len(actor) <= 128
+            or any(ord(character) < 32 or ord(character) == 127 for character in actor)):
+        raise PlaybookError("invalid_actor", "name the operator for this memory diagnostic run", 400)
+    return actor
+
+
+def _memory_reason(value, field, limit):
+    if value is None:
+        return None
+    if (not isinstance(value, str) or not 1 <= len(value.strip()) <= limit
+            or any(ord(character) < 32 and character not in "\n\t" for character in value)):
+        raise PlaybookError("invalid_input", f"{field} must be 1 to {limit} printable characters", 400)
+    return value.strip()
+
+
+def _memory_resolve_target(hub, server=None, expected_revision=None):
+    targets = getattr(hub, "targets", {}) or {}
+    if server is not None:
+        if not isinstance(server, str) or not server.strip():
+            raise PlaybookError("target_missing", "select a valid configured BMC target", 404)
+        if server not in targets:
+            raise PlaybookError("target_missing", f"unknown BMC target {server!r}", 404)
+        cfg = targets[server]
+        if not target_allows_read(cfg):
+            raise PlaybookError("target_denied", f"target {server!r} does not allow read access", 403)
+        ref = target_reference(server, cfg)
+    else:
+        eligible = [name for name, cfg in targets.items() if target_allows_read(cfg)]
+        if len(eligible) != 1:
+            detail = ("no eligible BMC target is configured; select a configured server"
+                      if not eligible else
+                      "multiple BMC targets are configured; select one server explicitly")
+            raise PlaybookError("select_target", detail, 409)
+        ref = target_reference(eligible[0], targets[eligible[0]])
+    if expected_revision is not None and expected_revision != ref["endpoint_revision"]:
+        raise PlaybookError(
+            "preview_stale",
+            f"target {ref['server']!r} endpoint changed since proposal; review it before continuing",
+            409,
+        )
+    return ref
+
+
+def _memory_target_matches(hub, target):
+    if not isinstance(target, dict):
+        return False
+    server = target.get("server")
+    revision = target.get("endpoint_revision")
+    if not isinstance(server, str) or not server or not isinstance(revision, str) or not revision:
+        return False
+    cfg = (getattr(hub, "targets", {}) or {}).get(server)
+    if cfg is None or not target_allows_read(cfg):
+        return False
+    return (endpoint_revision(cfg) == revision
+            and (cfg.get("inventory_id") or None) == (target.get("inventory_id") or None))
+
+
+def _memory_assert_target_current(hub, target):
+    if not isinstance(target, dict) or not target.get("server") or not target.get("endpoint_revision"):
+        raise PlaybookError("target_changed", "the memory diagnostic run has no bound target identity", 409)
+    if not _memory_target_matches(hub, target):
+        raise PlaybookError(
+            "target_changed",
+            "the memory diagnostic target changed or no longer allows read access; review the run",
+            409,
+        )
+
+
+class MemoryDiagnosticWorkflow:
+    """Supervised memtest evidence run. It never boots, powers or executes commands on a target."""
+
+    ACTIVE_STATES = ("proposed", "waiting_for_operator", "transcript_received")
+    TERMINAL_STATES = ("reviewed", "canceled")
+
+    def __init__(self, hub, state_dir, analyzer=None, component_map_reader=None):
+        self.hub = hub
+        self.analyzer = analyzer
+        self.component_map_reader = component_map_reader
+        self.path = Path(state_dir) / "memory-workflow.json"
+        self.lock = threading.Lock()
+        try:
+            stored = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            stored = None
+        if not isinstance(stored, dict) or not isinstance(stored.get("history"), list):
+            stored = {"current": None, "history": []}
+        if stored.get("current") is not None and not isinstance(stored.get("current"), dict):
+            stored["current"] = None
+        self.store = stored
+
+    def current(self):
+        with self.lock:
+            return self.store.get("current")
+
+    def history(self):
+        with self.lock:
+            return list(self.store.get("history", []))
+
+    def _save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(self.store, separators=(",", ":")))
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, self.path)
+
+    @staticmethod
+    def _transition(run, state, actor):
+        run.setdefault("transitions", []).append({
+            "from": run.get("state"), "to": state, "at": time.time(), "by": actor,
+        })
+        run["state"] = state
+
+    def _require_current(self, run_id):
+        current = self.store.get("current")
+        if isinstance(current, dict) and current.get("id") == run_id:
+            return current
+        if any(isinstance(run, dict) and run.get("id") == run_id for run in self.store.get("history", [])):
+            raise PlaybookError("run_state", "that memory diagnostic run is already closed", 409)
+        raise PlaybookError("run_missing", "memory diagnostic run not found", 404)
+
+    @staticmethod
+    def _assert_run_binding(run, server=None, expected_revision=None):
+        target = run.get("target") if isinstance(run, dict) else None
+        if not isinstance(target, dict):
+            raise PlaybookError("target_changed", "the memory diagnostic run has no bound target identity", 409)
+        if server is not None and server != target.get("server"):
+            raise PlaybookError(
+                "target_changed",
+                f"memory diagnostic run is bound to {target.get('server')!r}, not {server!r}",
+                409,
+            )
+        if expected_revision is not None and expected_revision != target.get("endpoint_revision"):
+            raise PlaybookError(
+                "target_changed",
+                f"memory diagnostic endpoint revision does not match {target.get('server')!r}",
+                409,
+            )
+        return target
+
+    def _assert_current_target(self, run, server=None, expected_revision=None):
+        target = self._assert_run_binding(run, server=server, expected_revision=expected_revision)
+        _memory_assert_target_current(self.hub, target)
+        return target
+
+    @staticmethod
+    def _check_entry(run, entry_id):
+        if entry_id not in MEMORY_DIAGNOSTIC_ENTRIES:
+            raise PlaybookError(
+                "diagnostic_entry_unknown",
+                "select only the approved memtest86plus diagnostic entry; arbitrary boot or shell steps are refused",
+                400,
+            )
+        if entry_id != run.get("entry_id"):
+            raise PlaybookError(
+                "diagnostic_entry_mismatch",
+                "the selected diagnostic entry does not match this run's approved entry",
+                409,
+            )
+
+    def propose(self, server, entry_id, actor, endpoint_revision=None):
+        actor = _memory_actor(actor)
+        if entry_id not in MEMORY_DIAGNOSTIC_ENTRIES:
+            raise PlaybookError(
+                "diagnostic_entry_unknown",
+                "select only the approved memtest86plus diagnostic entry; arbitrary boot or shell steps are refused",
+                400,
+            )
+        target = _memory_resolve_target(self.hub, server=server, expected_revision=endpoint_revision)
+        entry = MEMORY_DIAGNOSTIC_ENTRIES[entry_id]
+        with self.lock:
+            current = self.store.get("current")
+            if isinstance(current, dict) and current.get("state") in self.ACTIVE_STATES:
+                raise PlaybookError("run_state", "a memory diagnostic run is already active", 409)
+            if isinstance(current, dict) and current.get("state") in self.TERMINAL_STATES:
+                self.store.setdefault("history", []).append(current)
+                self.store["history"] = self.store["history"][-20:]
+                self.store["current"] = None
+            run = {
+                "id": f"m{time.time_ns():x}",
+                "state": "proposed",
+                "entry_id": entry_id,
+                "entry": {"label": entry["label"], "boot_entry": entry["boot_entry"]},
+                "target": dict(target),
+                "machine_id": target.get("inventory_id") or target["server"],
+                "proposed_by": actor,
+                "proposed_at": time.time(),
+                "boot": {"status": "not_attested", "approval": "separate-operator-boot"},
+                "instructions": {
+                    "boot": entry["boot_instruction"],
+                    "return_to_normal": entry["normal_instruction"],
+                    "boundary": "No arbitrary shell step, power action, media action or reboot is accepted here.",
+                },
+                "transitions": [{"from": None, "to": "proposed", "at": time.time(), "by": actor}],
+                "events": [],
+            }
+            self.store["current"] = run
+            self._save()
+            return dict(run)
+
+    def select_entry(self, run_id, entry_id, actor, server=None, endpoint_revision=None,
+                     operator_approved=False):
+        actor = _memory_actor(actor)
+        with self.lock:
+            run = self._require_current(run_id)
+            if run.get("state") != "proposed":
+                raise PlaybookError("run_state", "memory diagnostic run is not awaiting entry selection", 409)
+            self._check_entry(run, entry_id)
+            self._assert_current_target(run, server=server, expected_revision=endpoint_revision)
+            if operator_approved is not True:
+                raise PlaybookError(
+                    "operator_approval_required",
+                    "the operator must explicitly approve the fixed diagnostic entry before the boot pause",
+                    409,
+                )
+            self._transition(run, "waiting_for_operator", actor)
+            run["entry_decision"] = {
+                "run_id": run_id,
+                "decision": "approved_diagnostic_entry", "entry_id": entry_id,
+                "decided_by": actor, "decided_at": time.time(),
+            }
+            self._save()
+            return dict(run)
+
+    def record_boot(self, run_id, entry_id, actor, server=None, endpoint_revision=None,
+                    operator_attested=False):
+        """Record the operator's statement that the separate boot approval happened; never perform it."""
+        actor = _memory_actor(actor)
+        with self.lock:
+            run = self._require_current(run_id)
+            if run.get("state") != "waiting_for_operator":
+                raise PlaybookError("run_state", "memory diagnostic run is not waiting for the operator boot", 409)
+            self._check_entry(run, entry_id)
+            self._assert_current_target(run, server=server, expected_revision=endpoint_revision)
+            if operator_attested is not True:
+                raise PlaybookError(
+                    "fake_boot_refused",
+                    "boot evidence is refused unless the operator explicitly attests the separately approved boot",
+                    409,
+                )
+            if run.get("boot", {}).get("status") == "operator_attested":
+                raise PlaybookError("duplicate_boot", "boot evidence is already recorded for this run", 409)
+            run["boot"] = {
+                "run_id": run_id,
+                "status": "operator_attested",
+                "approval": "separate-operator-boot",
+                "entry_id": entry_id,
+                "attested_by": actor,
+                "attested_at": time.time(),
+            }
+            run.setdefault("events", []).append({
+                "event": "boot_attested", "at": time.time(), "by": actor,
+                "detail": "Operator attested the separately approved diagnostic boot; no boot action was sent here.",
+            })
+            self._save()
+            return dict(run)
+
+    @staticmethod
+    def _valid_transcript(transcript):
+        if (not isinstance(transcript, str) or not 0 < len(transcript) <= MEMORY_TRANSCRIPT_LIMIT
+                or any((ord(character) < 32 and character not in "\n\r\t") or ord(character) == 127
+                       for character in transcript)):
+            raise PlaybookError(
+                "invalid_transcript",
+                f"supply 1 to {MEMORY_TRANSCRIPT_LIMIT} printable characters from one memtest run",
+                400,
+            )
+
+    def _analyze(self, machine_id, transcript, actor):
+        if self.analyzer is not None:
+            return self.analyzer(machine_id, transcript)
+        result, _ = self.hub.call(
+            "analyze_memtest", {"machine_id": machine_id, "transcript": transcript},
+            caller={"name": "memory-workflow:" + actor, "access": "read"},
+        )
+        return result
+
+    def _map_match(self, analysis, machine_id):
+        if not analysis.get("locator"):
+            return {"status": "not_applicable", "draft": None}
+        if self.component_map_reader is None:
+            return {"status": "unavailable", "draft": None,
+                    "detail": "No reviewed component-map reader is configured."}
+        try:
+            board = self.component_map_reader(machine_id)
+        except (FileNotFoundError, KeyError):
+            board = None
+        except Exception as error:
+            return {"status": "unreadable", "draft": None,
+                    "detail": "Could not read the reviewed component map: " + str(error)[:160]}
+        if not isinstance(board, dict) or not board:
+            return {"status": "missing", "draft": None,
+                    "detail": "No reviewed component map exists for this machine."}
+        draft = memtest_parser.draft(analysis, board)
+        if not draft:
+            return {"status": "no_exact_match", "draft": None,
+                    "detail": "The transcript locator has no exact unique reviewed-map match."}
+        return {"status": "matched", "draft": draft,
+                "machine_id": machine_id, "slot_label": draft["slot_label"], "locator": draft["locator"]}
+
+    def submit_transcript(self, run_id, transcript, transcript_run_id, actor,
+                          server=None, endpoint_revision=None):
+        actor = _memory_actor(actor)
+        with self.lock:
+            run = self._require_current(run_id)
+            if run.get("state") == "transcript_received":
+                raise PlaybookError("duplicate_transcript", "a transcript is already recorded for this run", 409)
+            if run.get("state") != "waiting_for_operator":
+                raise PlaybookError("run_state", "memory diagnostic run is not waiting for a transcript", 409)
+            target = self._assert_current_target(run, server=server, expected_revision=endpoint_revision)
+            if run.get("boot", {}).get("status") != "operator_attested":
+                raise PlaybookError(
+                    "boot_not_attested",
+                    "record the separately approved diagnostic boot before submitting its transcript",
+                    409,
+                )
+            if transcript_run_id != run_id:
+                raise PlaybookError(
+                    "run_mismatch",
+                    "the transcript is labelled for a different run; paste evidence only from this run",
+                    409,
+                )
+            self._valid_transcript(transcript)
+            machine_id = target.get("inventory_id") or target["server"]
+            try:
+                analysis = self._analyze(machine_id, transcript, actor)
+            except ValueError as error:
+                raise PlaybookError("invalid_transcript", str(error), 400) from error
+            if not isinstance(analysis, dict) or analysis.get("machine_id") != machine_id:
+                raise PlaybookError("invalid_analysis", "analyze_memtest returned an invalid result", 502)
+            digest = hashlib.sha256(transcript.encode("utf-8")).hexdigest()
+            run["evidence"] = {
+                "run_id": run_id,
+                "machine_id": machine_id,
+                "transcript": transcript,
+                "transcript_sha256": digest,
+                "transcript_chars": len(transcript),
+                "received_by": actor,
+                "received_at": time.time(),
+            }
+            run["analysis"] = analysis
+            run["map_match"] = self._map_match(analysis, machine_id)
+            run["diagnose"] = {
+                "machine_id": machine_id,
+                "transcript_sha256": digest,
+                "instruction": "Review this exact transcript and any proposed slot in Diagnose; no memory finding is saved automatically.",
+            }
+            self._transition(run, "transcript_received", actor)
+            self._save()
+            return dict(run)
+
+    def record_review(self, run_id, decision, actor, server=None, endpoint_revision=None, note=None):
+        actor = _memory_actor(actor)
+        note = _memory_reason(note, "review note", 256)
+        if decision not in MEMORY_REVIEW_DECISIONS:
+            raise PlaybookError(
+                "review_decision_unknown",
+                "use accept-draft, needs-more-evidence or reject; arbitrary remediation steps are refused",
+                400,
+            )
+        with self.lock:
+            run = self._require_current(run_id)
+            if run.get("state") != "transcript_received":
+                raise PlaybookError("run_state", "memory diagnostic run has no transcript awaiting review", 409)
+            self._assert_current_target(run, server=server, expected_revision=endpoint_revision)
+            draft = (run.get("map_match") or {}).get("draft")
+            if decision == "accept-draft" and not draft:
+                raise PlaybookError(
+                    "review_without_draft",
+                    "there is no exact reviewed-map draft to accept; choose needs-more-evidence or reject",
+                    409,
+                )
+            run["review_decision"] = {
+                "run_id": run_id,
+                "decision": decision,
+                "detail": MEMORY_REVIEW_DECISIONS[decision],
+                "decided_by": actor,
+                "decided_at": time.time(),
+            }
+            if draft:
+                run["review_decision"]["reviewed_map"] = {
+                    "machine_id": draft["machine_id"], "slot_label": draft["slot_label"],
+                    "locator": draft["locator"],
+                }
+            if note:
+                run["review_decision"]["note"] = note
+            run["return_to_normal"] = {
+                "required": True,
+                "status": "operator_check_required",
+                "instruction": MEMORY_DIAGNOSTIC_ENTRIES[run["entry_id"]]["normal_instruction"],
+            }
+            self._transition(run, "reviewed", actor)
+            self._save()
+            return dict(run)
+
+    def cancel(self, run_id, actor, reason=None):
+        actor = _memory_actor(actor)
+        reason = _memory_reason(reason, "cancel reason", 256)
+        with self.lock:
+            run = self._require_current(run_id)
+            if run.get("state") == "canceled":
+                return dict(run)
+            if run.get("state") == "reviewed":
+                raise PlaybookError("run_state", "a reviewed memory diagnostic run cannot be canceled", 409)
+            booted = run.get("boot", {}).get("status") == "operator_attested"
+            run["cancel"] = {
+                "run_id": run_id,
+                "canceled_by": actor,
+                "canceled_at": time.time(),
+            }
+            if reason:
+                run["cancel"]["reason"] = reason
+            run["return_to_normal"] = {
+                "required": booted,
+                "status": "operator_check_required" if booted else "not_required_unless_booted",
+                "instruction": MEMORY_DIAGNOSTIC_ENTRIES[run["entry_id"]]["normal_instruction"],
+                "boundary": "Cancellation records the check only; it does not reboot or power the target.",
+            }
+            run.setdefault("events", []).append({
+                "event": "canceled", "at": time.time(), "by": actor,
+                "detail": "Cancellation recorded without a reboot or power action.",
+            })
+            self._transition(run, "canceled", actor)
+            self._save()
+            return dict(run)
