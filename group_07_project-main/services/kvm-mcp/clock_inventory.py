@@ -78,7 +78,9 @@ def _parse_clock(local_time, offset_text):
         return None, "unqualified"
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone(timedelta(minutes=minutes)))
-    instant = parsed.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    utc = parsed.astimezone(timezone.utc)
+    timespec = "microseconds" if utc.microsecond else "seconds"
+    instant = utc.isoformat(timespec=timespec).replace("+00:00", "Z")
     return instant, "normalized"
 
 

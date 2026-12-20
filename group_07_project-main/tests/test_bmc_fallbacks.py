@@ -331,6 +331,17 @@ class RedfishDriverTests(unittest.TestCase):
         self.assertEqual((result["ntp"]["enabled"], result["ntp"]["server_count"]), (False, 0))
         self.assertEqual((result["syslog"]["enabled"], result["syslog"]["destination_count"]), (False, 0))
 
+    def test_fractional_clock_seconds_are_preserved_in_instant_and_skew(self):
+        result = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00.500", "DateTimeOffset": "+00:00"},
+            observed_at=1795262400.25,
+        )["clock"]
+        self.assertEqual(result["utc_instant"], "2026-11-21T12:00:00.500000Z")
+        self.assertEqual(result["clock_skew_seconds"], 0.25)
+        whole = clock_inventory.normalize(
+            {"DateTime": "2026-11-21T12:00:00", "DateTimeOffset": "+00:00"})["clock"]
+        self.assertEqual(whole["utc_instant"], "2026-11-21T12:00:00Z")
+
     def test_inconsistent_syslog_flags_and_multiple_destinations_stay_visible(self):
         result = clock_inventory.normalize(
             {"DateTime": "2026-11-21T12:00:00"},
