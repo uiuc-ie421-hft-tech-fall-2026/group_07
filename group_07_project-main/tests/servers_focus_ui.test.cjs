@@ -515,6 +515,22 @@ test("the identify request is timed, target-bound and single-submission", async 
   assert.match(text(selected), /Identify request accepted/);
   // the physical observation stays a separate, unfilled field — the page cannot see the LED
   assert.match(text(selected), /LED seen blinking: not observed/);
+  // a driver note (Redfish: no timed blink) replaces the automatic-shutoff promise
+  const noted = await openPage("#server-x10", null, true);
+  const notedIdentify = () => powerControls(noted.nodes).buttons.find(button => /identify LED/.test(button.textContent));
+  const originalNoted = noted.context.fetch;
+  noted.context.fetch = async (url, options) => {
+    if (options?.method === "POST" && url.includes("/identify")) {
+      return { ok: true, status: 200, json: async () => ({ note: "Redfish has no timed blink; the LED stays on until turned off (seconds=0)" }) };
+    }
+    return originalNoted(url, options);
+  };
+  noted.context.confirm = () => true;
+  await notedIdentify().listeners.click();
+  await settle();
+  const notedText = text(noted.nodes["selected-card"]);
+  assert.match(notedText, /stays on until turned off/);
+  assert.doesNotMatch(notedText, /The LED blinks for 15 seconds\."/);
   // declined confirmation sends nothing
   context.confirm = () => false;
   requests.length = 0;

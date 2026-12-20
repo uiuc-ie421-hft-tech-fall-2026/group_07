@@ -545,7 +545,8 @@
     // blinking is a separate observation the page cannot make — it stays an unfilled field.
     const identify = identifyState.get(server.name);
     const identifyButton = el("button", { class: "btn", type: "button" }, "Blink identify LED (15 s)");
-    identifyButton.title = "Blink the chassis identify LED for 15 seconds, then it goes out by itself.";
+    identifyButton.title = "Ask the BMC to blink the chassis identify LED for 15 seconds. " +
+      "On a BMC without timed blink the LED stays on until a seconds=0 request turns it off.";
     identifyButton.disabled = !!identify?.busy;
     if (identify?.busy) identifyButton.title = "An identify request is already in progress.";
     identifyButton.addEventListener("click", async () => {
@@ -555,9 +556,12 @@
       renderPage(page.data);
       try {
         const confirm = { server: server.name, host: server.host, endpoint: route, seconds: 15 };
-        await api("bmc/" + encodeURIComponent(server.name) + "/identify",
+        const reply = await api("bmc/" + encodeURIComponent(server.name) + "/identify",
           { method: "POST", body: JSON.stringify({ seconds: 15, confirm }) });
-        identifyState.set(server.name, { message: "Identify request accepted by the BMC. The LED blinks for 15 seconds." });
+        // Redfish has no timed blink: the driver then says the LED stays on until turned off.
+        // Show that note rather than promising an automatic shutoff the target cannot do.
+        identifyState.set(server.name, { message: reply.note ? "Identify accepted. " + reply.note
+          : "Identify request accepted by the BMC. The LED blinks for 15 seconds." });
       } catch (error) {
         identifyState.set(server.name, { error: true, message: "Identify unconfirmed: " + error.message });
       }
