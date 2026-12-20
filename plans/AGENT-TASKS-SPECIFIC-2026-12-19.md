@@ -1298,14 +1298,15 @@
 
 <a id="ev06"></a>
 
-- [ ] **EV06 · Report the wider original evaluation** · P2 · After [EV04](#ev04), [BOOT05](#boot05)
-  - **Open** — [`evaluation/score.py`](../group_07_project-main/evaluation/score.py) → `intervals` · [`evaluation/README.md`](../group_07_project-main/evaluation/README.md) · [`tests/test_evaluation.py`](../group_07_project-main/tests/test_evaluation.py) → `EvaluationTest` · [Short card](AGENT-TASKS-2026-12-19.md#ev06)
+- [x] **EV06 · Report the wider original evaluation** · P2 · After [EV04](#ev04), [BOOT05](#boot05)
+  - **Open** — [`evaluation/score.py`](../group_07_project-main/evaluation/score.py) → `wider_evaluation` · [`evaluation/README.md`](../group_07_project-main/evaluation/README.md) · [`tests/test_evaluation.py`](../group_07_project-main/tests/test_evaluation.py) → `EvaluationTest` · [Short card](AGENT-TASKS-2026-12-19.md#ev06)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_evaluation.EvaluationTest`
   - **Implement** — Add an offline report beside `evaluation/score.py` for operator first choice, agent first choice, verified resolution, assisted/unassisted outcome and TTR by phase. Include boot-mode/link figures when present. Keep wider metrics outside the binding M8 check.
   - **First step** — Join operator and assisted runs only by a reviewed scenario key, comparable environment and matching outcome criterion. Emit phase durations with units, denominators and excluded records. Leave unpaired observations visible separately.
   - **Check the result** — Use one matched pair, one missing baseline, one incomplete case and one replay. Only the matched pair contributes a timing comparison. With zero pairs report unavailable, never a speedup of zero or an inferred improvement.
   - **Verify** — Test missing operator baseline, intervention, partial timing, zero completed cases and mixed replay. Show fractions and missing counts. Avoid claiming a speedup without a matched comparison.
   - **Write up** — Report with separate cohorts and raw evidence references.
+  - **Offline result · 2026-12-20** — [Issue #243](https://github.com/ShadoHax/ie421fa26/issues/243) at `9ff8aa7` implements the wider report. Fixture coverage uses one matched operator/agent pair, a missing operator baseline, an incomplete attempt, mixed replay, wrong environment, duplicate agent matches, partial timing, zero completed cases and invalid metadata. Only the exact matched pair contributes total/per-phase `agent_minus_operator` seconds; replay never pools with hardware cohorts. Boot-mode/link figures carry evidence references. `make test-evaluation` passed 41 tests. The report remains offline metadata reduction only; it does not certify live evaluation, human review or M8 acceptance.
 
 <a id="del"></a>
 
