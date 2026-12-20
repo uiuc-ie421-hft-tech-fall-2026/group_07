@@ -120,7 +120,7 @@ class T9Pipeline(unittest.TestCase):
     def records(self, kind):
         return [json.loads(line) for line in (self.root / f"{kind}.jsonl").read_text().splitlines()]
 
-    def collect_iscsi(self):
+    def collect_iscsi(self, observations=None):
         sysfs = self.root / "sys"
         session = sysfs / "class/iscsi_session/session3"
         block = session / "device/target0:0:0/0:0:0:1/block/sda"
@@ -138,11 +138,17 @@ class T9Pipeline(unittest.TestCase):
                         RESCUE_WORK_TEST_LOGIN="/bin/false")
         for kind in importers:
             self.rescue_work(kind)
+        source = self.export / CONFIG["target_id"]
+        for kind, stamp in (observations or {}).items():
+            path = source / f"{kind}.json"
+            original = path.read_bytes()
+            observed = json.loads(original)["observed_at"].encode()
+            path.write_bytes(original.replace(observed, stamp.encode(), 1))
         self.staging = self.root / "private"
         self.staging.mkdir(mode=0o700)
         self.archive = self.root / "reports.jsonl"
         self.archive.write_text(self.rescue_work("export").stdout)
-        return self.export / CONFIG["target_id"]
+        return source
 
     def stage(self):
         return handoff.stage(self.archive, CONFIG["target_id"], self.staging)
@@ -171,6 +177,17 @@ class T9Pipeline(unittest.TestCase):
             for kind in importers:
                 self.assertEqual((reports / f"{kind}.json").read_bytes(), (source / f"{kind}.json").read_bytes())
         self.assertEqual(list(self.root.glob("*.jsonl")), [self.archive])
+
+    def test_export_accepts_zero_utc_components(self):
+        observations = {
+            "inventory": "2024-02-29T00:00:00Z",
+            "edac": "2024-02-29T00:08:09Z",
+            "clock": "2024-02-29T00:09:00Z",
+        }
+        self.collect_iscsi(observations)
+        manifest = json.loads(self.archive.read_text().splitlines()[0])
+        self.assertEqual({Path(entry["name"]).stem: entry["observed_at"] for entry in manifest["files"]},
+                         observations)
 
     def test_export_refuses_unsafe_or_unverified_input(self):
         source = self.collect_iscsi()
