@@ -226,13 +226,12 @@ class RedfishDriverTests(unittest.TestCase):
                          (1800, "NetworkProtocol.SessionTimeout"))
         self.assertNotIn("community", json.dumps(result).lower())
 
-    def test_absent_network_protocol_never_erases_known_service_shape(self):
+    def test_absent_network_protocol_is_unsupported_not_empty_inventory(self):
         tree = resources()
         del tree["/redfish/v1/Managers/1/NetworkProtocol"]
-        result = redfish.RedfishDriver(TARGET, client=client(tree)).service_inventory()
-        for service in result["services"].values():
-            self.assertEqual((service["present"], service["enabled"], service["port"]), (False, None, None))
-        self.assertEqual((result["session"]["present"], result["session"]["web_timeout_seconds"]), (False, None))
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).service_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
 
     def test_unknown_console_enums_grant_no_permissions(self):
         result = service_inventory.normalize(

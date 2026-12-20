@@ -141,6 +141,8 @@ def collect_redfish(client, *, max_age=0):
     manager_path = manager.get("@odata.id")
     if isinstance(manager_path, str) and manager_path.startswith("/"):
         network_protocol = _optional_get(client, manager_path.rstrip("/") + "/NetworkProtocol", max_age)
+    if network_protocol is None:
+        raise IpmiError("Redfish publishes no network protocol inventory", "unsupported")
     console = manager.get("Console") if isinstance(manager.get("Console"), dict) else None
     return normalize(network_protocol, manager, console)
 
