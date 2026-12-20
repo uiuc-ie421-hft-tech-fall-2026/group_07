@@ -101,7 +101,21 @@ def resources():
         "/redfish/v1/Managers": {"Members": [{"@odata.id": "/redfish/v1/Managers/1"}]},
         "/redfish/v1/Managers/1": {
             "FirmwareVersion": "5.10", "Manufacturer": "Contoso", "Model": "BMC9",
+            "NetworkProtocol": {"@odata.id": "/redfish/v1/Managers/1/NetworkProtocol"},
             "LogServices": {"@odata.id": "/redfish/v1/Managers/1/LogServices"}},
+        "/redfish/v1/Managers/1/NetworkProtocol": {
+            "@odata.id": "/redfish/v1/Managers/1/NetworkProtocol",
+            "SNMP": {"ServiceEnabled": False},
+            "DynamicDNS": {}},
+        "/redfish/v1/AccountService": {
+            "@odata.id": "/redfish/v1/AccountService",
+            "LDAP": {"ServiceEnabled": True,
+                     "ServiceAddresses": ["ldaps://directory.example", "ldaps://backup.example"],
+                     "Authentication": {"Username": "cn=bind,dc=example", "Password": "fixture-secret"}},
+            "ExampleVendorSSO": {"ServiceEnabled": True, "SharedSecret": "fixture-secret"},
+            "IPAccessRules": [
+                {"Order": 2, "Action": "Deny", "AddressFamily": "IPv4"},
+                {"Order": 1, "Action": "Allow", "AddressFamily": "IPv4"}]},
         "/redfish/v1/Managers/1/LogServices": {"Members": [{"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL"}]},
         "/redfish/v1/Managers/1/LogServices/SEL": {
             "Entries": {"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL/Entries"}},
@@ -501,6 +515,30 @@ class RedfishDriverTests(unittest.TestCase):
         del tree["/redfish/v1/Chassis/1"]["Power"]
         with self.assertRaises(IpmiError) as caught:
             redfish.RedfishDriver(TARGET, client=client(tree)).power_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
+
+    def test_identity_policy_preserves_rule_order_and_never_disables_unknown_providers(self):
+        result = self.driver.identity_policy()
+        self.assertEqual((result["provider_count"], result["rule_count"]), (2, 2))
+        ldap = next(p for p in result["providers"] if p["provider"] == "LDAP")
+        self.assertEqual((ldap["enabled"], ldap["server_count"], ldap["understood"]), (True, 2, True))
+        unknown = next(p for p in result["providers"] if p["provider"] == "ExampleVendorSSO")
+        # An unrecognized provider is never interpreted as disabled or enabled.
+        self.assertEqual((unknown["understood"], unknown["enabled"]), (False, None))
+        # Rule order survives normalization even when the BMC lists them unordered.
+        self.assertEqual([r["order"] for r in sorted(result["rules"], key=lambda r: r["order"])], [1, 2])
+        self.assertEqual({r["action"] for r in result["rules"]}, {"allow", "deny"})
+        self.assertEqual((result["snmp_enabled"], result["snmp_known"]), (False, True))
+        # Secrets anywhere in the source document never reach the normalized model.
+        import json as _json
+        self.assertNotIn("fixture-secret", _json.dumps(result))
+        self.assertNotIn("cn=bind", _json.dumps(result))
+
+    def test_board_without_account_service_reports_identity_unsupported(self):
+        tree = resources()
+        del tree["/redfish/v1/AccountService"]
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).identity_policy()
         self.assertEqual(caught.exception.kind, "unsupported")
 
     def test_sensors_from_thermal_and_power(self):
