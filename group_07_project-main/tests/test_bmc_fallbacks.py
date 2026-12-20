@@ -252,6 +252,13 @@ class RedfishDriverTests(unittest.TestCase):
             redfish.RedfishDriver(TARGET, client=client(tree)).threshold_inventory()
         self.assertEqual(caught.exception.kind, "unsupported")
 
+    def test_invalid_legacy_entries_do_not_invent_phantom_sensors(self):
+        result = threshold_inventory.normalize(
+            thermal={"Temperatures": [None, "junk", {"Name": "Real", "UpperThresholdCritical": 80}]})
+        names = {r["sensor_name"] for r in result["records"]}
+        self.assertEqual(names, {"Real"})
+        self.assertEqual(len(result["records"]), 6)
+
     def test_sensors_from_thermal_and_power(self):
         sensors = {sensor["name"]: sensor for sensor in self.driver.sensors()}
         self.assertEqual(sensors["CPU1 Temp"]["value"], 48)

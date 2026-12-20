@@ -80,7 +80,8 @@ def thresholds_from_collection(items, source_prefix):
     """The newer Chassis/<id>/Sensors collection members."""
     records = []
     for item in _items(items):
-        item = _obj(item)
+        if not isinstance(item, dict):
+            continue
         sensor_id = _text(item.get("Id")) or _text(item.get("MemberId"))
         sensor_name = _text(item.get("Name")) or sensor_id
         unit = _text(item.get("ReadingUnits"))
@@ -104,7 +105,8 @@ def thresholds_from_thermal_power(thermal, power):
             ("Fans", _items(_obj(thermal).get("Fans")), "Reading", "RPM"),
             ("Voltages", _items(_obj(power).get("Voltages")), "ReadingVolts", "Volts")):
         for position, item in enumerate(items, 1):
-            item = _obj(item)
+            if not isinstance(item, dict):
+                continue
             sensor_name = _text(item.get("Name")) or _text(item.get("FanName")) or f"{section} {position}"
             sensor_id = _text(item.get("MemberId")) or _text(item.get("Id")) or sensor_name
             measured = _number(item.get(reading_key))
