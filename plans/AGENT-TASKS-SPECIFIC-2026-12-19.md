@@ -1305,8 +1305,8 @@
 
 <a id="del01"></a>
 
-- [ ] **DEL01 · Turn the delegation preview into a pure policy evaluator** · P2 · After [AG06](#ag06)
-  - **Open** — [`../plans/05-agentic-maintenance/AGENT-DELEGATION.md`](05-agentic-maintenance/AGENT-DELEGATION.md) · [`services/kvm-hub/agent.py`](../group_07_project-main/services/kvm-hub/agent.py) → `effective_scopes` · [Short card](AGENT-TASKS-2026-12-19.md#del01)
+- [x] **DEL01 · Turn the delegation preview into a pure policy evaluator** · P2 · After [AG06](#ag06)
+  - **Open** — [`../plans/05-agentic-maintenance/AGENT-DELEGATION.md`](05-agentic-maintenance/AGENT-DELEGATION.md) · [`services/kvm-hub/delegation_policy.py`](../group_07_project-main/services/kvm-hub/delegation_policy.py) → `evaluate_delegation` · [`tests/test_delegation_policy.py`](../group_07_project-main/tests/test_delegation_policy.py) → `DelegationPolicyTest` · [Short card](AGENT-TASKS-2026-12-19.md#del01)
   - **Baseline** — `node --test ../plans/05-agentic-maintenance/autonomy-preview.test.cjs`
   - **Implement** — Follow [the delegation proposal](05-agentic-maintenance/AGENT-DELEGATION.md). Add an isolated module beside `agent.py` with explicit owner, target identity, revision, trigger, expiry, typed task, data consent, pauses and limits. Existing role, access and MCP caps remain ceilings.
   - **First step** — Design a pure decision function using supplied time, grant revision, target revision and effective actor permissions. Return a single bounded proposed step or a machine-readable reason for review. Keep scheduling, network and persistence out of this module.
