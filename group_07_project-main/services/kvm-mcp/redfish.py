@@ -473,7 +473,8 @@ def read_event_log(client, last=50):
 def _event(item):
     created = _text(item.get("Created")) or ""
     date, _, clock = created.partition("T")
-    return {"id": _text(item.get("Id")), "date": date, "time": clock[:8], "sensor": _text(item.get("SensorType")) or "",
+    return {"id": _text(item.get("Id")), "date": date, "time": clock[:8], "ts": created,
+            "sensor": _text(item.get("SensorType")) or "",
             "event": _text(item.get("Message")) or "", "severity": SEVERITY.get(str(item.get("Severity")).lower())}
 
 
