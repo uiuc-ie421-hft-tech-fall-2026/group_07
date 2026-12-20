@@ -89,6 +89,19 @@ test("uncorrected rises are derived separately and unreadable counters derive no
   assert.equal(sequences[0].entries[1].derived[0].delta, 2);
 });
 
+
+test("a rise on one counter with a fall on the other is a reset, not new errors", () => {
+  // The reboot zeroed uncorrected while corrected kept climbing in the new boot: deriving the
+  // corrected rise would subtract a pre-reboot baseline from a post-reboot count.
+  const before = edac("t1", "2026-12-01T00:00:00Z", 5, 4);
+  const after = edac("t1", "2026-12-02T00:00:00Z", 7, 0);
+  const { sequences } = reconcileEdacHistory([before, after]);
+  const entry = sequences[0].entries[1];
+  assert.equal(entry.derived.length, 0, "no increase is derivable once any counter fell");
+  assert.equal(entry.boundaries.length, 1);
+  assert.match(entry.boundaries[0], /reset boundary/);
+});
+
 test("records that are not rescue EDAC observations are excluded", () => {
   const { sequences } = reconcileEdacHistory([
     edac("t1", "2026-12-01T00:00:00Z", 1),
