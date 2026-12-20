@@ -123,6 +123,21 @@ Trust the Caddy root certificate first. Hardware pulse checks are documented sep
 - A network drive mount can name only a drive the disk client listed. The client opens the path it is asked for read-write, as root or Administrator, so any other path could be a file on that PC. kvm-web answers `409` (`unlisted`, audited with the path) for a path that is not in the connected client's list, and the client serves only paths from the list it last sent.
 - A third role, `viewer`, and sessions that end when an account is removed or its role changes.
 - Short-lived WHEP video tokens and the internal audit route (above).
+
+The signed-WHEP browser path end to end (UI05, exercised in `tests/integration_auth/test_integration.py`
+against the real auth module and a loopback forward_auth fixture standing in for Caddy):
+
+- `GET /api/video/token` with a signed-in session: `200` with a 64-hex token, never written to the
+  audit log or the server's own output.
+- Cookieless offer `POST /whep/hdmi/whep?token=…` through the proxy: verify answers `204`, the offer
+  reaches the upstream (`200`). The same token on a non-WHEP path, a missing or malformed token, and a
+  path-traversal variant all verify `401` and nothing reaches the upstream.
+- Past expiry the same offer verifies `401` (the test fixture shortens the TTL through
+  `KVM_VIDEO_TOKEN_TTL_S` instead of waiting out the production 60 seconds).
+- Cookie precedence: a valid session cookie alone authorizes, and a garbage token parameter does not
+  demote it — the cookie is the stronger evidence. Signing out ends the token with the session.
+- Remaining stream test: an end-to-end browser WebRTC playback against real MediaMTX stays in the
+  operator acceptance rows; this proves the signed-auth boundary, not media flow.
 - The console's Activity history view reads `/api/audit`.
 
 ## Deferred
