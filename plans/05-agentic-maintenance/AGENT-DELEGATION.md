@@ -51,6 +51,24 @@ A sensor warning alone must never start or reset a machine. A generic model call
 7. **Bound scheduling.** Keep one incident per target and rule until resolved. Ignore repeated alert notifications. Enforce budgets across approvals, model batches and retries. Use UTC instants for persisted windows, an explicit IANA zone for display and monotonic time for elapsed limits. Skip nonexistent local times and execute a repeated local slot just once. Reject uncertain time or unavailable current policy. Keep notifications separate from command retries.
 8. **Record what happened.** Retain the target identity, authorizer, trigger, decision and reason, policy revision, evidence timestamps, action, checks, actual result and next step. Redact raw console text, credentials and sensitive arguments. Store an on-hub activity history. External notification only goes to a destination explicitly enabled by the user.
 
+### Pure policy evaluator
+
+`group_07_project-main/services/kvm-hub/delegation_policy.py` implements the first deterministic slice of this contract. It is deliberately isolated from the hub service: the caller supplies the current time, current target identity and revision, grant revision, trigger, effective actor permissions, consent state, pause state, evidence and usage. The evaluator returns either one bounded proposed step or a machine-readable review reason. It never schedules work, persists state, contacts a provider or calls a device.
+
+The initial typed catalog contains `read_sensors`, `collect_inventory` and the bounded `identify_led` example. Every step carries its access tier, write flag, canonical arguments and budget cost. A grant must name its owner, target UUID and revision, grant revision, trigger, expiry, maximum access, allowed typed tasks, data consent and numeric limits. The effective permission is the narrowest of the grant, current role, actor access, agent access, MCP level and target access. Thus a full-control grant cannot widen a read-only actor.
+
+Examples of the decision table:
+
+| Input change | Result |
+|---|---|
+| Smallest valid read scope | One read-only `read_sensors` step with one tool call and zero changes |
+| Missing or expired grant, target drift, revision drift, wrong trigger or any pause | `review` with the corresponding reason |
+| Provider or grant data consent withdrawn | `review:data_consent_withdrawn`, even for reads |
+| Valid bounded identify request with trusted current evidence | One write step capped at 15 seconds and one change |
+| Read-only actor, missing evidence, disabled provider or exhausted budget | No write; a machine-readable review reason |
+
+The evaluator is intentionally stricter than the final design in two ways: the acting owner must be the named grant owner, and local data use must be explicitly consented in both the grant and the current provider-consent snapshot. Those are parity differences from the broader enrollment design, not permissions. Defaults grant nothing: absent consent, absent evidence, unknown task types, unknown access levels and malformed limits all deny or require review.
+
 ### Proposed API surface
 
 | Route under /hub/api/agent | Behavior |

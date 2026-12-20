@@ -982,7 +982,7 @@
 
 <a id="del01"></a>
 
-- [ ] **DEL01 · Turn the delegation preview into a pure policy evaluator** · P2 · After [AG06](#ag06)
+- [x] **DEL01 · Turn the delegation preview into a pure policy evaluator** · P2 · After [AG06](#ag06)
   - **Implement** — Follow [the delegation proposal](05-agentic-maintenance/AGENT-DELEGATION.md). Add an isolated module beside `agent.py` with explicit owner, target identity, revision, trigger, expiry, typed task, data consent, pauses and limits. Existing role, access and MCP caps remain ceilings.
   - **Verify** — Run `node --test ../plans/05-agentic-maintenance/autonomy-preview.test.cjs` plus new Python decision-table tests. Missing grant, untrusted evidence, policy drift and provider disabled must not produce a write.
   - **Write up** — Policy examples and parity differences. Defaults grant nothing.
