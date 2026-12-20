@@ -744,7 +744,17 @@ class IpmiDriver:
             bmc = self.bmc_info()
         except IpmiError as error:
             return self._fallback(error, self.FALLBACK_READ, lambda driver: driver.inventory())
-        fru = parse_colon_block(self._optional("fru", "print", "0", timeout=30) or "")
+        try:
+            fru_text = self.ipmi.run("fru", "print", "0", timeout=30)
+        except IpmiError as error:
+            # FRU is a separate IPMI read: mc info can answer while the BMC does
+            # not implement FRU. When Redfish is present its system inventory is
+            # better evidence than an empty FRU; without it the old partial
+            # IPMI inventory remains useful.
+            if self.redfish is not None and error.kind in self.FALLBACK_READ:
+                return self._fallback(error, self.FALLBACK_READ, lambda driver: driver.inventory())
+            fru_text = ""
+        fru = parse_colon_block(fru_text)
         keep = ("Chassis Type", "Chassis Part Number", "Chassis Serial", "Board Mfg Date", "Board Mfg",
                 "Board Product", "Board Serial", "Board Part Number", "Product Manufacturer", "Product Name",
                 "Product Part Number", "Product Version", "Product Serial", "Product Asset Tag")
