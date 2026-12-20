@@ -1402,14 +1402,15 @@
 
 <a id="par07"></a>
 
-- [ ] **PAR07 · Inspect certificate metadata** · P1 · After [PAR02](#par02)
-  - **Open** — [`services/kvm-mcp/web.py`](../group_07_project-main/services/kvm-mcp/web.py) → `ssl_context` · [`tests/test_bmc_fallbacks.py`](../group_07_project-main/tests/test_bmc_fallbacks.py) · [Short card](AGENT-TASKS-2026-12-19.md#par07)
+- [x] **PAR07 · Inspect certificate metadata** · P1 · After [PAR02](#par02)
+  - **Open** — [`services/kvm-mcp/certificate_metadata.py`](../group_07_project-main/services/kvm-mcp/certificate_metadata.py) → `adapt_certificate_metadata` · [`tests/test_bmc_fallbacks.py`](../group_07_project-main/tests/test_bmc_fallbacks.py) → `CertificateMetadataTest` · [Short card](AGENT-TASKS-2026-12-19.md#par07)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_fallbacks`
   - **Implement** — Use an established certificate parser in a dedicated MCP read adapter. Return public identity summary, validity window and status only. Preserve an explicit unknown clock or unsupported format state. No private material in fixtures.
   - **First step** — Use a public fixture certificate and the project's existing TLS conventions to design a metadata-only decoder. Pass observation time explicitly. Return the intended identity summary and validity bounds without retaining encoded material or altering connection verification.
   - **Check the result** — Check one instant inside the validity window and one on either side. With no trusted time the temporal conclusion is unknown. A malformed sample yields a bounded reason. Audit output must omit the original certificate and private fields.
   - **Verify** — Check current, expired, not yet valid, malformed and unavailable samples with a fixed clock. Audit contains only the necessary summary.
   - **Write up** — Displayed expiry semantics and future rotation prerequisite.
+  - **Result · 2026-12-19** — [Issue #129](https://github.com/ShadoHax/ie421fa26/issues/129) adds [`certificate_metadata.py`](../group_07_project-main/services/kvm-mcp/certificate_metadata.py) behind the PAR02 result boundary. The public fixture proves subject/issuer, DNS/IP SANs, serial, SHA-256 fingerprint and fixed UTC validity bounds without retaining encoded certificate material; fixed clocks on both sides of the window yield `not_yet_valid`/`current`/`expired`, while no trusted clock yields `unknown_time`. Private-key and non-certificate PEM inputs are explicit unsupported formats, malformed and transport failures stay bounded, and policy/capability refusal happens before the read callback. [`BMC-CERTIFICATE-METADATA.md`](../group_07_project-main/docs/BMC-CERTIFICATE-METADATA.md) records display semantics and the future rotation prerequisite; `install.sh` declares `python3-cryptography`. Offline `CertificateMetadataTest` passed 9/9, `test_bmc_fallbacks` 54/54, `make test-bmc-mcp` 203/203, and `make test-install-scripts` 43/43. No BMC retrieval route, deployment or live claim.
 
 <a id="par08"></a>
 
