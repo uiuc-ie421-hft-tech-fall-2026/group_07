@@ -181,7 +181,7 @@ def plan(root, profile):
         if not (root / "functions" / name).is_dir():
             raise ValueError(f"USB function {name} is unavailable")
     no_op = sorted(wanted) == current
-    active_media = active_mass_media(root)
+    active_media = active_mass_media(root) if "mass_storage.usb0" in current else {}
     if active_media and not no_op:
         raise ValueError("eject the mounted USB image before switching USB profiles")
     removes_ncm = "ncm.usb0" in current and "ncm.usb0" not in wanted

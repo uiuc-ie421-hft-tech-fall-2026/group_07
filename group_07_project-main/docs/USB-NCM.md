@@ -78,8 +78,10 @@ NCM function and does not enable the layout in the web UI or persistent boot
 profile configuration.
 
 `scripts/usb_gadget_apply.py` now understands every mass-storage LUN when a
-profile transition is planned, so media attached to either LUN blocks a hot
-profile switch before the UDC write. Its media prototype keeps the legacy
+profile transition is planned, so media exported through either LUN blocks a
+hot profile switch before the UDC write. A backing path staged while the
+mass-storage function is not linked is not exported and does not block
+leaving `netboot`. Its media prototype keeps the legacy
 single-LUN scalar request for a one-LUN gadget. Once a second LUN exists,
 requests must name explicit numeric LUNs. Backing identities are resolved
 before any fixture write; two names for the same file, an absent medium, a

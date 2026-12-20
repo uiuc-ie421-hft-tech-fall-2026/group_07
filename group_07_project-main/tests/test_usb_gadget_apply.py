@@ -401,6 +401,16 @@ class UsbProfilesTest(unittest.TestCase):
         self.assertEqual((self.root / "UDC").read_text(), before)
         self.assertEqual((base / "lun.1/file").read_text(), str(second))
 
+    def test_unexported_media_in_netboot_does_not_block_switching_to_full(self):
+        first, _ = self.media_files()
+        profiles.apply(self.root, "netboot", modprobe=lambda: None)
+        (self.root / "functions/mass_storage.usb0/lun.0/file").write_text(str(first))
+        state = profiles.plan(self.root, "full")
+        self.assertFalse(state["active_media"])
+        result = profiles.apply(self.root, "full", modprobe=lambda: None)
+        self.assertTrue(result["changed"])
+        self.assertEqual(result["current_profile"], "full")
+
     def test_dual_lun_requires_read_only_descriptors(self):
         self.make_dual_luns()
         first, second = self.media_files()
