@@ -1148,6 +1148,34 @@ class HubApiTest(GatewayCase):
         self.assertEqual(status, 404)
         self.assertEqual(self.work.read_state()["power"], "on")
 
+    def test_named_bmc_reads_bind_roles_targets_and_reviewed_fields(self):
+        self.assertEqual(self.json_request("GET", "/hub/api/bmc/x9-lab/boot-device")[0], 401)
+        status, body = self.json_request("GET", "/hub/api/bmc/x9-lab/boot-device",
+                                         headers={"Cookie": "session=view"})
+        self.assertEqual(status, 200)
+        self.assertLessEqual(set(body), {"server", "device", "device_label", "persistent", "efi", "valid"})
+        self.assertEqual(body["server"], "x9-lab")
+        for kind in ("users", "network"):
+            self.assertEqual(self.json_request("GET", "/hub/api/bmc/x9-lab/" + kind,
+                                               headers={"Cookie": "session=view"})[0], 403)
+        self.assertEqual(self.json_request("GET", "/hub/api/bmc/x9-lab/users",
+                                           headers={"Cookie": "session=op"})[0], 403)
+        status, users = self.json_request("GET", "/hub/api/bmc/x9-lab/users",
+                                          headers={"Cookie": "session=admin"})
+        self.assertEqual(status, 200)
+        self.assertLessEqual(set(users), {"server", "channel", "count", "users"})
+        self.assertEqual(users["count"], len(users["users"]))
+        status, network = self.json_request("GET", "/hub/api/bmc/x9-lab/network",
+                                            headers={"Cookie": "session=op"})
+        self.assertEqual(status, 200)
+        self.assertLessEqual(set(network), {"server", "lan", "interface_mode"})
+        self.assertNotIn("users", network)
+        for kind in ("boot-device", "users", "network"):
+            self.assertEqual(self.json_request("GET", "/hub/api/bmc/missing/" + kind,
+                                               headers={"Cookie": "session=admin"})[0], 404)
+        self.assertEqual(self.json_request("GET", "/hub/api/bmc/missing/network",
+                                           headers={"Cookie": "session=view"})[0], 403)
+
     def test_revoked_operator_cannot_use_cached_fleet_role_for_power_or_serial(self):
         for action in ("power", "serial"):
             with self.subTest(action=action), mock.patch.dict(FakeConsole.USERS):
