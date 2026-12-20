@@ -720,6 +720,7 @@
   - **Check the result** — The old connection must lose access, old drive metadata must disappear and a stale selection must never read B. Repeat the fixture on loopback IPv6 where available. Report checksums and disconnect timing separately per platform.
   - **Verify** — `make test-usb-client test-kvm-api`. Validate refusal of an unoffered drive and cleanup on unmount, killed client and reconnect. Compare file digests after read-only use.
   - **Write up** — Client build hashes and per-platform results.
+  - **Offline result · 2026-12-19** — [Issue #191](https://github.com/ShadoHax/ie421fa26/issues/191) adds the [WSS lab](../group_07_project-main/lab/README.md#disposable-disk-client-wss-check). Caddy 2.10.2 passed the connection cases on IPv4 and IPv6 with Linux download SHA-256 `b5acf381541e19a68850f805f81425d1dc7225c6b4ec2561b1af52707c75c8f7` and Windows download SHA-256 `bfccd78c06452412d417657a5ce33f09995ff61b7cce40739f67e470cf0f2f06`. The Linux image hashes stayed unchanged: `785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9` and `3af6dbef8362452d2b45ad97deb9e43180fb90aac309860e26e123860cce62a7`. The NBD connection closed 3–4 ms after Linux client kill in this local run. A revoked reconnect was rejected on both platforms. The already-open NBD stream remained readable after the Linux control disconnect. [#201](https://github.com/ShadoHax/ie421fa26/issues/201) tracks that lifecycle. Windows raw-volume and [R07](REMOTE-ACCEPTANCE-2026-12-19.md#r07) evidence remains pending.
 
 <a id="usb04"></a>
 
