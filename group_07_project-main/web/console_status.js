@@ -594,7 +594,7 @@ if (typeof document !== "undefined") {
 
     const state = { observation: null, triagePreview: null, netboot: null, netdisk: null, capabilities: null, fleet: null, alerts: null,
                     bmc: undefined, bmcSensors: null, inventory: null, lastAudit: null, me: null, updatedAt: null,
-                    consoleTarget: null };
+                    consoleTarget: null, triagePreviewRequestTarget: null };
     let previewLoadedAt = 0;
     let previewRequestSerial = 0;
     const CONSOLE_SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -642,6 +642,7 @@ if (typeof document !== "undefined") {
         const preview = await getJson(path);
         if (serial !== previewRequestSerial || target !== selectedConsoleServer()) return false;
         state.triagePreview = preview;
+        state.triagePreviewRequestTarget = target;
         delete state.failed.triagePreview;
         previewLoadedAt = Date.now();
         return true;
@@ -668,7 +669,7 @@ if (typeof document !== "undefined") {
 
     function publish() {
       state.consoleTarget = selectedConsoleServer();
-      if (state.consoleTarget && state.triagePreview?.target?.server !== state.consoleTarget) state.triagePreview = null;
+      if (state.triagePreview && state.triagePreviewRequestTarget !== state.consoleTarget) state.triagePreview = null;
       state.bmcVideoSource = typeof window !== "undefined" && window.__bmcVideoSource === true;
       state.bmcVideoViewOnly = state.bmcVideoSource && window.__bmcVideoViewOnly === true;
       state.updatedAt = Date.now();
@@ -693,6 +694,7 @@ if (typeof document !== "undefined") {
         state.consoleTarget = next;
         previewRequestSerial += 1;
         state.triagePreview = null;
+        state.triagePreviewRequestTarget = null;
         delete state.failed.triagePreview;
         previewLoadedAt = 0;
         publish();

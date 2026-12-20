@@ -1202,4 +1202,16 @@ test("playbook preview follows the displayed server and drops an older target re
   latest = document.events.filter((event) => event.type === "console:status").at(-1);
   assert.equal(latest.detail.triagePreview?.target?.server, "lab-b");
   assert.equal(latest.detail.triagePreview?.next_test?.id, "read_bmc_events");
+
+  location.hash = "#console";
+  windowListeners.hashchange();
+  for (let i = 0; i < 5; i++) await settle();
+  const bare = "/hub/api/agent/playbook/preview";
+  assert.ok(calls.includes(bare));
+  assert.equal(document.events.filter((event) => event.type === "console:status").at(-1).detail.triagePreview, null);
+  pendingPreview.get(bare)({ next_test: { id: "read_bmc_sensors" },
+    target: { server: "lab-a", endpoint_revision: "legacy" }, evidence_scope: ["selected-bmc"] });
+  for (let i = 0; i < 5; i++) await settle();
+  latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.triagePreview?.target?.server, "lab-a");
 });
