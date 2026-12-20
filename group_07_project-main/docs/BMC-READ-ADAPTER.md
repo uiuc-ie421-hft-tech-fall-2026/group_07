@@ -72,7 +72,9 @@ is a valid inventory result.
 
 ## Fixture contract
 
-Fixtures live in `tests/fixtures/read_adapter/`. They must be synthetic or
+Read-adapter JSON fixtures live in `tests/fixtures/read_adapter/`; focused
+source fixtures such as the PAR03 XML files live beside the other parser fixtures in
+`tests/fixtures/`. They must be synthetic or
 scrubbed: no credentials, SNMP communities, real serial numbers, tokens or
 operational network secrets. The initial files are:
 
@@ -80,11 +82,16 @@ operational network secrets. The initial files are:
 - `x10-power.json` — complete synthetic X10 power-state read.
 - `unsupported-power.json` — unsupported capability; the test asserts zero
   driver invocations.
+- `tests/fixtures/aten_network_config.xml` / `tests/fixtures/aten_network_ipv6.xml` — synthetic ATEN network
+  inventory with documentation-only addresses, hostname, VLAN zero, unknown LAN
+  mode, link state and management-port data. Unexpected credential-shaped
+  attributes are parser sentinels, not secrets.
 - `x509-public.pem` — public synthetic certificate for PAR07 metadata reads;
   no private key is present.
 
-Each fixture names its `operation`, `server`, `driver`, `source`, raw
-scrubbed input and expected safe output or expected refusal. PAR03–PAR10
+Each JSON fixture names its `operation`, `server`, `driver`, `source`, raw
+scrubbed input and expected safe output or expected refusal. XML/text fixtures
+use synthetic documentation addresses and sentinel strings only. PAR03–PAR10
 should add focused fixtures beside these rather than embedding credential-like
 values in test code.
 

@@ -94,6 +94,9 @@ class ServerFixture:
                 "KVM_AUDIT_PATH": str(self.root / "audit.jsonl"),
                 "KVM_MONITOR_TOKEN_PATH": str(self.root / "run" / "monitor.token"),
                 "KVM_ALERTS_PATH": str(self.root / "run" / "alerts.json"),
+                # Keep the fixed production override path out of host-side tests:
+                # this path is absent unless a test deliberately writes it.
+                "KVM_GPIO_PINOUT_OVERRIDE": str(self.root / "etc-kvm" / "gpio_pinout.conf"),
             })
             env.update(self.extra_env)
             self.env = env
