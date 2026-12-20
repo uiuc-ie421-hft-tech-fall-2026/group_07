@@ -986,10 +986,11 @@
 
 <a id="ev06"></a>
 
-- [ ] **EV06 · Report the wider original evaluation** · P2 · After [EV04](#ev04), [BOOT05](#boot05)
+- [x] **EV06 · Report the wider original evaluation** · P2 · After [EV04](#ev04), [BOOT05](#boot05)
   - **Implement** — Add an offline report beside `evaluation/score.py` for operator first choice, agent first choice, verified resolution, assisted/unassisted outcome and TTR by phase. Include boot-mode/link figures when present. Keep wider metrics outside the binding M8 check.
   - **Verify** — Test missing operator baseline, intervention, partial timing, zero completed cases and mixed replay. Show fractions and missing counts. Avoid claiming a speedup without a matched comparison.
   - **Write up** — Report with separate cohorts and raw evidence references.
+  - **Offline result · 2026-12-20** — [Issue #243](https://github.com/ShadoHax/ie421fa26/issues/243) at `9ff8aa7` adds `wider_evaluation` to scorer output. Hardware and replay cohorts stay separate; operator/agent first-choice correctness, verified-resolution counts, missing counts, phase medians in seconds, evidence references, boot-mode and link figures are reported. Comparisons join only exactly one operator and one agent row sharing scenario key, environment and outcome criterion; missing baselines, duplicate matches and metadata gaps remain explicit. Zero pairs yield `unavailable_no_matched_pairs` and no speedup field. `make test-evaluation` passed 41 tests. No live evaluation evidence or M8 acceptance is claimed.
   - [Specific instructions for EV06](AGENT-TASKS-SPECIFIC-2026-12-19.md#ev06)
 
 <a id="del"></a>

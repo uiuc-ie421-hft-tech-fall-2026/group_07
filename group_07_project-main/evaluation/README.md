@@ -27,6 +27,35 @@ Every hardware case is queued for human review. Check the cited evidence, the ap
 scope, the time source, actual recovery and first choice, and confirm two distinct
 faults before reporting acceptance. JSON alone does not establish live verification.
 
+## Wider operator/agent comparison report
+
+Completed run records may carry optional lowercase identifiers for the wider original
+evaluation: `cohort` (`operator`, `agent_assisted` or `agent_unassisted`),
+`scenario_key`, `environment`, `outcome_criterion`, `boot_mode` and `link`.
+`operator_first_test` records the human first choice, and `verified_resolution` is a
+boolean separate from the existence of a recovery timestamp. These fields are claims
+to check against retained evidence; the scorer does not authenticate the reviewer.
+
+`wider_evaluation` keeps this wider report outside the binding M8 review. Explicit
+`operator` cohort baselines also stay outside the M8 agent-trial counts and hardware
+review rows, while remaining visible in the wider cohort and matched-comparison
+report. Cohort tables are split into `hardware` and `replay` so synthetic rows never
+pool with real runs. They count operator and agent first-choice correctness only
+when the recorded choice and every expected test are recognized by the current agent
+catalog; verified/not-verified and missing resolution marks, total and per-phase
+time-to-recovery medians in seconds, missing phase counts, and raw evidence references
+remain independent of that catalog check. Boot-mode and link figures include only
+completed hardware rows that carry those labels.
+
+A timing comparison is attempted only when exactly one operator row and exactly one
+agent row share the same `scenario_key`, `environment` and `outcome_criterion` in
+completed hardware records. Replay rows are excluded, incomplete attempts never
+acquire a zero recovery time, and missing baselines, missing agent rows, missing
+metadata or duplicate matches stay visible in `excluded_records`. Each matched pair
+reports total and common-phase `agent_minus_operator` seconds. When no pair exists
+the status is `unavailable_no_matched_pairs`; the report deliberately has no speedup
+or improvement field, so zero pairs can never become a zero-speedup claim.
+
 ## Running T12 with `fault_run.py`
 
 Freeze one reviewed plan per new run folder before any intervention. Use the [schema](plan.schema.json)
