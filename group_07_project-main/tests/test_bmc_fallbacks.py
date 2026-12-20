@@ -252,6 +252,38 @@ class RedfishDriverTests(unittest.TestCase):
             redfish.RedfishDriver(TARGET, client=client(tree)).threshold_inventory()
         self.assertEqual(caught.exception.kind, "unsupported")
 
+    def test_thresholds_from_multiple_legacy_chassis_are_all_kept(self):
+        tree = resources()
+        tree["/redfish/v1/Chassis"]["Members"].append({"@odata.id": "/redfish/v1/Chassis/2"})
+        tree["/redfish/v1/Chassis/2"] = {
+            "@odata.id": "/redfish/v1/Chassis/2",
+            "Thermal": {"@odata.id": "/redfish/v1/Chassis/2/Thermal"}}
+        tree["/redfish/v1/Chassis/2/Thermal"] = {
+            "Temperatures": [{"Name": "CPU2 Temp", "ReadingCelsius": 51, "UpperThresholdCritical": 90}]}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).threshold_inventory()
+        names = {r["sensor_name"] for r in result["records"]}
+        self.assertIn("CPU1 Temp", names)
+        self.assertIn("CPU2 Temp", names)
+
+    def test_unreadable_sensor_collection_falls_back_to_legacy(self):
+        tree = resources()
+        tree["/redfish/v1/Chassis/1"]["Sensors"] = {"@odata.id": "/redfish/v1/Chassis/1/Sensors"}
+        tree["/redfish/v1/Chassis/1/Sensors"] = {"Members": [{"@odata.id": "/redfish/v1/Chassis/1/Sensors/Gone"}]}
+        # /redfish/v1/Chassis/1/Sensors/Gone is absent from the tree: the member read 404s.
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).threshold_inventory()
+        names = {r["sensor_name"] for r in result["records"]}
+        self.assertIn("CPU1 Temp", names)
+
+    def test_unreadable_surface_without_any_legacy_is_unsupported(self):
+        tree = resources()
+        del tree["/redfish/v1/Chassis/1"]["Thermal"]
+        del tree["/redfish/v1/Chassis/1"]["Power"]
+        tree["/redfish/v1/Chassis/1"]["Sensors"] = {"@odata.id": "/redfish/v1/Chassis/1/Sensors"}
+        tree["/redfish/v1/Chassis/1/Sensors"] = {"Members": [{"@odata.id": "/redfish/v1/Chassis/1/Sensors/Gone"}]}
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(tree)).threshold_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
+
     def test_invalid_legacy_entries_do_not_invent_phantom_sensors(self):
         result = threshold_inventory.normalize(
             thermal={"Temperatures": [None, "junk", {"Name": "Real", "UpperThresholdCritical": 80}]})

@@ -120,14 +120,19 @@ def thresholds_from_thermal_power(thermal, power):
     return records
 
 
-def normalize(collection_items=None, thermal=None, power=None, *, collection_source="Chassis/Sensors"):
+def normalize(collection_items=None, thermal=None, power=None, *, collection_source="Chassis/Sensors",
+              legacy=None):
     records = []
     sources = []
-    if collection_items is not None:
+    if collection_items:
         records += thresholds_from_collection(collection_items, collection_source)
         sources.append(collection_source)
+    pairs = list(legacy or [])
     if thermal is not None or power is not None:
-        records += thresholds_from_thermal_power(thermal, power)
+        pairs.append((thermal, power))
+    if pairs:
+        for legacy_thermal, legacy_power in pairs:
+            records += thresholds_from_thermal_power(legacy_thermal, legacy_power)
         sources.append("Chassis/Thermal+Power")
     return {
         "record_count": len(records),
@@ -139,30 +144,33 @@ def normalize(collection_items=None, thermal=None, power=None, *, collection_sou
 
 
 def collect_redfish(client, *, max_age=0):
-    """Collect thresholds from whichever sensor surface the firmware publishes."""
+    """Collect thresholds from whichever sensor surface each chassis publishes."""
     collection_items = None
-    thermal = None
-    power = None
+    legacy = []
     saw_surface = False
     for chassis in client.chassis(max_age):
+        members = []
         listed = client.linked(chassis, "Sensors", max_age)
         if listed and _items(listed.get("Members")):
-            saw_surface = True
             sensors_link = _obj(chassis.get("Sensors")).get("@odata.id")
-            members = client.members(sensors_link, max_age) if isinstance(sensors_link, str) else []
-            collection_items = (collection_items or []) + list(members)
-        else:
-            thermal_candidate = client.linked(chassis, "Thermal", max_age)
-            power_candidate = client.linked(chassis, "Power", max_age)
-            if thermal_candidate is not None or power_candidate is not None:
-                saw_surface = True
-                if thermal is None:
-                    thermal = thermal_candidate
-                if power is None:
-                    power = power_candidate
+            if isinstance(sensors_link, str):
+                # members() drops unreadable member resources; empty means fall back below.
+                members = list(client.members(sensors_link, max_age))
+        if members:
+            saw_surface = True
+            collection_items = (collection_items or []) + members
+            continue
+        thermal_candidate = client.linked(chassis, "Thermal", max_age)
+        power_candidate = client.linked(chassis, "Power", max_age)
+        if thermal_candidate is not None or power_candidate is not None:
+            saw_surface = True
+            legacy.append((thermal_candidate, power_candidate))
     if not saw_surface:
         raise IpmiError("Redfish publishes no sensor surface", "unsupported")
-    return normalize(collection_items, thermal, power)
+    result = normalize(collection_items, legacy=legacy)
+    if not result["records"]:
+        raise IpmiError("Redfish serves no readable sensor data", "unsupported")
+    return result
 
 
 THRESHOLD_ALLOWLIST = {
