@@ -24,40 +24,84 @@ esac
 "$MODPROBE" libcomposite
 [ -d "$GADGET_ROOT" ] || { echo "usb_gadget: $GADGET_ROOT is missing (configfs not mounted?)" >&2; exit 1; }
 
-# 1. Cleanup existing gadget if it exists. Each step may find nothing to undo.
+# 1. Cleanup existing gadget if it exists. Teardown is deliberately
+# existence-aware but not error-suppressing: a missing optional object is skipped,
+# while a failed unbind/removal or malformed unexpected object stops before any
+# stale function can be reused.
 if [ -d "$GADGET_ROOT/pikvm" ]; then
     cd "$GADGET_ROOT/pikvm" || exit 1
 
-    # Unbind the gadget
-    if [ -f UDC ]; then
-        echo "" > UDC 2>/dev/null || true
+    # ConfigFS gadgets always have a UDC attribute. If it is absent the state is
+    # malformed and teardown cannot prove whether the old composition is bound.
+    if [ ! -f UDC ]; then
+        echo "usb_gadget: existing gadget is malformed (UDC attribute missing)" >&2
+        exit 1
+    fi
+    echo "" > UDC
+
+    # Remove every active composition link, including links usb_gadget_apply.py
+    # does not manage. Product reinitialization is the explicit recovery path for
+    # a custom composition; ignoring an ACM or other experimental link would keep
+    # it active in the replacement gadget.
+    if [ -d configs/c.1 ]; then
+        for link in configs/c.1/*; do
+            [ -e "$link" ] || [ -L "$link" ] || continue
+            if [ -L "$link" ]; then
+                rm -- "$link"
+            fi
+        done
     fi
 
-    # Remove configuration links
-    rm -f configs/c.1/hid.usb0 configs/c.1/hid.usb1 configs/c.1/mass_storage.usb0 configs/c.1/ncm.usb0 2>/dev/null || true
+    # Additional mass-storage LUNs are independent configfs children and must be
+    # removed before their function. lun.0 is the kernel-created default child and
+    # disappears with the function itself.
+    if [ -d functions/mass_storage.usb0 ]; then
+        for lun in functions/mass_storage.usb0/lun.*; do
+            [ -d "$lun" ] || continue
+            index=${lun##*lun.}
+            [ "$index" != "0" ] || continue
+            case "$index" in
+                ''|*[!0-9]*)
+                    echo "usb_gadget: unexpected mass-storage object $lun" >&2
+                    exit 1
+                    ;;
+            esac
+            rmdir "$lun"
+        done
+    fi
 
-    # Remove functions
-    rmdir functions/hid.usb0 2>/dev/null || true
-    rmdir functions/hid.usb1 2>/dev/null || true
-    rmdir functions/mass_storage.usb0/lun.1 2>/dev/null || true
-    rmdir functions/mass_storage.usb0 2>/dev/null || true
-    rmdir functions/ncm.usb0 2>/dev/null || true
+    # Remove every function object in this product-owned gadget, managed or not.
+    # If removal fails, set -e stops the script before mkdir can reuse stale state.
+    if [ -d functions ]; then
+        for function in functions/*; do
+            [ -d "$function" ] || continue
+            rmdir "$function"
+        done
+    fi
 
-    # Remove configuration
-    rmdir configs/c.1/strings/0x409 2>/dev/null || true
-    rmdir configs/c.1 2>/dev/null || true
+    # Remove configuration and string objects when present. Attribute files are
+    # kernel-owned configfs state and disappear with their parent object.
+    if [ -d configs/c.1/strings/0x409 ]; then
+        rmdir configs/c.1/strings/0x409
+    fi
+    if [ -d configs/c.1 ]; then
+        rmdir configs/c.1
+    fi
+    if [ -d strings/0x409 ]; then
+        rmdir strings/0x409
+    fi
 
-    # Remove strings
-    rmdir strings/0x409 2>/dev/null || true
-
-    # Remove gadget
     cd "$GADGET_ROOT" || exit 1
-    rmdir pikvm 2>/dev/null || true
+    rmdir pikvm
+fi
+if [ -e "$GADGET_ROOT/pikvm" ] || [ -L "$GADGET_ROOT/pikvm" ]; then
+    echo "usb_gadget: stale gadget remains after teardown; refusing reinitialization" >&2
+    exit 1
 fi
 
 # 2. Create new gadget
 cd "$GADGET_ROOT" || exit 1
-mkdir -p pikvm
+mkdir pikvm
 cd pikvm || exit 1
 
 # 3. Define Device ID and Class

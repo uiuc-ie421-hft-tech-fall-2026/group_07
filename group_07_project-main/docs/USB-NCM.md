@@ -103,6 +103,7 @@ must restore the source links and UDC or surface `recovery_needed`.
 | NCM removal (`netboot`/`full` to `kvm`) | Show the warning that the target network device will disappear and netboot/rescue/operator use must be ruled out. |
 | Bind or HID reopen failure | Restore original function links and UDC, then reopen HID again. |
 | Rollback failure | Return an explicit recovery-needed error; never claim clean rollback. |
+| Unmanaged active function links | Report the composition as `custom`, list the unmanaged functions, and refuse profile mutation before any UDC write. Do not treat the managed subset as an exact managed profile or a no-op. |
 | Network/DHCP configuration | Always unchanged here; target enumeration remains unverified. |
 
 For a persistent profile, place exactly one line, `PROFILE=netboot` or
@@ -110,6 +111,17 @@ For a persistent profile, place exactly one line, `PROFILE=netboot` or
 0600, then restart `kvm-usb` followed by `kvm-web` during a maintenance
 window. `kvm-usb` creates the default gadget first and applies the configured
 profile; without that file it remains `kvm`.
+
+Reinitialization through `kvm-usb`/`scripts/usb_gadget.sh` is the explicit
+recovery path for a custom product-gadget composition. Teardown unbinds the
+gadget, removes every active function link and every function object in the
+product-owned `pikvm` gadget (including an unmanaged `acm.usb0`), removes extra
+mass-storage LUNs before their function, and only then recreates the selected
+baseline. Missing optional objects are tolerated as partial teardown state, but
+malformed state, unexpected objects, or any failed unbind/removal exits nonzero
+instead of letting `mkdir -p` reuse stale functions. The offline fixture covers
+dual-to-dual and dual-to-single reinitialization; this is still not hardware
+evidence.
 
 For USB netboot, copy `config/netboot-usb.conf.example` to
 `/etc/pikvm/netboot.conf` after selecting the `netboot` or `full` gadget
@@ -123,7 +135,9 @@ NCM enumeration and target firmware PXE support still need live testing.
 
 This helper does not configure NFS. Do not assign the same subnet to `usb0`
 and another boot interface. `GET /api/usb/profile` reports the current function links
-and whether actions are enabled. `POST /api/usb/profile` accepts a `profile`
+and whether actions are enabled. Like the helper, it reports an active unmanaged
+function as `custom` and lists it in `unmanaged_functions` rather than flattening
+the composition into a managed profile. `POST /api/usb/profile` accepts a `profile`
 of `kvm`, `netboot`, or `full` from an authenticated admin only when
 `KVM_USB_PROFILE_ACTIONS=1` is set for `kvm-web`. The route serializes hardware
 actions, reopens HID input, and audits the result. It does not persist the
@@ -147,7 +161,10 @@ profile configuration.
 profile transition is planned, so media exported through either LUN blocks a
 hot profile switch before the UDC write. A backing path staged while the
 mass-storage function is not linked is not exported and does not block
-leaving `netboot`. Its media prototype keeps the legacy
+leaving `netboot`. Be blunt about the other side of that rule: the staged medium
+remains in the mass-storage descriptor and **becomes exported as soon as a
+storage-bearing `kvm` or `full` profile is selected**. Treat such media as
+pre-exported operator state, not as an inert file. Its media prototype keeps the legacy
 single-LUN scalar request for a one-LUN gadget. Once a second LUN exists,
 requests must name explicit numeric LUNs. Backing identities are resolved
 before any fixture write; two names for the same file, an absent medium, a

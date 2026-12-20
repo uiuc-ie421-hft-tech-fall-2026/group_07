@@ -288,6 +288,41 @@ class UsbProfilesTest(unittest.TestCase):
         self.assertEqual(len(attempts), 2)
         self.assert_profile("kvm")
 
+    def test_unmanaged_active_function_is_accurate_and_blocks_before_disconnect(self):
+        acm_function = self.root / "functions" / profiles.ACM_FUNCTION
+        acm_function.mkdir()
+        (self.root / "configs/c.1" / profiles.ACM_FUNCTION).symlink_to(acm_function)
+        state = profiles.plan(self.root, "kvm")
+        self.assertEqual(state["current_profile"], "custom")
+        self.assertFalse(state["no_op"])
+        self.assertEqual(state["current"], sorted(profiles.FUNCTIONS["kvm"] + (profiles.ACM_FUNCTION,)))
+        self.assertEqual(state["managed_functions"], sorted(profiles.FUNCTIONS["kvm"]))
+        self.assertEqual(state["unmanaged_functions"], [profiles.ACM_FUNCTION])
+        self.assertTrue(state["apply_blocked"])
+        self.assertIn(profiles.ACM_FUNCTION, state["apply_block_reason"])
+        original = Path.write_text
+        writes = []
+        udc = self.root / "UDC"
+        def write(path, data, *args, **kwargs):
+            if path == udc:
+                writes.append(data)
+            return original(path, data, *args, **kwargs)
+        with patch.object(Path, "write_text", write):
+            with self.assertRaisesRegex(ValueError, "custom composition"):
+                profiles.apply(self.root, "kvm", modprobe=lambda: None)
+        self.assertEqual(writes, [])
+        self.assertTrue((self.root / "configs/c.1" / profiles.ACM_FUNCTION).is_symlink())
+        self.assertEqual((self.root / "UDC").read_text(), "test-udc")
+
+    def test_unlinked_unmanaged_function_is_inert_inventory_not_active_composition(self):
+        (self.root / "functions" / profiles.ACM_FUNCTION).mkdir()
+        state = profiles.plan(self.root, "kvm")
+        self.assertEqual(state["current_profile"], "kvm")
+        self.assertTrue(state["no_op"])
+        self.assertEqual(state["unmanaged_functions"], [])
+        result = profiles.apply(self.root, "kvm")
+        self.assertFalse(result["changed"])
+
     def capable_controller(self, **endpoints):
         values = {"interrupt_in": 4, "interrupt_out": 2, "bulk_in": 3, "bulk_out": 3}
         values.update(endpoints)
