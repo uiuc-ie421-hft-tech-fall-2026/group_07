@@ -144,7 +144,7 @@
 
 <a id="net03"></a>
 
-- [ ] **NET03 · Make the isolation policy reproducible** · P1 · After [NET02](#net02)
+- [x] **NET03 · Make the isolation policy reproducible** · P1 · After [NET02](#net02)
   - **Implement** — Use `docs/HUB-NETWORK.md` and the network helper to define explicit role-scoped rules or a blocked configuration for unsafe combinations. Preserve overlay access and unrelated rules. Add preview, idempotent apply and rollback in the lab only.
   - **Verify** — Run NET02 before and after apply twice, then undo. Simulate missing interface, overlap and partial install. Baseline routes must survive and no broad forwarding exception may appear.
   - **Write up** — Policy diff with recovery procedure and tested topologies.
@@ -201,7 +201,7 @@
 
 <a id="ui04"></a>
 
-- [ ] **UI04 · Refresh capability-driven controls** · P1 · After [UI02](#ui02), [UI03](#ui03)
+- [x] **UI04 · Refresh capability-driven controls** · P1 · After [UI02](#ui02), [UI03](#ui03)
   - **Implement** — Wire the missing consumers from UI03 in `web/console_status.js`, `web/overview.js` and the relevant panel module. Re-read after profile/settings change and on page return. Do not imply physical enumeration or a valid tunnel from configuration alone.
   - **Verify** — `make test-frontend test-system`. Flip states in the same tab, issue an older delayed reply and fail the refresh. No stale action or permanently hidden setup route.
   - **Write up** — Before/after panel states and real-browser cases for R03.
@@ -218,7 +218,7 @@
 
 <a id="ui06"></a>
 
-- [ ] **UI06 · Run a realistic recovery walkthrough** · P1 · No preceding task
+- [x] **UI06 · Run a realistic recovery walkthrough** · P1 · No preceding task
   - **Implement** — Use `lab/README.md` and a browser against the disposable lab. Add a reproducible fixture walkthrough under `lab/` for login, two-server focus, boot selection, diagnosis, Activity and logout. Disable external providers and physical side effects.
   - **Verify** — Repeat narrow and wide, keyboard only, slow response and empty fleet. Verify no legacy drawer dependency, stale selected server or cross-machine history. Run `make test-frontend`.
   - **Write up** — Screen-by-screen failures, viewport and redacted evidence.
@@ -316,7 +316,7 @@
 
 <a id="vid03"></a>
 
-- [ ] **VID03 · Remove accidental open publishing in remote mode** · P1 · No preceding task
+- [x] **VID03 · Remove accidental open publishing in remote mode** · P1 · No preceding task
   - **Implement** — Review `config/mediamtx-remote.yml`, `config/capture-hub.env.example` and `scripts/start_stream.sh`. Propose an explicit allowlist requirement with a migration note. Keep local mode unchanged. Validate input before starting the remote receiver.
   - **Verify** — `make test-capture-receiver`. Empty, whitespace, malformed, approved and unapproved publishers. Check loopback reader still works. Confirm behavior with the shipped MediaMTX version on supported lab architecture.
   - **Write up** — What changed from warning-only behavior and the migration prerequisite.
@@ -489,7 +489,7 @@
 
 <a id="disk06"></a>
 
-- [ ] **DISK06 · Preserve provenance across rescue backends** · P1 · After [DISK05](#disk05)
+- [x] **DISK06 · Preserve provenance across rescue backends** · P1 · After [DISK05](#disk05)
   - **Implement** — Add a validated source distinction in the three importers and downstream readers. Preserve existing `rescue_nfs` history and recognize the approved DISK05 transport explicitly. Extend `tests/test_rescue_t9_pipeline.py` rather than treating an iSCSI image as an NFS directory.
   - **Verify** — `make test-rescue test-inventory test-memory-findings`. Check idempotent retry, order, mismatched machine IDs, stale timestamps and separate inventory/EDAC/clock results.
   - **Write up** — Trace one accepted report from each backend to the UI.
@@ -544,7 +544,7 @@
 
 <a id="usb03"></a>
 
-- [ ] **USB03 · Verify the drive workflow with actual downloadable clients** · P1 · After [REL04](#rel04)
+- [x] **USB03 · Verify the drive workflow with actual downloadable clients** · P1 · After [REL04](#rel04)
   - **Implement** — Extend the disposable lab with the WSS auth path through `config/Caddyfile` and a temporary image via the Linux and Windows clients. Test token revocation and alternate IPv6 callback address. Do not offer real host disks.
   - **Verify** — `make test-usb-client test-kvm-api`. Validate refusal of an unoffered drive and cleanup on unmount, killed client and reconnect. Compare file digests after read-only use.
   - **Write up** — Client build hashes and per-platform results.
@@ -648,7 +648,7 @@
 
 <a id="inv04"></a>
 
-- [ ] **INV04 · Build the supervised memory workflow** · P2 · After [INV03](#inv03), [AG02](#ag02), [BOOT02](#boot02)
+- [x] **INV04 · Build the supervised memory workflow** · P2 · After [INV03](#inv03), [AG02](#ag02), [BOOT02](#boot02)
   - **Implement** — Add a small state machine beside `services/kvm-hub/playbook.py` for selecting the approved diagnostic entry, pausing for the separately approved boot, accepting a bounded transcript and invoking `analyze_memtest`. Include cancel and return-to-normal instructions. Never accept arbitrary shell steps.
   - **Verify** — Test fake boot refused, transcript from wrong run, clean pass, real locator fixture, missing mapping and cancellation after boot. `make test-playbook test-memory-findings`. Exercise the final draft in Diagnose.
   - **Write up** — One run ID joining boot, evidence, reviewed map and operator decision.
@@ -770,7 +770,7 @@
 
 <a id="fan03"></a>
 
-- [ ] **FAN03 · Resolve quiet-profile permission consistency** · P1 · After [UI01](#ui01)
+- [x] **FAN03 · Resolve quiet-profile permission consistency** · P1 · After [UI01](#ui01)
   - **Owner decision (2026-12-19)**: [#194](https://github.com/ShadoHax/ie421fa26/issues/194) allows operators and admins to select `quiet` through both APIs. Automatic takeover and above-default temperature targets require an admin.
   - **Implement** — Compare `src/bmc_proxy.cpp`, `services/kvm-bmc/main.py`, `web/fan_control.js` and role documentation. Present the owner the current matrix. After a decision use one authorization rule across fan and thermal-policy changes. Keep automatic takeover admin-only.
   - **Verify** — `make test-bmc-proxy test-bmc-fans test-frontend` with viewer/operator/admin, direct API and indirect policy change. Confirm floors and hardware protection are unaffected.
@@ -1119,7 +1119,7 @@
 
 <a id="par10"></a>
 
-- [ ] **PAR10 · Expose supported reads through a narrow gateway** · P1 · After [PAR02](#par02)
+- [x] **PAR10 · Expose supported reads through a narrow gateway** · P1 · After [PAR02](#par02)
   - **Implement** — Register the PAR02 adapters incrementally in `services/kvm-mcp/server.py` and `services/kvm-hub/hub.py`. Start with existing `get_boot_device`, `get_bmc_users` and `get_bmc_network`. Require named, endpoint-bound, role-appropriate reads. Give user and network details a deliberate role policy.
   - **Verify** — `make test-bmc-mcp test-hub-gateway`. Test missing target, role downgrade, stale endpoint, unsupported driver and read-only access. Confirm no arbitrary tool name, URL or unfiltered driver payload crosses the browser boundary.
   - **Write up** — Exact API, permissions and extension recipe for each subsequent adapter.
@@ -1127,7 +1127,7 @@
 
 <a id="par11"></a>
 
-- [ ] **PAR11 · Build the server information section** · P1 · After [PAR10](#par10)
+- [x] **PAR11 · Build the server information section** · P1 · After [PAR10](#par10)
   - **Implement** — Add an isolated panel module beside `web/servers.js` and one mount point in `web/servers.html`. Display available system, management, users, boot and fan data without exposing credentials. Include source, age, refresh and partial-error states.
   - **Verify** — `make test-frontend` with rapid selection, revoked admin, unsupported field, slow user list and old server reply after switch. Check narrow screen and keyboard navigation.
   - **Write up** — Panel states and list of further adapters to register.
@@ -1135,7 +1135,7 @@
 
 <a id="par12"></a>
 
-- [ ] **PAR12 · Expose controlled boot-device editing** · P1 · After [PAR11](#par11), [MED01](#med01)
+- [x] **PAR12 · Expose controlled boot-device editing** · P1 · After [PAR11](#par11), [MED01](#med01)
   - **Implement** — Use canonical `get_boot_device` and `set_boot_device` through an explicitly authorized target route and new boot panel. Separate one-time and persistent, legacy and EFI, clear and set. Require current-state review and readback. Never implicitly restart.
   - **Verify** — Test consumed/invalid override, unsupported device, stale/current comparison, boot lock contention and denied change. No power call permitted. Run gateway and frontend suites.
   - **Write up** — Original choice, applied response, independent readback and unknown handling.
@@ -1143,7 +1143,7 @@
 
 <a id="par13"></a>
 
-- [ ] **PAR13 · Expose bounded chassis identification** · P1 · After [PAR11](#par11)
+- [x] **PAR13 · Expose bounded chassis identification** · P1 · After [PAR11](#par11)
   - **Implement** — Wrap `identify_led` in a separate named server route. Limit the initial UI to a timed identify request with exact target and access confirmation. Disable on unsupported drivers and do not offer forced continuous mode.
   - **Verify** — Test read-only denial, double-click, moved focus, invalid duration and honest command acknowledgement. Verify one audited fake call and a distinct physical confirmation field.
   - **Write up** — Permissions and operator confirmation flow.
