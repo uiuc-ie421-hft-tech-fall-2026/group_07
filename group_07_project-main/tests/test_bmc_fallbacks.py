@@ -1139,6 +1139,22 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(inventory["fru"]["Product Name"], "PowerEdge R730xd")
         self.assertEqual(rf.session.gets, [])
 
+    def test_unsupported_ipmi_fru_falls_back_to_redfish_identity(self):
+        rf = client()
+        tool = FakeIpmitool({
+            "mc info": "Firmware Revision     : 2.86.86.86\n"
+                       "Manufacturer Name    : Dell Inc.\n"})
+        inventory = ipmi.IpmiDriver(TARGET, runner=tool, redfish=rf).inventory()
+        self.assertEqual(inventory["source"], "redfish")
+        self.assertEqual(inventory["fru"]["Product Name"], "R9000")
+        self.assertIn("/redfish/v1/Systems/1", rf.session.gets)
+
+        bare = ipmi.IpmiDriver(TARGET, runner=tool).inventory()
+        self.assertNotIn("source", bare)
+        self.assertEqual(bare["bmc"]["manufacturer"], "Dell Inc.")
+        self.assertEqual(bare["fru"], {})
+
+
     def test_unsupported_ipmi_fru_preserves_partial_inventory(self):
         tool = FakeIpmitool({
             "mc info": "Firmware Revision     : 2.86.86.86\n"
