@@ -510,6 +510,14 @@ test("event pages deduplicate within a generation and retain late history across
   assert.equal(timeline("A", 5, pages).length, 0);
 });
 
+test("firmware severity aliases and same-numbered entries from separate logs stay distinct", () => {
+  const rows = timeline("lab", 1, [{ target: "lab", generation: 1, events: [
+    { id: 1, log: "SEL", severity: "warn", message: "Fan low" },
+    { id: 1, log: "Audit", severity: "crit", message: "Power fault" }] }]);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map(row => row.severity).sort(), ["critical", "warning"]);
+});
+
 test("export whitelists only reviewed rows and rejects malformed dates and untrusted strings", () => {
   const events = Array.from({ length: 512 }, (_, i) => ({
     id: "private-" + i, ts: "2026-02-30T01:00:00Z", severity: "private",

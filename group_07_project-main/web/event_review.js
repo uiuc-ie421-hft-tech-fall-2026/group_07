@@ -24,6 +24,7 @@
     const rawTime = text(event.ts) || [text(event.date), text(event.time)].filter(Boolean).join(" ");
     const message = text(event.message) || [text(event.sensor), text(event.event)].filter(Boolean).join(" · ");
     let severity = text(event.severity).toLowerCase();
+    severity = { warn: "warning", crit: "critical" }[severity] || severity;
     if (!["critical", "warning", "ok", "error", "info"].includes(severity)) {
       severity = /non[- ]?critical|warn/i.test(message) ? "warning" :
         /critical|fail|fatal/i.test(message) ? "critical" : "unknown";
@@ -31,7 +32,9 @@
     const category = ["temperature", "fan", "voltage", "power", "memory", "processor", "storage", "boot"]
       .find(kind => message.toLowerCase().includes(kind)) || "other";
     const id = Number.isSafeInteger(event.id) ? String(event.id) : text(event.id);
-    return { identity: id || JSON.stringify([rawTime, message, severity]),
+    const log = text(event.log);
+    const identity = id ? (log ? JSON.stringify([log, id]) : id) : JSON.stringify([log, rawTime, message, severity]);
+    return { identity,
       time: timestamp(rawTime), severity, category, message };
   }
 

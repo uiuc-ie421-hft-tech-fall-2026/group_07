@@ -128,13 +128,20 @@ class BmcProbeTest(unittest.TestCase):
             "/redfish/v1/Managers/1": {"FirmwareVersion": "1.2.3",
                 "LogServices": {"@odata.id": "/redfish/v1/Managers/1/LogServices"}},
             "/redfish/v1/Managers/1/LogServices": {"Members": [
-                {"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL"}]},
-            "/redfish/v1/Managers/1/LogServices/SEL": {"Entries": {
+                {"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL"},
+                {"@odata.id": "/redfish/v1/Managers/1/LogServices/Audit"}]},
+            "/redfish/v1/Managers/1/LogServices/SEL": {"Id": "SEL", "Entries": {
                 "@odata.id": "/redfish/v1/Managers/1/LogServices/SEL/Entries"}},
             "/redfish/v1/Managers/1/LogServices/SEL/Entries": {"Members": [
                 {"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL/Entries/1"}]},
             "/redfish/v1/Managers/1/LogServices/SEL/Entries/1": {"Id": "1",
                 "Created": "2026-11-15T12:00:00Z", "Severity": "Warning", "Message": "Fan low"},
+            "/redfish/v1/Managers/1/LogServices/Audit": {"Id": "Audit", "Entries": {
+                "@odata.id": "/redfish/v1/Managers/1/LogServices/Audit/Entries"}},
+            "/redfish/v1/Managers/1/LogServices/Audit/Entries": {"Members": [
+                {"@odata.id": "/redfish/v1/Managers/1/LogServices/Audit/Entries/1"}]},
+            "/redfish/v1/Managers/1/LogServices/Audit/Entries/1": {"Id": "1",
+                "Created": "2026-11-15T12:01:00Z", "Severity": "Critical", "Message": "Power fault"},
         }
         calls = []
         def transport(path):
@@ -147,7 +154,9 @@ class BmcProbeTest(unittest.TestCase):
         self.assertIsNone(snapshot["sensors"][1]["value"])
         self.assertEqual(snapshot["sensors"][2]["locator"], "CPU0_DIMM_A1")
         self.assertEqual(snapshot["sensors"][2]["unit"], "Cel")
-        self.assertEqual(snapshot["events"][0]["severity"], "warn")
+        self.assertEqual([event["severity"] for event in snapshot["events"]], ["warn", "crit"])
+        self.assertEqual([event["log"] for event in snapshot["events"]], ["SEL", "Audit"])
+        self.assertEqual([event["id"] for event in snapshot["events"]], ["1", "1"])
         self.assertTrue(all(path.startswith("/redfish/v1/") for path in calls))
 
     def test_sensor_locator_keeps_generic_or_untrusted_context_generic(self):
