@@ -102,6 +102,135 @@ numbers. Never one opaque score — the person decides what trade-off is accepta
 cuts fan duty 15% at equal throughput and equal temperatures is an improvement; the engine says
 so with the medians and spreads attached, and says when the spread is too wide to tell.
 
+## The EXP06 no-op variance study — design and offline analyzer
+
+EXP06 begins with repeated **no-op** runs because the first measurement question is not "did a
+change help?" but "how much does this measurement path move when nothing changed?" The study is a
+control experiment: change kind `none`, one machine, one versioned workload, one bench image and
+runner version, repeated through the same product path a later real change will use. Its baseline
+and batch arm labels are only sequencing artifacts — there is no changed arm — so no effectiveness,
+improvement, regression or speedup conclusion exists in this study. If the ordinary experiment
+comparison happens to be present in the record, it is not the acceptance evidence for variance.
+
+The offline analyzer is `services/kvm-hub/experiment_variance.py`. It composes the EXP01 honesty
+machinery rather than replacing it: `validate_run` remains the completeness gate, `run_metrics`
+remains the metric extractor, and `NOISE_FLOOR` remains the static floor model. The analyzer adds
+only stricter acceptance-evidence admission and study-specific validity checks. It has no hardware,
+orchestration or UI control of its own.
+
+### Population and minimum count
+
+- A product-path study is an experiment whose change is exactly a no-op control: kind `none`, with
+  no plan, description, confirmation or other payload. The orchestrator's normalized empty `plan`
+  and `description` fields are allowed; anything else is rejected as `not_noop_experiment`, never
+  reinterpreted as a control.
+- Baseline and batch arms are flattened only because both arms are identical by construction.
+  Orchestrator attempts are never promoted: report-missing, expired, aborted, invalid and other
+  non-measurement attempts are listed in `excluded_attempts` with their recorded reasons.
+- A candidate run counts only when it is a completed valid run for the expected machine and exact
+  workload/version. A wrong machine, wrong workload/version, missing phase, telemetry coverage
+  gap, missing report or load-parameter echo mismatch is a precise `excluded_runs` entry, never a
+  silently dropped or silently admitted partial run.
+- Four admitted runs is the crude minimum (`MIN_RUNS = 4`), naturally two completed runs in each
+  no-op arm. Fewer is always `insufficient_data`, however clean the one or two available runs look.
+  Four is a floor for a peak-to-peak estimate, not a claim of statistical completeness; more runs
+  remain better evidence. A product record still short of its configured `runs_per_arm` is
+  `uncertain` (`collection_incomplete`), not acceptance evidence; an overfilled arm or missing or
+  non-integer `runs_per_arm` is likewise `uncertain` because collection completeness and record
+  integrity cannot be proven.
+- Product-path runs are expected to carry the orchestrator's monotonic clock cross-check. Missing
+  or failed cross-check provenance makes the study `uncertain`, because phase-window alignment is
+  exactly what a variance study relies on. A corrected large target-clock offset is acceptable
+  evidence when the monotonic anchor exists; the correction remains visible in the run summaries.
+- The in-band report is provenance too. A report whose workload echo positively contradicts the
+  run label is excluded as `report_workload_mismatch`. Missing runner/workload echo provenance, or
+  two different runner versions inside the supposedly identical population, makes the study
+  `uncertain`; the analyzer does not guess which record is the wrong one. Admitted-run summaries
+  carry the runner and workload echoes, and an experiment result's source carries the bench image
+  when the record provides it, so a dated acceptance record never depends on implicit context.
+
+### Admission integrity beyond EXP01 validation
+
+The comparison validator is intentionally tolerant enough to show partial evidence to a person.
+Acceptance evidence is stricter. A candidate is rejected with a precise code when its telemetry
+timestamps are non-finite or outside the epoch-seconds envelope, when sample time moves backwards,
+when the run or report carries a phase the workload does not define, when phase durations differ
+from the catalog by more than 1% (minimum 1 s) or the catalog phase sequence has a discontinuity
+beyond that tolerance, when the in-band report marks any phase interrupted even while claiming
+completion, when throughput work is negative or malformed, or when values violate the schema's
+sanity envelopes: fan duty 0–100%, fan RPM 0–30000, temperature/target/limit −40–150 °C with
+limit above target, power 0–10000 W. Those bounds are
+unit/range checks, not proof of correctness: the output always carries the explicit
+`unit_semantics_assumed` caveat because, for example, an in-envelope Fahrenheit-as-Celsius mistake
+cannot be detected from the numbers alone.
+
+### Spread and noise-floor margins
+
+For every phase and metric entity present — throughput, per-zone fan duty/RPM, per-class
+temperature, maximum temperature and target/limit pressure, and power where exposed — the analyzer
+reports each admitted run's extracted value, the median, minimum/maximum and peak-to-peak spread.
+Power absent from every run is explicit `no-data` and normal on hardware without power telemetry;
+it is never a failure. Partial metric coverage is `uncertain` or `insufficient_data` by count,
+rather than being silently averaged away.
+
+The noise-floor margin is deliberately the same composition the comparison engine already uses:
+
+```
+margin = max(static experiment.NOISE_FLOOR at the no-op median, observed peak-to-peak spread)
+```
+
+Thus a small measured spread cannot lower a floor below the existing sensor/coarseness floor, and
+a large measured spread raises it. Exactly repeated runs produce `zero_observed_spread: true` but
+still retain the static floor: zero spread in a small sample is not evidence of zero noise. The
+analyzer does not patch or replace `compare_phase`; comparison verdicts remain EXP01's boundary.
+Its margins are dated evidence for revisiting conservative floors and for judging whether a later
+real experiment needs more runs, not a new effectiveness test.
+
+### Load repeatability as a validity signal
+
+Throughput spread is both a noise measurement and a control check. Within the static throughput
+noise floor it is `repeatable`. Above it but no more than 10% peak-to-peak relative to the median
+it is `variable`: the throughput margin rises, and the warning is visible. Beyond 10%, zero
+throughput, or missing throughput evidence in a load workload, the study is `uncertain` because
+the load itself was not demonstrably repeatable; thermal and power spread measured under different
+work is not a noise floor for one fixed load. Runs are not discarded to make throughput look
+repeatable — selection would manufacture the answer.
+
+### Thermal settling and duration evidence
+
+The catalog durations are assessed only qualitatively. For each phase, run and temperature class,
+the analyzer uses exact half-open phase windows, splits the samples into time thirds, medians each
+third, and examines end drift (`final-third median − middle-third median`). End drift no larger
+than 0.5 °C is `appears_settled`; larger drift is `appears_unsettled`. Across runs and classes a
+phase is `appears_adequate`, `appears_inadequate`, `mixed_evidence`, `cannot_assess` or `no-data`.
+The half-degree threshold reflects coarse BMC temperature resolution after median aggregation; it
+is not a precision claim. Sparse or missing temperature data is `cannot_assess`/`no-data`, never
+invented evidence. The analyzer never emits a fitted thermal time constant — `time_constant_s` is
+explicitly null — because these few endpoint-drift observations do not identify one.
+
+### Result contract and acceptance use
+
+`analyze_noop_variance(runs, machine, workload)` handles a flat repeated-run set;
+`analyze_noop_experiment(record)` validates and flattens one product-path no-op experiment record.
+Both return schema `experiment-noop-variance/1`, deterministic JSON through `canonical_json`, with
+one overall outcome:
+
+- `measured` — at least four complete admissible repetitions, cross-checked timing, no blocking
+  integrity uncertainty, and no throughput evidence past the not-repeatable tripwire. Only this
+  outcome has `usable_for_comparison: true`. It certifies the noise-floor evidence's usability, not
+  that every catalog duration was adequate: read each phase's thermal-settling status separately.
+- `uncertain` — enough runs exist, but a blocking validity/provenance issue means the margins are
+  not acceptance-grade noise floors.
+- `insufficient_data` — fewer than four admitted runs. Individual metric rows carry their own
+  `insufficient_data`, `uncertain` or `no-data` status inside every overall outcome.
+- `rejected` — the input is not the requested repeated no-op population at all (wrong change kind,
+  invalid machine/workload context, malformed top-level record).
+
+The dated EXP06 acceptance record should attach the canonical analyzer output, the tested release,
+the run/attempt counts and the owner-coordination record. Even a `measured` study proves only the
+measurement noise and duration evidence stated there; it does not check off EXP06 by itself and it
+says nothing about any optimization change.
+
 ## Safety rules (hard constraints, same spirit as the rest of the hub)
 
 1. **Nothing automatic.** Every boot, power action and change application is an approved proposal

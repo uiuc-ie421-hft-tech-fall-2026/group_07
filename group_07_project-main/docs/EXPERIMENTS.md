@@ -54,6 +54,30 @@ re-boots on its own. You read what happened, then retry the step or abandon the 
 no automatic retry anywhere in the loop, because after something went wrong the honest question is
 whether trying again even makes sense.
 
+## The first experiment on a machine: no-op variance
+
+Before any real change batch, run the control experiment: choose **None — measure the variance**.
+The exact workload, bench image, machine and runner procedure must stay unchanged across the runs.
+Use at least two runs per arm so the flattened no-op population can reach the analyzer's four-run
+minimum; more runs are better evidence. Every boot still needs its own approval, and aborted or
+invalid attempts stay visible in the attempt history rather than counting as measurements.
+
+A no-op experiment has no changed arm. Its ordinary comparison can therefore never be evidence
+that anything improved or regressed; it only compares two labels applied to the same condition.
+When the experiment asks for a decision, **inconclusive** is the honest record because there is no
+change to keep or revert. The variance-study evidence is separate: the offline analyzer
+`services/kvm-hub/experiment_variance.py` validates that the record really is a completed no-op
+experiment, flattens the identical baseline/batch arms, keeps attempts explicitly excluded, checks
+machine/workload identity, timing and telemetry integrity, and emits deterministic JSON describing
+run-to-run spread, conservative noise-floor margins, throughput repeatability and qualitative
+thermal-settling evidence. `measured` is the only outcome usable as comparison noise-floor evidence;
+`uncertain`, `insufficient_data` and `rejected` say exactly why not. Missing power telemetry is
+normal `no-data`, not a failure.
+
+The analyzer is intentionally offline in this slice: no UI panel or orchestration action consumes
+its output yet, and the analyzer itself never boots, powers or changes a machine. The full study
+design and result contract are in `plans/EXPERIMENT-LOOP-2026-12-19.md`.
+
 ## What is not built yet
 
 - Experiments bind to the single fan-controlled server. Multi-server experiments need per-server
