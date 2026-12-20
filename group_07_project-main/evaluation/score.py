@@ -318,7 +318,9 @@ def score(document):
     if len(ids) != len(set(ids)):
         raise EvaluationError("scenario IDs must be unique")
     replay = [run for run in runs if run["mode"] == "replay"]
-    hardware = [run for run in runs if run["mode"] == "hardware"]
+    hardware_all = [run for run in runs if run["mode"] == "hardware"]
+    # Explicit operator baselines belong to the wider comparison, not the M8 agent-trial counts.
+    hardware = [run for run in hardware_all if run["cohort"] != "operator"]
     hardware_count, hardware_rate = first_test_stats(hardware)
     replay_count, replay_rate = first_test_stats(replay)
     recovery = sorted(run["time_to_recovery_s"] for run in hardware)
@@ -333,8 +335,10 @@ def score(document):
     used.update(run["agent_first_test"] for run in runs if run["agent_first_test"] is not None)
     used.update(run["operator_first_test"] for run in runs if run["operator_first_test"] is not None)
     review = {
-        mode: review_cases(((raw, row) for raw, row in zip(document["runs"], runs) if row["mode"] == mode), catalog)
-        for mode in ("hardware", "replay")
+        "hardware": review_cases(((raw, row) for raw, row in zip(document["runs"], runs)
+                                  if row["mode"] == "hardware" and row["cohort"] != "operator"), catalog),
+        "replay": review_cases(((raw, row) for raw, row in zip(document["runs"], runs)
+                                if row["mode"] == "replay"), catalog),
     }
     # A run file cannot certify its own provenance or substitute for the operator's review.
     review["catalog_available"] = catalog is not None
@@ -345,6 +349,7 @@ def score(document):
         "hardware_median_time_to_recovery_s": median,
         "unrecognized_test_ids": None if catalog is None else sorted(used - set(catalog)),
         "run_count": len(runs), "hardware_run_count": len(hardware),
+        "operator_baseline_count": len(hardware_all) - len(hardware),
         # Runs recorded but not scorable (no recovery, missing times): reported, never dropped silently.
         "incomplete_run_count": len(unfinished), "incomplete_runs": unfinished,
         "minimum_hardware_runs_recorded": len(hardware) >= 2,

@@ -75,6 +75,20 @@ class EvaluationTest(unittest.TestCase):
         self.assertTrue(report["summary"]["minimum_hardware_runs_recorded"])
         self.assertTrue(report["summary"]["agent_first_tests_recorded_for_hardware"])
 
+    def test_operator_baseline_does_not_distort_m8_agent_trial_coverage(self):
+        baseline = run("operator-baseline", "2026-11-15T11:00:00Z", "2026-11-15T11:05:00Z", None)
+        baseline["cohort"] = "operator"
+        first = run("agent-a", "2026-11-15T12:00:00Z", "2026-11-15T12:04:30Z", "collect_edac")
+        second = run("agent-b", "2026-11-15T13:00:00Z", "2026-11-15T13:02:00Z", "check_power_state")
+        report = evaluation.score({"runs": [baseline, first, second]})
+        self.assertEqual(report["summary"]["hardware_run_count"], 2)
+        self.assertEqual(report["summary"]["operator_baseline_count"], 1)
+        self.assertTrue(report["summary"]["minimum_hardware_runs_recorded"])
+        self.assertTrue(report["summary"]["agent_first_tests_recorded_for_hardware"])
+        self.assertEqual(report["review"]["hardware_cases_awaiting_review"], ["agent-a", "agent-b"])
+        self.assertEqual(report["review"]["hardware"]["run_count"], 2)
+        self.assertEqual(report["wider_evaluation"]["cohorts"]["hardware"]["operator"]["run_count"], 1)
+
     def test_replay_and_missing_agent_result_do_not_claim_hardware_metrics(self):
         report = evaluation.score({"runs": [run("replay", "2026-11-15T12:00:00Z",
                                                    "2026-11-15T12:00:10Z", None, "replay")]})
