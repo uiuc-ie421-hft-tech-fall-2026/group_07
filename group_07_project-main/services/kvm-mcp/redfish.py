@@ -464,7 +464,7 @@ def read_event_log(client, last=50):
                         events.append(_event(client.get(_id(link_))))
             count = collection.get("Members@odata.count")
             return {"entries": count if isinstance(count, int) and not isinstance(count, bool) else len(members),
-                    "percent_used": None,
+                    "percent_used": None, "source": "redfish",
                     "overflow": None,
                     "last_add_time": events[-1]["date"] if events else None, "events": events, "log": link}
     raise IpmiError("Redfish lists no log service with entries", "unsupported")
@@ -498,8 +498,11 @@ def virtual_media_members(client):
     (after one of the trailing-slash redirects old firmware uses) names another spelling, so the
     next read or write asks for the same device the collection linked. A linked member that cannot
     be read stays in the result as an unavailable device rather than disappearing as an empty one."""
-    owners = client.managers() + client.systems()
-    for owner in owners:
+    def owners():
+        yield from client.managers()
+        yield from client.systems()
+
+    for owner in owners():
         link = _id(owner.get("VirtualMedia"))
         if not link:
             continue
@@ -983,7 +986,8 @@ class RedfishDriver:
         system = self.redfish.system()
         managers = self.redfish.managers()
         manager = managers[0] if managers else {}
-        return {"bmc": {"firmware": manager.get("FirmwareVersion"), "manufacturer": manager.get("Manufacturer"),
+        return {"source": "redfish",
+                "bmc": {"firmware": manager.get("FirmwareVersion"), "manufacturer": manager.get("Manufacturer"),
                         "product": manager.get("Model")},
                 "fru": {key: value for key, value in (
                     ("Product Manufacturer", system.get("Manufacturer")), ("Product Name", system.get("Model")),
