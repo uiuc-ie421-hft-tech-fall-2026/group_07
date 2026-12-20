@@ -283,7 +283,7 @@ test-build-deps:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_makefile_deps
 
 test-playbook:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_playbook
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_playbook test_repair_plan
 
 test-diagnostic-run:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_diagnostic_run
