@@ -762,14 +762,15 @@
 
 <a id="usb07"></a>
 
-- [ ] **USB07 · Assess ACM alongside HID and storage** · P3 · After [USB05](#usb05)
-  - **Open** — [`docs/USB-NCM.md`](../group_07_project-main/docs/USB-NCM.md) · [`scripts/usb_gadget_apply.py`](../group_07_project-main/scripts/usb_gadget_apply.py) → `plan` · [Short card](AGENT-TASKS-2026-12-19.md#usb07)
+- [x] **USB07 · Assess ACM alongside HID and storage** · P3 · After [USB05](#usb05)
+  - **Open** — [`docs/USB-NCM.md`](../group_07_project-main/docs/USB-NCM.md) · [`scripts/usb_gadget_apply.py`](../group_07_project-main/scripts/usb_gadget_apply.py) → `acm_assessment` · [Short card](AGENT-TASKS-2026-12-19.md#usb07)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_usb_gadget_apply.UsbProfilesTest`
   - **Implement** — Design a separate disabled profile in `docs/USB-NCM.md` and prototype the descriptor plan only in `scripts/usb_gadget_apply.py`. Compute endpoint pressure and define authorized console ownership. Do not attach a shell by default.
   - **First step** — Draw a function table for each existing profile. Add the proposed ACM control and data interfaces to a separate preview, accounting for interrupt and bulk endpoints by direction. Report missing controller information as unknown.
   - **Check the result** — Compare with a controller fixture one endpoint short, a fitting fixture and missing descriptor data. Block unsupported plans and show no change to the normal profile, serial login services or gadget binding.
   - **Verify** — `make test-usb-ncm`. Test insufficient endpoints, unsupported function, disabled default and original-profile rollback. Keep serial gadget evidence separate from SOL.
   - **Write up** — Endpoint budget and explicit feasibility decision.
+  - **Offline result · 2026-12-20** — [Issue #234](https://github.com/ShadoHax/ie421fa26/issues/234) at `d80dd39` implements `acm_assessment` and the disabled CLI preview. `full` plus ACM is budgeted at 4 interrupt-IN, 2 interrupt-OUT, 3 bulk-IN and 3 bulk-OUT endpoints under the conservative independent-allocation model. A fitting fixture is only `preview_feasible_hardware_unverified`; a one-endpoint-short fixture is `infeasible_insufficient_endpoints`, an explicit negative is `unsupported_function`, and missing controller/function data is `unknown_hardware_capability`. The preview never attaches a shell, claims USB access as authorization, or treats ACM bytes as SOL evidence; it records the original profile/UDC rollback target without executing it. `make test-usb-ncm` passed 41 tests. No live controller action or hardware feasibility is claimed.
 
 <a id="pin"></a>
 
