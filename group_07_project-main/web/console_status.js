@@ -642,6 +642,7 @@ if (typeof document !== "undefined") {
     // (fan_control) refuse once the flag reads false, so no dead write is ever offered.
     // A null (unknown/failed) answer is never a flip; the first answer only initializes.
     let establishedBmcFlag;
+    let flipBanner = null;
     function bannerOnCapabilityFlip() {
       if (!state.capabilities) return;
       const current = state.capabilities.bmc === true;
@@ -651,7 +652,7 @@ if (typeof document !== "undefined") {
         return;
       }
       if (current === establishedBmcFlag || typeof document.createElement !== "function") return;
-      if (document.getElementById && document.getElementById("capability-flip-banner")) return;
+      if (flipBanner) return;
       const banner = document.createElement("div");
       banner.id = "capability-flip-banner";
       banner.className = "capability-flip-banner";
@@ -669,6 +670,7 @@ if (typeof document !== "undefined") {
       dismiss.addEventListener("click", () => {
         if (banner.remove) banner.remove();
         else banner.hidden = true;
+        flipBanner = null;
         // Dismissal acknowledges this flip: without it the next status poll would recreate the
         // banner while verification still differs from page load. A further flip re-shows it.
         establishedBmcFlag = current;
@@ -677,6 +679,7 @@ if (typeof document !== "undefined") {
       banner.appendChild(reload);
       banner.appendChild(dismiss);
       if (document.body && document.body.appendChild) document.body.appendChild(banner);
+      flipBanner = banner;
     }
 
     function publish() {
