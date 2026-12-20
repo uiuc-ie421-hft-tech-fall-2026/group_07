@@ -1052,10 +1052,11 @@
 
 <a id="par06"></a>
 
-- [ ] **PAR06 · Inspect service availability and session policy** · P1 · After [PAR02](#par02)
+- [x] **PAR06 · Inspect service availability and session policy** · P1 · After [PAR02](#par02)
   - **Implement** — Add read models for HTTP/HTTPS, SSH, iKVM, remote storage, WSMAN, SNMP, web timeout, mouse mode and attach mode. Keep each field independent. Do not add input actions.
   - **Verify** — Fixture tests for disabled service with retained port, unknown enum, absent session page and inconsistent attach state. Ensure no connection secrets reach the UI.
   - **Write up** — Firmware availability and unsupported controls.
+  - **Result · 2026-12-20** — [Issue #141](https://github.com/ShadoHax/ie421fa26/issues/141) adds `service_inventory.py` and a PAR02 `service_session_policy` read. HTTP/HTTPS/SSH/iKVM/remote-storage/WSMAN/SNMP keep independent present/enabled/port triples; disabled services retain their port and absent pages erase nothing. Web-session timeout carries its source; mouse/attach modes are observational only and unknown enums grant no input, attach or viewer permission. SNMP communities and unreviewed fields never pass the allowlist. Fixtures cover the disabled-with-port, absent-page, unknown-enum and secret-redaction cases plus policy denial and capability absence. See [BMC-SERVICE-INVENTORY.md](../group_07_project-main/docs/BMC-SERVICE-INVENTORY.md); no write, deployment or Live status is claimed.
   - [Specific instructions for PAR06](AGENT-TASKS-SPECIFIC-2026-12-19.md#par06)
 
 <a id="par07"></a>

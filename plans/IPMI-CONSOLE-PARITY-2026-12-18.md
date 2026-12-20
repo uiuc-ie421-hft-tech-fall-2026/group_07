@@ -50,14 +50,14 @@ The first slice therefore closes real representation and coverage gaps rather th
 | Virtual CD/DVD network image | **have** | Status/mount/eject exist for X9 ATEN CGI, X10 ATEN `op.cgi`, Redfish standard virtual media, and the older Supermicro OEM Redfish shape, with source allow-listing and audited mutations. UI and MCP both expose it. |
 | Virtual floppy/USB image | **missing** | The product models the CD/DVD use case. It does not implement ATEN floppy image upload/mount semantics. |
 | Java iKVM Virtual Storage streaming | **missing** | The client-streamed virtual-storage protocol is not implemented. The hub's network-share CD path is the supported substitute, not protocol parity. |
-| Virtual Media Attach Mode / remote session settings | **missing** | The product depends on the BMC already permitting virtual media; it cannot inspect or change attach mode or related remote-session settings. |
+| Virtual Media Attach Mode / remote session settings | **partial** | PAR06 ([#141](https://github.com/ShadoHax/ie421fa26/issues/141)) models remote-storage service state and attach mode as independent read-only fields; unknown enums grant no attach permission. No write and no standard Redfish attach-mode source yet. |
 | Alerts / alert destinations | **missing** | ATEN alert tables, test alerts, and deletion are absent. The hub monitor can notify people, but that is a product feature, not BMC alert parity. |
 | Platform event filters/actions (PEF) | **missing** | No event-filter, alert-policy, or action model exists. |
 | Date, time, and NTP | **missing** | No read or write. |
 | LDAP authentication | **missing** | No read or write. |
 | Active Directory authentication | **missing** | No read or write. |
 | RADIUS authentication | **missing** | No read or write. |
-| Mouse mode setting | **missing** | The browser console sends input through the existing ATEN session but cannot read or change absolute/relative/single-mouse configuration. |
+| Mouse mode setting | **partial** | PAR06 ([#141](https://github.com/ShadoHax/ie421fa26/issues/141)) models mouse mode read-only with recognized/unknown/absent qualification; unknown never grants input permission. No write and no evidence-backed firmware source yet. |
 | Network configuration read | **partial** | `get_bmc_network` reads `lan print` plus Supermicro dedicated/shared/failover mode. The first slice expands parsing to IPv4, gateways, VLAN, ARP, authentication/cipher, and lockout fields. IPv6, hostname, DNS, RMCP port, link details, and the web-only network form are not fully modeled. |
 | Network configuration write | **missing** | No static/DHCP, VLAN, DNS, hostname, IPv6, or LAN-interface write exists. |
 | Dynamic DNS | **missing** | No read or write. |
@@ -65,12 +65,12 @@ The first slice therefore closes real representation and coverage gaps rather th
 | SSL certificate inspect/upload | **missing** | No certificate expiry/identity read and no upload. This is one of the clearest remaining operational gaps. |
 | User list | **partial** | IPMI `user list` is modeled. Before this branch it was only embedded in `get_bmc_network`; the slice adds dedicated read-only `get_bmc_users`. It reports IDs, names, channel privilege, callin, link-auth, and IPMI-messaging flags, never passwords. |
 | User add/modify/delete | **missing** | No write path. The ATEN form and IPMI user commands both need careful privilege and password handling before this is safe. |
-| Port/service enable settings | **missing** | HTTP/HTTPS/iKVM/virtual-media/SSH/WSMAN/SNMP ports, service enables, and SSL redirect are not modeled. |
+| Port/service enable settings | **partial** | PAR06 ([#141](https://github.com/ShadoHax/ie421fa26/issues/141)) reads per-service enable/port from Redfish `ManagerNetworkProtocol` offline; each service independent, disabled keeps its port. SSL redirect and writes unmodeled. |
 | IP access control rules | **missing** | No read or write. |
-| SNMP settings | **missing** | No read or write. The LAN parser deliberately omits the SNMP community string even when `lan print` exposes it. |
+| SNMP settings | **partial** | PAR06 ([#141](https://github.com/ShadoHax/ie421fa26/issues/141)) reads SNMP enable/port only; community strings stay excluded. No write. |
 | Fan mode read/set | **have** | Supermicro Standard/Full/Optimal/Heavy I/O and, where offered, PUE are modeled through OEM IPMI commands. The X10 live record includes full/optimal writes with fresh readback and restoration. The sidecar UI offers fan control for the one verified server it manages; there is no direct per-fleet-server fan-mode editor. |
 | Per-zone fan duty read/write | **partial** | X10+ read/write exists through the Supermicro command surface; the X10 live record includes 100% writes to both zones with readback and restoration, but lower manual duty was not tested. X9 has no documented duty readback; the driver reports only what this hub last set. Some X9 firmware refuses the write (`rsp=0x82` on the test board); that refusal is cached and reported as unsupported rather than hidden. |
-| Web session timeout/settings | **missing** | No read or write. |
+| Web session timeout/settings | **partial** | PAR06 ([#141](https://github.com/ShadoHax/ie421fa26/issues/141)) reads web session timeout offline with explicit source; absent session pages erase nothing. No write. |
 | Syslog | **missing** | No read or write. |
 | KCS control | **missing** | No read or write. |
 | SSDP | **missing** | No read or write. |

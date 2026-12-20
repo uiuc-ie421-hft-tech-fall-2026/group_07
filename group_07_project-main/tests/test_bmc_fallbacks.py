@@ -28,6 +28,7 @@ import pcie  # noqa: E402
 import supermicro  # noqa: E402
 import redfish  # noqa: E402
 import server  # noqa: E402
+import service_inventory  # noqa: E402
 import targets  # noqa: E402
 import web  # noqa: E402
 
@@ -84,8 +85,18 @@ def resources():
             "PowerControl": [{"Name": "System Power", "PowerConsumedWatts": 610}]},
         "/redfish/v1/Managers": {"Members": [{"@odata.id": "/redfish/v1/Managers/1"}]},
         "/redfish/v1/Managers/1": {
+            "@odata.id": "/redfish/v1/Managers/1",
             "FirmwareVersion": "5.10", "Manufacturer": "Contoso", "Model": "BMC9",
             "LogServices": {"@odata.id": "/redfish/v1/Managers/1/LogServices"}},
+        "/redfish/v1/Managers/1/NetworkProtocol": {
+            "HTTP": {"ProtocolEnabled": False, "Port": 80},
+            "HTTPS": {"ProtocolEnabled": True, "Port": 443},
+            "SSH": {"ProtocolEnabled": True, "Port": 22},
+            "KVMIP": {"ProtocolEnabled": True, "Port": 5900},
+            "VirtualMedia": {"ProtocolEnabled": False, "Port": 623},
+            "WSMAN": {"ProtocolEnabled": True, "Port": 5985},
+            "SNMP": {"ProtocolEnabled": False, "Port": 161},
+            "SessionTimeout": 1800},
         "/redfish/v1/Managers/1/LogServices": {"Members": [{"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL"}]},
         "/redfish/v1/Managers/1/LogServices/SEL": {
             "Entries": {"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL/Entries"}},
@@ -203,6 +214,38 @@ class RedfishDriverTests(unittest.TestCase):
     def setUp(self):
         self.client = client()
         self.driver = redfish.RedfishDriver(TARGET, client=self.client)
+
+    def test_service_inventory_keeps_each_service_independent(self):
+        result = self.driver.service_inventory()
+        services = result["services"]
+        self.assertEqual((services["http"]["enabled"], services["http"]["port"]), (False, 80))
+        self.assertEqual((services["https"]["enabled"], services["https"]["port"]), (True, 443))
+        self.assertEqual((services["snmp"]["enabled"], services["snmp"]["port"]), (False, 161))
+        self.assertEqual(services["ikvm"]["port"], 5900)
+        self.assertEqual((result["session"]["web_timeout_seconds"], result["session"]["source"]),
+                         (1800, "NetworkProtocol.SessionTimeout"))
+        self.assertNotIn("community", json.dumps(result).lower())
+
+    def test_absent_network_protocol_never_erases_known_service_shape(self):
+        tree = resources()
+        del tree["/redfish/v1/Managers/1/NetworkProtocol"]
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).service_inventory()
+        for service in result["services"].values():
+            self.assertEqual((service["present"], service["enabled"], service["port"]), (False, None, None))
+        self.assertEqual((result["session"]["present"], result["session"]["web_timeout_seconds"]), (False, None))
+
+    def test_unknown_console_enums_grant_no_permissions(self):
+        result = service_inventory.normalize(
+            None, console={"MouseMode": "hyperbolic", "AttachMode": "surprise"})
+        console = result["console"]
+        self.assertEqual((console["mouse_mode"], console["mouse_mode_qualification"]), (None, "unknown_enum"))
+        self.assertEqual((console["attach_mode"], console["attach_mode_qualification"]), (None, "unknown_enum"))
+        self.assertFalse(console["permits_input"])
+        self.assertFalse(console["permits_media_attach"])
+        known = service_inventory.normalize(None, console={"MouseMode": "Absolute", "AttachMode": "attach"})["console"]
+        self.assertEqual((known["mouse_mode"], known["attach_mode"]), ("absolute", "attach"))
+        absent = service_inventory.normalize(None)["console"]
+        self.assertEqual((absent["present"], absent["mouse_mode_qualification"]), (False, "absent"))
 
     def test_sensors_from_thermal_and_power(self):
         sensors = {sensor["name"]: sensor for sensor in self.driver.sensors()}
@@ -387,6 +430,17 @@ class MalformedRedfishTest(unittest.TestCase):
 
 
 class FallbackTests(unittest.TestCase):
+    def test_ipmi_driver_uses_redfish_for_service_inventory_when_present(self):
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
+        result = driver.service_inventory()
+        self.assertEqual(result["services"]["https"]["port"], 443)
+        self.assertTrue(driver.capabilities()["service_inventory"])
+        bare = ipmi.IpmiDriver(TARGET, runner=tool)
+        self.assertFalse(bare.capabilities()["service_inventory"])
+        with self.assertRaises(IpmiError):
+            bare.service_inventory()
+
     def test_unreachable_ipmi_reads_over_redfish(self):
         tool = FakeIpmitool(stderr=UNREACHABLE)
         driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
