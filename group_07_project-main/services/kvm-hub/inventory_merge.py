@@ -53,6 +53,10 @@ def _record_source(record, source, machine=False):
     if machine:
         machine_id = record.get("machine_id") if isinstance(record, dict) else None
         result["machine_id"] = machine_id if isinstance(machine_id, str) else None
+        if isinstance(record, dict):
+            via = record.get("transport", record.get("recorded_by"))
+            if via in ("rescue_nfs", "rescue_iscsi") and via == record.get("recorded_by"):
+                result["transport"] = via
     return result
 
 

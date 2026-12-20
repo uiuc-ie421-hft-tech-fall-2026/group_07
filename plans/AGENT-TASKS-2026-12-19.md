@@ -470,18 +470,20 @@
 
 <a id="disk05"></a>
 
-- [ ] **DISK05 · Transport completed reports off a block-backed rescue** · P1 · After [DISK02](#disk02)
+- [x] **DISK05 · Transport completed reports off a block-backed rescue** · P1 · After [DISK02](#disk02)
   - **Implement** — Design a single-target export of completed inventory, EDAC and clock snapshots from the running rescue to separate staging. Reuse `scripts/import_rescue_inventory.py`, `import_rescue_edac.py` and `import_rescue_clock.py` validation. Start with a manually transferred bounded archive and explicit manifest. Avoid a second mount of the writable LUN.
   - **Verify** — Test a directory fixture with partial, duplicate, cross-target, symlink and oversized entries. Ensure only completed files reach a new staging tree and no source can choose a destination path.
   - **Write up** — Manifest schema, exact transfer boundary and retention procedure.
+  - **Result · 2026-12-20 UTC** — [DISK05 #147](https://github.com/ShadoHax/ie421fa26/issues/147) stages all three reports from one verified iSCSI client in offline tests. [Procedure](../group_07_project-main/docs/INVENTORY.md#manual-iscsi-report-transfer) · [R06](REMOTE-ACCEPTANCE-2026-12-19.md#r06) remains open.
   - [Specific instructions for DISK05](AGENT-TASKS-SPECIFIC-2026-12-19.md#disk05)
 
 <a id="disk06"></a>
 
-- [ ] **DISK06 · Preserve provenance across rescue backends** · P1 · After [DISK05](#disk05)
+- [x] **DISK06 · Preserve provenance across rescue backends** · P1 · After [DISK05](#disk05)
   - **Implement** — Add a validated source distinction in the three importers and downstream readers. Preserve existing `rescue_nfs` history and recognize the approved DISK05 transport explicitly. Extend `tests/test_rescue_t9_pipeline.py` rather than treating an iSCSI image as an NFS directory.
   - **Verify** — `make test-rescue test-inventory test-memory-findings`. Check idempotent retry, order, mismatched machine IDs, stale timestamps and separate inventory/EDAC/clock results.
   - **Write up** — Trace one accepted report from each backend to the UI.
+  - **Result · 2026-12-20 UTC** — [DISK06 #151](https://github.com/ShadoHax/ie421fa26/issues/151) preserves NFS and manual iSCSI transfer provenance in separate report histories. [Procedure](../group_07_project-main/docs/INVENTORY.md#manual-iscsi-report-transfer) · [R06](REMOTE-ACCEPTANCE-2026-12-19.md#r06) remains open.
   - [Specific instructions for DISK06](AGENT-TASKS-SPECIFIC-2026-12-19.md#disk06)
 
 <a id="disk07"></a>

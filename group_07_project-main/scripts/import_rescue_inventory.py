@@ -2,37 +2,22 @@
 """Import completed rescue NFS inventory snapshots into the hub's JSONL store."""
 
 import datetime as dt
-import json
 import os
 from pathlib import Path
 import re
-import stat
 import sys
 
+# These entry points also load by filename in the offline test harness.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rescue_history
 
-SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
+
 FIELDS = {"system": ("vendor", "product", "serial", "uuid"),
           "board": ("vendor", "name", "serial"), "bios": ("version",)}
 
 
-def snapshot(root_fd, machine_id):
-    if not SLUG.fullmatch(machine_id):
-        return None
-    directory = os.open(machine_id, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
-    try:
-        fd = os.open("inventory.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory)
-        try:
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_size > 8192:
-                raise ValueError("snapshot is not a bounded regular file")
-            payload = os.read(fd, 8193)
-            if len(payload) > 8192:
-                raise ValueError("snapshot exceeds 8192 bytes")
-        finally:
-            os.close(fd)
-    finally:
-        os.close(directory)
-    raw = json.loads(payload)
+def validate(raw, machine_id):
     if not isinstance(raw, dict) or raw.get("machine_id") != machine_id or raw.get("source") != "linux_dmi":
         raise ValueError("snapshot identity or source does not match its directory")
     observed = raw.get("observed_at")
@@ -60,65 +45,12 @@ def snapshot(root_fd, machine_id):
     return record
 
 
-def latest_observations(fd, limit):
-    result = {}
-    with os.fdopen(os.dup(fd), "r", encoding="utf-8", errors="replace") as stream:
-        for line in stream:
-            try:
-                record = json.loads(line)
-                machine_id = record.get("machine_id")
-                observed = record.get("observed_at")
-                if isinstance(machine_id, str) and isinstance(observed, str) and observed <= limit:
-                    result[machine_id] = max(observed, result.get(machine_id, ""))
-            except (ValueError, AttributeError):
-                continue
-    return result
+def snapshot(root_fd, machine_id):
+    return rescue_history.snapshot(root_fd, machine_id, "inventory.json", validate)
 
 
 def import_snapshots(export, store):
-    # A target whose clock runs far ahead must not lock out its own later, correct snapshots.
-    limit = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    root_fd = os.open(export, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        candidates = sorted(name for name in os.listdir(root_fd) if SLUG.fullmatch(name))
-        if len(candidates) > 1000:
-            raise ValueError("too many rescue target directories")
-        store_fd = os.open(store, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-        try:
-            if not stat.S_ISREG(os.fstat(store_fd).st_mode):
-                raise ValueError("inventory store is not a regular file")
-            latest = latest_observations(store_fd, limit)
-            imported = 0
-            for name in candidates:
-                try:
-                    record = snapshot(root_fd, name)
-                except FileNotFoundError:
-                    continue
-                except Exception as exc:  # one bad file (even deeply nested JSON) skips only its target
-                    print(f"Skipping {name}: {exc}", file=sys.stderr)
-                    continue
-                if record is None:
-                    continue
-                if record["observed_at"] > limit:
-                    print(f"Skipping {name}: observed_at {record['observed_at']} is more than a day ahead "
-                          "of this hub's clock", file=sys.stderr)
-                    continue
-                if record["observed_at"] <= latest.get(name, ""):
-                    print(f"Skipping {name}: not newer than stored", file=sys.stderr)
-                    continue
-                record["recorded_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                record["recorded_by"] = "rescue_nfs"
-                line = (json.dumps(record, separators=(",", ":")) + "\n").encode()
-                if os.write(store_fd, line) != len(line):
-                    raise OSError("short inventory store write")
-                os.fsync(store_fd)
-                latest[name] = record["observed_at"]
-                imported += 1
-            return imported
-        finally:
-            os.close(store_fd)
-    finally:
-        os.close(root_fd)
+    return rescue_history.import_nfs(export, store, snapshot)
 
 
 if __name__ == "__main__":

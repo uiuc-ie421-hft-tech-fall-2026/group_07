@@ -180,6 +180,11 @@ Browser calls under `/api/bmc` go to kvm-web (auth), which proxies to `kvm-bmc` 
 | POST | `/api/inventory/report` | **Boot-net bearer** (below), not session cookie |
 | PATCH | `/api/inventory/:id` | labels |
 
+Rescue inventory, EDAC and clock observations keep their Linux collector in
+`source`. New automated imports include `transport` equal to `rescue_nfs`
+or `rescue_iscsi`, matching `recorded_by`. Older, manual and boot reports
+may omit it. See [transport history](../group_07_project-main/docs/INVENTORY.md#trace-the-transport).
+
 ---
 
 ## Diagnostics (Feature 8)
