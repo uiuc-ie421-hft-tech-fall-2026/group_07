@@ -22,6 +22,7 @@
     "destinations": [
       {
         "acknowledge": "unacknowledged",
+        "channel": 1,
         "configured": false,
         "duplicate": false,
         "empty": true,
@@ -37,6 +38,7 @@
       },
       {
         "acknowledge": "unacknowledged",
+        "channel": 1,
         "configured": true,
         "duplicate": false,
         "empty": false,
@@ -203,6 +205,7 @@
     "destinations": [
       {
         "acknowledge": "unacknowledged",
+        "channel": 1,
         "configured": false,
         "duplicate": false,
         "empty": true,
@@ -218,6 +221,7 @@
       },
       {
         "acknowledge": "unacknowledged",
+        "channel": 1,
         "configured": true,
         "duplicate": false,
         "empty": false,
