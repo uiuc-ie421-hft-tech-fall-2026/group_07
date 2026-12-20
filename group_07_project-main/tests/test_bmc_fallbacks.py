@@ -28,6 +28,7 @@ import pcie  # noqa: E402
 import supermicro  # noqa: E402
 import redfish  # noqa: E402
 import server  # noqa: E402
+import storage_inventory  # noqa: E402
 import threshold_inventory  # noqa: E402
 import targets  # noqa: E402
 import web  # noqa: E402
@@ -295,6 +296,60 @@ class RedfishDriverTests(unittest.TestCase):
         self.assertEqual(names, {"Real"})
         self.assertEqual(len(result["records"]), 6)
 
+    @staticmethod
+    def _storage_tree():
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
+        tree["/redfish/v1/Systems/1/Storage"] = {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/Storage/RAID0"}]}
+        tree["/redfish/v1/Systems/1/Storage/RAID0"] = {
+            "@odata.id": "/redfish/v1/Systems/1/Storage/RAID0",
+            "Id": "RAID0", "Name": "RAID Controller",
+            "Status": {"Health": "OK", "State": "Enabled"},
+            "StorageControllers": [{
+                "Id": "sc0", "Name": "Embedded RAID", "SpeedGbps": 12,
+                "FirmwareVersion": "1.0", "Status": {"Health": "OK", "State": "Enabled"},
+                "Identifiers": [{"DurableName": "ctl-fixture"}]}],
+            "Volumes": [
+                {"Id": "v0", "Name": "System volume", "RAIDType": "RAID1", "CapacityBytes": 0,
+                 "Status": {"Health": "OK", "State": "Enabled"}},
+                {"Id": "v1", "Name": "Data volume", "RAIDType": "RAID10",
+                 "Status": {"Health": "Warning", "State": "Enabled"}}],
+            "Drives": [
+                {"Id": "d0", "Name": "Bay 0", "CapacityBytes": 960000000000, "Protocol": "SAS",
+                 "MediaType": "SSD", "Status": {"Health": "OK", "State": "Enabled"}},
+                {"Id": "d1", "Name": "Bay 1", "CapacityBytes": 960000000000, "Protocol": "SAS",
+                 "MediaType": "SSD", "Status": {"Health": "Critical", "State": "StandbyOffline"}}],
+        }
+        return tree
+
+    def test_storage_inventory_distinguishes_zero_missing_and_inactive(self):
+        result = redfish.RedfishDriver(TARGET, client=client(self._storage_tree())).storage_inventory()
+        self.assertEqual((result["controller_count"], result["volume_count"], result["drive_count"]), (1, 2, 2))
+        zero_volume = next(v for v in result["volumes"] if v["volume_id"] == "v0")
+        self.assertEqual((zero_volume["capacity_bytes"], zero_volume["capacity_known"]), (0, True))
+        unknown_volume = next(v for v in result["volumes"] if v["volume_id"] == "v1")
+        self.assertEqual((unknown_volume["capacity_bytes"], unknown_volume["capacity_known"]), (None, False))
+        inactive = next(d for d in result["drives"] if d["drive_id"] == "d1")
+        self.assertEqual((inactive["active"], inactive["state"], inactive["present"]), (False, "StandbyOffline", True))
+        active = next(d for d in result["drives"] if d["drive_id"] == "d0")
+        self.assertEqual((active["active"], active["capacity_bytes"]), (True, 960000000000))
+        self.assertEqual(result["inactive_drive_count"], 1)
+        controller = result["controllers"][0]
+        self.assertEqual((controller["controller_id"], controller["speed_gbps"]), ("sc0", 12))
+
+    def test_empty_storage_collection_is_empty_inventory_not_missing(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Storage"] = {"@odata.id": "/redfish/v1/Systems/1/Storage"}
+        tree["/redfish/v1/Systems/1/Storage"] = {"Members": []}
+        result = redfish.RedfishDriver(TARGET, client=client(tree)).storage_inventory()
+        self.assertEqual((result["controller_count"], result["drive_count"]), (0, 0))
+
+    def test_missing_storage_surface_is_unsupported(self):
+        with self.assertRaises(IpmiError) as caught:
+            self.driver.storage_inventory()
+        self.assertEqual(caught.exception.kind, "unsupported")
+
     def test_sensors_from_thermal_and_power(self):
         sensors = {sensor["name"]: sensor for sensor in self.driver.sensors()}
         self.assertEqual(sensors["CPU1 Temp"]["value"], 48)
@@ -488,6 +543,15 @@ class FallbackTests(unittest.TestCase):
         self.assertFalse(bare.capabilities()["threshold_inventory"])
         with self.assertRaises(IpmiError):
             bare.threshold_inventory()
+
+    def test_ipmi_driver_uses_redfish_for_storage_inventory_when_present(self):
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        tree_driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client(RedfishDriverTests._storage_tree()))
+        self.assertTrue(tree_driver.capabilities()["storage_inventory"])
+        bare = ipmi.IpmiDriver(TARGET, runner=tool)
+        self.assertFalse(bare.capabilities()["storage_inventory"])
+        with self.assertRaises(IpmiError):
+            bare.storage_inventory()
 
     def test_unreachable_ipmi_reads_over_redfish(self):
         tool = FakeIpmitool(stderr=UNREACHABLE)
