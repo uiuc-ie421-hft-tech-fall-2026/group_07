@@ -1,0 +1,14 @@
+{
+  "QRG-1702.pdf": {
+    "sha256": "c0a6f295275b509da230c46959078c3047cf58f61fb521d0e4b7e5646ced0d5b",
+    "bytes": 924665
+  },
+  "BPN-SAS-815TQ.pdf": {
+    "sha256": "f138d7b5da1f682a6b71621e17bd5c21a3723d7b7d5e289e79a8a9b448a987e9",
+    "bytes": 667306
+  },
+  "oem_rear.jpg": {
+    "sha256": "1854c8da162e5bfd1d3e84943b2b962ce463059a8d75f38825d5ebe3555c3dbe",
+    "bytes": 64467
+  }
+}

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="858" height="885" viewBox="0 0 858 885">
+<rect width="858" height="885" fill="#f6f8fb"/>
+<style>text{font-family:Arial,sans-serif;fill:#172d42}.s{font-size:11px}.m{font-size:14px}.t{font-size:20px;font-weight:bold}</style>
+<text x="24" y="32" class="t">2U floor plan, upper deck (rear shelf)</text>
+<text x="24" y="54" class="m">top view, FRONT at the bottom · envelopes are allocations</text>
+<rect x="40" y="90" width="548.0" height="735.5" fill="#eef2f5" stroke="#172d42"/>
+<rect x="56.2" y="90.5" width="275.0" height="175.0" fill="#3b6e8f" fill-opacity="0.18" stroke="#3b6e8f"/>
+<text x="60.2" y="104.5" class="s">24-port GbE switch board</text>
+<text x="60.2" y="117.5" class="s">h 35 @z45</text>
+<rect x="77.5" y="275.5" width="56.2" height="25.0" fill="#c0392b" fill-opacity="0.18" stroke="#c0392b"/>
+<text x="81.5" y="289.5" class="s">12 V to switch rail</text>
+<text x="81.5" y="302.5" class="s">h 15 @z45</text>
+<rect x="40.0" y="90.0" width="548.0" height="223.0" fill="#b7c0c8" fill-opacity="0.35" stroke="#b7c0c8"/>
+<rect x="130.0" y="806.8" width="7.5" height="15.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="142.5" y="806.8" width="7.5" height="15.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="155.0" y="806.8" width="7.5" height="15.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="167.5" y="806.8" width="7.5" height="15.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="556.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="526.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="496.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="466.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="436.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="406.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="376.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="346.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<text x="314" y="844" class="m" text-anchor="middle">FRONT</text>
+<text x="314" y="82" class="m" text-anchor="middle">REAR</text>
+<rect x="612.025" y="90" width="14" height="14" fill="#2d6fbc" fill-opacity="0.35" stroke="#2d6fbc"/>
+<text x="632.025" y="102" class="s">vga</text>
+<rect x="612.025" y="112" width="14" height="14" fill="#17836c" fill-opacity="0.35" stroke="#17836c"/>
+<text x="632.025" y="124" class="s">usb</text>
+<rect x="612.025" y="134" width="14" height="14" fill="#9462b4" fill-opacity="0.35" stroke="#9462b4"/>
+<text x="632.025" y="146" class="s">compute</text>
+<rect x="612.025" y="156" width="14" height="14" fill="#bf7425" fill-opacity="0.35" stroke="#bf7425"/>
+<text x="632.025" y="168" class="s">bmc</text>
+<rect x="612.025" y="178" width="14" height="14" fill="#c0392b" fill-opacity="0.35" stroke="#c0392b"/>
+<text x="632.025" y="190" class="s">power</text>
+<rect x="612.025" y="200" width="14" height="14" fill="#3b6e8f" fill-opacity="0.35" stroke="#3b6e8f"/>
+<text x="632.025" y="212" class="s">switch</text>
+<rect x="612.025" y="222" width="14" height="14" fill="#9aa5b1" fill-opacity="0.35" stroke="#9aa5b1"/>
+<text x="632.025" y="234" class="s">spare</text>
+<rect x="612.025" y="244" width="14" height="14" fill="#b7c0c8" fill-opacity="0.35" stroke="#b7c0c8"/>
+<text x="632.025" y="256" class="s">sheet</text>
+<rect x="612.025" y="266" width="14" height="14" fill="#566c82" fill-opacity="0.35" stroke="#566c82"/>
+<text x="632.025" y="278" class="s">panel</text>
+<text x="40" y="871" class="s">inner 438.4 x 588.4 mm, clear height 86.5 mm</text>
+</svg>

@@ -1,0 +1,50 @@
+part,order,bend,direction,outside_flange_mm,clamp_edge_from_flange_edge_mm,check_after_bend
+S01_floor_pan,1,W flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S01_floor_pan,2,E flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S04_side_skin_L,1,N flange,UP,4.0,4.21 = base-side edge of the slot row,flange outside = 4.00 +/-0.3
+S04_side_skin_R,1,N flange,DOWN,4.0,4.21 = base-side edge of the slot row,flange outside = 4.00 +/-0.3
+S05_lid,1,S flange,DOWN,3.97,4.18 = base-side edge of the slot row,flange outside = 3.97 +/-0.3
+S05_lid,2,W flange,DOWN,10.0,10.21 = base-side edge of the slot row,flange outside = 10.00 +/-0.3
+S05_lid,3,E flange,DOWN,10.0,10.21 = base-side edge of the slot row,flange outside = 10.00 +/-0.3
+S06_rear_panel,1,W flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S06_rear_panel,2,E flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S07_front_band,1,N flange,DOWN,15.0,15.21 = base-side edge of the slot row,flange outside = 15.00 +/-0.3
+S07_front_band,2,S flange,DOWN,24.0,24.21 = base-side edge of the slot row,flange outside = 24.00 +/-0.3
+S08_cage_roof,1,N flange,UP,8.0,8.21 = base-side edge of the slot row,flange outside = 8.00 +/-0.3
+S08_cage_roof,2,W flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S08_cage_roof,3,E flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S10_divider_outer_L,0,lanced tabs (all),TAB_+N/-N layers,2.0,pliers on the uncut side,tab top on its row height; straightedge along each row
+S10_divider_outer_L,98,top tabs,"fold flat over the sheet they pass, at assembly",,pliers,"tight, no gap"
+S10_divider_outer_L,99,bottom tabs,"fold flat under the floor, at assembly",,pliers,"tight, no gap"
+S09_divider_inner_1,0,lanced tabs (all),TAB_+N/-N layers,2.0,pliers on the uncut side,tab top on its row height; straightedge along each row
+S09_divider_inner_1,98,top tabs,"fold flat over the sheet they pass, at assembly",,pliers,"tight, no gap"
+S09_divider_inner_1,99,bottom tabs,"fold flat under the floor, at assembly",,pliers,"tight, no gap"
+S09_divider_inner_2,0,lanced tabs (all),TAB_+N/-N layers,2.0,pliers on the uncut side,tab top on its row height; straightedge along each row
+S09_divider_inner_2,98,top tabs,"fold flat over the sheet they pass, at assembly",,pliers,"tight, no gap"
+S09_divider_inner_2,99,bottom tabs,"fold flat under the floor, at assembly",,pliers,"tight, no gap"
+S09_divider_inner_3,0,lanced tabs (all),TAB_+N/-N layers,2.0,pliers on the uncut side,tab top on its row height; straightedge along each row
+S09_divider_inner_3,98,top tabs,"fold flat over the sheet they pass, at assembly",,pliers,"tight, no gap"
+S09_divider_inner_3,99,bottom tabs,"fold flat under the floor, at assembly",,pliers,"tight, no gap"
+S11_divider_outer_R,0,lanced tabs (all),TAB_+N/-N layers,2.0,pliers on the uncut side,tab top on its row height; straightedge along each row
+S11_divider_outer_R,98,top tabs,"fold flat over the sheet they pass, at assembly",,pliers,"tight, no gap"
+S11_divider_outer_R,99,bottom tabs,"fold flat under the floor, at assembly",,pliers,"tight, no gap"
+S12_fan_wall,1,N flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S12_fan_wall,99,bottom tabs,"fold flat under the floor, at assembly",,pliers,"tight, no gap"
+S13_PSU_divider,98,top tabs,"fold flat over the sheet they pass, at assembly",,pliers,"tight, no gap"
+S18_PSU_guide_R,98,top tabs,"fold flat over the sheet they pass, at assembly",,pliers,"tight, no gap"
+S14_PSU_cage_top,1,E flange,DOWN,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S14_PSU_cage_top,2,W flange,DOWN,44.53,44.74 = base-side edge of the slot row,flange outside = 44.53 +/-0.3
+S15_BP_clip,1,all (small part),see DXF,,"vise, smooth jaws",against the drawing
+FIT:T01_test_divider_left,0,lanced tabs (all),TAB_+N/-N layers,2.0,pliers on the uncut side,tab top on its row height; straightedge along each row
+FIT:T01_test_divider_left,98,top tabs,"fold flat over the sheet they pass, at assembly",,pliers,"tight, no gap"
+FIT:T01_test_divider_left,99,bottom tabs,"fold flat under the floor, at assembly",,pliers,"tight, no gap"
+FIT:T02_test_divider_right,0,lanced tabs (all),TAB_+N/-N layers,2.0,pliers on the uncut side,tab top on its row height; straightedge along each row
+FIT:T02_test_divider_right,98,top tabs,"fold flat over the sheet they pass, at assembly",,pliers,"tight, no gap"
+FIT:T02_test_divider_right,99,bottom tabs,"fold flat under the floor, at assembly",,pliers,"tight, no gap"
+FIT:T03_test_base,1,W flange,DOWN,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+FIT:T03_test_base,2,E flange,DOWN,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+FIT:T04_test_top_tie,1,W flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+FIT:T04_test_top_tie,2,E flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+FIT:T05_bend_coupon_1-32,1,N flange,UP,15.0,15.21 = base-side edge of the slot row,flange outside = 15.00 +/-0.3
+FIT:T08_bend_coupon_4mm_lip,1,N flange,UP,4.0,4.21 = base-side edge of the slot row,flange outside = 4.00 +/-0.3
+FIT:T06_bend_coupon_1-64,1,N flange,UP,15.0,15.10 = base-side edge of the slot row,flange outside = 15.00 +/-0.3

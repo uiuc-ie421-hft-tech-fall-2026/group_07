@@ -1,0 +1,3 @@
+reference/*
+!reference/manifest.json
+__pycache__/

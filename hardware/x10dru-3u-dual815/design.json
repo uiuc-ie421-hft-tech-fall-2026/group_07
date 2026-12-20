@@ -1,0 +1,12 @@
+{
+  "revision": "B review - grille/enclosure corrected; mechanical support incomplete",
+  "units": "mm",
+  "body": {"width":445.0,"depth":730.0,"height":132.0,"sheet":0.396875,"angle_leg":19.05,"angle_wall":3.175},
+  "motherboard": {"width":431.8,"depth":426.72,"rear_y":722.0,"tray_z":3.571875,"tray_layers":2,"standoff":4.0,"pcb_thickness_assumed":1.6,"ihs_above_pcb_assumed":8.0,"mount_holes":[],"outline_measured":false},
+  "cooler": {"model":"NH-D9DX i4 3U","width":95.0,"depth":95.0,"height":110.0,"centres_preview_only":[[127,380],[327,380]]},
+  "fan": {"model":"NF-A12x25 PWM","count":3,"width":120.0,"depth_with_pads":27.0,"hole_pitch":105.0,"panel_y":230.0,"centre_z":66.0,"centres_x":[91.0,222.5,354.0]},
+  "drive": {"width_max":101.85,"depth_max":147.0,"height_max":26.11,"side_hole_z":6.35,"side_holes_from_front":[28.5,130.1]},
+  "cage": {"x":6.6,"width":431.8,"lane_pitch_nominal_unverified":107.95,"shelf_y":12.0,"shelf_depth":170.0,"shelf_z":[20.0,70.0],"shelf_layers":2,"sled_width":106.9,"sled_depth":161.0,"sled_front_y":12.0,"bp_pcb_y_nominal":177.0,"bp_width_nominal":428.0,"bp_height_nominal":38.0,"bp_holes":[],"connector_centres":[],"bp_measured":false},
+  "rear": {"datum":"x increases left-to-right looking at REAR; y increases front-to-rear; z up","lower_insert_height":52.0,"factory_port_shapes":[],"factory_riser_mounts":[],"psu_latch_shapes":[],"measured":false},
+  "release": {"fabrication":false,"reason":"Exact motherboard hole map, backplane connector/mount dimensions, rear apertures, PSU guides/latch/stop, riser brackets and cooler locations require hardware measurements. No supplier mechanical drawings for these interfaces were found."}
+}

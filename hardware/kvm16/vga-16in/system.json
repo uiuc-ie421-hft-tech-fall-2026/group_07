@@ -1,0 +1,2453 @@
+{
+  "title": "16:1 VGA switcher - modular no-ESD prototype",
+  "revision": "M1 DRAFT",
+  "module_project": "../../vga-switcher/4in-no-esd/vga4.kicad_pro",
+  "module_board": "../../vga-switcher/4in-no-esd/vga4.kicad_pcb",
+  "module_design": "../../vga-switcher/4in-no-esd/design.json",
+  "module_board_sha256": "52ce189a9a6fb53183d170477fe5ba7fd3cee803b658aa3d145860aa5eff131b",
+  "module_design_sha256": "8892335bfb738ee52b0de86b1feb7191a31a808a3f848f4581f672670b7394b3",
+  "modules": [
+    {
+      "id": "B1",
+      "role": "input_bank",
+      "input_ports": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "select_a": "S0",
+      "select_b": "S1",
+      "enable": "EN_B1"
+    },
+    {
+      "id": "B2",
+      "role": "input_bank",
+      "input_ports": [
+        5,
+        6,
+        7,
+        8
+      ],
+      "select_a": "S0",
+      "select_b": "S1",
+      "enable": "EN_B2"
+    },
+    {
+      "id": "B3",
+      "role": "input_bank",
+      "input_ports": [
+        9,
+        10,
+        11,
+        12
+      ],
+      "select_a": "S0",
+      "select_b": "S1",
+      "enable": "EN_B3"
+    },
+    {
+      "id": "B4",
+      "role": "input_bank",
+      "input_ports": [
+        13,
+        14,
+        15,
+        16
+      ],
+      "select_a": "S0",
+      "select_b": "S1",
+      "enable": "EN_B4"
+    },
+    {
+      "id": "M1",
+      "role": "final_selector",
+      "input_ports": [],
+      "select_a": "S2",
+      "select_b": "S3",
+      "enable": "EN_OUT"
+    }
+  ],
+  "external_input_count": 16,
+  "external_output_count": 1,
+  "signal_pins": {
+    "1": "R",
+    "2": "G",
+    "3": "B",
+    "12": "SDA",
+    "13": "HS",
+    "14": "VS",
+    "15": "SCL"
+  },
+  "ground_pins": [
+    5,
+    6,
+    7,
+    8,
+    10,
+    16
+  ],
+  "gpio_count": 9,
+  "esd_clamps": false,
+  "edid_mode": "Selected source only; select before boot/reset; qualify on actual server BMC/VGA",
+  "chassis_preference": "Dedicated 1U preferred; 2U fallback",
+  "usb_requirement": {
+    "host_count": 16,
+    "location": "Rear",
+    "connection": "Captive USB-A male leads",
+    "functions": [
+      "keyboard",
+      "mouse",
+      "virtual_media"
+    ],
+    "selection": "Same server as VGA",
+    "implementation_status": "NOT IMPLEMENTED: USB selector schematic, PCB, power isolation and controller pending",
+    "electrically_verified": false
+  },
+  "board_envelope_mm": [
+    300,
+    425
+  ],
+  "reserved_internal_floor_mm": [
+    330,
+    500
+  ],
+  "mechanical_status": "PROVISIONAL: awaiting chassis and cable-hood dimensions",
+  "fabrication_release": false,
+  "harnesses": [
+    {
+      "id": "HIN01",
+      "source": "IN01",
+      "target": "B1.J1",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN01.1",
+          "target": "B1.J1.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN01.2",
+          "target": "B1.J1.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN01.3",
+          "target": "B1.J1.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN01.5",
+          "target": "B1.J1.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN01.6",
+          "target": "B1.J1.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN01.7",
+          "target": "B1.J1.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN01.8",
+          "target": "B1.J1.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN01.10",
+          "target": "B1.J1.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN01.12",
+          "target": "B1.J1.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN01.13",
+          "target": "B1.J1.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN01.14",
+          "target": "B1.J1.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN01.15",
+          "target": "B1.J1.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN01.16",
+          "target": "B1.J1.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN02",
+      "source": "IN02",
+      "target": "B1.J2",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN02.1",
+          "target": "B1.J2.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN02.2",
+          "target": "B1.J2.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN02.3",
+          "target": "B1.J2.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN02.5",
+          "target": "B1.J2.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN02.6",
+          "target": "B1.J2.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN02.7",
+          "target": "B1.J2.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN02.8",
+          "target": "B1.J2.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN02.10",
+          "target": "B1.J2.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN02.12",
+          "target": "B1.J2.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN02.13",
+          "target": "B1.J2.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN02.14",
+          "target": "B1.J2.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN02.15",
+          "target": "B1.J2.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN02.16",
+          "target": "B1.J2.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN03",
+      "source": "IN03",
+      "target": "B1.J3",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN03.1",
+          "target": "B1.J3.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN03.2",
+          "target": "B1.J3.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN03.3",
+          "target": "B1.J3.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN03.5",
+          "target": "B1.J3.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN03.6",
+          "target": "B1.J3.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN03.7",
+          "target": "B1.J3.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN03.8",
+          "target": "B1.J3.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN03.10",
+          "target": "B1.J3.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN03.12",
+          "target": "B1.J3.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN03.13",
+          "target": "B1.J3.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN03.14",
+          "target": "B1.J3.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN03.15",
+          "target": "B1.J3.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN03.16",
+          "target": "B1.J3.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN04",
+      "source": "IN04",
+      "target": "B1.J4",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN04.1",
+          "target": "B1.J4.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN04.2",
+          "target": "B1.J4.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN04.3",
+          "target": "B1.J4.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN04.5",
+          "target": "B1.J4.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN04.6",
+          "target": "B1.J4.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN04.7",
+          "target": "B1.J4.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN04.8",
+          "target": "B1.J4.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN04.10",
+          "target": "B1.J4.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN04.12",
+          "target": "B1.J4.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN04.13",
+          "target": "B1.J4.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN04.14",
+          "target": "B1.J4.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN04.15",
+          "target": "B1.J4.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN04.16",
+          "target": "B1.J4.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN05",
+      "source": "IN05",
+      "target": "B2.J1",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN05.1",
+          "target": "B2.J1.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN05.2",
+          "target": "B2.J1.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN05.3",
+          "target": "B2.J1.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN05.5",
+          "target": "B2.J1.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN05.6",
+          "target": "B2.J1.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN05.7",
+          "target": "B2.J1.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN05.8",
+          "target": "B2.J1.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN05.10",
+          "target": "B2.J1.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN05.12",
+          "target": "B2.J1.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN05.13",
+          "target": "B2.J1.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN05.14",
+          "target": "B2.J1.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN05.15",
+          "target": "B2.J1.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN05.16",
+          "target": "B2.J1.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN06",
+      "source": "IN06",
+      "target": "B2.J2",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN06.1",
+          "target": "B2.J2.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN06.2",
+          "target": "B2.J2.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN06.3",
+          "target": "B2.J2.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN06.5",
+          "target": "B2.J2.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN06.6",
+          "target": "B2.J2.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN06.7",
+          "target": "B2.J2.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN06.8",
+          "target": "B2.J2.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN06.10",
+          "target": "B2.J2.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN06.12",
+          "target": "B2.J2.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN06.13",
+          "target": "B2.J2.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN06.14",
+          "target": "B2.J2.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN06.15",
+          "target": "B2.J2.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN06.16",
+          "target": "B2.J2.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN07",
+      "source": "IN07",
+      "target": "B2.J3",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN07.1",
+          "target": "B2.J3.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN07.2",
+          "target": "B2.J3.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN07.3",
+          "target": "B2.J3.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN07.5",
+          "target": "B2.J3.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN07.6",
+          "target": "B2.J3.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN07.7",
+          "target": "B2.J3.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN07.8",
+          "target": "B2.J3.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN07.10",
+          "target": "B2.J3.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN07.12",
+          "target": "B2.J3.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN07.13",
+          "target": "B2.J3.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN07.14",
+          "target": "B2.J3.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN07.15",
+          "target": "B2.J3.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN07.16",
+          "target": "B2.J3.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN08",
+      "source": "IN08",
+      "target": "B2.J4",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN08.1",
+          "target": "B2.J4.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN08.2",
+          "target": "B2.J4.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN08.3",
+          "target": "B2.J4.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN08.5",
+          "target": "B2.J4.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN08.6",
+          "target": "B2.J4.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN08.7",
+          "target": "B2.J4.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN08.8",
+          "target": "B2.J4.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN08.10",
+          "target": "B2.J4.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN08.12",
+          "target": "B2.J4.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN08.13",
+          "target": "B2.J4.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN08.14",
+          "target": "B2.J4.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN08.15",
+          "target": "B2.J4.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN08.16",
+          "target": "B2.J4.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN09",
+      "source": "IN09",
+      "target": "B3.J1",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN09.1",
+          "target": "B3.J1.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN09.2",
+          "target": "B3.J1.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN09.3",
+          "target": "B3.J1.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN09.5",
+          "target": "B3.J1.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN09.6",
+          "target": "B3.J1.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN09.7",
+          "target": "B3.J1.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN09.8",
+          "target": "B3.J1.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN09.10",
+          "target": "B3.J1.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN09.12",
+          "target": "B3.J1.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN09.13",
+          "target": "B3.J1.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN09.14",
+          "target": "B3.J1.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN09.15",
+          "target": "B3.J1.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN09.16",
+          "target": "B3.J1.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN10",
+      "source": "IN10",
+      "target": "B3.J2",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN10.1",
+          "target": "B3.J2.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN10.2",
+          "target": "B3.J2.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN10.3",
+          "target": "B3.J2.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN10.5",
+          "target": "B3.J2.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN10.6",
+          "target": "B3.J2.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN10.7",
+          "target": "B3.J2.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN10.8",
+          "target": "B3.J2.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN10.10",
+          "target": "B3.J2.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN10.12",
+          "target": "B3.J2.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN10.13",
+          "target": "B3.J2.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN10.14",
+          "target": "B3.J2.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN10.15",
+          "target": "B3.J2.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN10.16",
+          "target": "B3.J2.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN11",
+      "source": "IN11",
+      "target": "B3.J3",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN11.1",
+          "target": "B3.J3.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN11.2",
+          "target": "B3.J3.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN11.3",
+          "target": "B3.J3.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN11.5",
+          "target": "B3.J3.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN11.6",
+          "target": "B3.J3.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN11.7",
+          "target": "B3.J3.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN11.8",
+          "target": "B3.J3.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN11.10",
+          "target": "B3.J3.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN11.12",
+          "target": "B3.J3.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN11.13",
+          "target": "B3.J3.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN11.14",
+          "target": "B3.J3.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN11.15",
+          "target": "B3.J3.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN11.16",
+          "target": "B3.J3.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN12",
+      "source": "IN12",
+      "target": "B3.J4",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN12.1",
+          "target": "B3.J4.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN12.2",
+          "target": "B3.J4.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN12.3",
+          "target": "B3.J4.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN12.5",
+          "target": "B3.J4.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN12.6",
+          "target": "B3.J4.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN12.7",
+          "target": "B3.J4.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN12.8",
+          "target": "B3.J4.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN12.10",
+          "target": "B3.J4.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN12.12",
+          "target": "B3.J4.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN12.13",
+          "target": "B3.J4.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN12.14",
+          "target": "B3.J4.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN12.15",
+          "target": "B3.J4.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN12.16",
+          "target": "B3.J4.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN13",
+      "source": "IN13",
+      "target": "B4.J1",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN13.1",
+          "target": "B4.J1.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN13.2",
+          "target": "B4.J1.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN13.3",
+          "target": "B4.J1.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN13.5",
+          "target": "B4.J1.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN13.6",
+          "target": "B4.J1.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN13.7",
+          "target": "B4.J1.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN13.8",
+          "target": "B4.J1.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN13.10",
+          "target": "B4.J1.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN13.12",
+          "target": "B4.J1.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN13.13",
+          "target": "B4.J1.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN13.14",
+          "target": "B4.J1.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN13.15",
+          "target": "B4.J1.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN13.16",
+          "target": "B4.J1.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN14",
+      "source": "IN14",
+      "target": "B4.J2",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN14.1",
+          "target": "B4.J2.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN14.2",
+          "target": "B4.J2.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN14.3",
+          "target": "B4.J2.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN14.5",
+          "target": "B4.J2.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN14.6",
+          "target": "B4.J2.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN14.7",
+          "target": "B4.J2.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN14.8",
+          "target": "B4.J2.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN14.10",
+          "target": "B4.J2.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN14.12",
+          "target": "B4.J2.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN14.13",
+          "target": "B4.J2.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN14.14",
+          "target": "B4.J2.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN14.15",
+          "target": "B4.J2.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN14.16",
+          "target": "B4.J2.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN15",
+      "source": "IN15",
+      "target": "B4.J3",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN15.1",
+          "target": "B4.J3.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN15.2",
+          "target": "B4.J3.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN15.3",
+          "target": "B4.J3.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN15.5",
+          "target": "B4.J3.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN15.6",
+          "target": "B4.J3.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN15.7",
+          "target": "B4.J3.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN15.8",
+          "target": "B4.J3.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN15.10",
+          "target": "B4.J3.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN15.12",
+          "target": "B4.J3.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN15.13",
+          "target": "B4.J3.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN15.14",
+          "target": "B4.J3.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN15.15",
+          "target": "B4.J3.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN15.16",
+          "target": "B4.J3.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HIN16",
+      "source": "IN16",
+      "target": "B4.J4",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "IN16.1",
+          "target": "B4.J4.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "IN16.2",
+          "target": "B4.J4.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "IN16.3",
+          "target": "B4.J4.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "IN16.5",
+          "target": "B4.J4.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "IN16.6",
+          "target": "B4.J4.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "IN16.7",
+          "target": "B4.J4.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "IN16.8",
+          "target": "B4.J4.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "IN16.10",
+          "target": "B4.J4.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "IN16.12",
+          "target": "B4.J4.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "IN16.13",
+          "target": "B4.J4.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "IN16.14",
+          "target": "B4.J4.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "IN16.15",
+          "target": "B4.J4.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "IN16.16",
+          "target": "B4.J4.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HLINK1",
+      "source": "B1.J5",
+      "target": "M1.J1",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "B1.J5.1",
+          "target": "M1.J1.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "B1.J5.2",
+          "target": "M1.J1.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "B1.J5.3",
+          "target": "M1.J1.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "B1.J5.5",
+          "target": "M1.J1.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "B1.J5.6",
+          "target": "M1.J1.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "B1.J5.7",
+          "target": "M1.J1.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "B1.J5.8",
+          "target": "M1.J1.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "B1.J5.10",
+          "target": "M1.J1.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "B1.J5.12",
+          "target": "M1.J1.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "B1.J5.13",
+          "target": "M1.J1.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "B1.J5.14",
+          "target": "M1.J1.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "B1.J5.15",
+          "target": "M1.J1.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "B1.J5.16",
+          "target": "M1.J1.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HLINK2",
+      "source": "B2.J5",
+      "target": "M1.J2",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "B2.J5.1",
+          "target": "M1.J2.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "B2.J5.2",
+          "target": "M1.J2.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "B2.J5.3",
+          "target": "M1.J2.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "B2.J5.5",
+          "target": "M1.J2.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "B2.J5.6",
+          "target": "M1.J2.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "B2.J5.7",
+          "target": "M1.J2.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "B2.J5.8",
+          "target": "M1.J2.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "B2.J5.10",
+          "target": "M1.J2.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "B2.J5.12",
+          "target": "M1.J2.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "B2.J5.13",
+          "target": "M1.J2.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "B2.J5.14",
+          "target": "M1.J2.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "B2.J5.15",
+          "target": "M1.J2.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "B2.J5.16",
+          "target": "M1.J2.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HLINK3",
+      "source": "B3.J5",
+      "target": "M1.J3",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "B3.J5.1",
+          "target": "M1.J3.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "B3.J5.2",
+          "target": "M1.J3.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "B3.J5.3",
+          "target": "M1.J3.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "B3.J5.5",
+          "target": "M1.J3.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "B3.J5.6",
+          "target": "M1.J3.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "B3.J5.7",
+          "target": "M1.J3.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "B3.J5.8",
+          "target": "M1.J3.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "B3.J5.10",
+          "target": "M1.J3.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "B3.J5.12",
+          "target": "M1.J3.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "B3.J5.13",
+          "target": "M1.J3.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "B3.J5.14",
+          "target": "M1.J3.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "B3.J5.15",
+          "target": "M1.J3.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "B3.J5.16",
+          "target": "M1.J3.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HLINK4",
+      "source": "B4.J5",
+      "target": "M1.J4",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "B4.J5.1",
+          "target": "M1.J4.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "B4.J5.2",
+          "target": "M1.J4.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "B4.J5.3",
+          "target": "M1.J4.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "B4.J5.5",
+          "target": "M1.J4.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "B4.J5.6",
+          "target": "M1.J4.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "B4.J5.7",
+          "target": "M1.J4.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "B4.J5.8",
+          "target": "M1.J4.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "B4.J5.10",
+          "target": "M1.J4.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "B4.J5.12",
+          "target": "M1.J4.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "B4.J5.13",
+          "target": "M1.J4.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "B4.J5.14",
+          "target": "M1.J4.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "B4.J5.15",
+          "target": "M1.J4.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "B4.J5.16",
+          "target": "M1.J4.16",
+          "construction": "Shield/drain or ground wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11,
+        9
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    },
+    {
+      "id": "HOUT",
+      "source": "M1.J5",
+      "target": "OUT",
+      "wires": [
+        {
+          "pin": 1,
+          "signal": "R",
+          "source": "M1.J5.1",
+          "target": "OUT.1",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 2,
+          "signal": "G",
+          "source": "M1.J5.2",
+          "target": "OUT.2",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 3,
+          "signal": "B",
+          "source": "M1.J5.3",
+          "target": "OUT.3",
+          "construction": "75-ohm coax core"
+        },
+        {
+          "pin": 5,
+          "signal": "GND",
+          "source": "M1.J5.5",
+          "target": "OUT.5",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 6,
+          "signal": "R_RTN",
+          "source": "M1.J5.6",
+          "target": "OUT.6",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 7,
+          "signal": "G_RTN",
+          "source": "M1.J5.7",
+          "target": "OUT.7",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 8,
+          "signal": "B_RTN",
+          "source": "M1.J5.8",
+          "target": "OUT.8",
+          "construction": "Corresponding RGB coax shield"
+        },
+        {
+          "pin": 10,
+          "signal": "SYNC_RTN",
+          "source": "M1.J5.10",
+          "target": "OUT.10",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 12,
+          "signal": "SDA",
+          "source": "M1.J5.12",
+          "target": "OUT.12",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 13,
+          "signal": "HS",
+          "source": "M1.J5.13",
+          "target": "OUT.13",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 14,
+          "signal": "VS",
+          "source": "M1.J5.14",
+          "target": "OUT.14",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 15,
+          "signal": "SCL",
+          "source": "M1.J5.15",
+          "target": "OUT.15",
+          "construction": "Insulated wire"
+        },
+        {
+          "pin": 16,
+          "signal": "SHELL_DRAIN",
+          "source": "M1.J5.16",
+          "target": "OUT.16",
+          "construction": "Shield/drain or ground wire"
+        },
+        {
+          "pin": 9,
+          "signal": "LOCAL_5V",
+          "source": "M1.J5.9",
+          "target": "OUT.9",
+          "construction": "Insulated wire"
+        }
+      ],
+      "omit_pins": [
+        4,
+        11
+      ],
+      "length": "Cut to verified chassis layout; keep RGB runs short"
+    }
+  ],
+  "control_wires": [
+    {
+      "source": "CTRL_GND",
+      "target": "B1.J7.1"
+    },
+    {
+      "source": "S0",
+      "target": "B1.J7.2"
+    },
+    {
+      "source": "S1",
+      "target": "B1.J7.3"
+    },
+    {
+      "source": "EN_B1",
+      "target": "B1.J7.4"
+    },
+    {
+      "source": "CTRL_GND",
+      "target": "B1.J7.5"
+    },
+    {
+      "source": "CTRL_GND",
+      "target": "B2.J7.1"
+    },
+    {
+      "source": "S0",
+      "target": "B2.J7.2"
+    },
+    {
+      "source": "S1",
+      "target": "B2.J7.3"
+    },
+    {
+      "source": "EN_B2",
+      "target": "B2.J7.4"
+    },
+    {
+      "source": "CTRL_GND",
+      "target": "B2.J7.5"
+    },
+    {
+      "source": "CTRL_GND",
+      "target": "B3.J7.1"
+    },
+    {
+      "source": "S0",
+      "target": "B3.J7.2"
+    },
+    {
+      "source": "S1",
+      "target": "B3.J7.3"
+    },
+    {
+      "source": "EN_B3",
+      "target": "B3.J7.4"
+    },
+    {
+      "source": "CTRL_GND",
+      "target": "B3.J7.5"
+    },
+    {
+      "source": "CTRL_GND",
+      "target": "B4.J7.1"
+    },
+    {
+      "source": "S0",
+      "target": "B4.J7.2"
+    },
+    {
+      "source": "S1",
+      "target": "B4.J7.3"
+    },
+    {
+      "source": "EN_B4",
+      "target": "B4.J7.4"
+    },
+    {
+      "source": "CTRL_GND",
+      "target": "B4.J7.5"
+    },
+    {
+      "source": "CTRL_GND",
+      "target": "M1.J7.1"
+    },
+    {
+      "source": "S2",
+      "target": "M1.J7.2"
+    },
+    {
+      "source": "S3",
+      "target": "M1.J7.3"
+    },
+    {
+      "source": "EN_OUT",
+      "target": "M1.J7.4"
+    },
+    {
+      "source": "CTRL_GND",
+      "target": "M1.J7.5"
+    }
+  ],
+  "power_wires": [
+    {
+      "source": "LOCAL_5V",
+      "target": "B1.J6.1"
+    },
+    {
+      "source": "CTRL_GND",
+      "target": "B1.J6.2"
+    },
+    {
+      "source": "LOCAL_5V",
+      "target": "B2.J6.1"
+    },
+    {
+      "source": "CTRL_GND",
+      "target": "B2.J6.2"
+    },
+    {
+      "source": "LOCAL_5V",
+      "target": "B3.J6.1"
+    },
+    {
+      "source": "CTRL_GND",
+      "target": "B3.J6.2"
+    },
+    {
+      "source": "LOCAL_5V",
+      "target": "B4.J6.1"
+    },
+    {
+      "source": "CTRL_GND",
+      "target": "B4.J6.2"
+    },
+    {
+      "source": "LOCAL_5V",
+      "target": "M1.J6.1"
+    },
+    {
+      "source": "CTRL_GND",
+      "target": "M1.J6.2"
+    }
+  ]
+}

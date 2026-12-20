@@ -1,0 +1,1 @@
+kvm16-bmc.kicad_pcb: 135 unplated lands, 0 rivets (limit 50), 0 failure(s)

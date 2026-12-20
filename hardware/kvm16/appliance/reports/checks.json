@@ -1,0 +1,3026 @@
+{
+ "status": "PASS",
+ "failed": 0,
+ "total": 485,
+ "power": [
+  {
+   "variant": "1U",
+   "rail_5v_W": 11.35,
+   "rail_5v_A": 2.27,
+   "bus_12v_W": 14.1,
+   "bus_12v_A": 1.17,
+   "poe_pd_input_W": 16.02,
+   "poe_min_class": "at-4",
+   "poe_selected": "at-4",
+   "poe_selected_W": 25.5,
+   "aux_adapter": "12 V 2.0 A",
+   "aux_usable_W": 19.2,
+   "pi_header_A": 1.7,
+   "loads": [
+    [
+     "PI4",
+     "5V",
+     7.5
+    ],
+    [
+     "CAP",
+     "5V",
+     1.0
+    ],
+    [
+     "CONV",
+     "5V",
+     1.0
+    ],
+    [
+     "VGA_MODS",
+     "5V",
+     0.75
+    ],
+    [
+     "USB16",
+     "5V",
+     0.5
+    ],
+    [
+     "BMC_LOGIC",
+     "5V",
+     0.6
+    ],
+    [
+     "FANS_1U",
+     "12V",
+     1.2
+    ]
+   ]
+  },
+  {
+   "variant": "2U",
+   "rail_5v_W": 11.35,
+   "rail_5v_A": 2.27,
+   "bus_12v_W": 30.1,
+   "bus_12v_A": 2.51,
+   "poe_pd_input_W": 34.2,
+   "poe_min_class": "bt-5",
+   "poe_selected": "bt-6",
+   "poe_selected_W": 51.0,
+   "aux_adapter": "12 V 4.0 A",
+   "aux_usable_W": 38.4,
+   "pi_header_A": 1.7,
+   "loads": [
+    [
+     "PI4",
+     "5V",
+     7.5
+    ],
+    [
+     "CAP",
+     "5V",
+     1.0
+    ],
+    [
+     "CONV",
+     "5V",
+     1.0
+    ],
+    [
+     "VGA_MODS",
+     "5V",
+     0.75
+    ],
+    [
+     "USB16",
+     "5V",
+     0.5
+    ],
+    [
+     "BMC_LOGIC",
+     "5V",
+     0.6
+    ],
+    [
+     "FANS_2U",
+     "12V",
+     2.2
+    ],
+    [
+     "SWITCH24",
+     "12V",
+     15.0
+    ]
+   ]
+  }
+ ],
+ "checks": [
+  {
+   "group": "panel",
+   "check": "1U_front: unique ids",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: LED_PWR cut inside panel field",
+   "ok": true,
+   "detail": "x 71.9..78.1 of 6.0..432.4, y 18.8..25.0 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: LED_PWR mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 17.85..25.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: LED_AUX cut inside panel field",
+   "ok": true,
+   "detail": "x 81.9..88.1 of 6.0..432.4, y 18.8..25.0 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: LED_AUX mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 17.85..25.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: LED_POE cut inside panel field",
+   "ok": true,
+   "detail": "x 91.9..98.1 of 6.0..432.4, y 18.8..25.0 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: LED_POE mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 17.85..25.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: LED_ACT cut inside panel field",
+   "ok": true,
+   "detail": "x 101.9..108.1 of 6.0..432.4, y 18.8..25.0 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: LED_ACT mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 17.85..25.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: VGA_OUT cut inside panel field",
+   "ok": true,
+   "detail": "x 125.5..154.5 of 6.0..432.4, y 16.9..26.9 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: VGA_OUT mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 10.85..32.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: VENT_F1 cut inside panel field",
+   "ok": true,
+   "detail": "x 190.0..260.0 of 6.0..432.4, y 6.9..36.9 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: FAN1 cut inside panel field",
+   "ok": true,
+   "detail": "x 283.0..317.0 of 6.0..432.4, y 4.9..38.9 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: FAN2 cut inside panel field",
+   "ok": true,
+   "detail": "x 333.0..367.0 of 6.0..432.4, y 4.9..38.9 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: VENT_F2 cut inside panel field",
+   "ok": true,
+   "detail": "x 375.0..425.0 of 6.0..432.4, y 6.9..36.9 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: plugs LED_PWR/LED_AUX clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: plugs LED_AUX/LED_POE clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_front: plugs LED_POE/LED_ACT clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: unique ids",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: AUX_DC cut inside panel field",
+   "ok": true,
+   "detail": "x 8.5..19.5 of 6.0..432.4, y 26.5..37.5 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: AUX_DC mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 26.00..38.00 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: KVM_POE cut inside panel field",
+   "ok": true,
+   "detail": "x 6.7..21.3 of 6.0..432.4, y 5.4..21.6 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: KVM_POE mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 4.50..22.50 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA01 cut inside panel field",
+   "ok": true,
+   "detail": "x 30.0..40.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA01 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA02 cut inside panel field",
+   "ok": true,
+   "detail": "x 54.0..64.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA02 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA03 cut inside panel field",
+   "ok": true,
+   "detail": "x 78.0..88.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA03 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA04 cut inside panel field",
+   "ok": true,
+   "detail": "x 102.0..112.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA04 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA05 cut inside panel field",
+   "ok": true,
+   "detail": "x 126.0..136.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA05 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA06 cut inside panel field",
+   "ok": true,
+   "detail": "x 150.0..160.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA06 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA07 cut inside panel field",
+   "ok": true,
+   "detail": "x 174.0..184.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA07 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA08 cut inside panel field",
+   "ok": true,
+   "detail": "x 198.0..208.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA08 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA09 cut inside panel field",
+   "ok": true,
+   "detail": "x 222.0..232.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA09 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA10 cut inside panel field",
+   "ok": true,
+   "detail": "x 246.0..256.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA10 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA11 cut inside panel field",
+   "ok": true,
+   "detail": "x 270.0..280.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA11 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA12 cut inside panel field",
+   "ok": true,
+   "detail": "x 294.0..304.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA12 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA13 cut inside panel field",
+   "ok": true,
+   "detail": "x 318.0..328.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA13 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA14 cut inside panel field",
+   "ok": true,
+   "detail": "x 342.0..352.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA14 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA15 cut inside panel field",
+   "ok": true,
+   "detail": "x 366.0..376.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA15 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA16 cut inside panel field",
+   "ok": true,
+   "detail": "x 390.0..400.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: VGA16 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 2.85..40.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: USB_ENTRY cut inside panel field",
+   "ok": true,
+   "detail": "x 408.0..432.0 of 6.0..432.4, y 5.9..37.9 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: USB_ENTRY mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 5.85..37.85 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs KVM_POE/VGA01 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA01/VGA02 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA02/VGA03 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA03/VGA04 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA04/VGA05 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA05/VGA06 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA06/VGA07 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA07/VGA08 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA08/VGA09 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA09/VGA10 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA10/VGA11 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA11/VGA12 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA12/VGA13 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA13/VGA14 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA14/VGA15 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA15/VGA16 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA16/USB_ENTRY clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "floor",
+   "check": "1U: B1 inside floor",
+   "ok": true,
+   "detail": "x 6.7..141.7, y 391.0..536.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: B1 under lid",
+   "ok": true,
+   "detail": "z 0.0..27.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: B2 inside floor",
+   "ok": true,
+   "detail": "x 151.7..286.7, y 391.0..536.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: B2 under lid",
+   "ok": true,
+   "detail": "z 0.0..27.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: B3 inside floor",
+   "ok": true,
+   "detail": "x 296.7..431.7, y 391.0..536.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: B3 under lid",
+   "ok": true,
+   "detail": "z 0.0..27.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: B4 inside floor",
+   "ok": true,
+   "detail": "x 6.7..141.7, y 236.0..381.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: B4 under lid",
+   "ok": true,
+   "detail": "z 0.0..27.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: M1 inside floor",
+   "ok": true,
+   "detail": "x 151.7..286.7, y 236.0..381.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: M1 under lid",
+   "ok": true,
+   "detail": "z 0.0..27.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: USB16 inside floor",
+   "ok": true,
+   "detail": "x 6.7..176.7, y 62.0..222.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: USB16 under lid",
+   "ok": true,
+   "detail": "z 0.0..25.0 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: PI4 inside floor",
+   "ok": true,
+   "detail": "x 195.0..280.0, y 30.0..86.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: PI4 under lid",
+   "ok": true,
+   "detail": "z 0.0..25.0 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: CAP inside floor",
+   "ok": true,
+   "detail": "x 195.0..260.0, y 95.0..125.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: CAP under lid",
+   "ok": true,
+   "detail": "z 0.0..15.0 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: CONV inside floor",
+   "ok": true,
+   "detail": "x 195.0..270.0, y 135.0..170.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: CONV under lid",
+   "ok": true,
+   "detail": "z 0.0..15.0 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: BMC inside floor",
+   "ok": true,
+   "detail": "x 300.0..420.0, y 30.0..130.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: BMC under lid",
+   "ok": true,
+   "detail": "z 0.0..28.0 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: POE_AT inside floor",
+   "ok": true,
+   "detail": "x 320.0..410.0, y 250.0..295.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: POE_AT under lid",
+   "ok": true,
+   "detail": "z 0.0..25.0 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: front:LED_PWR inside floor",
+   "ok": true,
+   "detail": "x 72.0..78.0, y 3.0..15.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: front:LED_PWR under lid",
+   "ok": true,
+   "detail": "z 18.1..24.1 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: front:LED_AUX inside floor",
+   "ok": true,
+   "detail": "x 82.0..88.0, y 3.0..15.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: front:LED_AUX under lid",
+   "ok": true,
+   "detail": "z 18.1..24.1 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: front:LED_POE inside floor",
+   "ok": true,
+   "detail": "x 92.0..98.0, y 3.0..15.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: front:LED_POE under lid",
+   "ok": true,
+   "detail": "z 18.1..24.1 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: front:LED_ACT inside floor",
+   "ok": true,
+   "detail": "x 102.0..108.0, y 3.0..15.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: front:LED_ACT under lid",
+   "ok": true,
+   "detail": "z 18.1..24.1 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: front:VGA_OUT inside floor",
+   "ok": true,
+   "detail": "x 124.5..155.5, y 3.0..19.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: front:VGA_OUT under lid",
+   "ok": true,
+   "detail": "z 14.8..27.4 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: front:FAN1 inside floor",
+   "ok": true,
+   "detail": "x 280.0..320.0, y 3.0..23.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: front:FAN1 under lid",
+   "ok": true,
+   "detail": "z 1.1..41.1 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: front:FAN2 inside floor",
+   "ok": true,
+   "detail": "x 330.0..370.0, y 3.0..23.0"
+  },
+  {
+   "group": "floor",
+   "check": "1U: front:FAN2 under lid",
+   "ok": true,
+   "detail": "z 1.1..41.1 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:AUX_DC inside floor",
+   "ok": true,
+   "detail": "x 418.4..430.4, y 560.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:AUX_DC under lid",
+   "ok": true,
+   "detail": "z 25.2..37.2 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:KVM_POE inside floor",
+   "ok": true,
+   "detail": "x 415.9..432.9, y 537.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:KVM_POE under lid",
+   "ok": true,
+   "detail": "z 1.7..23.7 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA01 inside floor",
+   "ok": true,
+   "detail": "x 397.1..409.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA01 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA02 inside floor",
+   "ok": true,
+   "detail": "x 373.1..385.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA02 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA03 inside floor",
+   "ok": true,
+   "detail": "x 349.1..361.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA03 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA04 inside floor",
+   "ok": true,
+   "detail": "x 325.1..337.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA04 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA05 inside floor",
+   "ok": true,
+   "detail": "x 301.1..313.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA05 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA06 inside floor",
+   "ok": true,
+   "detail": "x 277.1..289.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA06 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA07 inside floor",
+   "ok": true,
+   "detail": "x 253.1..265.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA07 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA08 inside floor",
+   "ok": true,
+   "detail": "x 229.1..241.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA08 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA09 inside floor",
+   "ok": true,
+   "detail": "x 205.1..217.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA09 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA10 inside floor",
+   "ok": true,
+   "detail": "x 181.1..193.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA10 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA11 inside floor",
+   "ok": true,
+   "detail": "x 157.1..169.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA11 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA12 inside floor",
+   "ok": true,
+   "detail": "x 133.1..145.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA12 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA13 inside floor",
+   "ok": true,
+   "detail": "x 109.1..121.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA13 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA14 inside floor",
+   "ok": true,
+   "detail": "x 85.1..97.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA14 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA15 inside floor",
+   "ok": true,
+   "detail": "x 61.1..73.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA15 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA16 inside floor",
+   "ok": true,
+   "detail": "x 37.1..49.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:VGA16 under lid",
+   "ok": true,
+   "detail": "z 5.6..36.6 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:USB_ENTRY inside floor",
+   "ok": true,
+   "detail": "x 6.4..30.4, y 545.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:USB_ENTRY under lid",
+   "ok": true,
+   "detail": "z 5.1..37.1 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: 37 envelopes checked pairwise",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: slot width <= 3.0 mm",
+   "ok": true,
+   "detail": "2.5 mm"
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V1 clear of lid edges",
+   "ok": true,
+   "detail": "x 192..283, y 32..172"
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V1 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V2 clear of lid edges",
+   "ok": true,
+   "detail": "x 300..415, y 32..130"
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V2 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V3 clear of lid edges",
+   "ok": true,
+   "detail": "x 318..412, y 248..297"
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V3 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V4 clear of lid edges",
+   "ok": true,
+   "detail": "x 40..400, y 542..574"
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V4 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vents V1/V2 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vents V1/V3 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vents V1/V4 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vents V2/V3 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vents V2/V4 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vents V3/V4 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: unique ids",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: LED_PWR cut inside panel field",
+   "ok": true,
+   "detail": "x 71.9..78.1 of 6.0..432.4, y 40.9..47.1 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: LED_PWR mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 40.00..48.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: LED_AUX cut inside panel field",
+   "ok": true,
+   "detail": "x 81.9..88.1 of 6.0..432.4, y 40.9..47.1 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: LED_AUX mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 40.00..48.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: LED_POE cut inside panel field",
+   "ok": true,
+   "detail": "x 91.9..98.1 of 6.0..432.4, y 40.9..47.1 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: LED_POE mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 40.00..48.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: LED_ACT cut inside panel field",
+   "ok": true,
+   "detail": "x 101.9..108.1 of 6.0..432.4, y 40.9..47.1 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: LED_ACT mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 40.00..48.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: VGA_OUT cut inside panel field",
+   "ok": true,
+   "detail": "x 125.5..154.5 of 6.0..432.4, y 39.0..49.0 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: VGA_OUT mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 33.00..55.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: VENT_F1 cut inside panel field",
+   "ok": true,
+   "detail": "x 170.0..260.0 of 6.0..432.4, y 14.0..74.0 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: FAN1 cut inside panel field",
+   "ok": true,
+   "detail": "x 273.0..327.0 of 6.0..432.4, y 17.0..71.0 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: FAN2 cut inside panel field",
+   "ok": true,
+   "detail": "x 343.0..397.0 of 6.0..432.4, y 17.0..71.0 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: VENT_F2 cut inside panel field",
+   "ok": true,
+   "detail": "x 408.0..428.0 of 6.0..432.4, y 14.0..74.0 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: plugs LED_PWR/LED_AUX clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: plugs LED_AUX/LED_POE clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_front: plugs LED_POE/LED_ACT clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: unique ids",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA01 cut inside panel field",
+   "ok": true,
+   "detail": "x 14.0..24.0 of 6.0..432.4, y 8.5..37.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA01 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 4.00..42.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA02 cut inside panel field",
+   "ok": true,
+   "detail": "x 38.0..48.0 of 6.0..432.4, y 8.5..37.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA02 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 4.00..42.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA03 cut inside panel field",
+   "ok": true,
+   "detail": "x 62.0..72.0 of 6.0..432.4, y 8.5..37.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA03 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 4.00..42.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA04 cut inside panel field",
+   "ok": true,
+   "detail": "x 86.0..96.0 of 6.0..432.4, y 8.5..37.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA04 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 4.00..42.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA05 cut inside panel field",
+   "ok": true,
+   "detail": "x 110.0..120.0 of 6.0..432.4, y 8.5..37.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA05 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 4.00..42.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA06 cut inside panel field",
+   "ok": true,
+   "detail": "x 134.0..144.0 of 6.0..432.4, y 8.5..37.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA06 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 4.00..42.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA07 cut inside panel field",
+   "ok": true,
+   "detail": "x 158.0..168.0 of 6.0..432.4, y 8.5..37.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA07 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 4.00..42.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA08 cut inside panel field",
+   "ok": true,
+   "detail": "x 182.0..192.0 of 6.0..432.4, y 8.5..37.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA08 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 4.00..42.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA09 cut inside panel field",
+   "ok": true,
+   "detail": "x 14.0..24.0 of 6.0..432.4, y 50.5..79.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA09 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 46.00..84.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA10 cut inside panel field",
+   "ok": true,
+   "detail": "x 38.0..48.0 of 6.0..432.4, y 50.5..79.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA10 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 46.00..84.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA11 cut inside panel field",
+   "ok": true,
+   "detail": "x 62.0..72.0 of 6.0..432.4, y 50.5..79.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA11 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 46.00..84.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA12 cut inside panel field",
+   "ok": true,
+   "detail": "x 86.0..96.0 of 6.0..432.4, y 50.5..79.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA12 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 46.00..84.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA13 cut inside panel field",
+   "ok": true,
+   "detail": "x 110.0..120.0 of 6.0..432.4, y 50.5..79.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA13 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 46.00..84.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA14 cut inside panel field",
+   "ok": true,
+   "detail": "x 134.0..144.0 of 6.0..432.4, y 50.5..79.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA14 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 46.00..84.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA15 cut inside panel field",
+   "ok": true,
+   "detail": "x 158.0..168.0 of 6.0..432.4, y 50.5..79.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA15 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 46.00..84.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA16 cut inside panel field",
+   "ok": true,
+   "detail": "x 182.0..192.0 of 6.0..432.4, y 50.5..79.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VGA16 mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 46.00..84.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: SW_PORTS cut inside panel field",
+   "ok": true,
+   "detail": "x 218.0..412.0 of 6.0..432.4, y 51.0..81.0 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: SW_PORTS mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 52.00..80.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: USB_ENTRY cut inside panel field",
+   "ok": true,
+   "detail": "x 220.0..280.0 of 6.0..432.4, y 7.0..37.0 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: USB_ENTRY mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 7.00..37.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: AUX_DC cut inside panel field",
+   "ok": true,
+   "detail": "x 294.5..305.5 of 6.0..432.4, y 16.5..27.5 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: AUX_DC mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 16.00..28.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: KVM_POE cut inside panel field",
+   "ok": true,
+   "detail": "x 317.7..332.3 of 6.0..432.4, y 13.9..30.1 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: KVM_POE mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 13.00..31.00 of 0..88.1"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: VENT_R cut inside panel field",
+   "ok": true,
+   "detail": "x 347.0..427.0 of 6.0..432.4, y 8.0..38.0 of 3.8..84.3"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: plugs VGA01/VGA02 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: plugs VGA02/VGA03 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: plugs VGA03/VGA04 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: plugs VGA04/VGA05 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: plugs VGA05/VGA06 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: plugs VGA06/VGA07 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: plugs VGA07/VGA08 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: plugs VGA09/VGA10 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: plugs VGA10/VGA11 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: plugs VGA11/VGA12 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: plugs VGA12/VGA13 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: plugs VGA13/VGA14 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: plugs VGA14/VGA15 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "2U_rear: plugs VGA15/VGA16 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "floor",
+   "check": "2U: B1 inside floor",
+   "ok": true,
+   "detail": "x 6.7..141.7, y 391.0..536.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: B1 under lid",
+   "ok": true,
+   "detail": "z 0.0..27.6 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: B2 inside floor",
+   "ok": true,
+   "detail": "x 151.7..286.7, y 391.0..536.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: B2 under lid",
+   "ok": true,
+   "detail": "z 0.0..27.6 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: B3 inside floor",
+   "ok": true,
+   "detail": "x 296.7..431.7, y 391.0..536.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: B3 under lid",
+   "ok": true,
+   "detail": "z 0.0..27.6 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: B4 inside floor",
+   "ok": true,
+   "detail": "x 6.7..141.7, y 236.0..381.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: B4 under lid",
+   "ok": true,
+   "detail": "z 0.0..27.6 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: M1 inside floor",
+   "ok": true,
+   "detail": "x 151.7..286.7, y 236.0..381.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: M1 under lid",
+   "ok": true,
+   "detail": "z 0.0..27.6 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: USB16 inside floor",
+   "ok": true,
+   "detail": "x 6.7..176.7, y 62.0..222.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: USB16 under lid",
+   "ok": true,
+   "detail": "z 0.0..25.0 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: PI4 inside floor",
+   "ok": true,
+   "detail": "x 195.0..280.0, y 30.0..86.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: PI4 under lid",
+   "ok": true,
+   "detail": "z 0.0..25.0 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: CAP inside floor",
+   "ok": true,
+   "detail": "x 195.0..260.0, y 95.0..125.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: CAP under lid",
+   "ok": true,
+   "detail": "z 0.0..15.0 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: CONV inside floor",
+   "ok": true,
+   "detail": "x 195.0..270.0, y 135.0..170.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: CONV under lid",
+   "ok": true,
+   "detail": "z 0.0..15.0 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: BMC inside floor",
+   "ok": true,
+   "detail": "x 300.0..420.0, y 30.0..130.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: BMC under lid",
+   "ok": true,
+   "detail": "z 0.0..28.0 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: POE_BT inside floor",
+   "ok": true,
+   "detail": "x 310.0..410.0, y 250.0..310.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: POE_BT under lid",
+   "ok": true,
+   "detail": "z 0.0..32.0 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: SWITCH24 inside floor",
+   "ok": true,
+   "detail": "x 13.0..233.0, y 448.0..588.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: SWITCH24 under lid",
+   "ok": true,
+   "detail": "z 44.8..79.8 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: SW_DCDC inside floor",
+   "ok": true,
+   "detail": "x 30.0..75.0, y 420.0..440.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: SW_DCDC under lid",
+   "ok": true,
+   "detail": "z 44.8..59.8 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: SHELF inside floor",
+   "ok": true,
+   "detail": "x 0.0..438.4, y 410.0..588.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: SHELF under lid",
+   "ok": true,
+   "detail": "z 44.0..44.8 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: front:LED_PWR inside floor",
+   "ok": true,
+   "detail": "x 72.0..78.0, y 3.0..15.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: front:LED_PWR under lid",
+   "ok": true,
+   "detail": "z 40.2..46.2 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: front:LED_AUX inside floor",
+   "ok": true,
+   "detail": "x 82.0..88.0, y 3.0..15.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: front:LED_AUX under lid",
+   "ok": true,
+   "detail": "z 40.2..46.2 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: front:LED_POE inside floor",
+   "ok": true,
+   "detail": "x 92.0..98.0, y 3.0..15.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: front:LED_POE under lid",
+   "ok": true,
+   "detail": "z 40.2..46.2 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: front:LED_ACT inside floor",
+   "ok": true,
+   "detail": "x 102.0..108.0, y 3.0..15.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: front:LED_ACT under lid",
+   "ok": true,
+   "detail": "z 40.2..46.2 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: front:VGA_OUT inside floor",
+   "ok": true,
+   "detail": "x 124.5..155.5, y 3.0..19.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: front:VGA_OUT under lid",
+   "ok": true,
+   "detail": "z 36.9..49.5 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: front:FAN1 inside floor",
+   "ok": true,
+   "detail": "x 270.0..330.0, y 3.0..28.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: front:FAN1 under lid",
+   "ok": true,
+   "detail": "z 13.2..73.2 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: front:FAN2 inside floor",
+   "ok": true,
+   "detail": "x 340.0..400.0, y 3.0..28.0"
+  },
+  {
+   "group": "floor",
+   "check": "2U: front:FAN2 under lid",
+   "ok": true,
+   "detail": "z 13.2..73.2 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA01 inside floor",
+   "ok": true,
+   "detail": "x 413.1..425.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA01 under lid",
+   "ok": true,
+   "detail": "z 6.7..37.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA02 inside floor",
+   "ok": true,
+   "detail": "x 389.1..401.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA02 under lid",
+   "ok": true,
+   "detail": "z 6.7..37.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA03 inside floor",
+   "ok": true,
+   "detail": "x 365.1..377.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA03 under lid",
+   "ok": true,
+   "detail": "z 6.7..37.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA04 inside floor",
+   "ok": true,
+   "detail": "x 341.1..353.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA04 under lid",
+   "ok": true,
+   "detail": "z 6.7..37.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA05 inside floor",
+   "ok": true,
+   "detail": "x 317.1..329.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA05 under lid",
+   "ok": true,
+   "detail": "z 6.7..37.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA06 inside floor",
+   "ok": true,
+   "detail": "x 293.1..305.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA06 under lid",
+   "ok": true,
+   "detail": "z 6.7..37.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA07 inside floor",
+   "ok": true,
+   "detail": "x 269.1..281.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA07 under lid",
+   "ok": true,
+   "detail": "z 6.7..37.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA08 inside floor",
+   "ok": true,
+   "detail": "x 245.1..257.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA08 under lid",
+   "ok": true,
+   "detail": "z 6.7..37.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA09 inside floor",
+   "ok": true,
+   "detail": "x 413.1..425.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA09 under lid",
+   "ok": true,
+   "detail": "z 48.7..79.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA10 inside floor",
+   "ok": true,
+   "detail": "x 389.1..401.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA10 under lid",
+   "ok": true,
+   "detail": "z 48.7..79.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA11 inside floor",
+   "ok": true,
+   "detail": "x 365.1..377.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA11 under lid",
+   "ok": true,
+   "detail": "z 48.7..79.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA12 inside floor",
+   "ok": true,
+   "detail": "x 341.1..353.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA12 under lid",
+   "ok": true,
+   "detail": "z 48.7..79.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA13 inside floor",
+   "ok": true,
+   "detail": "x 317.1..329.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA13 under lid",
+   "ok": true,
+   "detail": "z 48.7..79.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA14 inside floor",
+   "ok": true,
+   "detail": "x 293.1..305.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA14 under lid",
+   "ok": true,
+   "detail": "z 48.7..79.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA15 inside floor",
+   "ok": true,
+   "detail": "x 269.1..281.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA15 under lid",
+   "ok": true,
+   "detail": "z 48.7..79.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA16 inside floor",
+   "ok": true,
+   "detail": "x 245.1..257.7, y 569.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:VGA16 under lid",
+   "ok": true,
+   "detail": "z 48.7..79.7 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:USB_ENTRY inside floor",
+   "ok": true,
+   "detail": "x 158.4..218.4, y 545.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:USB_ENTRY under lid",
+   "ok": true,
+   "detail": "z 6.2..36.2 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:AUX_DC inside floor",
+   "ok": true,
+   "detail": "x 132.4..144.4, y 560.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:AUX_DC under lid",
+   "ok": true,
+   "detail": "z 15.2..27.2 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:KVM_POE inside floor",
+   "ok": true,
+   "detail": "x 104.9..121.9, y 537.4..585.4"
+  },
+  {
+   "group": "floor",
+   "check": "2U: rear:KVM_POE under lid",
+   "ok": true,
+   "detail": "z 10.2..32.2 <= 85.5"
+  },
+  {
+   "group": "floor",
+   "check": "2U: 40 envelopes checked pairwise",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: slot width <= 3.0 mm",
+   "ok": true,
+   "detail": "2.5 mm"
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V1 clear of lid edges",
+   "ok": true,
+   "detail": "x 192..283, y 32..172"
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V1 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V2 clear of lid edges",
+   "ok": true,
+   "detail": "x 300..415, y 32..130"
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V2 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V3 clear of lid edges",
+   "ok": true,
+   "detail": "x 308..412, y 248..312"
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V3 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V4 clear of lid edges",
+   "ok": true,
+   "detail": "x 244..400, y 542..574"
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V4 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V5 clear of lid edges",
+   "ok": true,
+   "detail": "x 22..228, y 452..576"
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V5 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V1/V2 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V1/V3 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V1/V4 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V1/V5 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V2/V3 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V2/V4 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V2/V5 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V3/V4 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V3/V5 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V4/V5 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "rack",
+   "check": "body width <= max",
+   "ok": true,
+   "detail": "440.0 mm"
+  },
+  {
+   "group": "rack",
+   "check": "body + ear heel legs clear rail opening",
+   "ok": true,
+   "detail": "446.4 vs 450.0"
+  },
+  {
+   "group": "rack",
+   "check": "rack slot lies on the 3/4 angle ear leg",
+   "ok": true,
+   "detail": "10.0 wide slot 7.55..17.55 mm from side, leg 19.05, edge web 1.50"
+  },
+  {
+   "group": "rack",
+   "check": "1U: height fits 1U",
+   "ok": true,
+   "detail": "43.7 of 44.45"
+  },
+  {
+   "group": "rack",
+   "check": "2U: height fits 2U",
+   "ok": true,
+   "detail": "88.1 of 88.90"
+  },
+  {
+   "group": "rack",
+   "check": "width of the side walls <= 448.0",
+   "ok": true,
+   "detail": "440.00 mm"
+  },
+  {
+   "group": "rack",
+   "check": "width over panel-flange screw heads <= 448.0",
+   "ok": true,
+   "detail": "443.30 mm"
+  },
+  {
+   "group": "rack",
+   "check": "width over lid returns and their screw heads <= 448.0",
+   "ok": true,
+   "detail": "444.88 mm"
+  },
+  {
+   "group": "rack",
+   "check": "width over the ear heel legs (flush M4) <= 448.0",
+   "ok": true,
+   "detail": "446.36 mm"
+  },
+  {
+   "group": "rack",
+   "check": "width over the ear faces <= 482.6",
+   "ok": true,
+   "detail": "478.10 mm"
+  },
+  {
+   "group": "rack",
+   "check": "lid returns notched clear of the ear legs",
+   "ok": true,
+   "detail": "notch 21.0 mm vs leg 19.05 mm"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C01_tray: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C01_tray: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C01_tray: fits a stocked sheet",
+   "ok": true,
+   "detail": "523.1 x 590.0 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C02_lid: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C02_lid: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C02_lid: fits a stocked sheet",
+   "ok": true,
+   "detail": "462.8 x 590.0 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C03_front_panel: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C03_front_panel: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C03_front_panel: fits a stocked sheet",
+   "ok": true,
+   "detail": "42.4 x 465.1 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C04_rear_panel: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C04_rear_panel: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C04_rear_panel: fits a stocked sheet",
+   "ok": true,
+   "detail": "42.4 x 465.1 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U: all parts nest on stocked sheets",
+   "ok": true,
+   "detail": "{'24x36': 0, '24x48': 1} $59.98"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C01_floor: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C01_floor: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C01_floor: fits a stocked sheet",
+   "ok": true,
+   "detail": "459.7 x 590.0 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C07_skin: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C07_skin: <= 3 folds",
+   "ok": true,
+   "detail": "0 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C07_skin: fits a stocked sheet",
+   "ok": true,
+   "detail": "87.3 x 590.0 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C02_lid: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C02_lid: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C02_lid: fits a stocked sheet",
+   "ok": true,
+   "detail": "462.8 x 590.0 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C03_front_panel: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C03_front_panel: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C03_front_panel: fits a stocked sheet",
+   "ok": true,
+   "detail": "86.8 x 465.1 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C04_rear_panel: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C04_rear_panel: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C04_rear_panel: fits a stocked sheet",
+   "ok": true,
+   "detail": "86.8 x 465.1 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C06_shelf: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C06_shelf: <= 3 folds",
+   "ok": true,
+   "detail": "3 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C06_shelf: fits a stocked sheet",
+   "ok": true,
+   "detail": "187.3 x 459.7 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U: all parts nest on stocked sheets",
+   "ok": true,
+   "detail": "{'24x36': 2, '24x48': 0} $73.96"
+  },
+  {
+   "group": "power",
+   "check": "5 V buck accepts the aux range",
+   "ok": true,
+   "detail": "aux [10.8, 14.0] vs buck [5.5, 50.0]"
+  },
+  {
+   "group": "power",
+   "check": "1U: PoE at-4 covers 16.02 W at the PD",
+   "ok": true,
+   "detail": "25.5 W class, 10% margin"
+  },
+  {
+   "group": "power",
+   "check": "1U: aux adapter covers bus",
+   "ok": true,
+   "detail": "19.2 W usable vs 14.1 W"
+  },
+  {
+   "group": "power",
+   "check": "1U: 5 V buck current",
+   "ok": true,
+   "detail": "2.27 A of 5.5 A"
+  },
+  {
+   "group": "power",
+   "check": "1U: Pi fed through header pins 2/4 within limit",
+   "ok": true,
+   "detail": "1.7 A of 2.0 A"
+  },
+  {
+   "group": "power",
+   "check": "2U: PoE bt-6 covers 34.2 W at the PD",
+   "ok": true,
+   "detail": "51.0 W class, 10% margin"
+  },
+  {
+   "group": "power",
+   "check": "2U: aux adapter covers bus",
+   "ok": true,
+   "detail": "38.4 W usable vs 30.1 W"
+  },
+  {
+   "group": "power",
+   "check": "2U: 5 V buck current",
+   "ok": true,
+   "detail": "2.27 A of 5.5 A"
+  },
+  {
+   "group": "power",
+   "check": "2U: Pi fed through header pins 2/4 within limit",
+   "ok": true,
+   "detail": "1.7 A of 2.0 A"
+  },
+  {
+   "group": "gpio",
+   "check": "each BCM used once",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "each net assigned once",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8 to J18: matching contact counts",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.1 to J18.1: GND to GND",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.2 to J18.2: S0 to GPIO_S0",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.3 to J18.3: S1 to GPIO_S1",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.4 to J18.4: S2 to GPIO_S2",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.5 to J18.5: S3 to GPIO_S3",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.6 to J18.6: USB_REQ to GPIO_REQUEST",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.7 to J18.7: HOST_ABSENT to PI_HOST_ABSENT",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.8 to J18.8: PI_3V3 to PI_3V3",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.9 to J18.9: GND to GND",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J9 to J19: matching contact counts",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J9.1 to J19.1: 5V to 5V_IN",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J9.2 to J19.2: GND to GND",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "allocation covers exactly the wired GPIOs on PCB J1",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "I2C1_SDA: PCB J1 pin 3 carries SDA",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "I2C1_SDA: BCM2 is physical pin 3",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "I2C1_SDA: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "I2C1_SCL: PCB J1 pin 5 carries SCL",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "I2C1_SCL: BCM3 is physical pin 5",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "I2C1_SCL: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "POE_PRESENT: PCB J1 pin 7 carries POE_PRESENT",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "POE_PRESENT: BCM4 is physical pin 7",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "POE_PRESENT: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "S0: PCB J1 pin 29 carries P_S0",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "S0: BCM5 is physical pin 29",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "S0: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "S1: PCB J1 pin 31 carries P_S1",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "S1: BCM6 is physical pin 31",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "S1: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "S2: PCB J1 pin 16 carries P_S2",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "S2: BCM23 is physical pin 16",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "S2: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "S3: PCB J1 pin 18 carries P_S3",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "S3: BCM24 is physical pin 18",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "S3: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B1: PCB J1 pin 36 carries P_EN_B1",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B1: BCM16 is physical pin 36",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B1: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B2: PCB J1 pin 12 carries P_EN_B2",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B2: BCM18 is physical pin 12",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B2: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B3: PCB J1 pin 35 carries P_EN_B3",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B3: BCM19 is physical pin 35",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B3: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B4: PCB J1 pin 37 carries P_EN_B4",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B4: BCM26 is physical pin 37",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B4: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_OUT: PCB J1 pin 38 carries P_EN_OUT",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_OUT: BCM20 is physical pin 38",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_OUT: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "USB_REQUEST: PCB J1 pin 40 carries P_USB_REQ",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "USB_REQUEST: BCM21 is physical pin 40",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "USB_REQUEST: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "USB_HOST_ABSENT: PCB J1 pin 15 carries P_HOST_ABSENT",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "USB_HOST_ABSENT: BCM22 is physical pin 15",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "USB_HOST_ABSENT: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN1_PWM: PCB J1 pin 32 carries P_FAN1_PWM",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN1_PWM: BCM12 is physical pin 32",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN1_PWM: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN1_PWM: hardware PWM on BCM12",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN2_PWM: PCB J1 pin 33 carries P_FAN2_PWM",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN2_PWM: BCM13 is physical pin 33",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN2_PWM: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN2_PWM: hardware PWM on BCM13",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN1_TACH: PCB J1 pin 22 carries P_FAN1_TACH",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN1_TACH: BCM25 is physical pin 22",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN1_TACH: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN2_TACH: PCB J1 pin 24 carries P_FAN2_TACH",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN2_TACH: BCM8 is physical pin 24",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN2_TACH: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "AUX_PRESENT: PCB J1 pin 13 carries AUX_PRESENT",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "AUX_PRESENT: BCM27 is physical pin 13",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "AUX_PRESENT: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "LED_ACT: PCB J1 pin 26 carries P_LED_ACT",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "LED_ACT: BCM7 is physical pin 26",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "LED_ACT: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "UART_TX: PCB J1 pin 8 carries P_TXD",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "UART_TX: BCM14 is physical pin 8",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "UART_TX: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "UART_RX: PCB J1 pin 10 carries P_RXD",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "UART_RX: BCM15 is physical pin 10",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "UART_RX: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "PWM channels distinct",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B1: boot-default pull-down keeps it disabled",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B2: boot-default pull-down keeps it disabled",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B3: boot-default pull-down keeps it disabled",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B4: boot-default pull-down keeps it disabled",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_OUT: boot-default pull-down keeps it disabled",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "USB_REQUEST: boot-default pull-down keeps it disabled",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "BCM(2, 3) kept for i2c",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "BCM(14, 15) kept for uart",
+   "ok": true,
+   "detail": ""
+  }
+ ]
+}

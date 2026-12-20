@@ -1,0 +1,63 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>X10DRU-XLL · 3U cooler fit</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:32px 5%;max-width:1060px;font:16px/1.5 system-ui;color:#152e3c;background:#f5f7f6}
+h1{font-size:clamp(26px,4vw,42px);line-height:1.15;margin:12px 0}h2{font-size:21px;margin:0 0 12px}p{margin:8px 0 16px}
+small{font-weight:700;color:#176253;letter-spacing:1px}section{padding:22px;background:white;border:1px solid #d8e1e1;border-radius:12px;margin:18px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}label{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+input,button{font:inherit;width:112px;padding:7px;border:1px solid #89a4ac;border-radius:5px;background:#f9fbfb;color:inherit}button{cursor:pointer;width:auto}
+output{display:block;font-size:30px;font-weight:700}#verdict{background:#e5f4ef;padding:18px;border-radius:9px;align-self:start}#verdict p{margin-bottom:0}
+table{width:100%;border-collapse:collapse}td,th{text-align:right;padding:9px 3px;border-bottom:1px solid #dbe6e6}td:first-child,th:first-child{text-align:left}a{color:#005f65}
+svg{width:100%;display:block;max-width:760px;margin:auto}svg text{font:14px system-ui;fill:#18394b}svg .dim{font-weight:700;fill:#006453}
+@media(max-width:650px){.grid{grid-template-columns:1fr}body{padding:18px 3%}section{padding:14px}}
+</style>
+<small>MECHANICAL REVIEW &nbsp; / &nbsp; 16 DEC 2026</small>
+<h1>Will the two Noctuas clear the lid?</h1>
+<p>X10DRU-XLL · NH-D9DX i4 3U · Rev C.4 and C.5 · Metal and printed variants</p>
+<section>
+<h2>Closed-case clearance in millimetres</h2>
+<p>With power off and both coolers installed, measure from the <b>inside surface of the chassis floor</b> to each highest point, including fan clips. Measure the available height to the lowest lid feature above those footprints using the same datum. Use the smaller available height for a conservative check.</p>
+<div class="grid"><form id="form">
+<label>Inside floor to lid <input type="number" step="any" min="0" id="lid" required value="129.7625"></label>
+<label>Floor to CPU1 cooler top <input type="number" step="any" min="0" id="first" required value="128"></label>
+<label>Floor to CPU2 cooler top <input type="number" step="any" min="0" id="second" required value="128"></label>
+<label>Extra allowance for bow or uncertainty <input type="number" min="0" step="any" id="loss" required value="0"></label>
+<button type="reset">Restore CAD values</button></form>
+<div id="verdict" aria-live="polite"><small>SMALLEST REMAINING GAP</small><output id="answer"></output><p id="detail"></p><p id="note"></p></div></div>
+<p>Do not subtract bow twice. The model allows 8 mm of standoff, 2 mm of PCB, 8 mm to the CPU contact face and 110 mm for the cooler. The minimum gap in build_all.py is 1.5 mm. With the nominal lid, the highest installed point must be at or below <b>128.2625 mm</b> above the inner floor.</p>
+</section>
+<section><h2>Fixed CAD layout · top view</h2>
+<svg viewBox="0 0 574 294" role="img" aria-label="Two 95 millimetre cooling towers between four memory banks, centered between lid braces. Looking down with front at top.">
+<g transform="translate(64,-218)">
+<rect x="0" y="248" width="443" height="237" fill="#edf2f3" stroke="#879aa3"/>
+<g fill="#b6c7ce"><rect x="0" y="284.006" width="443" height="19.05"/><rect x="0" y="438.206" width="443" height="19.05"/></g>
+<g fill="#ffd698"><rect x="26.6" y="275.206" width="29" height="153"/><rect x="174.6" y="275.206" width="30" height="153"/><rect x="221.6" y="275.206" width="30" height="153"/><rect x="369.6" y="275.206" width="31" height="153"/></g>
+<g fill="#b6c7ce" opacity=".7"><rect x="0" y="284.006" width="443" height="19.05"/></g>
+<g fill="#cbede2" stroke="#10735f" stroke-width="1.5"><rect x="62.1" y="319.706" width="95" height="95"/><rect x="256.1" y="330.706" width="95" height="95"/></g>
+<g text-anchor="middle"><text x="221" y="265">FRONT · air flows down the page</text><text x="221" y="298">Bridge 1</text><text x="221" y="452">Bridge 2</text>
+<text class="dim" x="109.6" y="363">CPU2</text><text x="109.6" y="383">95 × 95</text><text class="dim" x="303.6" y="374">CPU1</text><text x="303.6" y="394">95 × 95</text>
+<text x="221" y="477">REAR · amber indicates DIMM banks</text></g></g></svg>
+<table><tr><th>Nearest feature</th><th>CPU1</th><th>CPU2</th></tr>
+<tr><td>DIMM bank, lateral</td><td>4.50</td><td>6.50</td></tr>
+<tr><td>Bridge 1, front</td><td>27.65</td><td>16.65</td></tr>
+<tr><td>Bridge 2, rear</td><td>12.50</td><td>23.50</td></tr>
+<tr><td>Fan wall, rear fan face</td><td>80.56</td><td>69.56</td></tr>
+<tr><td>Full-height card front plane</td><td>7.80</td><td>18.80</td></tr></table>
+<p>The last two rows give fore-aft separation only. The C.5 NVMe card to nearest cooler clearance in the saved report is 117.85 mm. The 99 mm space between towers includes the two central memory banks. The diagram uses estimated socket positions. Check actual DIMMs, clip ends, cables and bracket positions before cutting.</p>
+</section>
+<p><b>Fit status</b> · Nominal pass only. A 0.5 mm loss leaves 1.2625 mm, below the project target. Avoid forcing the lid or changing standoff height independently of rear I/O, risers and PSU alignment. The body and maximum screw heads already consume the full 133.35 mm rack pitch.</p>
+<p>Sources · <a href="https://www.noctua.at/en/products/nh-d9dx-i4-3u/specifications">Noctua specifications</a> · <a href="https://noctua.at/pub/media/blfa_files/infosheet/noctua_nh_d9dx_i4_3u_datasheet_en.pdf">Dimension sheet</a> · Rev C params.py, chassis.py, build_all.py and reports/checks.json. Standard single fan per cooler. Optional outside fans and raised clips require a new check.</p>
+<script>
+const get=id=>document.getElementById(id);
+function calculate(){
+ const [h,a,b,d]=['lid','first','second','loss'].map(id=>get(id).valueAsNumber);
+ const valid=[h,a,b].every(x=>Number.isFinite(x)&&x>0)&&Number.isFinite(d)&&d>=0;
+ const gap=h-Math.max(a,b)-d;
+ const round=x=>(Math.round(x*10000)/10000).toFixed(4);
+ get('answer').textContent=valid?round(gap)+' mm':'Check inputs';
+ get('detail').textContent=valid?'CPU1 '+round(h-a-d)+' mm · CPU2 '+round(h-b-d)+' mm':'Fill in all four measurements.';
+ get('note').textContent=!valid?'':gap<=0?'Contact or interference. Do not force the lid.':gap<1.5?'Below the 1.5 mm project minimum.':'Meets the target by '+round(gap-1.5)+' mm. Confirm the physical fit.';
+ get('verdict').style.background=!valid||gap<=0?'#ffdfde':gap<1.5?'#fff0cf':'#e5f4ef';
+}
+get('form').oninput=calculate;get('form').onreset=()=>queueMicrotask(calculate);calculate();
+</script></html>

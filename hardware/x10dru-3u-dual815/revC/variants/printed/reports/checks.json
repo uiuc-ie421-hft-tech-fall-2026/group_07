@@ -1,0 +1,2484 @@
+{
+ "revision": "C",
+ "generated_by": "build_all.py",
+ "fabrication_release": false,
+ "params": {
+  "W": 443.0,
+  "D": 701.0,
+  "H": 131.35,
+  "lanes": 4,
+  "rows": 3,
+  "lane_pitch": 107.95,
+  "row_pitch": 32.0,
+  "tray_width": 107.1,
+  "tray_side_clearance": 0.227,
+  "tray_front_height": 28.0,
+  "divider_gauge": "1/64 in",
+  "deck_top": 0.794,
+  "cooler_top": 128.794,
+  "lid_inside": 130.556
+ },
+ "arithmetic_checks": {
+  "rack_width_behind_ears": {
+   "value": 449.35,
+   "limit": 450.0,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "ear heel legs (flush M4/M5 heads) in the 450 EIA-310 opening less 0.0 a side (structure review S5: 0.33 a side to the bare opening at W 443)",
+   "provisional": "RACK_RAIL_CLR (M17)"
+  },
+  "rack_width_over_outside_heads": {
+   "value": 446.3,
+   "limit": 450.0,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "widest solid or screw-head envelope behind the ears: FASTENER_ENVELOPES / FASTENER_ENVELOPES (button heads 1.65 on J01/J03/J09/J10/J21 and the clip angles, lid flange + its heads)",
+   "provisional": "RACK_RAIL_CLR (M17)"
+  },
+  "eia_slot_clear_of_ear_heel": {
+   "value": 2.875,
+   "limit": 0.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "rack slot (6.05..16.05 from the skin) must sit on the ear face, past the heel leg"
+  },
+  "eia_slot_web_to_ear_edge": {
+   "value": 3.0,
+   "limit": 1.5,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "web from the rack slot to the free edge of the ear face leg"
+  },
+  "height_incl_heads": {
+   "value": 133.35,
+   "limit": 133.35,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "3U incl. wafer heads / folded divider tabs under the floor and wafer lid screws on top (review V05)"
+  },
+  "overall_width_over_ears": {
+   "value": 481.1,
+   "limit": 482.6,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": ""
+  },
+  "cooler_to_lid_clearance": {
+   "value": 1.763,
+   "limit": 1.5,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "nominal stack, PCB 2.0 / IHS 8.0 assumed (M03/M04)",
+   "provisional": "PCB_T, IHS_ABOVE_PCB"
+  },
+  "tray_front_gap_between_rows": {
+   "value": 4.0,
+   "limit": 0.8,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": ""
+  },
+  "drive_top_to_next_ledge": {
+   "value": 5.493,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "airflow gap above each drive"
+  },
+  "tray_front_to_next_ledge": {
+   "value": 3.603,
+   "limit": 1.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "next row's ledge tabs pass over the tray front"
+  },
+  "backplane_vertical_gap": {
+   "value": 2.817,
+   "limit": 2.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "815TQ height is an estimate"
+  },
+  "bp0_connector_height_error": {
+   "value": 0.069,
+   "limit": 0.5,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "bottom 815TQ stands on the floor on Kapton (no S15b seat): its connector sits this far from the drive plug",
+   "provisional": "TRAY_DRIVE_Z"
+  },
+  "top_backplane_to_roof": {
+   "value": 2.786,
+   "limit": 1.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "",
+   "provisional": "DRIVE_CONN_Z"
+  },
+  "tray_side_clearance": {
+   "value": 0.227,
+   "limit": 0.2,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "per side, OEM-like; tray width is HOLD (M14)",
+   "provisional": "TRAY_W"
+  },
+  "ledge_bearing_under_rail": {
+   "value": 1.603,
+   "limit": 1.5,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "flat part of the bent tab under the tray rail (the bend radius is round, review V02)"
+  },
+  "ledge_inside_rail": {
+   "value": 0.727,
+   "limit": 0.1,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "the tab stays under the rail, clear of the drive"
+  },
+  "lane_clearance_stack_rss": {
+   "value": 0.069,
+   "limit": 0.05,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "designed snug faces worst case + the two cut tolerances RSS; plain worst case -0.007 mm (the 1/64 dividers are held only at their tabs and flex aside; checked on T01-T04 and PT05)",
+   "provisional": "TRAY_W"
+  },
+  "hook_catch_margin": {
+   "value": 0.5,
+   "limit": 0.25,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "hook to the window's front (catch) edge, M20",
+   "provisional": "TRAY_HOOK"
+  },
+  "hook_travel_margin": {
+   "value": 5.5,
+   "limit": 0.5,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "window room behind the hook, M20",
+   "provisional": "TRAY_HOOK"
+  },
+  "hook_window_margin_z": {
+   "value": 2.0,
+   "limit": 1.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": ""
+  },
+  "tray_rail_end_to_backplane": {
+   "value": 1.75,
+   "limit": 1.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "tray rails' rear end vs the 815TQ PCB face (M19)",
+   "provisional": "TRAY_L"
+  },
+  "bp_connector_pitch_vs_lane_pitch": {
+   "value": 0.117,
+   "limit": 0.5,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "815TQ connector spacing (scaled estimate) against the divider pitch",
+   "provisional": "BP_CONN_X"
+  },
+  "bp_connector_to_drive_plug": {
+   "value": 0.11,
+   "limit": 1.0,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "side-to-side connector misalignment; DRIVE_CONN_DX and BP_CONN_X are HOLD/EST (M06, M18, review V09)",
+   "provisional": "BP_CONN_X, DRIVE_CONN_DX"
+  },
+  "fan_to_skin_post": {
+   "value": 5.656,
+   "limit": 2.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": ""
+  },
+  "fan_top_to_lid": {
+   "value": 6.763,
+   "limit": 2.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": ""
+  },
+  "fan_to_motherboard_gap": {
+   "value": 16.342,
+   "limit": 15.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "cable/bend space",
+   "provisional": "MB_REAR_GAP"
+  },
+  "bp_rear_to_fanwall": {
+   "value": 41.0,
+   "limit": 40.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "SATA/power cable space",
+   "provisional": "MATE_GAP"
+  },
+  "lid_bridge_1_to_cooler": {
+   "value": 16.65,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "",
+   "provisional": "CPU_UV"
+  },
+  "lid_bridge_2_to_cooler": {
+   "value": 12.5,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "",
+   "provisional": "CPU_UV"
+  },
+  "lid_bridge_3_to_cooler": {
+   "value": 123.3,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "",
+   "provisional": "CPU_UV"
+  },
+  "max_unsupported_lid_span": {
+   "value": 188.525,
+   "limit": 200.0,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "",
+   "provisional": "MATE_GAP"
+  },
+  "FH_card_front_to_DIMMs": {
+   "value": 5.3,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "DIMM slot ends from the photo [EST]",
+   "provisional": "DIMM_V"
+  },
+  "psu_bay_clear_of_pcb": {
+   "value": 1.0,
+   "limit": 0.5,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "PSU walls / skids / cage stop behind the PCB edge at the PSU connectors (B3)",
+   "provisional": "PSU_CONN_V"
+  },
+  "psu_rear_proud": {
+   "value": 14.706,
+   "limit": 25.0,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "seated PSU handle end past the rear panel (M11)",
+   "provisional": "PSU_CONN_V, PSU_SEAT_GAP"
+  },
+  "cooler_1_to_DIMM_slots": {
+   "value": 6.5,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "side clearance [EST]",
+   "provisional": "CPU_UV, DIMM_U"
+  },
+  "cooler_2_to_DIMM_slots": {
+   "value": 4.5,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "side clearance [EST]",
+   "provisional": "CPU_UV, DIMM_U"
+  },
+  "lance_margin_rear_edge": {
+   "value": 7.75,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": ""
+  },
+  "lance_margin_front_edge": {
+   "value": 23.5,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": ""
+  },
+  "lance_web_between_tabs": {
+   "value": 4.0,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": ""
+  },
+  "divider_to_backplane_face": {
+   "value": 2.0,
+   "limit": 1.5,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "",
+   "provisional": "MATE_GAP"
+  },
+  "deck_sag_one_way_estimate": {
+   "value": 4.129,
+   "limit": 5.0,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "40 N board+coolers+RAM on the flat 1/32 floor + PCB, spanning skin to skin (J01) with the rear edge free: the honest worst case (structure review S3; the old 4-edge plate estimate gave ~1.3). The real limit is the board strain below. In the rack the chassis stands on a shelf (M17), which carries the floor",
+   "provisional": "PCB_T"
+  },
+  "board_strain_from_sag_ue": {
+   "value": 145.872,
+   "limit": 300.0,
+   "rule": "<=",
+   "unit": "ue",
+   "ok": true,
+   "note": "PCB bending strain from the floor sag (BGA concern starts ~500-1000 ue)",
+   "provisional": "PCB_T"
+  },
+  "psu_on_skid_gap": {
+   "value": 0.15,
+   "limit": 0.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "PSU underside over the printed skid top (3.09 mm skid)"
+  },
+  "psu_skid_peg_inside_floor": {
+   "value": 0.194,
+   "limit": 0.1,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "skid pegs stop inside the floor sheet: nothing stands proud under the chassis"
+  },
+  "psu_skid_peg_in_hole": {
+   "value": 0.4,
+   "limit": 0.2,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "peg clearance in the 3.4 floor hole"
+  },
+  "roof_flange_to_top_rail": {
+   "value": 2.713,
+   "limit": 0.4,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "roof slides/lowers under the rails"
+  },
+  "outer_divider_to_J15b_tip": {
+   "value": 0.577,
+   "limit": 0.3,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "rack-ear screw tip vs the outer divider; falls if the 815TQ pitch (PITCH, M18) comes out large (bay review D1)",
+   "provisional": "PITCH"
+  },
+  "outer_divider_to_J01_J21_tip": {
+   "value": 0.402,
+   "limit": 0.3,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "floor / roof flange screw tips vs the outer divider"
+  },
+  "hook_tip_to_neighbour_rail": {
+   "value": 0.027,
+   "limit": 0.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "hook reach past the divider vs the next tray's rail; HOLD M20 (the real rail may have a relief there, bay review D3)",
+   "provisional": "TRAY_HOOK"
+  },
+  "folded_divider_tab_to_rail": {
+   "value": 13.125,
+   "limit": 1.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": ""
+  },
+  "band_beam_deflection": {
+   "value": 0.069,
+   "limit": 0.2,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "band channel spanning the top rails with the whole bay hung from it"
+  },
+  "roof_hanger_deflection": {
+   "value": 0.041,
+   "limit": 0.3,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "roof strip from the J07 screw to the front divider tab, 30 mm effective width"
+  },
+  "floor_between_dividers": {
+   "value": 0.126,
+   "limit": 0.3,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "row-0 tray on the floor between two divider tab lines (140 mm strip)"
+  },
+  "fab_tap_sizes": {
+   "value": 2,
+   "limit": 2,
+   "rule": "<=",
+   "unit": "sizes",
+   "ok": true,
+   "note": "taps needed: M3, M4"
+  },
+  "fab_tapped_holes": {
+   "value": 62,
+   "limit": 62,
+   "rule": "<=",
+   "unit": "holes",
+   "ok": true,
+   "note": "hand-tapped holes in the angle, by joint: J03 8, J04 12, J07 top 2, J11 10, J12 9, J13 A03 ends 2, J15 4, J20 3, J16 12"
+  },
+  "fab_hardware_types": {
+   "value": 15,
+   "limit": 15,
+   "rule": "<=",
+   "unit": "items",
+   "ok": true,
+   "note": "distinct screws / nuts / washers / standoffs to buy (screw version)"
+  },
+  "fab_screws_total": {
+   "value": 146,
+   "limit": 155,
+   "rule": "<=",
+   "unit": "screws",
+   "ok": true,
+   "note": "screw version, every joint in fastening_schedule.csv"
+  },
+  "fab_laminated_sheet_parts": {
+   "value": 0,
+   "limit": 0,
+   "rule": "<=",
+   "unit": "parts",
+   "ok": true,
+   "note": "no part made of stacked sheet layers (the PSU skids are printed since Rev C.2)"
+  },
+  "fab_printed_parts_fit_bed": {
+   "value": 187.5,
+   "limit": 250.0,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "largest printed size (bed and height): P07_PSU_cage 187.5, P08_control_bracket 122.0, P06_card_clamp_FH 50.4, P09_LP_clamp_duct 167.6"
+  },
+  "psu_skid_printable_height": {
+   "value": 3.09,
+   "limit": 1.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "printed skid at least 5 layers of 0.2 mm"
+  },
+  "print_heat_margin_P06": {
+   "value": 59.0,
+   "limit": 10.0,
+   "rule": ">=",
+   "unit": "C",
+   "ok": true,
+   "note": "PA612-CF HDT 114 C vs 55 C service [EST]"
+  },
+  "print_heat_margin_P07": {
+   "value": 54.0,
+   "limit": 10.0,
+   "rule": ">=",
+   "unit": "C",
+   "ok": true,
+   "note": "PA612-CF HDT 114 C vs 60 C service [EST]"
+  },
+  "print_heat_margin_P08": {
+   "value": 74.0,
+   "limit": 10.0,
+   "rule": ">=",
+   "unit": "C",
+   "ok": true,
+   "note": "PA612-CF HDT 114 C vs 40 C service [EST]"
+  },
+  "print_heat_margin_P09": {
+   "value": 44.0,
+   "limit": 10.0,
+   "rule": ">=",
+   "unit": "C",
+   "ok": true,
+   "note": "PA612-CF HDT 114 C vs 70 C service [EST]"
+  },
+  "card_clamp_holes_on_panel": {
+   "value": 0.0,
+   "limit": 0.05,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "every P06 clamp hole sits on a 3.4 hole that S06 cuts (the S16 LP strip was 1.5 mm off)"
+  },
+  "card_clamp_FH_pair_identical": {
+   "value": 0.0,
+   "limit": 0.01,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "both FH clamps are printed from one P06_card_clamp_FH file"
+  },
+  "m3x5_thread_in_tapped_angle": {
+   "value": 4.206,
+   "limit": 3.175,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "J03 / J04 / J20: skin + M3x5 still engages the full 3.2 mm angle leg"
+  },
+  "m3x5_past_nut_two_sheets": {
+   "value": 0.513,
+   "limit": 0.3,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "J01 / J09 / J10 / J21: two sheets + washer + plain nut, thread showing past the nut"
+  },
+  "card_clamp_pocket_end_wall": {
+   "value": 0.48,
+   "limit": 0.4,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "wall between a nut pocket and the bar end (the low FH hole is close to the floor)"
+  },
+  "card_clamp_nut_captive": {
+   "value": 0.0,
+   "limit": 0.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "the M3 nyloc sits wholly inside its hex pocket"
+  },
+  "card_clamp_thread_past_nyloc": {
+   "value": 1.206,
+   "limit": 1.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "M3x8 (J19 screw) through panel + bar web: thread showing past the nylon ring"
+  },
+  "nvme_bracket_covers_lp_window": {
+   "value": 0.956,
+   "limit": 0.5,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "CEM low-profile bracket (79.2 x 18.42) over the S06 LP window (68.86 x 16.51): least overlap at an edge, so the clamp presses it flat all round",
+   "provisional": "NVME_LP_BRACKET (M22)"
+  },
+  "nvme_bracket_under_clamp_bar": {
+   "value": 6.218,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "the bracket's foot end reaches this far under the P09 clamp bar (foot position [EST], M22)",
+   "provisional": "NVME_LP_BRACKET (M22)"
+  },
+  "nvme_card_finger_edge_on_window": {
+   "value": 0.038,
+   "limit": 0.5,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "the card's 68.9 height against the QRG window width: the riser slot puts the card where the window is",
+   "provisional": "RISER_LP (M09)"
+  },
+  "nvme_card_clear_of_coolers": {
+   "value": 117.851,
+   "limit": 10.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "card envelope [PUB] to the nearest NH-D9DX_i4_3U_envelope",
+   "provisional": "CPU_UV"
+  },
+  "nvme_card_clear_of_FH_cards": {
+   "value": 20.355,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "card envelope [PUB] to the nearest PCIe_card_envelopes"
+  },
+  "nvme_card_clear_of_FH_clamps": {
+   "value": 6.918,
+   "limit": 2.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "card envelope [PUB] to the nearest P06_card_clamp_FH"
+  },
+  "nvme_card_clear_of_board_and_rear_ports": {
+   "value": 6.23,
+   "limit": 2.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "card envelope [PUB] to the nearest MB_X10DRU-XLL_envelope",
+   "provisional": "M12, M22"
+  },
+  "nvme_card_clear_of_DIMMs": {
+   "value": 104.35,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "card envelope [PUB] to the nearest DDR4_RDIMM_envelopes",
+   "provisional": "DIMM_V"
+  },
+  "nvme_card_clear_of_PSUs": {
+   "value": 83.461,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "card envelope [PUB] to the nearest PWS-751P-1R_envelope"
+  },
+  "nvme_card_clear_of_lid_and_rear_rail": {
+   "value": 68.274,
+   "limit": 10.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "card envelope [PUB] to the nearest A03_rear_top_rail"
+  },
+  "nvme_duct_clear_of_neighbours": {
+   "value": 1.318,
+   "limit": 1.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "P09 hood to the nearest other part: P06_card_clamp_FH"
+  },
+  "nvme_duct_to_card": {
+   "value": 1.0,
+   "limit": 0.8,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "air gap all round the card envelope (roof and wall)"
+  },
+  "nvme_duct_to_riser": {
+   "value": 1.0,
+   "limit": 0.5,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "roof over the riser top (riser height HOLD M09)",
+   "provisional": "RISER_LP (M09)"
+  },
+  "nvme_duct_mouth_unobstructed": {
+   "value": 0,
+   "limit": 0,
+   "rule": "<=",
+   "unit": "parts",
+   "ok": true,
+   "note": "nothing in the 25 mm of air ahead of the hood mouth"
+  },
+  "nvme_duct_exit_to_inlet": {
+   "value": 0.513,
+   "limit": 0.45,
+   "rule": ">=",
+   "unit": "ratio",
+   "ok": true,
+   "note": "hood exit area (bracket at 40% open + 813 mm2 of vent slots) over its mouth: about twice the open PCIe zone's 0.24 (T7). Estimated 109 / 200 LFM over the card with NF-A12x25 / NF-F12 iPPC fans, against the 300 Intel gives for the same card as the DC P3700",
+   "provisional": "NVME_BRACKET_OPEN (M22), thermal T7"
+  },
+  "psu_cage_side_clearance": {
+   "value": 0.387,
+   "limit": 0.3,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "each PSU body to the printed walls either side (printed walls are less exact than sheet)"
+  },
+  "psu_cage_left_wall_to_board": {
+   "value": 0.579,
+   "limit": 0.3,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "cage left wall to the board edge at the PSU cut-out"
+  },
+  "psu_cage_thread_past_nut": {
+   "value": 0.506,
+   "limit": 0.3,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "J10 M3x5 through the skin and the cage web: thread showing past the dropped-in nut"
+  },
+  "psu_cage_nut_slot_inside_block": {
+   "value": 2.052,
+   "limit": 1.2,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "plastic between the nut slot and the PSU side of the guide wall"
+  },
+  "psu_cage_nut_above_block_floor": {
+   "value": 8.918,
+   "limit": 1.2,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "plastic under the V bottom of each nut slot"
+  },
+  "control_led_reaches_band_face": {
+   "value": 0.331,
+   "limit": 0.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "3 mm LED: ~4.3 mm from collar to dome tip must reach through the printed plate + band"
+  }
+ },
+ "assembly": {
+  "fasteners": {
+   "envelopes": 173,
+   "conflicts": []
+  },
+  "insertion": [
+   {
+    "step": "0 motherboard standoffs screwed to the bare floor from below",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "1 skin posts A06/A07 lowered",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "1b left rack ear on the skin (lower M4 bolts: nuts inside, reachable only now)",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "1c right rack ear on the skin",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "2 BP posts A05 + bridge A04 lowered",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "3 A11 clips (A04 ends, post feet)",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "4.0b backplane row 0 lowered",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "4.1a clips at gap 1 slid in from the front (screwed before the next board)",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "4.1b backplane row 1 lowered",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "4.2a clips at gap 2 slid in from the front (screwed before the next board)",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "4.2b backplane row 2 lowered",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "4.3a clips at gap 3 slid in from the front (screwed before the next board)",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "4c fan wall lowered over the backplane cables, tabs into floor slots",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "4d fans lowered behind the fan wall",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "5 dividers lowered, bottom tabs into floor slots",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "6 roof lowered over the divider top tabs",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "7 front band lowered onto the roof",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "8 front top rails A01 lowered",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "10 printed control bracket from behind the band (LEDs already pressed in)",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "13 printed PSU cage lowered, pegs into the floor holes (nuts dropped into its slots first)",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "16 rear panel lowered",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "17 motherboard lowered 6 mm forward of its seat",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "17b motherboard slid back 6 mm into the I/O cut-outs",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "18 risers + PCIe cards lowered (the NVMe card on the low-profile riser)",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "18b printed card clamps lowered behind the board edge onto the card brackets",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "18c P09 clamp-duct lowered over the NVMe card, its bar onto the LP bracket",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "19 DIMMs",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "20 rear top rail A03 + its clips",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "21 coolers lowered onto the CPUs",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "22 PSUs slid in from the rear over the skids",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "23 lid assembly (with A02 stiffeners) lowered",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "24 all 12 trays slid in from the front (handle open)",
+    "ok": true,
+    "first_hit": null,
+    "failures": 0
+   },
+   {
+    "step": "25 every part installed by some step",
+    "ok": true,
+    "first_hit": null
+   }
+  ],
+  "ok": true
+ },
+ "connect": {
+  "one_piece": {
+   "split": [],
+   "flats": 14
+  },
+  "contacts": {
+   "parts": 65,
+   "contacts": 108,
+   "isolated": [],
+   "groups": 1,
+   "detached": []
+  },
+  "neighbours": {
+   "S01_floor_pan": [
+    "A05_BP_post_1",
+    "A05_BP_post_2",
+    "A05_BP_post_3",
+    "A05_BP_post_4",
+    "A11_clip_post_foot_1",
+    "A11_clip_post_foot_2",
+    "A11_clip_post_foot_3",
+    "A11_clip_post_foot_4",
+    "MB_standoffs_M3x8[0]",
+    "MB_standoffs_M3x8[1]",
+    "MB_standoffs_M3x8[2]",
+    "MB_standoffs_M3x8[3]",
+    "MB_standoffs_M3x8[4]",
+    "MB_standoffs_M3x8[5]",
+    "MB_standoffs_M3x8[6]",
+    "MB_standoffs_M3x8[7]",
+    "MB_standoffs_M3x8[8]",
+    "MB_standoffs_M3x8[9]",
+    "P06_card_clamp_FH[0]",
+    "P06_card_clamp_FH[1]",
+    "P07_PSU_cage",
+    "S04_side_skin_L",
+    "S04_side_skin_R",
+    "S06_rear_panel",
+    "S09_divider_inner_1",
+    "S09_divider_inner_2",
+    "S09_divider_inner_3",
+    "S10_divider_outer_L",
+    "S11_divider_outer_R",
+    "S12_fan_wall"
+   ],
+   "S04_side_skin_L": [
+    "A01_top_rail_L",
+    "A06_BP_end_post_L",
+    "A07_fan_post_L",
+    "A09_rack_ear_L",
+    "A11_clip_A03_L",
+    "A11_clip_A04_L",
+    "S01_floor_pan",
+    "S05_lid",
+    "S06_rear_panel",
+    "S08_cage_roof"
+   ],
+   "S04_side_skin_R": [
+    "A01_top_rail_R",
+    "A06_BP_end_post_R",
+    "A07_fan_post_R",
+    "A09_rack_ear_R",
+    "A11_clip_A03_R",
+    "A11_clip_A04_R",
+    "P07_PSU_cage",
+    "S01_floor_pan",
+    "S05_lid",
+    "S06_rear_panel",
+    "S08_cage_roof"
+   ],
+   "S05_lid": [
+    "A01_top_rail_L",
+    "A01_top_rail_R",
+    "A02_lid_stiffener_1",
+    "A02_lid_stiffener_2",
+    "A02_lid_stiffener_3",
+    "A03_rear_top_rail",
+    "A04_BP_bridge",
+    "A09_rack_ear_L",
+    "A09_rack_ear_R",
+    "S04_side_skin_L",
+    "S04_side_skin_R",
+    "S06_rear_panel",
+    "S07_front_band",
+    "S12_fan_wall"
+   ],
+   "S06_rear_panel": [
+    "A03_rear_top_rail",
+    "P06_card_clamp_FH[0]",
+    "P06_card_clamp_FH[1]",
+    "P07_PSU_cage",
+    "P09_LP_clamp_duct",
+    "S01_floor_pan",
+    "S04_side_skin_L",
+    "S04_side_skin_R",
+    "S05_lid"
+   ],
+   "S07_front_band": [
+    "A01_top_rail_L",
+    "A01_top_rail_R",
+    "P08_control_bracket",
+    "S05_lid",
+    "S08_cage_roof"
+   ],
+   "S08_cage_roof": [
+    "S04_side_skin_L",
+    "S04_side_skin_R",
+    "S07_front_band",
+    "S09_divider_inner_1",
+    "S09_divider_inner_2",
+    "S09_divider_inner_3",
+    "S10_divider_outer_L",
+    "S11_divider_outer_R"
+   ],
+   "S10_divider_outer_L": [
+    "S01_floor_pan",
+    "S08_cage_roof"
+   ],
+   "S09_divider_inner_1": [
+    "S01_floor_pan",
+    "S08_cage_roof"
+   ],
+   "S09_divider_inner_2": [
+    "S01_floor_pan",
+    "S08_cage_roof"
+   ],
+   "S09_divider_inner_3": [
+    "S01_floor_pan",
+    "S08_cage_roof"
+   ],
+   "S11_divider_outer_R": [
+    "S01_floor_pan",
+    "S08_cage_roof"
+   ],
+   "S12_fan_wall": [
+    "A07_fan_post_L",
+    "A07_fan_post_R",
+    "S01_floor_pan",
+    "S05_lid"
+   ],
+   "S15_BP_clip[0]": [
+    "A05_BP_post_1"
+   ],
+   "S15_BP_clip[1]": [
+    "A05_BP_post_1"
+   ],
+   "S15_BP_clip[2]": [
+    "A05_BP_post_1"
+   ],
+   "S15_BP_clip[3]": [
+    "A05_BP_post_2"
+   ],
+   "S15_BP_clip[4]": [
+    "A05_BP_post_2"
+   ],
+   "S15_BP_clip[5]": [
+    "A05_BP_post_2"
+   ],
+   "S15_BP_clip[6]": [
+    "A05_BP_post_3"
+   ],
+   "S15_BP_clip[7]": [
+    "A05_BP_post_3"
+   ],
+   "S15_BP_clip[8]": [
+    "A05_BP_post_3"
+   ],
+   "S15_BP_clip[9]": [
+    "A05_BP_post_4"
+   ],
+   "S15_BP_clip[10]": [
+    "A05_BP_post_4"
+   ],
+   "S15_BP_clip[11]": [
+    "A05_BP_post_4"
+   ],
+   "A01_top_rail_L": [
+    "S04_side_skin_L",
+    "S05_lid",
+    "S07_front_band"
+   ],
+   "A01_top_rail_R": [
+    "P08_control_bracket",
+    "S04_side_skin_R",
+    "S05_lid",
+    "S07_front_band"
+   ],
+   "A02_lid_stiffener_1": [
+    "S05_lid"
+   ],
+   "A02_lid_stiffener_2": [
+    "S05_lid"
+   ],
+   "A02_lid_stiffener_3": [
+    "S05_lid"
+   ],
+   "A03_rear_top_rail": [
+    "A11_clip_A03_L",
+    "A11_clip_A03_R",
+    "S05_lid",
+    "S06_rear_panel"
+   ],
+   "A04_BP_bridge": [
+    "A05_BP_post_1",
+    "A05_BP_post_2",
+    "A05_BP_post_3",
+    "A05_BP_post_4",
+    "A06_BP_end_post_L",
+    "A06_BP_end_post_R",
+    "A11_clip_A04_L",
+    "A11_clip_A04_R",
+    "S05_lid"
+   ],
+   "A05_BP_post_1": [
+    "A04_BP_bridge",
+    "A11_clip_post_foot_1",
+    "S01_floor_pan",
+    "S15_BP_clip[0]",
+    "S15_BP_clip[1]",
+    "S15_BP_clip[2]"
+   ],
+   "A05_BP_post_2": [
+    "A04_BP_bridge",
+    "A11_clip_post_foot_2",
+    "S01_floor_pan",
+    "S15_BP_clip[3]",
+    "S15_BP_clip[4]",
+    "S15_BP_clip[5]"
+   ],
+   "A05_BP_post_3": [
+    "A04_BP_bridge",
+    "A11_clip_post_foot_3",
+    "S01_floor_pan",
+    "S15_BP_clip[6]",
+    "S15_BP_clip[7]",
+    "S15_BP_clip[8]"
+   ],
+   "A05_BP_post_4": [
+    "A04_BP_bridge",
+    "A11_clip_post_foot_4",
+    "S01_floor_pan",
+    "S15_BP_clip[10]",
+    "S15_BP_clip[11]",
+    "S15_BP_clip[9]"
+   ],
+   "A06_BP_end_post_L": [
+    "A04_BP_bridge",
+    "A11_clip_A04_L",
+    "S04_side_skin_L"
+   ],
+   "A06_BP_end_post_R": [
+    "A04_BP_bridge",
+    "A11_clip_A04_R",
+    "S04_side_skin_R"
+   ],
+   "A07_fan_post_L": [
+    "A11_clip_A04_L",
+    "S04_side_skin_L",
+    "S12_fan_wall"
+   ],
+   "A07_fan_post_R": [
+    "A11_clip_A04_R",
+    "S04_side_skin_R",
+    "S12_fan_wall"
+   ],
+   "A09_rack_ear_L": [
+    "S04_side_skin_L",
+    "S05_lid"
+   ],
+   "A09_rack_ear_R": [
+    "S04_side_skin_R",
+    "S05_lid"
+   ],
+   "A11_clip_A04_L": [
+    "A04_BP_bridge",
+    "A06_BP_end_post_L",
+    "A07_fan_post_L",
+    "S04_side_skin_L"
+   ],
+   "A11_clip_A03_L": [
+    "A03_rear_top_rail",
+    "S04_side_skin_L"
+   ],
+   "A11_clip_A04_R": [
+    "A04_BP_bridge",
+    "A06_BP_end_post_R",
+    "A07_fan_post_R",
+    "S04_side_skin_R"
+   ],
+   "A11_clip_A03_R": [
+    "A03_rear_top_rail",
+    "S04_side_skin_R"
+   ],
+   "A11_clip_post_foot_1": [
+    "A05_BP_post_1",
+    "S01_floor_pan"
+   ],
+   "A11_clip_post_foot_2": [
+    "A05_BP_post_2",
+    "S01_floor_pan"
+   ],
+   "A11_clip_post_foot_3": [
+    "A05_BP_post_3",
+    "S01_floor_pan"
+   ],
+   "A11_clip_post_foot_4": [
+    "A05_BP_post_4",
+    "S01_floor_pan"
+   ],
+   "P07_PSU_cage": [
+    "S01_floor_pan",
+    "S04_side_skin_R",
+    "S06_rear_panel"
+   ],
+   "P08_control_bracket": [
+    "A01_top_rail_R",
+    "S07_front_band"
+   ],
+   "P06_card_clamp_FH[0]": [
+    "S01_floor_pan",
+    "S06_rear_panel"
+   ],
+   "P06_card_clamp_FH[1]": [
+    "S01_floor_pan",
+    "S06_rear_panel"
+   ],
+   "P09_LP_clamp_duct": [
+    "S06_rear_panel"
+   ],
+   "MB_standoffs_M3x8[0]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[1]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[2]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[3]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[4]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[5]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[6]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[7]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[8]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[9]": [
+    "S01_floor_pan"
+   ]
+  }
+ },
+ "fastening": {
+  "joints_rivet_or_screw": 36,
+  "screws_total": 146,
+  "tab_locked": [
+   {
+    "id": "T01",
+    "joint": "Dividers -> floor (bottom tabs in slots) and -> roof (top tabs through slots, folded flat)",
+    "tabs": 35
+   },
+   {
+    "id": "T02",
+    "joint": "Fan wall -> floor (bottom tabs in slots)",
+    "tabs": 5
+   }
+  ],
+  "schedule": "fastening_schedule.csv"
+ },
+ "waterjet": {
+  "machine": "OMAX 2652",
+  "kerf_mm": 0.85,
+  "part_tol_mm": 0.13,
+  "min_hole_mm": 1.5,
+  "min_web_mm": 2.0,
+  "findings": [],
+  "perforation_slots": 710,
+  "micro_tab_parts": [
+   "S15_BP_clip"
+  ],
+  "mate_holes": [
+   {
+    "part": "S01_floor_pan",
+    "edge": "W",
+    "at": [
+     0.79,
+     40.0,
+     6.79
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "W",
+    "at": [
+     0.79,
+     125.0,
+     6.79
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "W",
+    "at": [
+     0.79,
+     185.0,
+     6.79
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "W",
+    "at": [
+     0.79,
+     270.0,
+     6.79
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "W",
+    "at": [
+     0.79,
+     370.0,
+     6.79
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "W",
+    "at": [
+     0.79,
+     470.0,
+     6.79
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "W",
+    "at": [
+     0.79,
+     570.0,
+     6.79
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "W",
+    "at": [
+     0.79,
+     650.0,
+     6.79
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "E",
+    "at": [
+     442.21,
+     40.0,
+     6.79
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "E",
+    "at": [
+     442.21,
+     125.0,
+     6.79
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "E",
+    "at": [
+     442.21,
+     185.0,
+     6.79
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "E",
+    "at": [
+     442.21,
+     270.0,
+     6.79
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "E",
+    "at": [
+     442.21,
+     370.0,
+     6.79
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "E",
+    "at": [
+     442.21,
+     470.0,
+     6.79
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "E",
+    "at": [
+     442.21,
+     570.0,
+     6.79
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S01_floor_pan",
+    "edge": "E",
+    "at": [
+     442.21,
+     650.0,
+     6.79
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S06_rear_panel",
+    "edge": "W",
+    "at": [
+     0.79,
+     694.21,
+     22.5
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S06_rear_panel",
+    "edge": "W",
+    "at": [
+     0.79,
+     694.21,
+     60.25
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S06_rear_panel",
+    "edge": "W",
+    "at": [
+     0.79,
+     694.21,
+     98.0
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S06_rear_panel",
+    "edge": "E",
+    "at": [
+     442.21,
+     694.21,
+     60.0
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S06_rear_panel",
+    "edge": "E",
+    "at": [
+     442.21,
+     694.21,
+     98.0
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S07_front_band",
+    "edge": "S",
+    "at": [
+     11.6,
+     12.79,
+     97.59
+    ],
+    "target": "S08_cage_roof",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S07_front_band",
+    "edge": "S",
+    "at": [
+     119.55,
+     12.79,
+     97.59
+    ],
+    "target": "S08_cage_roof",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S07_front_band",
+    "edge": "S",
+    "at": [
+     227.5,
+     12.79,
+     97.59
+    ],
+    "target": "S08_cage_roof",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S07_front_band",
+    "edge": "S",
+    "at": [
+     335.45,
+     12.79,
+     97.59
+    ],
+    "target": "S08_cage_roof",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S07_front_band",
+    "edge": "S",
+    "at": [
+     431.4,
+     12.79,
+     97.59
+    ],
+    "target": "S08_cage_roof",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S07_front_band",
+    "edge": "N",
+    "at": [
+     11.97,
+     8.29,
+     127.38
+    ],
+    "target": "angle/tapped (transfer-drill)",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S07_front_band",
+    "edge": "N",
+    "at": [
+     431.03,
+     8.29,
+     127.38
+    ],
+    "target": "angle/tapped (transfer-drill)",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S08_cage_roof",
+    "edge": "W",
+    "at": [
+     0.79,
+     40.79,
+     103.59
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S08_cage_roof",
+    "edge": "W",
+    "at": [
+     0.79,
+     100.79,
+     103.59
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S08_cage_roof",
+    "edge": "W",
+    "at": [
+     0.79,
+     160.79,
+     103.59
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S08_cage_roof",
+    "edge": "E",
+    "at": [
+     442.21,
+     40.79,
+     103.59
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S08_cage_roof",
+    "edge": "E",
+    "at": [
+     442.21,
+     100.79,
+     103.59
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S08_cage_roof",
+    "edge": "E",
+    "at": [
+     442.21,
+     160.79,
+     103.59
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S12_fan_wall",
+    "edge": "N",
+    "at": [
+     64.17,
+     218.35,
+     130.56
+    ],
+    "target": "S05_lid",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S12_fan_wall",
+    "edge": "N",
+    "at": [
+     221.5,
+     218.35,
+     130.56
+    ],
+    "target": "S05_lid",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S12_fan_wall",
+    "edge": "N",
+    "at": [
+     378.83,
+     218.35,
+     130.56
+    ],
+    "target": "S05_lid",
+    "replaced_hole_offset_mm": null
+   }
+  ],
+  "tab_slots": [
+   {
+    "part": "S10_divider_outer_L",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S10_divider_outer_L",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.51,
+     10.8
+    ],
+    "trimmed_from_fold_mm": 0.088
+   },
+   {
+    "part": "S10_divider_outer_L",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S10_divider_outer_L",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.51,
+     10.8
+    ],
+    "trimmed_from_fold_mm": 0.088
+   },
+   {
+    "part": "S10_divider_outer_L",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S10_divider_outer_L",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.51,
+     10.8
+    ],
+    "trimmed_from_fold_mm": 0.088
+   },
+   {
+    "part": "S10_divider_outer_L",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_1",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_1",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_1",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_1",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_1",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_1",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_1",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_2",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_2",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_2",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_2",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_2",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_2",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_2",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_3",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_3",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_3",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_3",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_3",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_3",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_3",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S11_divider_outer_R",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.51,
+     10.8
+    ],
+    "trimmed_from_fold_mm": 0.088
+   },
+   {
+    "part": "S11_divider_outer_R",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S11_divider_outer_R",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.51,
+     10.8
+    ],
+    "trimmed_from_fold_mm": 0.088
+   },
+   {
+    "part": "S11_divider_outer_R",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S11_divider_outer_R",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.51,
+     10.8
+    ],
+    "trimmed_from_fold_mm": 0.088
+   },
+   {
+    "part": "S11_divider_outer_R",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S11_divider_outer_R",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.51,
+     10.8
+    ],
+    "trimmed_from_fold_mm": 0.088
+   },
+   {
+    "part": "S12_fan_wall",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     10.8,
+     1.6
+    ]
+   },
+   {
+    "part": "S12_fan_wall",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     10.8,
+     1.6
+    ]
+   },
+   {
+    "part": "S12_fan_wall",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     10.8,
+     1.6
+    ]
+   },
+   {
+    "part": "S12_fan_wall",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     10.8,
+     1.6
+    ]
+   },
+   {
+    "part": "S12_fan_wall",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     10.8,
+     1.6
+    ]
+   }
+  ]
+ },
+ "interference": [],
+ "tray_hook": {
+  "side": "left",
+  "window_y": [
+   26.5,
+   36.5
+  ],
+  "window_dz": [
+   13.0,
+   26.0
+  ],
+  "hook_y": [
+   27.0,
+   31.0
+  ],
+  "hook_dz": [
+   15.0,
+   24.0
+  ],
+  "catch_margin_front": 0.5,
+  "travel_margin_rear": 5.5,
+  "margin_z": 2.0,
+  "ligament_to_divider_front": 26.0
+ },
+ "printed": [
+  {
+   "part": "P07_PSU_cage",
+   "qty": 1,
+   "volume_cm3": 156.08,
+   "material": "PA612-CF",
+   "mass_g": 174.8,
+   "bbox_mm": "157.9 x 46.3 x 187.5",
+   "valid": true
+  },
+  {
+   "part": "P08_control_bracket",
+   "qty": 1,
+   "volume_cm3": 12.46,
+   "material": "PA612-CF",
+   "mass_g": 14.0,
+   "bbox_mm": "122.0 x 19.0 x 19.1",
+   "valid": true
+  },
+  {
+   "part": "P06_card_clamp_FH",
+   "qty": 2,
+   "volume_cm3": 3.06,
+   "material": "PA612-CF",
+   "mass_g": 3.4,
+   "bbox_mm": "11.0 x 50.4 x 6.0",
+   "valid": true
+  },
+  {
+   "part": "P09_LP_clamp_duct",
+   "qty": 1,
+   "volume_cm3": 37.61,
+   "material": "PA612-CF",
+   "mass_g": 42.1,
+   "bbox_mm": "88.2 x 47.1 x 167.6",
+   "valid": true
+  }
+ ],
+ "nvme_airflow": {
+  "hood_exit_mm2": 1268,
+  "hood_vent_slots_mm2": 813,
+  "hood_inlet_mm2": 2471,
+  "exit_to_inlet": 0.513,
+  "rear_open_mm2": 14047,
+  "chassis_cfm": [
+   32.0,
+   59.0
+  ],
+  "mean_rear_exit_lfm": [
+   212,
+   390
+  ],
+  "card_approach_lfm_est": [
+   109,
+   200
+  ],
+  "card_needs_lfm": 300.0,
+  "note": "rough orifice estimate (+/-40 %, thermal review T7); the DC P3700 (same board and heatsink) asks 300 LFM at 55 C inlet; the SSD 750 spec gives none; log the card temperature under a sustained write (BUILD.md 7)"
+ },
+ "sheets": {
+  "purchase": {
+   "1/32 in": {
+    "buy": {
+     "24x36": 3,
+     "24x48": 0
+    },
+    "cost_usd": 110.94,
+    "parts_area_m2": 1.213,
+    "tried": [
+     {
+      "combo": [
+       1,
+       0
+      ],
+      "cost": 36.98,
+      "result": "too little area"
+     },
+     {
+      "combo": [
+       0,
+       1
+      ],
+      "cost": 59.98,
+      "result": "too little area"
+     },
+     {
+      "combo": [
+       2,
+       0
+      ],
+      "cost": 73.96,
+      "result": "too little area"
+     },
+     {
+      "combo": [
+       1,
+       1
+      ],
+      "cost": 96.96,
+      "result": "does not fit"
+     },
+     {
+      "combo": [
+       3,
+       0
+      ],
+      "cost": 110.94,
+      "result": "fits"
+     }
+    ],
+    "heuristic": "area/bssf",
+    "part_gap_mm": 20.0,
+    "edge_margin_mm": 12.7
+   },
+   "1/64 in": {
+    "buy": {
+     "24x36": 1,
+     "24x48": 0
+    },
+    "cost_usd": 36.98,
+    "parts_area_m2": 0.129,
+    "tried": [
+     {
+      "combo": [
+       1,
+       0
+      ],
+      "cost": 36.98,
+      "result": "fits"
+     }
+    ],
+    "heuristic": "area/bssf",
+    "part_gap_mm": 20.0,
+    "edge_margin_mm": 12.7
+   }
+  },
+  "steel_kg": {
+   "1/32 in": 6.65,
+   "1/64 in": 0.28
+  },
+  "catalog": [
+   [
+    "24x36",
+    609.6,
+    914.4,
+    36.98,
+    3
+   ],
+   [
+    "24x48",
+    609.6,
+    1219.2,
+    59.98,
+    2
+   ]
+  ],
+  "parts": 14
+ },
+ "angle": {
+  "pieces": 28,
+  "total_m": 3.96,
+  "bars_8ft": 2
+ },
+ "fabrication": {
+  "ops": [
+   {
+    "tool": "waterjet",
+    "operation": "sheet parts cut (every hole, slot, tab and fold perforation is cut by the jet)",
+    "count": 25,
+    "how": "OMAX; deburr, dry and oil the same day"
+   },
+   {
+    "tool": "hand seamer",
+    "operation": "perforated folds + folded tabs (bend_table.csv)",
+    "count": 45,
+    "how": "hand seamer, smooth-jaw pliers"
+   },
+   {
+    "tool": "tab-and-slot",
+    "operation": "screwless tab joints (T01-T03)",
+    "count": 40,
+    "how": "pliers"
+   },
+   {
+    "tool": "saw",
+    "operation": "angle pieces cut square",
+    "count": 28,
+    "how": "hacksaw or chop saw + stop block"
+   },
+   {
+    "tool": "saw",
+    "operation": "angle notches (A02 x2 ends, A03/A04 coped ends, A05 top)",
+    "count": 14,
+    "how": "two saw cuts + file each"
+   },
+   {
+    "tool": "drill + tap",
+    "operation": "M3 tapped holes in the angle",
+    "count": 56,
+    "how": "2.5 mm drill, M3 spiral-point tap"
+   },
+   {
+    "tool": "drill + tap",
+    "operation": "M4 tapped holes in the angle",
+    "count": 6,
+    "how": "3.3 mm drill, M4 spiral-point tap"
+   },
+   {
+    "tool": "countersink",
+    "operation": "rack-ear screw holes (flush heads)",
+    "count": 10,
+    "how": "90 deg countersink"
+   },
+   {
+    "tool": "print",
+    "operation": "printed parts",
+    "count": 5,
+    "how": "P07_PSU_cage x1 (PA612-CF), P08_control_bracket x1 (PA612-CF), P06_card_clamp_FH x2 (PA612-CF), P09_LP_clamp_duct x1 (PA612-CF)"
+   },
+   {
+    "tool": "assemble",
+    "operation": "screws (screw version)",
+    "count": 146,
+    "how": "15 distinct hardware items"
+   }
+  ],
+  "tapped_by_joint": {
+   "J03": {
+    "size": "M3",
+    "holes": 8
+   },
+   "J04": {
+    "size": "M3",
+    "holes": 12
+   },
+   "J07 top": {
+    "size": "M3",
+    "holes": 2
+   },
+   "J11": {
+    "size": "M3",
+    "holes": 10
+   },
+   "J12": {
+    "size": "M3",
+    "holes": 9
+   },
+   "J13 A03 ends": {
+    "size": "M4",
+    "holes": 2
+   },
+   "J15": {
+    "size": "M4",
+    "holes": 4
+   },
+   "J20": {
+    "size": "M3",
+    "holes": 3
+   },
+   "J16": {
+    "size": "M3",
+    "holes": 12
+   }
+  },
+  "hardware_items": [
+   "M3 flat washer, 7 mm OD",
+   "M3 internal-tooth lock washer",
+   "M3 plain hex nut",
+   "M3 speed nut",
+   "M3 x 4 button-head screw",
+   "M3 x 4 wafer / ultra-low-head screw",
+   "M3 x 5 button-head screw",
+   "M3 x 6 pan screw",
+   "M3 x 6 wafer / ultra-low-head screw",
+   "M3 x 8 button screw + M3 nyloc",
+   "M3 x 8 hex standoff F-F, steel",
+   "M4 low hex nut DIN 439 + M4 washer",
+   "M4 x 10 screw + nyloc",
+   "M4 x 6 button screw",
+   "M4 x 8 flat-head screw, 90 deg"
+  ]
+ }
+}

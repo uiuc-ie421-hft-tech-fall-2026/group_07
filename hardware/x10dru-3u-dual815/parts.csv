@@ -1,0 +1,28 @@
+part,qty,manufacturing,material,notes
+P01_sled_FIT_CHECK,8,PRINT,ASA / PC blend,Disk front y=12; floor z=2; four side screws; square clearance holes intentional. Sand leading keel corners. Verify disk hole pattern.
+P02_empty_bay_blank,0,PRINT,ASA / PC blend,Optional blank for unused bays; M3 front retention.
+P03_cable_clip,6,PRINT,ASA / PC blend,Nonstructural; fasten M3. Keep away from hot components.
+P04_guide_fit_coupon,1,PRINT,ASA / PC blend,Test 1.4 mm wide x 0.6 mm high keel in 2.0 mm waterjet slot before printing sleds.
+S01_floor,1,WATERJET,0.396875 mm steel,Reuse x=0 and y=0 stock edges. M4 countersunk only with solid backing. Support full floor on rack shelf.
+S02_lid,1,WATERJET,0.396875 mm steel,Removable; reuse two stock edges. No internal top crossbars above CPU coolers.
+S03_side,2,WATERJET,0.396875 mm steel,"Side skins shear-brace the frame; duplicate, do not mirror. Double local mounting pads."
+S04_front_FIT_CHECK,1,WATERJET,0.396875 mm steel,"Openings provisional until 815TQ pitch verified. Transfer all holes after aligning rows; fascia attaches to row bars, not skin."
+S05_rear_upper,1,WATERJET,0.396875 mm steel,Starts at global z=52.396875. Mount with doubled edge strips; transfer drill M3 at 50 mm pitch.
+S06_rear_lower_BLANK_NOT_PORT_TEMPLATE,2,WATERJET,0.396875 mm steel,Two layers. No factory apertures are invented. Transfer assembled electronics apertures to this replaceable insert.
+S07_motherboard_tray_TRANSFER_DRILL,2,WATERJET,0.396875 mm steel,"Trace actual PCB outline, all 15 holes and underside keepouts. Blank envelope is not motherboard outline. Stitch layers, use metal standoffs."
+S08_drive_shelf_FIT_CHECK,4,WATERJET,0.396875 mm steel,Two layers per row; open slots face front. Clamp layers flush. Nominal pitch ONLY.
+S09_fan_wall,2,WATERJET,0.396875 mm steel,"3 x 120 mm fans, 105 mm screw pitch. Two layers, fasten all fan corners, edges at 50 mm pitch. No angle across fan openings."
+S10_row_retainer,4,WATERJET,0.396875 mm steel,Two per row. Behind fascia at global y=19; captive metal M3 square nuts secured with nut plates. Match hole height to sled.
+S11_BP_adapter_TRANSFER_DRILL,8,WATERJET,0.396875 mm steel,Two layers x two adapters per BP. Remaining holes transfer from actual PCB via insulated standoffs; bracket clear of components.
+S12_riser_adapter_TRANSFER_DRILL,8,WATERJET,0.396875 mm steel,"Two layers per support; four support sets: LHS WIO, RHS WIO, Ultra NIC, internal SAS card. Match actual riser bracket axes."
+S13_gusset,48,WATERJET,0.396875 mm steel,"Pairs: 24 doubled flat gussets, M4 bolts. Allowance for frame/adapter joints; place clear of electronics."
+S14_standoff_doubler_TRANSFER_DRILL,30,WATERJET,0.396875 mm steel,Two local layers at each of 15 board holes; trim/omit if PCB underside clearance is affected. Include in height stack if placed above tray.
+S15_PSU_stop_TRANSFER_DRILL,4,WATERJET,0.396875 mm steel,Two per PSU. Adjustable stop only; final metal latch keeper must be traced from actual PSU latch.
+S16_nut_plate,16,WATERJET,0.396875 mm steel,"Pairs secure M3 square retention nuts behind row bars; crimp/retain mechanically, no adhesive-only lock."
+A01_long_rail,4,SAW + DRILL,19.05 x 19.05 x 3.175 mm aluminum angle,square; vertical webs against side skins; top rail flange up
+A02_end_rail,3,SAW + DRILL,19.05 x 19.05 x 3.175 mm aluminum angle,square; front top/bottom and rear TOP only; no rear bottom angle across ports
+A03_cage_crossbar,6,SAW + DRILL,19.05 x 19.05 x 3.175 mm aluminum angle,horizontal flange on top; y=20/94/150 each row; shelf z=20/70
+A04_PSU_guide,4,SAW + DRILL,19.05 x 19.05 x 3.175 mm aluminum angle,FIT: adjust to actual case and mating datum; webs outside PSU cases
+A05_adapter_foot,36,SAW + DRILL,19.05 x 19.05 x 3.175 mm aluminum angle,12 cage ends / 8 BP / 8 riser / 4 fan / 4 row bar; transfer drill
+A06_side_post_FIT,4,SAW + DRILL,19.05 x 19.05 x 3.175 mm aluminum angle,y=200 and 480; verify motherboard side-edge component keepout at y=480
+A07_roof_bridge_FIT,2,SAW + DRILL,19.05 x 19.05 x 3.175 mm aluminum angle,y=300 and 440; outside assumed cooler footprint; reposition after socket measurement

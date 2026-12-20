@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="246" viewBox="0 0 1024 246">
+<rect width="1024" height="246" fill="#f6f8fb"/>
+<style>text{font-family:Arial,sans-serif;fill:#172d42}.s{font-size:11px}.m{font-size:14px}.t{font-size:20px;font-weight:bold}</style>
+<defs><pattern id="vent" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#dfe5ea"/><rect x="1" width="2.4" height="6" fill="#172d42"/></pattern></defs>
+<text x="24" y="32" class="t">1U rear panel (viewed from outside)</text>
+<text x="24" y="54" class="m">solid = waterjet cut allocation · dashed = assumed mating plug · not a cutting template</text>
+<rect x="30" y="90.0" width="964.5240000000001" height="96.14000000000001" fill="#dfe5ea" stroke="#172d42"/>
+<rect x="47.6" y="102.5" width="26.4" height="26.4" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="48.7" y="103.6" width="24.2" height="24.2" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="60.8" y="98.5" class="s" text-anchor="middle">AUX 12 V</text>
+<rect x="43.2" y="136.6" width="35.2" height="39.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="44.7" y="138.6" width="32.1" height="35.6" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="60.8" y="189.2" class="s" text-anchor="middle">KVM/PoE</text>
+<rect x="82.8" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="96.0" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="107.0" y="192.9" class="s" text-anchor="middle">VGA 1</text>
+<rect x="135.6" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="148.8" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="159.8" y="192.9" class="s" text-anchor="middle">VGA 2</text>
+<rect x="188.4" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="201.6" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="212.6" y="192.9" class="s" text-anchor="middle">VGA 3</text>
+<rect x="241.2" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="254.4" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="265.4" y="192.9" class="s" text-anchor="middle">VGA 4</text>
+<rect x="294.0" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="307.2" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="318.2" y="192.9" class="s" text-anchor="middle">VGA 5</text>
+<rect x="346.8" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="360.0" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="371.0" y="192.9" class="s" text-anchor="middle">VGA 6</text>
+<rect x="399.6" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="412.8" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="423.8" y="192.9" class="s" text-anchor="middle">VGA 7</text>
+<rect x="452.4" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="465.6" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="476.6" y="192.9" class="s" text-anchor="middle">VGA 8</text>
+<rect x="505.2" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="518.4" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="529.4" y="192.9" class="s" text-anchor="middle">VGA 9</text>
+<rect x="558.0" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="571.2" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="582.2" y="192.9" class="s" text-anchor="middle">VGA 10</text>
+<rect x="610.8" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="624.0" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="635.0" y="192.9" class="s" text-anchor="middle">VGA 11</text>
+<rect x="663.6" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="676.8" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="687.8" y="192.9" class="s" text-anchor="middle">VGA 12</text>
+<rect x="716.4" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="729.6" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="740.6" y="192.9" class="s" text-anchor="middle">VGA 13</text>
+<rect x="769.2" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="782.4" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="793.4" y="192.9" class="s" text-anchor="middle">VGA 14</text>
+<rect x="822.0" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="835.2" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="846.2" y="192.9" class="s" text-anchor="middle">VGA 15</text>
+<rect x="874.8" y="96.3" width="48.4" height="83.6" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="888.0" y="106.2" width="22.0" height="63.8" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="899.0" y="192.9" class="s" text-anchor="middle">VGA 16</text>
+<rect x="927.6" y="102.9" width="52.8" height="70.4" fill="none" stroke="#bf7425" stroke-dasharray="4 3"/>
+<rect x="927.6" y="102.9" width="52.8" height="70.4" fill="#172d42" stroke="#172d42" rx="1"/>
+<text x="954.0" y="186.3" class="s" text-anchor="middle">USB01-16</text>
+<text x="30" y="230" class="s">inner width 438.4 mm · outer height 43.7 mm · scale 2.2 px/mm</text>
+</svg>

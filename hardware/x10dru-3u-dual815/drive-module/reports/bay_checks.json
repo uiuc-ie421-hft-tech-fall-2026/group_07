@@ -1,0 +1,26 @@
+{
+  "rail_contact_gap_mm": 0.0,
+  "spacer_to_carrier_side_clearance_mm": 0.30000000000001137,
+  "spacer_bore_radial_clearance_mm": 0.19999999999999996,
+  "upper_foot_to_lower_cassette_gap_mm": 1.3250000000000028,
+  "upper_foot_to_lower_keeper_gap_mm": 1.3250000000000028,
+  "roof_to_optical_cap_mm": 1.6999999999999957,
+  "cassette_end_to_backplane_at_min_adjustment_mm": 1.0,
+  "carrier_end_to_lower_BP_seat_at_min_adjustment_mm": 1.5999999999999943,
+  "M2_nut_top_below_upper_carrier_mm": 0.8999999999999999,
+  "rail_M3_heads": "must be flush; countersinks added to cassette floor",
+  "bank_width_mm": 437.8,
+  "bank_depth_at_default_mm": 224.0,
+  "bank_height_including_base_angle_mm": 122.725,
+  "spacer_cut_length_mm": 49.825,
+  "vent_count": 24,
+  "vent_dimensions_mm": [
+    10,
+    4
+  ],
+  "vent_area_mm2": 960,
+  "reference_drive_connector_alignment": "unvalidated; generic connector envelopes are not mating datums",
+  "full_solid_collision_test": false,
+  "structural_load_test": false,
+  "fabrication_release": false
+}

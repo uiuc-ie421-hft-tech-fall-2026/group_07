@@ -1,0 +1,18 @@
+id,feature,datum,required_measurement,status,affected_parts
+M01,PCB outline,actual rear and side board datum,all polygon vertices including PSU recess,HOLD,S07 and assembly keepouts
+M02,PCB holes,PCB datum,fifteen x/y coordinates hole diameters and grounding lands,HOLD,S07 S14 standoffs
+M03,PCB underside,PCB underside,maximum component protrusion including CPU socket backing,HOLD,4 mm standoff decision
+M04,CPU cooling,installed board,IHS absolute z and two socket centres; DIMM and riser clearances,HOLD,cooler fit and lid
+M05,backplane lower,drive mating datum,four connector x/z centres and complete mating y,HOLD,S08 P01 S04 S10 S11
+M06,backplane upper,drive mating datum,four connector x/z centres and complete mating y,HOLD,S08 P01 S04 S10 S11
+M07,backplanes,PCB datum,outline holes components and LED positions both boards,HOLD,S11 and optional light-pipes
+M08,LHS WIO,fully seated riser,holes supports card planes and bracket tail slots,HOLD,S12 rear lower insert
+M09,RHS WIO,fully seated riser,holes supports card plane and bracket tail slot,HOLD,S12 rear lower insert
+M10,Ultra NIC,fully seated module,exact model hole coordinates and port outlines,HOLD,S12 rear lower insert
+M11,internal SAS,fully seated card,mounts support plane and cable bend keepout,HOLD,S12 and cable route
+M12,PSU pair,fully seated original electrical mating,guide height width insertion stop and latch keeper profile,HOLD,A04 S15 rear insert
+M13,rear I/O,PCB rear datum,apertures and screw retainers for installed connectors,HOLD,S06
+M14,steel and prints,actual stock,thickness kerf slot fit and printed shrinkage,HOLD,shelf slots P01 P04
+M15,storage power,verified OEM pinout,output rail current harness rating and spin-up load,HOLD,power wiring
+M16,rack support,actual rack shelf,usable width depth load rating and 3U installed height,HOLD,entire assembly
+M17,side and roof bracing,actual board component envelopes,clear post corridors at y480 and roof bridge locations outside real coolers,HOLD,A06 A07

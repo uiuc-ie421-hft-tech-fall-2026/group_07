@@ -1,0 +1,1609 @@
+{
+  "units": "mm",
+  "revision": "R1",
+  "view": "outside rear; x right, z up; origin bottom left of 445 x 132 panel",
+  "published_oem_width_mm": 437,
+  "qrg_render_width_px": 12000,
+  "qrg_crop_origin_px": [
+    6880,
+    4820
+  ],
+  "qrg_chassis_body_px": {
+    "left": 134,
+    "right": 2154,
+    "bottom": 246,
+    "top": 45
+  },
+  "qrg_mm_per_px": 0.21633663366336633,
+  "oem_band_offset_mm": [
+    4.0,
+    4.0
+  ],
+  "qrg_scaled_height_mm": 43.483663366336636,
+  "crosschecks": {
+    "COM_jackscrew_picked_x_px": [
+      1211,
+      1327
+    ],
+    "COM_jackscrew_scaled_mm": 25.095049504950495,
+    "DE_shell_reference_mm": 24.99,
+    "FH_slot_centres_y_px": [
+      104,
+      198
+    ],
+    "FH_slot_pitch_scaled_mm": 20.335643564356435,
+    "PSU_body_picked_px": [
+      159,
+      499,
+      59,
+      244
+    ],
+    "PSU_width_scaled_mm": 73.55445544554455,
+    "PSU_height_scaled_mm": 40.022277227722775,
+    "PSU_published_width_height_mm": [
+      73.5,
+      40
+    ]
+  },
+  "photo_mm_per_px": 0.6892744479495269,
+  "photo_chassis_edges_px": [
+    162,
+    796
+  ],
+  "photo_bottom_px": 430,
+  "uncertainty_note": "Engineering estimates, not statistical confidence bounds. Allow about +/-1 mm on QRG placements and +/-1.5 mm on photo-only NIC placements. No factory tolerances are available.",
+  "reference_urls": {
+    "QRG": "https://www.supermicro.com/QuickRefs/superserver/1U/QRG-1702.pdf",
+    "photo": "https://www.supermicro.com/a_images/products/views/1028UX-CR-LL1_rear.jpg",
+    "system": "https://www.supermicro.com/en/products/system/1u/1028/SYS-1028UX-CR-LL1.php?parts=SHOW",
+    "PSU": "https://store.supermicro.com/media/wysiwyg/productspecs/PWS-751P-1R/PWS-751P-1R_quick_spec.pdf",
+    "DE_shell": "https://www.harting.com/sites/default/files/2022-09/Device_Connectivity_D-sub.pdf"
+  },
+  "features": [
+    {
+      "id": "PSU_1",
+      "shape": "rect",
+      "x": 7.746,
+      "z": 4.16,
+      "w": 74.5,
+      "h": 41.0,
+      "basis": "PWS-751P-1R: 73.5 x 40 body + 0.5 clearance per side",
+      "position_uncertainty_mm": 1.0,
+      "source_pixel_center": [
+        323.5,
+        150.5
+      ]
+    },
+    {
+      "id": "PSU_2",
+      "shape": "rect",
+      "x": 84.221,
+      "z": 4.16,
+      "w": 74.5,
+      "h": 41.0,
+      "basis": "PWS-751P-1R: 73.5 x 40 body + 0.5 clearance per side",
+      "position_uncertainty_mm": 1.0,
+      "source_pixel_center": [
+        677.0,
+        150.5
+      ]
+    },
+    {
+      "id": "LAN_1",
+      "shape": "rect",
+      "x": 164.399,
+      "z": 27.712,
+      "w": 13.5,
+      "h": 15.3,
+      "basis": "LL1 rear photo; rotated RJ45 apertures + clearance",
+      "position_uncertainty_mm": 1.5,
+      "source_photo_center": [
+        404.5,
+        384.5
+      ]
+    },
+    {
+      "id": "LAN_2",
+      "shape": "rect",
+      "x": 179.563,
+      "z": 27.712,
+      "w": 13.5,
+      "h": 15.3,
+      "basis": "LL1 rear photo; rotated RJ45 apertures + clearance",
+      "position_uncertainty_mm": 1.5,
+      "source_photo_center": [
+        426.5,
+        384.5
+      ]
+    },
+    {
+      "id": "LAN_3",
+      "shape": "rect",
+      "x": 164.399,
+      "z": 10.135,
+      "w": 13.5,
+      "h": 15.3,
+      "basis": "LL1 rear photo; rotated RJ45 apertures + clearance",
+      "position_uncertainty_mm": 1.5,
+      "source_photo_center": [
+        404.5,
+        410.0
+      ]
+    },
+    {
+      "id": "LAN_4",
+      "shape": "rect",
+      "x": 179.563,
+      "z": 10.135,
+      "w": 13.5,
+      "h": 15.3,
+      "basis": "LL1 rear photo; rotated RJ45 apertures + clearance",
+      "position_uncertainty_mm": 1.5,
+      "source_photo_center": [
+        426.5,
+        410.0
+      ]
+    },
+    {
+      "id": "USB_upper",
+      "shape": "rect",
+      "x": 198.453,
+      "z": 19.759,
+      "w": 13.048,
+      "h": 6.125,
+      "basis": "QRG-1702 rear line drawing + clearance",
+      "position_uncertainty_mm": 1.0,
+      "source_pixel_bounds": [
+        1034,
+        146,
+        1092,
+        172
+      ]
+    },
+    {
+      "id": "USB_lower",
+      "shape": "rect",
+      "x": 198.453,
+      "z": 11.322,
+      "w": 13.048,
+      "h": 6.341,
+      "basis": "QRG-1702 rear line drawing + clearance",
+      "position_uncertainty_mm": 1.0,
+      "source_pixel_bounds": [
+        1034,
+        184,
+        1092,
+        211
+      ]
+    },
+    {
+      "id": "IPMI",
+      "shape": "rect",
+      "x": 214.029,
+      "z": 7.211,
+      "w": 17.807,
+      "h": 11.1,
+      "basis": "QRG-1702 rear line drawing + clearance",
+      "position_uncertainty_mm": 1.0,
+      "source_pixel_bounds": [
+        1106,
+        181,
+        1186,
+        230
+      ]
+    },
+    {
+      "id": "PCIe_LP",
+      "shape": "rect",
+      "x": 241.72,
+      "z": 26.249,
+      "w": 68.862,
+      "h": 16.509,
+      "basis": "QRG-1702 rear line drawing + clearance",
+      "position_uncertainty_mm": 1.0,
+      "source_pixel_bounds": [
+        1234,
+        68,
+        1550,
+        142
+      ]
+    },
+    {
+      "id": "PCIe_FH_upper",
+      "shape": "rect",
+      "x": 328.471,
+      "z": 26.682,
+      "w": 98.933,
+      "h": 16.076,
+      "basis": "QRG-1702 rear line drawing + clearance",
+      "position_uncertainty_mm": 1.0,
+      "source_pixel_bounds": [
+        1635,
+        68,
+        2090,
+        140
+      ]
+    },
+    {
+      "id": "PCIe_FH_lower",
+      "shape": "rect",
+      "x": 328.471,
+      "z": 6.346,
+      "w": 98.933,
+      "h": 16.076,
+      "basis": "QRG-1702 rear line drawing + clearance",
+      "position_uncertainty_mm": 1.0,
+      "source_pixel_bounds": [
+        1635,
+        162,
+        2090,
+        234
+      ]
+    },
+    {
+      "id": "COM",
+      "shape": "poly",
+      "points": [
+        [
+          240.558,
+          19.918
+        ],
+        [
+          258.958,
+          19.918
+        ],
+        [
+          260.058,
+          18.818
+        ],
+        [
+          258.408,
+          9.518
+        ],
+        [
+          257.308,
+          8.418
+        ],
+        [
+          242.208,
+          8.418
+        ],
+        [
+          241.108,
+          9.518
+        ],
+        [
+          239.458,
+          18.818
+        ]
+      ],
+      "basis": "QRG center; designed D-shell clearance",
+      "position_uncertainty_mm": 1.0
+    },
+    {
+      "id": "COM_jackscrew_-1",
+      "shape": "circle",
+      "x": 237.263,
+      "z": 14.168,
+      "d": 3.5,
+      "basis": "24.99 mm DE-shell screw pitch; 3.5 mm clearance",
+      "position_uncertainty_mm": 1.0
+    },
+    {
+      "id": "COM_jackscrew_+1",
+      "shape": "circle",
+      "x": 262.253,
+      "z": 14.168,
+      "d": 3.5,
+      "basis": "24.99 mm DE-shell screw pitch; 3.5 mm clearance",
+      "position_uncertainty_mm": 1.0
+    },
+    {
+      "id": "VGA",
+      "shape": "poly",
+      "points": [
+        [
+          281.013,
+          19.918
+        ],
+        [
+          299.413,
+          19.918
+        ],
+        [
+          300.513,
+          18.818
+        ],
+        [
+          298.863,
+          9.518
+        ],
+        [
+          297.763,
+          8.418
+        ],
+        [
+          282.663,
+          8.418
+        ],
+        [
+          281.563,
+          9.518
+        ],
+        [
+          279.913,
+          18.818
+        ]
+      ],
+      "basis": "QRG center; designed D-shell clearance",
+      "position_uncertainty_mm": 1.0
+    },
+    {
+      "id": "VGA_jackscrew_-1",
+      "shape": "circle",
+      "x": 277.718,
+      "z": 14.168,
+      "d": 3.5,
+      "basis": "24.99 mm DE-shell screw pitch; 3.5 mm clearance",
+      "position_uncertainty_mm": 1.0
+    },
+    {
+      "id": "VGA_jackscrew_+1",
+      "shape": "circle",
+      "x": 302.708,
+      "z": 14.168,
+      "d": 3.5,
+      "basis": "24.99 mm DE-shell screw pitch; 3.5 mm clearance",
+      "position_uncertainty_mm": 1.0
+    },
+    {
+      "id": "UID",
+      "shape": "circle",
+      "x": 270.094,
+      "z": 11.139,
+      "d": 4.5,
+      "basis": "QRG center; designed button clearance",
+      "position_uncertainty_mm": 1.0
+    },
+    {
+      "id": "clamp_LP_23",
+      "shape": "circle",
+      "x": 233.5,
+      "z": 23.0,
+      "d": 3.4,
+      "basis": "new M3 clamp-strip fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "clamp_LP_48",
+      "shape": "circle",
+      "x": 233.5,
+      "z": 48.0,
+      "d": 3.4,
+      "basis": "new M3 clamp-strip fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "clamp_FH_left_5",
+      "shape": "circle",
+      "x": 323.0,
+      "z": 5.0,
+      "d": 3.4,
+      "basis": "new M3 clamp-strip fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "clamp_FH_left_48",
+      "shape": "circle",
+      "x": 323.0,
+      "z": 48.0,
+      "d": 3.4,
+      "basis": "new M3 clamp-strip fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "clamp_FH_right_5",
+      "shape": "circle",
+      "x": 434.0,
+      "z": 5.0,
+      "d": 3.4,
+      "basis": "new M3 clamp-strip fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "clamp_FH_right_48",
+      "shape": "circle",
+      "x": 434.0,
+      "z": 48.0,
+      "d": 3.4,
+      "basis": "new M3 clamp-strip fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "seam_4",
+      "shape": "circle",
+      "x": 4.0,
+      "z": 50.0,
+      "d": 3.4,
+      "basis": "new fastening to backing strip at panel seam",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "seam_110",
+      "shape": "circle",
+      "x": 110.0,
+      "z": 50.0,
+      "d": 3.4,
+      "basis": "new fastening to backing strip at panel seam",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "seam_222.5",
+      "shape": "circle",
+      "x": 222.5,
+      "z": 50.0,
+      "d": 3.4,
+      "basis": "new fastening to backing strip at panel seam",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "seam_335",
+      "shape": "circle",
+      "x": 335.0,
+      "z": 50.0,
+      "d": 3.4,
+      "basis": "new fastening to backing strip at panel seam",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "seam_441",
+      "shape": "circle",
+      "x": 441.0,
+      "z": 50.0,
+      "d": 3.4,
+      "basis": "new fastening to backing strip at panel seam",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_0",
+      "shape": "rect",
+      "x": 18.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_1",
+      "shape": "rect",
+      "x": 38.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_2",
+      "shape": "rect",
+      "x": 58.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_3",
+      "shape": "rect",
+      "x": 78.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_4",
+      "shape": "rect",
+      "x": 98.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_5",
+      "shape": "rect",
+      "x": 118.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_6",
+      "shape": "rect",
+      "x": 138.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_7",
+      "shape": "rect",
+      "x": 158.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_8",
+      "shape": "rect",
+      "x": 178.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_9",
+      "shape": "rect",
+      "x": 198.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_10",
+      "shape": "rect",
+      "x": 218.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_11",
+      "shape": "rect",
+      "x": 238.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_12",
+      "shape": "rect",
+      "x": 258.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_13",
+      "shape": "rect",
+      "x": 278.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_14",
+      "shape": "rect",
+      "x": 298.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_15",
+      "shape": "rect",
+      "x": 318.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_16",
+      "shape": "rect",
+      "x": 338.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_17",
+      "shape": "rect",
+      "x": 358.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_18",
+      "shape": "rect",
+      "x": 378.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_19",
+      "shape": "rect",
+      "x": 398.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_0_20",
+      "shape": "rect",
+      "x": 418.0,
+      "z": 64.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_0",
+      "shape": "rect",
+      "x": 18.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_1",
+      "shape": "rect",
+      "x": 38.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_2",
+      "shape": "rect",
+      "x": 58.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_3",
+      "shape": "rect",
+      "x": 78.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_4",
+      "shape": "rect",
+      "x": 98.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_5",
+      "shape": "rect",
+      "x": 118.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_6",
+      "shape": "rect",
+      "x": 138.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_7",
+      "shape": "rect",
+      "x": 158.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_8",
+      "shape": "rect",
+      "x": 178.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_9",
+      "shape": "rect",
+      "x": 198.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_10",
+      "shape": "rect",
+      "x": 218.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_11",
+      "shape": "rect",
+      "x": 238.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_12",
+      "shape": "rect",
+      "x": 258.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_13",
+      "shape": "rect",
+      "x": 278.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_14",
+      "shape": "rect",
+      "x": 298.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_15",
+      "shape": "rect",
+      "x": 318.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_16",
+      "shape": "rect",
+      "x": 338.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_17",
+      "shape": "rect",
+      "x": 358.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_18",
+      "shape": "rect",
+      "x": 378.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_19",
+      "shape": "rect",
+      "x": 398.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_1_20",
+      "shape": "rect",
+      "x": 418.0,
+      "z": 76.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_0",
+      "shape": "rect",
+      "x": 18.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_1",
+      "shape": "rect",
+      "x": 38.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_2",
+      "shape": "rect",
+      "x": 58.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_3",
+      "shape": "rect",
+      "x": 78.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_4",
+      "shape": "rect",
+      "x": 98.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_5",
+      "shape": "rect",
+      "x": 118.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_6",
+      "shape": "rect",
+      "x": 138.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_7",
+      "shape": "rect",
+      "x": 158.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_8",
+      "shape": "rect",
+      "x": 178.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_9",
+      "shape": "rect",
+      "x": 198.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_10",
+      "shape": "rect",
+      "x": 218.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_11",
+      "shape": "rect",
+      "x": 238.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_12",
+      "shape": "rect",
+      "x": 258.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_13",
+      "shape": "rect",
+      "x": 278.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_14",
+      "shape": "rect",
+      "x": 298.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_15",
+      "shape": "rect",
+      "x": 318.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_16",
+      "shape": "rect",
+      "x": 338.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_17",
+      "shape": "rect",
+      "x": 358.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_18",
+      "shape": "rect",
+      "x": 378.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_19",
+      "shape": "rect",
+      "x": 398.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_2_20",
+      "shape": "rect",
+      "x": 418.0,
+      "z": 88.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_0",
+      "shape": "rect",
+      "x": 18.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_1",
+      "shape": "rect",
+      "x": 38.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_2",
+      "shape": "rect",
+      "x": 58.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_3",
+      "shape": "rect",
+      "x": 78.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_4",
+      "shape": "rect",
+      "x": 98.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_5",
+      "shape": "rect",
+      "x": 118.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_6",
+      "shape": "rect",
+      "x": 138.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_7",
+      "shape": "rect",
+      "x": 158.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_8",
+      "shape": "rect",
+      "x": 178.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_9",
+      "shape": "rect",
+      "x": 198.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_10",
+      "shape": "rect",
+      "x": 218.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_11",
+      "shape": "rect",
+      "x": 238.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_12",
+      "shape": "rect",
+      "x": 258.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_13",
+      "shape": "rect",
+      "x": 278.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_14",
+      "shape": "rect",
+      "x": 298.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_15",
+      "shape": "rect",
+      "x": 318.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_16",
+      "shape": "rect",
+      "x": 338.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_17",
+      "shape": "rect",
+      "x": 358.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_18",
+      "shape": "rect",
+      "x": 378.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_19",
+      "shape": "rect",
+      "x": 398.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_3_20",
+      "shape": "rect",
+      "x": 418.0,
+      "z": 100.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_0",
+      "shape": "rect",
+      "x": 18.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_1",
+      "shape": "rect",
+      "x": 38.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_2",
+      "shape": "rect",
+      "x": 58.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_3",
+      "shape": "rect",
+      "x": 78.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_4",
+      "shape": "rect",
+      "x": 98.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_5",
+      "shape": "rect",
+      "x": 118.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_6",
+      "shape": "rect",
+      "x": 138.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_7",
+      "shape": "rect",
+      "x": 158.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_8",
+      "shape": "rect",
+      "x": 178.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_9",
+      "shape": "rect",
+      "x": 198.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_10",
+      "shape": "rect",
+      "x": 218.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_11",
+      "shape": "rect",
+      "x": 238.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_12",
+      "shape": "rect",
+      "x": 258.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_13",
+      "shape": "rect",
+      "x": 278.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_14",
+      "shape": "rect",
+      "x": 298.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_15",
+      "shape": "rect",
+      "x": 318.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_16",
+      "shape": "rect",
+      "x": 338.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_17",
+      "shape": "rect",
+      "x": 358.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_18",
+      "shape": "rect",
+      "x": 378.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_19",
+      "shape": "rect",
+      "x": 398.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "vent_4_20",
+      "shape": "rect",
+      "x": 418.0,
+      "z": 112.0,
+      "w": 14.0,
+      "h": 8.0,
+      "basis": "new upper exhaust perforation",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "upper_mount_4_56",
+      "shape": "circle",
+      "x": 4.0,
+      "z": 56.0,
+      "d": 3.4,
+      "basis": "new upper panel fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "upper_mount_4_128",
+      "shape": "circle",
+      "x": 4.0,
+      "z": 128.0,
+      "d": 3.4,
+      "basis": "new upper panel fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "upper_mount_110_56",
+      "shape": "circle",
+      "x": 110.0,
+      "z": 56.0,
+      "d": 3.4,
+      "basis": "new upper panel fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "upper_mount_110_128",
+      "shape": "circle",
+      "x": 110.0,
+      "z": 128.0,
+      "d": 3.4,
+      "basis": "new upper panel fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "upper_mount_222.5_56",
+      "shape": "circle",
+      "x": 222.5,
+      "z": 56.0,
+      "d": 3.4,
+      "basis": "new upper panel fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "upper_mount_222.5_128",
+      "shape": "circle",
+      "x": 222.5,
+      "z": 128.0,
+      "d": 3.4,
+      "basis": "new upper panel fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "upper_mount_335_56",
+      "shape": "circle",
+      "x": 335.0,
+      "z": 56.0,
+      "d": 3.4,
+      "basis": "new upper panel fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "upper_mount_335_128",
+      "shape": "circle",
+      "x": 335.0,
+      "z": 128.0,
+      "d": 3.4,
+      "basis": "new upper panel fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "upper_mount_441_56",
+      "shape": "circle",
+      "x": 441.0,
+      "z": 56.0,
+      "d": 3.4,
+      "basis": "new upper panel fastening",
+      "position_uncertainty_mm": 0.0
+    },
+    {
+      "id": "upper_mount_441_128",
+      "shape": "circle",
+      "x": 441.0,
+      "z": 128.0,
+      "d": 3.4,
+      "basis": "new upper panel fastening",
+      "position_uncertainty_mm": 0.0
+    }
+  ],
+  "fabrication_release": false
+}
