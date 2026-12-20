@@ -311,8 +311,9 @@ async function openRackPage(view) {
     confirm: () => true,
     window: {
       innerHeight: 800,
-      uiPrefs: { get: (name) => ({ rackView: "2d", perfMode: false, landing: "rack", showUnplaced: true })[name], set() {} },
+      uiPrefs: { get: (name) => ({ rackView: "3d", perfMode: false, landing: "rack", showUnplaced: true })[name], set() {} },
       addEventListener() {},
+      kvmLoadRack3d: async () => ({ init: async () => null }),
     },
   });
   const source = fs.readFileSync(path.join(__dirname, "../web/rack.js"), "utf8");
@@ -451,11 +452,18 @@ test("the shared two-BMC physical fixture round-trips into counts, dimensions an
   assert.deepEqual(rack.rackUnplaced(partial.servers, partial), ["x10-db"]);
 });
 
-test("the page's 2D and detail click-through preserve exact targets and viewer editing stays closed", async () => {
+test("the 3D rack requires config, detail click-through preserves exact targets, and viewer editing stays closed", async () => {
+  const emptyPage = await openRackPage({ version: 0, can_edit: true, servers: ["x10-db", "x9-lab"], racks: [] });
+  assert.equal(emptyPage.nodes["rack-config"].hidden, false, "unconfigured 3D opens the configuration prompt");
+  assert.equal(emptyPage.nodes["rack-config-body"].hidden, true);
+  assert.match(emptyPage.nodes["rack-empty"].textContent, /3D rack requires configuration/);
+  assert.equal(emptyPage.nodes["rack-edit"].hidden, false);
+
   const view = { version: 2, can_edit: false, servers: ["x10-db", "x9-lab"], ...clone(roundtripFixture) };
   const page = await openRackPage(view);
   const { nodes, scene, location } = page;
 
+  assert.equal(nodes["rack-config"].hidden, true, "configured 3D shows the 3D view directly");
   assert.equal(nodes["rack-edit"].hidden, true, "a viewer is not offered layout editing");
   nodes["rack-edit"].click();
   await page.settle();
@@ -465,37 +473,7 @@ test("the page's 2D and detail click-through preserve exact targets and viewer e
     "the viewer page only reads the layout; the forged click writes nothing");
   assert.equal(nodes["rack-legend"].textContent, "1 rack · 2 placed · 8/42 U used");
 
-  const item = (title) => findNode(nodes["rack-elevations"],
-    (node) => (node.attributes.title || "").startsWith(title));
-  const x9 = item("x9-lab");
-  const x10 = item("x10-db");
-  const legacyConsole = item("IP-KVM console");
-  const pdu = item("PDU A");
-  const panel = item("Patch panel A");
-  const switchItem = item("ToR switch");
-  assert.ok(x9 && x10 && legacyConsole, "both BMC machines and the legacy shortcut are rendered");
-  assert.equal(x9.tag, "button");
-  assert.equal(x10.tag, "button");
-  assert.equal(legacyConsole.tag, "button");
-  for (const peripheral of [pdu, panel, switchItem]) {
-    assert.ok(peripheral, "each piece of rack equipment is rendered");
-    assert.equal(peripheral.tag, "div");
-    assert.equal(peripheral.listeners.click, undefined, "rack equipment has no click-through");
-  }
-
-  x10.click();
-  assert.equal(location.href, "/servers.html#server-x10-db");
-  x9.click();
-  assert.equal(location.href, "/servers.html#server-x9-lab");
-  legacyConsole.click();
-  assert.equal(location.hash, "#console");
-  assert.equal(nodes["console-view"].hidden, false);
-  assert.equal(nodes["rack-view"].hidden, true);
-  nodes["rack-back"].click();
-  assert.equal(location.hash, "#rack");
-  assert.equal(nodes["rack-view"].hidden, false);
-
-  // A 3D pick reaches the page as rack:select; the detail action then uses the same exact target.
+  // A 3D pick reaches the page as rack:select; the detail action then uses the exact target.
   location.href = "";
   scene.dispatchEvent({ type: "rack:select", detail: { server: "x10-db" } });
   assert.equal(nodes["rack-detail-name"].textContent, "x10-db");
@@ -506,16 +484,19 @@ test("the page's 2D and detail click-through preserve exact targets and viewer e
   nodes["rack-open"].click();
   assert.equal(location.hash, "#console",
     "the unmapped detail target stays @console; it does not become either BMC machine");
+  assert.equal(nodes["console-view"].hidden, false);
+  assert.equal(nodes["rack-view"].hidden, true);
+  nodes["rack-back"].click();
+  assert.equal(location.hash, "#rack");
+  assert.equal(nodes["rack-view"].hidden, false);
 
-  // With the modern explicit marker instead, clicking that same physical x9-lab face names x9-lab.
+  // With the modern explicit marker instead, selecting that same physical x9-lab face names x9-lab.
   const modernView = clone(view);
   modernView.racks[0].items = modernView.racks[0].items.filter((entry) => entry.server !== "@console");
   modernView.racks[0].items.find((entry) => entry.server === "x9-lab").console = true;
   const modernPage = await openRackPage(modernView);
-  const modernX9 = findNode(modernPage.nodes["rack-elevations"],
-    (node) => (node.attributes.title || "").startsWith("x9-lab"));
-  assert.ok(modernX9, "the modern layout still renders the physical x9-lab face");
-  modernX9.click();
+  modernPage.scene.dispatchEvent({ type: "rack:select", detail: { server: "x9-lab" } });
+  modernPage.nodes["rack-open"].click();
   assert.equal(modernPage.location.hash, "#console=x9-lab");
   assert.equal(modernPage.nodes["console-view"].hidden, false);
 });
@@ -532,8 +513,12 @@ test("the 3D aisle uses the same U placement and only server entries click throu
   const pdu = physical.items.find((entry) => entry.kind === "pdu");
   const unit = context.rack3dUnitScale(physical.height);
   assert.equal(unit, 0.1);
-  assert.deepEqual({ ...context.rack3dRackPosition(0) }, { x: -3.55, z: 1.5 });
   const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
+  assert.deepEqual({ ...context.rack3dRackPosition(0) }, { x: -3.55, z: 1.5 });
+  assert.deepEqual({ ...context.rack3dRackPosition(0, { depth: 2, width: 3 }, { row: 1, col: 1 }) }, { x: -3.6, z: 1.5 });
+  const backRight = context.rack3dRackPosition(1, { depth: 2, width: 3 }, { row: 2, col: 3 });
+  near(backRight.x, 3.6);
+  near(backRight.z, -3.1);
   const x9Box = context.rack3dItemBox(x9, unit);
   const x10Box = context.rack3dItemBox(x10, unit);
   const consoleBox = context.rack3dItemBox(legacyConsole, unit);
@@ -620,23 +605,26 @@ test("opening a server goes to the console or to its Servers card", () => {
   assert.equal(rack.rackOpenTarget({ server: "x9-lab", console: true }).kind, "console");
   assert.equal(rack.rackOpenTarget({ server: "x 10" }).href, "/servers.html#server-x%2010");
   assert.equal(rack.rackOpenTarget({ kind: "pdu" }), null);
-  // With no layout the 3D aisle is empty racks: the IP-KVM console is not drawn as a server.
+  // With no layout there are no placeholder racks: 3D rack requires configuration.
   const fallback = rack.rackFallbackLayout();
-  assert.equal(fallback.racks.length, 8);
-  assert.deepEqual(fallback.racks.flatMap((r) => r.items), []);
+  assert.equal(fallback.configured, false);
+  assert.equal(fallback.racks.length, 0);
+  assert.equal(fallback.grid, null);
 });
 
-test("the home page opens on the dashboard; 2D and 3D are choices", () => {
+test("the home page opens on the dashboard; 2D rack is removed and 3D requires config", () => {
   assert.equal(rack.rackHomeMode(undefined, false), "dashboard");
   assert.equal(rack.rackHomeMode("dashboard", false), "dashboard");
-  assert.equal(rack.rackHomeMode("2d", false), "2d");
+  assert.equal(rack.rackHomeMode("2d", false), "dashboard");
   assert.equal(rack.rackHomeMode("3d", false), "3d");
   assert.equal(rack.rackHomeMode("3d", true), "dashboard");   // performance mode: no 3D
-  assert.equal(rack.rackHomeMode("2d", true), "2d");
+  assert.equal(rack.rackHomeMode("2d", true), "dashboard");
   assert.equal(rack.rackHomeMode("4d", false), "dashboard");
-  // The page itself: the dashboard is the first mode button and pressed, the 2D rack is not.
+  // The page itself: dashboard is default and pressed, 2D rack button is gone.
   const html = fs.readFileSync(path.join(__dirname, "../web/index.html"), "utf8");
-  assert.match(html, /<button id="rack-mode-dash" type="button" aria-pressed="true">\[ DASHBOARD \]<\/button>\s*<button id="rack-mode-2d" type="button" aria-pressed="false">/);
+  assert.match(html, /<button id="rack-mode-dash" type="button" aria-pressed="true">\[ DASHBOARD \]<\/button>\s*<button id="rack-mode-3d" type="button" aria-pressed="false">\[ 3D RACK \]<\/button>/);
+  assert.doesNotMatch(html, /rack-mode-2d|rack-elevation/);
+  assert.match(html, /<section id="rack-config"/);
   assert.match(html, /<section id="dashboard" class="dash"/);
   assert.match(html, /<script src="dashboard\.js\?v=[a-z0-9]+" defer><\/script>/);
 });
@@ -669,9 +657,21 @@ test("the editor's draft places, moves and removes, and sends a clean layout", (
   draft.remove(pdu.key);
   assert.deepEqual(draft.problems(), []);
   assert.equal(draft.dirty(), true);
-  assert.deepEqual(draft.payload(3), { version: 3, racks: [
-    { id: "rack-1", name: "A", height: 10, items: [{ server: "x9-lab", bottom: 1, height: 2 }] },
-    { name: "B", height: 24, items: [{ server: "x10-db", bottom: 10, height: 4 }] }] });
+  assert.deepEqual(draft.payload(3), {
+    version: 3,
+    grid: { depth: 2, width: 1 },
+    racks: [
+      { id: "rack-1", name: "A", height: 10, row: 1, col: 1, items: [{ server: "x9-lab", bottom: 1, height: 2 }] },
+      { name: "B", height: 24, row: 2, col: 1, items: [{ server: "x10-db", bottom: 10, height: 4 }] },
+    ],
+  });
+  draft.setGrid(1, 1);
+  assert.match(draft.problems().map((p) => p.message).join("\n"), /cannot hold 2 racks/);
+  draft.setGrid(2, 2);
+  draft.updateRack(b.key, { row: 1, col: 1 });
+  assert.match(draft.problems().map((p) => p.message).join("\n"), /already used by A/);
+  draft.updateRack(b.key, { row: 2, col: 1 });
+  assert.deepEqual(draft.problems(), []);
   assert.equal(draft.removeRack(b.key), true);
   assert.equal(draft.racks.length, 1);
   for (let n = 0; n < 15; n++) draft.addRack();

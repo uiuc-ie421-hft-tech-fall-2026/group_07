@@ -116,6 +116,45 @@ class ValidateTest(unittest.TestCase):
                                 ("abc", None), (True, None)):
             self.assertEqual(racks.parse_version(value), expected, value)
 
+    def test_grid_and_rack_positions_validate_and_round_trip(self):
+        clean, notes = racks.validate({
+            "grid": {"depth": 2, "width": 3},
+            "racks": [
+                rack("Front Left", 42, [{"server": "x9-lab", "bottom": 1, "height": 2}], row=1, col=1),
+                rack("Back Right", 24, [{"server": "x10-db", "bottom": 5, "height": 3}], row=2, col=3),
+            ],
+        }, KNOWN)
+        self.assertEqual(notes, [])
+        self.assertEqual(clean["grid"], {"depth": 2, "width": 3})
+        self.assertEqual((clean["racks"][0]["row"], clean["racks"][0]["col"]), (1, 1))
+        self.assertEqual((clean["racks"][1]["row"], clean["racks"][1]["col"]), (2, 3))
+
+        self.assertIn("grid depth must be 1 to 8", " ".join(self.problems({"grid": {"depth": 0, "width": 2}, "racks": []})))
+        self.assertIn("grid width must be 1 to 8", " ".join(self.problems({"grid": {"depth": 1, "width": 9}, "racks": []})))
+        self.assertIn("cannot hold 3 racks", " ".join(self.problems({
+            "grid": {"depth": 1, "width": 2},
+            "racks": [rack("A"), rack("B"), rack("C")],
+        })))
+        self.assertIn("row and col require a grid", " ".join(self.problems(layout(rack("A", row=1, col=1)))))
+        self.assertIn("specify both row and col", " ".join(self.problems({
+            "grid": {"depth": 2, "width": 2}, "racks": [rack("A", row=1)],
+        })))
+        self.assertIn("outside grid 2x2", " ".join(self.problems({
+            "grid": {"depth": 2, "width": 2}, "racks": [rack("A", row=3, col=1)],
+        })))
+        self.assertIn("already used by rack 'A'", " ".join(self.problems({
+            "grid": {"depth": 2, "width": 2}, "racks": [rack("A", row=1, col=2), rack("B", row=1, col=2)],
+        })))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = racks.RackStore(tmp)
+            record, _ = store.save({"grid": {"depth": 1, "width": 2}, "racks": [rack("A", 42, row=1, col=2)]}, 0, KNOWN, "alice")
+            self.assertEqual(record["grid"], {"depth": 1, "width": 2})
+            view = store.view(KNOWN, True)
+            self.assertEqual(view["grid"], {"depth": 1, "width": 2})
+            self.assertEqual(view["limits"]["min_grid"], 1)
+            self.assertEqual(view["limits"]["max_grid"], 8)
+
 
 class StoreTest(unittest.TestCase):
     def setUp(self):

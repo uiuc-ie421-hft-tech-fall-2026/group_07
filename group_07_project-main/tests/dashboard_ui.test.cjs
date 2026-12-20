@@ -209,10 +209,10 @@ test("nothing is fetched while the page is hidden or the dashboard is not shown"
   await doc.dispatchEvent({ type: "visibilitychange" });
   await runTimers();
   assert.equal(requests.length, 3);
-  // Another view (the 2D rack) is shown: the next round does not ask.
+  // Another view (3D rack) is shown: the next round does not ask.
   nodes.dashboard.hidden = true;
   advance(dash.DASH_REFRESH_MS);
-  await doc.dispatchEvent({ type: "rack:home-mode", detail: { mode: "2d" } });
+  await doc.dispatchEvent({ type: "rack:home-mode", detail: { mode: "3d" } });
   await runTimers();
   assert.equal(requests.length, 3);
   // Back on the dashboard after a minute: one more round.

@@ -1,23 +1,30 @@
-// The 3D aisle: the same racks as the 2D elevation (rack.js), as cabinets in a room.
+// The 3D rack room: racks arranged according to the configured grid (depth x width)
+// and per-rack (row, col), with every server drawn at its real U range.
 //
 // rack.js sends the layout ("rack:layout" on .rack-scene, also kept as scene.rackLayout)
 // with each server's name and state; cabinets are as tall as their U height and every
-// server sits at its U range and can be clicked ("rack:select" {server}). With no layout
-// yet, rack.js sends a stand-in aisle of empty racks.
+// server sits at its U range and can be clicked ("rack:select" {server}).
 //
-// Cost: this module is not on the page until the 3D view is first shown: rack.js imports
-// it then (through app.js's window.kvmLoadRack3d where that exists) and calls init(),
-// which imports three.js and makes the WebGL context. A frame is drawn only when
-// something changed (a new layout, a drag, the wheel, a resize, a selection, or while
-// W/A/S/D is held); no animation loop runs otherwise, and nothing runs while the page is
-// hidden, the console is open or the 2D view is on. Geometry and materials are shared,
-// labels are cached textures, and the pixel ratio is capped.
+// Cost: this module is not on the page until the 3D view is first shown with a saved
+// rack layout: rack.js imports it then (through app.js's window.kvmLoadRack3d where that
+// exists) and calls init(), which imports three.js and makes the WebGL context. A frame
+// is drawn only when something changed (a new layout, a drag, the wheel, a resize, a
+// selection, or while W/A/S/D is held); no animation loop runs otherwise, and nothing
+// runs while the page is hidden, the console is open or the dashboard is on. Geometry
+// and materials are shared, labels are cached textures, and the pixel ratio is capped.
 
-// The aisle's physical placement rules are pure so the fixture tests can compare them with
-// the 2D elevation exactly: same rack order, same U ranges, same item identities.
-const SPACING = 4.6, FIRST_Z = 1.5, ROW_X = 3.55, LAMPS = 6;
+// Pure placement rules so fixture tests can verify exact grid and U-range positions.
+const SPACING = 4.6, FIRST_Z = 1.5, ROW_X = 3.55, COL_SPACING = 3.6, LAMPS = 6;
 const RACK_BASE = 0.2;
-function rack3dRackPosition(index) {
+function rack3dRackPosition(index, grid, rack) {
+  if (grid && grid.depth >= 1 && grid.width >= 1) {
+    const row = Number.isInteger(rack?.row) && rack.row >= 1 ? rack.row : Math.floor(index / grid.width) + 1;
+    const col = Number.isInteger(rack?.col) && rack.col >= 1 ? rack.col : (index % grid.width) + 1;
+    return {
+      x: (col - 1 - (grid.width - 1) / 2) * COL_SPACING,
+      z: FIRST_Z - (row - 1) * SPACING,
+    };
+  }
   return { x: index % 2 === 0 ? -ROW_X : ROW_X, z: FIRST_Z - Math.floor(index / 2) * SPACING };
 }
 function rack3dUnitScale(tallestU) {
@@ -41,7 +48,7 @@ let host = null, aisle = null, starting = null, failed = false, layout = null, s
 
 function noWebgl(error) {
   failed = true;
-  if (error) console.warn("3D rack unavailable; using the 2D rack view", error);
+  if (error) console.warn("3D rack unavailable; showing the dashboard", error);
   host.dispatchEvent(new CustomEvent("rack:no-webgl"));
 }
 
@@ -199,34 +206,37 @@ function createAisle(THREE) {
   }
   const redLamp = new THREE.PointLight(0xf04b63, 0, 4);
   scene.add(redLamp);
-  let roomRows = 0, lastZ = FIRST_Z;
-  function buildRoom(rows) {
-    if (rows === roomRows) return;
+  let roomRows = 0, roomCols = 0, roomWidth = 14, lastZ = FIRST_Z;
+  function buildRoom(rows, cols) {
+    if (rows === roomRows && cols === roomCols) return;
     roomRows = rows;
+    roomCols = cols;
     room.traverse((node) => { if (node.type === "GridHelper") { node.geometry.dispose(); node.material.dispose(); } });
     room.clear();
     lastZ = FIRST_Z - (rows - 1) * SPACING;
+    roomWidth = Math.max(14, cols * COL_SPACING + 6);
+    const halfW = roomWidth / 2;
     const front = 6.8, back = lastZ - 5;
     const length = front - back, middle = (front + back) / 2;
-    box(room, tile, 14, 0.12, length, 0, -0.08, middle);
-    const grid = new THREE.GridHelper(Math.ceil(length), Math.ceil(length), 0x496071, 0x304453);
-    grid.scale.x = 14 / Math.ceil(length);
-    grid.position.set(0, 0.002, middle); grid.material.transparent = true; grid.material.opacity = 0.44;
-    room.add(grid);
-    box(room, wall, 0.12, 5.7, length, -7, 2.8, middle);
-    box(room, wall, 0.12, 5.7, length, 7, 2.8, middle);
-    box(room, dark, 14, 0.18, length, 0, 5.65, middle);
-    box(room, edge, 13.8, 4.9, 0.2, 0, 2.55, back);
+    box(room, tile, roomWidth, 0.12, length, 0, -0.08, middle);
+    const gridHelper = new THREE.GridHelper(Math.ceil(length), Math.ceil(length), 0x496071, 0x304453);
+    gridHelper.scale.x = roomWidth / Math.ceil(length);
+    gridHelper.position.set(0, 0.002, middle); gridHelper.material.transparent = true; gridHelper.material.opacity = 0.44;
+    room.add(gridHelper);
+    box(room, wall, 0.12, 5.7, length, -halfW, 2.8, middle);
+    box(room, wall, 0.12, 5.7, length, halfW, 2.8, middle);
+    box(room, dark, roomWidth, 0.18, length, 0, 5.65, middle);
+    box(room, edge, roomWidth - 0.2, 4.9, 0.2, 0, 2.55, back);
     box(room, dark, 2.6, 3.7, 0.07, 0, 1.87, back + 0.15);
     for (const side of [-1, 1]) {
-      box(room, edge, 0.08, 0.08, length - 1, side * 5.5, 4.85, middle);
-      box(room, cable, 0.48, 0.12, length - 2, side * 5.8, 4.67, middle);
+      box(room, edge, 0.08, 0.08, length - 1, side * (halfW - 1.5), 4.85, middle);
+      box(room, cable, 0.48, 0.12, length - 2, side * (halfW - 1.2), 4.67, middle);
     }
     lamps.forEach((lamp, n) => {
       const z = front - 2.5 - n * (length - 5) / (LAMPS - 1);
       lamp.position.set(0, 5.25, z);
       box(room, lightStrip, 1.1, 0.035, 2.2, 0, 5.48, z);
-      box(room, edge, 11, 0.09, 0.09, 0, 5.05, z);
+      box(room, edge, Math.max(8, roomWidth - 3), 0.09, 0.09, 0, 5.05, z);
     });
   }
 
@@ -239,14 +249,25 @@ function createAisle(THREE) {
   function build(next) {
     current = next;
     const list = next?.racks || [];
-    buildRoom(Math.max(4, Math.ceil(list.length / 2)));
+    const layoutGrid = next?.grid && next.grid.depth >= 1 && next.grid.width >= 1 ? next.grid : null;
+    if (!list.length) {
+      racks.clear();
+      pickables = [];
+      usedTextures = new Set();
+      dropUnusedTextures();
+      placeRedLamp();
+      return;
+    }
+    const rows = layoutGrid ? Math.max(2, layoutGrid.depth) : Math.max(4, Math.ceil(list.length / 2));
+    const cols = layoutGrid ? Math.max(2, layoutGrid.width) : 2;
+    buildRoom(rows, cols);
     racks.clear();
     pickables = [];
     usedTextures = new Set();
     const tallest = Math.max(12, ...list.map((rack) => rack.height || 0));
     const unit = rack3dUnitScale(tallest);
     list.forEach((rack, index) => {
-      const { x, z } = rack3dRackPosition(index);
+      const { x, z } = rack3dRackPosition(index, layoutGrid, rack);
       const group = new THREE.Group(); group.position.set(x, 0, z); racks.add(group);
       const inner = rack.height * unit, base = RACK_BASE, total = inner + 0.4;
       box(group, metal, 2.35, total, 1.6, 0, total / 2, 0);
@@ -331,8 +352,9 @@ function createAisle(THREE) {
       const forward = Number(pressed.has("w")) - Number(pressed.has("s"));
       const side = Number(pressed.has("d")) - Number(pressed.has("a"));
       const scale = 4.2 * dt / (Math.hypot(forward, side) || 1);
-      target.x = clamp(target.x + (-Math.sin(yaw) * forward + Math.cos(yaw) * side) * scale, -2.4, 2.4);
-      target.z = clamp(target.z + (-Math.cos(yaw) * forward - Math.sin(yaw) * side) * scale, lastZ - 1.5, -1);
+      const limitX = Math.max(2.4, roomWidth / 2 - 2.5);
+      target.x = clamp(target.x + (-Math.sin(yaw) * forward + Math.cos(yaw) * side) * scale, -limitX, limitX);
+      target.z = clamp(target.z + (-Math.cos(yaw) * forward - Math.sin(yaw) * side) * scale, lastZ - 1.5, 2.0);
     } else {
       lastStep = 0;
     }
@@ -374,8 +396,9 @@ function createAisle(THREE) {
     if (Math.abs(dx) + Math.abs(dy) > 5) drag.moved = true;
     if (!drag.moved) return;
     if (drag.shift) {
-      target.x = clamp(drag.targetX - dx * 0.018, -2.4, 2.4);
-      target.z = clamp(drag.targetZ + dy * 0.035, lastZ - 1.5, -1);
+      const limitX = Math.max(2.4, roomWidth / 2 - 2.5);
+      target.x = clamp(drag.targetX - dx * 0.018, -limitX, limitX);
+      target.z = clamp(drag.targetZ + dy * 0.035, lastZ - 1.5, 2.0);
     } else {
       yaw = clamp(drag.yaw - dx * 0.004, -0.7, 0.7);
       pitch = clamp(drag.pitch + dy * 0.003, -0.08, 0.38);

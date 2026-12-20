@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <title>Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <script src="ui_prefs.js?v=temp1"></script>
-    <link rel="stylesheet" href="styles.css?v=vitals1-inv08p1" />
+    <script src="ui_prefs.js?v=rack1"></script>
+    <link rel="stylesheet" href="styles.css?v=rack1" />
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <link rel="stylesheet" href="dashboard.css?v=dash4" />
     <script src="poll.js?v=snap2" defer></script>
@@ -35,11 +35,11 @@
     <script src="iscsi_luns.js" defer></script>
     <script src="inventory_ui.js" defer></script>
     <script src="servers.js?v=vitals1" defer></script>
-    <script src="rack.js?v=dash1" defer></script>
+    <script src="rack.js?v=rack1" defer></script>
     <script src="dashboard.js?v=dash4" defer></script>
     <script src="ai_banner.js?v=psu1" defer></script>
     <script src="console_frames.js?v=snap2" defer></script>
-    <script src="app.js?v=frames3" defer></script>
+    <script src="app.js?v=rack1" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -94,8 +94,8 @@
           <p>Every server at a glance. Pick one to open its console or details.</p>
           <div class="rack-mode-switch" role="group" aria-label="View mode">
             <button id="rack-mode-dash" type="button" aria-pressed="true">[ DASHBOARD ]</button>
-            <button id="rack-mode-2d" type="button" aria-pressed="false">[ 2D RACK ]</button>
-            <button id="rack-mode-3d" type="button" aria-pressed="false">[ 3D WALK ]</button>
+            <button id="rack-mode-3d" type="button" aria-pressed="false">[ 3D RACK ]</button>
+            <button id="rack-edit" class="rack-tool" type="button" hidden>Configure racks</button>
           </div>
           <div id="rack-legend" class="rack-legend" aria-live="polite">Loading the rack layout…</div>
           <section class="rack-alerts" aria-label="Servers needing attention">
@@ -118,17 +118,23 @@
           <p id="dashboard-note" class="dash-note" role="status">Loading the servers…</p>
           <div id="dashboard-grid" class="dash-grid" aria-live="polite"></div>
         </section>
-        <section id="rack-elevation" class="rack-physical" aria-label="Rack elevation" hidden>
+        <section id="rack-config" class="rack-physical rack-config-panel" aria-label="3D rack configuration" hidden>
           <div class="rack-physical-head">
-            <span>RACK ELEVATION</span>
-            <strong id="rack-2d-count">…</strong>
-            <label class="rack-picker-label" hidden>Rack <select id="rack-picker"></select></label>
+            <span>3D RACK CONFIGURATION</span>
+            <strong id="rack-config-count">…</strong>
             <button id="rack-add" class="rack-tool" type="button" hidden>+ Add rack</button>
-            <button id="rack-edit" class="rack-tool" type="button" hidden>Edit layout</button>
           </div>
           <p id="rack-empty" class="rack-empty" hidden></p>
-          <div class="rack-physical-body">
-            <div id="rack-elevations" class="rack-elevations"></div>
+          <div id="rack-config-body" class="rack-physical-body" hidden>
+            <div class="rack-cfg-main">
+              <div class="rack-grid-controls">
+                <label>Depth (rows) <input id="rack-grid-depth" type="number" min="1" max="8" step="1" value="1" /></label>
+                <label>Width (cols) <input id="rack-grid-width" type="number" min="1" max="8" step="1" value="1" /></label>
+                <span id="rack-grid-summary" class="rack-side-hint">1 × 1 floor grid</span>
+              </div>
+              <div id="rack-grid-preview" class="rack-grid-preview" aria-label="Rack floor grid layout"></div>
+              <div id="rack-list" class="rack-cfg-list"></div>
+            </div>
             <aside id="rack-side" class="rack-side" aria-label="Servers outside the racks">
               <section id="rack-unplaced-box">
                 <h3>Unplaced <span id="rack-unplaced-count"></span></h3>
@@ -141,7 +147,7 @@
                 <ul id="rack-missing" class="rack-missing"></ul>
               </section>
               <form id="rack-editor" class="rack-editor" hidden novalidate aria-label="Rack layout editor">
-                <h3>Place equipment</h3>
+                <h3>Place server or equipment</h3>
                 <label>Item <select id="rack-item-what"></select></label>
                 <label id="rack-item-label-row">Label <input id="rack-item-label" maxlength="48" autocomplete="off" /></label>
                 <label>Rack <select id="rack-item-rack"></select></label>
