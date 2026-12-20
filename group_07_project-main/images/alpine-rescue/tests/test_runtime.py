@@ -554,7 +554,8 @@ class RuntimeTests(unittest.TestCase):
             {"NFS_EXPORT": "/srv//images"}, {"NFS_EXPORT": "/srv/images/"},
             {"NFS_EXPORT": "/srv/./images"}, {"NFS_EXPORT": "/srv with spaces"},
             {"WORK_DIR": "/tmp"}, {"TARGET_ID": "../escape"},
-            {"TARGET_ID": "-option"}, {"TARGET_ID": "x" * 65},
+            {"TARGET_ID": "-option"}, {"TARGET_ID": "Uppercase"},
+            {"TARGET_ID": "x" * 65},
             {"TARGET_ID": f"$(touch {self.root}/executed)"},
         ):
             with self.subTest(config=fields):
