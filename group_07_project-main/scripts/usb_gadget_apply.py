@@ -159,22 +159,11 @@ def plan_lun_media(root, requests):
             continue
         identity = request_identities.get(index)
         if identity is None:
-            path = Path(media)
-            resolved = str(path.resolve())
-            try:
-                info = path.stat()
-            except OSError:
-                info = None
-            if info is not None and stat.S_ISREG(info.st_mode):
-                identity = {"input": str(path), "resolved": resolved,
-                            "device": info.st_dev, "inode": info.st_ino, "size": info.st_size}
-            else:
-                identity = {"input": str(path), "resolved": resolved, "device": None, "inode": None}
+            identity = _media_identity(media, index)
         key = (identity["device"], identity["inode"])
-        if key != (None, None):
-            if key in attachments:
-                raise ValueError("two LUN names resolve to the same backing file")
-            attachments[key] = index
+        if key in attachments:
+            raise ValueError("two LUN names resolve to the same backing file")
+        attachments[key] = index
         resolved = identity["resolved"]
         if resolved in resolved_paths:
             raise ValueError("two LUN names resolve to the same backing file")

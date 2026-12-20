@@ -504,6 +504,18 @@ class UsbProfilesTest(unittest.TestCase):
         self.assertEqual((base / "lun.0/file").read_text(), str(first))
         self.assertEqual((base / "lun.1/file").read_text(), "")
 
+    def test_retained_missing_medium_fails_closed_before_any_write(self):
+        self.make_dual_luns()
+        first, _ = self.media_files()
+        missing = Path(self.temp.name) / "missing-existing.iso"
+        base = self.root / "functions/mass_storage.usb0"
+        (base / "lun.0/file").write_text(str(missing))
+        self.unbind()
+        with self.assertRaisesRegex(ValueError, "absent"):
+            profiles.apply_lun_media_fixture(self.root, {1: str(first)})
+        self.assertEqual((base / "lun.0/file").read_text(), str(missing))
+        self.assertEqual((base / "lun.1/file").read_text(), "")
+
     def test_absent_medium_is_rejected_before_any_write(self):
         self.make_dual_luns()
         first, _ = self.media_files()
