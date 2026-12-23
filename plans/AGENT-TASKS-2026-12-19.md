@@ -4,7 +4,7 @@
 
 [Progress and first dispatch](PROJECT-PROGRESS-2026-12-19.md) · [Feature crosswalk](FEATURE-MAP-2026-12-19.md) · [Manual and apartment gates](MANUAL-CHECKLIST-2026-12-19.md) · [Fabrication only](HARDWARE-CHECKLIST-2026-12-19.md)
 
-**146 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
+**150 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
 
 - Claim one small result at a time through `gh` under [AGENTS.md](../AGENTS.md). Re-fetch first. Respect #4 and PR #20, claim #12 for target records and coordinate #18 via one active owner and separate scoped issues. A prerequisite means the named result must be available. It does not authorize work on a claimed file.
 - Paths and commands start in `group_07_project-main/` unless marked `../`. Run Python in Ubuntu 22.04 WSL. Register new test modules in the applicable Make target. Strip **all** `GIT_*` variables from fixture Git subprocesses. The staged full hook remains required. Use temporary fake services and non-sensitive fixtures by default.
@@ -19,7 +19,7 @@
 | [REL · Releases, build evidence and service continuity](#rel) | 9 | R01–R02, W03 |
 | [NET · Management isolation and remote reachability](#net) | 5 | W02–W05, R14 |
 | [UI · Authorization, dashboard and capability behavior](#ui) | 7 | R03, W04 |
-| [CON · BMC consoles, snapshots and per-server control](#con) | 6 | #4 reserved, R04–R05 |
+| [CON · BMC consoles, snapshots and per-server control](#con) | 7 | #4 reserved, R04–R05 |
 | [VID · Capture, video health and interpretation](#vid) | 6 | W08, R03, R10 |
 | [MED · Image boot and virtual media](#med) | 4 | R04, R07 |
 | [BOOT · Catalog, PXE and RAM rescue](#boot) | 5 | W05–W06, R06–R07 |
@@ -291,6 +291,14 @@
   - **Write up** — Per-target versus sidecar results. No live actuation.
   - **Result · 2026-12-19** — [#103](https://github.com/ShadoHax/ie421fa26/issues/103) requires the Servers-page operator to type the exact target name before power dispatch, keeps `{server, host, action, endpoint}` bound to the current target and proves explicit per-target access independent of the legacy sidecar. Offline fixtures cover a wrong typed name, a stale role, read-only target A, a swapped endpoint, authorized target B and a lost reply: no negative case invokes the driver, while the success and lost reply are audited with actor, target and outcome and without credentials. `make test-hub-gateway` passed 169 tests and `node --test tests/servers_focus_ui.test.cjs` passed 16. No live actuation.
   - [Specific instructions for CON06](AGENT-TASKS-SPECIFIC-2026-12-19.md#con06)
+
+<a id="con07"></a>
+
+- [ ] **CON07 · Expose bounded native VGA keyboard input through MCP** · P1 · After [CON04](#con04)
+  - **Implement** - Reuse ATEN bridge credentials and admission; add a private root-only socket, named target and control access checks, bounded printable text/explicit keys, and redacted audit. Refuse active viewers and changed target configuration. No takeover or implicit Enter.
+  - **Verify** - `make test-bmc-video test-bmc-mcp test-hub-gateway`; verify key down/release, busy refusal, access downgrade, endpoint drift, audit redaction and uncertain delivery. On a separately approved live console, compare a fresh screenshot before/after benign input under R05.
+  - **Write up** - [#286](https://github.com/ShadoHax/ie421fa26/issues/286) tracks the candidate. Focused native Windows fixtures passed 21 tests; authoritative WSL regression, activation and live input remain open.
+  - [Specific instructions for CON07](AGENT-TASKS-SPECIFIC-2026-12-19.md#con07)
 
 <a id="vid"></a>
 

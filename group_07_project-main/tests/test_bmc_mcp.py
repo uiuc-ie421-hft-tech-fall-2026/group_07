@@ -1857,5 +1857,40 @@ class McpProtocolTest(unittest.TestCase):
         self.assertEqual(self.call("recent_actions")["structuredContent"]["actions"][-1]["tool"], "serial_console")
 
 
+class VgaKeyboardMcpTest(unittest.TestCase):
+    def test_access_audit_and_known_target(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = targets.make_target("one", {"host": "127.0.0.1", "access": "control"})
+            read_only = targets.make_target("two", {"host": "127.0.0.2", "access": "read"})
+            path = Path(root) / "audit.jsonl"
+            hub = server.Hub({"targets": {"one": target, "two": read_only},
+                              "hub": {"audit_log": str(path)}})
+            hub.console_audit = None
+            args = {"server": "one", "text": "sensitive-typed-text", "keys": ["enter"]}
+            with patch.object(server.vga_input, "request", return_value={
+                    "delivered": True, "events_sent": 21, "verified": False}) as request:
+                with self.assertRaises(server.ToolError):
+                    hub.call("vga_console_input", args, caller={"name": "reader", "access": "read"})
+                with self.assertRaises(server.ToolError):
+                    hub.call("vga_console_input", {**args, "server": "two"})
+                request.assert_not_called()
+                result, _ = hub.call("vga_console_input", args, caller={"name": "operator", "access": "control"})
+                request.assert_called_once_with("one", "127.0.0.1", args["text"], ["enter"])
+            self.assertTrue(result["delivered"])
+            self.assertFalse(result["verified"])
+            audit = path.read_text()
+            self.assertNotIn(args["text"], audit)
+            record = json.loads(audit)
+            self.assertEqual(record["arguments"]["text"], "(redacted)")
+            self.assertEqual(record["result"]["events_sent"], 21)
+
+    def test_tool_is_control_non_idempotent_and_destructive(self):
+        spec = server.TOOLS_BY_NAME["vga_console_input"]
+        self.assertEqual(spec["level"], "control")
+        self.assertTrue(spec["annotations"]["destructiveHint"])
+        self.assertFalse(spec["annotations"]["idempotentHint"])
+        self.assertFalse(spec["annotations"]["readOnlyHint"])
+
+
 if __name__ == "__main__":
     unittest.main()

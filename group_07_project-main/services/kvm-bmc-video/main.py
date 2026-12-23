@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import struct
+import socket
 import sys
 import time
 import urllib.parse
@@ -25,6 +26,7 @@ from websockets.asyncio.server import serve
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kvm-mcp"))
 import targets  # noqa: E402
 import web  # noqa: E402
+import vga_input  # noqa: E402
 
 CONFIG_DIR = Path("/etc/kvm")
 SECRETS_DIR = CONFIG_DIR / "secrets"
@@ -430,6 +432,16 @@ async def bridge(websocket, target, view_only=False, progress=None, wake=None):
             heartbeat.cancel()
         await asyncio.gather(*tasks, *([heartbeat] if heartbeat is not None else []),
                              return_exceptions=True)
+        if isinstance(websocket, vga_input.KeyboardPeer):
+            # If an internal action was interrupted while a key was down, make
+            # a best-effort release before closing its native console.
+            release = websocket.release_pending()
+            if release:
+                try:
+                    writer.write(release)
+                    await asyncio.wait_for(writer.drain(), 1)
+                except (OSError, asyncio.TimeoutError):
+                    pass
         writer.close()
         try:
             await asyncio.wait_for(writer.wait_closed(), 3)
@@ -616,6 +628,73 @@ def server_list(consoles, default, view_only_wake=False):
             "default": default}
 
 
+async def keyboard_action(payload, resolve):
+    """Admit an internal keyboard action without taking over any active viewer."""
+    if not isinstance(payload, dict) or set(payload) != {"server", "expected_host", "text", "keys"}:
+        raise vga_input.InputError("Invalid keyboard request")
+    server, host = payload["server"], payload["expected_host"]
+    if not isinstance(server, str) or not targets.NAME_RE.fullmatch(server) or not isinstance(host, str):
+        raise vga_input.InputError("Invalid console target")
+    sequence = vga_input.events(payload["text"], payload["keys"])
+    console = resolve(server)
+    if console is None or console.target["host"] != host:
+        raise vga_input.InputError("Console target changed or unavailable", "unavailable")
+    if console.view_only:
+        raise vga_input.InputError("Console input requires target control access", "denied")
+    if console.admission.locked() or console.active is not None:
+        raise vga_input.InputError("Console already in use; close the viewer first", "busy")
+
+    async with console.admission:
+        def guard():
+            current = resolve(server)
+            if current is not console or current.view_only or current.target["host"] != host:
+                raise vga_input.InputError("Console target or access changed; inspect screen before retrying",
+                                           "denied")
+            if console.active is not None:
+                raise vga_input.InputError("Console already in use", "busy")
+
+        guard()
+        peer = vga_input.KeyboardPeer(sequence, guard)
+        try:
+            await asyncio.wait_for(bridge(peer, console.target), vga_input.TIMEOUT - 5)
+        except vga_input.InputError:
+            raise
+        except Exception as error:
+            # Do not return credential-bearing BMC errors or claim host-side execution.
+            raise vga_input.InputError(
+                "Keyboard delivery unconfirmed; inspect screen before retrying", "failed") from error
+        if not peer.complete or peer.sent != len(sequence):
+            raise vga_input.InputError("Keyboard delivery unconfirmed; inspect screen before retrying", "failed")
+        return {"ok": True, "events_sent": peer.sent}
+
+
+async def keyboard_connection(reader, writer, resolve):
+    """Private Unix endpoint; only the root MCP gateway may submit a request."""
+    try:
+        peer_socket = writer.get_extra_info("socket")
+        _, uid, _ = struct.unpack("3i", peer_socket.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if uid != 0:
+            raise vga_input.InputError("Root peer required", "denied")
+        line = await asyncio.wait_for(reader.readline(), 5)
+        if not line or len(line) > vga_input.MAX_REQUEST:
+            raise vga_input.InputError("Invalid keyboard request")
+        payload = json.loads(line)
+        result = await keyboard_action(payload, resolve)
+    except vga_input.InputError as error:
+        result = {"ok": False, "kind": error.kind, "error": str(error)}
+    except Exception:
+        result = {"ok": False, "kind": "failed", "error": "Keyboard request failed or delivery unconfirmed"}
+    try:
+        writer.write(json.dumps(result).encode() + b"\n")
+        await asyncio.wait_for(writer.drain(), 5)
+    finally:
+        writer.close()
+        try:
+            await asyncio.wait_for(writer.wait_closed(), 3)
+        except (OSError, asyncio.TimeoutError):
+            pass
+
+
 async def main():
     state = ConsoleState()
     config_path = configuration_path()
@@ -758,9 +837,27 @@ async def main():
             if console.active is not None and console.active[0] is current:
                 console.active = None
 
+    def resolve_keyboard_target(name):
+        reload_configuration()
+        # Browser playback may preserve an old config across an edit, but new
+        # keyboard input must fail closed on invalid or changed configuration.
+        if invalid:
+            raise vga_input.InputError("Console configuration unavailable", "unavailable")
+        return consoles.get(name)
+
+    async def handle_keyboard(reader, writer):
+        await keyboard_connection(reader, writer, resolve_keyboard_target)
+
     async with serve(handler, "127.0.0.1", 8004, process_request=process_request,
                      subprotocols=["binary"], compression=None, max_size=1048576):
-        await asyncio.Future()
+        input_path = os.environ.get("KVM_BMC_INPUT_SOCKET")
+        if not input_path:
+            await asyncio.Future()
+        else:
+            local = await asyncio.start_unix_server(handle_keyboard, input_path, limit=vga_input.MAX_REQUEST)
+            os.chmod(input_path, 0o600)
+            async with local:
+                await asyncio.Future()
 
 
 if __name__ == "__main__":
