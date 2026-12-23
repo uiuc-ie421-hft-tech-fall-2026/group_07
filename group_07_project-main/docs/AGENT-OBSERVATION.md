@@ -11,7 +11,7 @@ event-log check (or the reverse). It repeats each read, comparing sensor
 warning states rather than raw numeric drift. After the checks, the operator
 can recheck the first observation; unchanged, changed, and inconclusive
 describe observations, not whether a repair occurred. Session steps and the
-latest outcome persist across hub restarts. A manual rescue EDAC test remains
+latest outcome persist across hub restarts. A restart during a test, recheck or image inspection retries nothing: the session loads as needing an operator, or stays taken over, with the restart as its reason. A manual rescue EDAC test remains
 an operator task and is never run by the hub agent.
 
 The console UI keeps the same workflow on the displayed machine. When the
