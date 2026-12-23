@@ -138,7 +138,8 @@ echo "Stopping services for update..."
 sudo systemctl stop kvm-web kvm-usb kvm-stream kvm-nbd kvm-netboot kvm-boot-http kvm-hub 2>/dev/null || true
 
 echo "Linking project to /opt/pikvm..."
-sudo ln -sfn "$(pwd)" /opt/pikvm
+# The physical path: run through /opt/pikvm, plain pwd would link /opt/pikvm to itself.
+sudo ln -sfn "$(pwd -P)" /opt/pikvm
 ln -sf ../config/hid_mappings.csv web/hid_mappings.csv
 sudo install -d -m 0700 /etc/pikvm
 if ! sudo test -f /etc/pikvm/netboot.conf; then
