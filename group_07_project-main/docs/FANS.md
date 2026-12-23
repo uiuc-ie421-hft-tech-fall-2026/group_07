@@ -123,6 +123,7 @@ How a suggestion becomes a change (`services/kvm-hub/thermal_tuning.py`):
 
 The timeline from proposal to recheck, with the failure edges (FAN05):
 
+- If the reply to the apply is lost (a timeout or a dropped connection), the hub reads the policy back. A match continues as usual. Otherwise the plan stays **settling** with its outcome marked unknown and an alert, because the change may still land: at the check the hub reads the policy again, ends the plan as **apply_failed** if nothing changed, and otherwise checks it (and reverts a loosening change) as above. A refusal from the sidecar is still **apply_failed** at once.
 - A plan nobody decides within four hours expires; applying it afterwards is refused. A hub restart keeps a settling plan — the recheck survives the restart across the interval — but drops one still waiting for approval.
 - The revert after a breach never overwrites an intervening owner edit: before posting, the hub reads the live policy and compares it with what the plan applied (in both directions — an added target counts as much as a changed one). Any difference means someone else owns the policy now, so the failed revert stays visible: the plan reads **out_of_bounds** with the reason, the audit records `thermal_revert` with `ok: false`, and an alert is raised.
 - After a revert posts, the hub reads the policy back; a mismatch (including an unreadable sidecar) is the same visible failure, not a silent assumption.

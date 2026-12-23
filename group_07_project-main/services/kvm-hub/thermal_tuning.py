@@ -33,6 +33,7 @@ the console's audit log (console_audit.py). A plan nobody decides within APPROVA
 one still waiting when the hub restarts is dropped.
 """
 
+import http.client
 import json
 import os
 from pathlib import Path
@@ -57,9 +58,10 @@ FINAL = ("declined", "expired", "superseded", "withdrawn", "verified", "out_of_b
 
 
 class TuningError(Exception):
-    def __init__(self, message, status=400):
+    def __init__(self, message, status=400, ambiguous=False):
         super().__init__(message)
         self.status = status
+        self.ambiguous = ambiguous  # a request that may have reached the sidecar and taken effect
 
 
 def copy(value):
@@ -126,9 +128,12 @@ class Sidecar:
                 raise TuningError("fan control is not set up on this hub (ENABLED=1 in /etc/kvm/bmc.conf)", 503) \
                     from error
             raise TuningError(f"the BMC sidecar refused it ({code or error.code}" + (f": {detail}" if detail else "")
-                              + ")", 409 if error.code in (400, 403, 409) else 502) from error
-        except (urllib.error.URLError, OSError, ValueError) as error:
-            raise TuningError("the BMC sidecar (kvm-bmc) is not answering", 503) from error
+                              + ")", 409 if error.code in (400, 403, 409) else 502,
+                              ambiguous=error.code in (500, 502, 504)) from error
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as error:
+            # Only a refused connection is known never to have delivered the request.
+            refused = isinstance(getattr(error, "reason", None), ConnectionRefusedError)
+            raise TuningError("the BMC sidecar (kvm-bmc) is not answering", 503, ambiguous=not refused) from error
 
 
 class ThermalTuner:
@@ -543,20 +548,60 @@ class ThermalTuner:
             if drifted:
                 raise TuningError("the thermal policy changed since the plan was made (" + ", ".join(drifted) +
                                   "); ask for a new suggestion", 409)
+        except TuningError as error:
+            raise self._not_applied(plan_id, error) from error
+        sent, lost = self.clock(), None
+        try:
             result = self.sidecar.request("POST", "/thermal-policy", {**plan["changes"], "admin": True})
         except TuningError as error:
-            plan = self._update(plan_id, state="apply_failed", detail=f"Not applied: {error}")
-            self._note(plan, f"The thermal policy was not changed: {error}", kind="error")
-            raise IpmiError(str(error), "failed") from error
+            if not error.ambiguous:
+                raise self._not_applied(plan_id, error) from error
+            lost, result = error, None
+        if lost is not None:
+            expected = self._expected_policy(plan)
+            try:
+                live = self.sidecar.request("GET", "/thermal-policy")
+                if not self._drift(live, expected):
+                    result = live
+            except TuningError:
+                pass
+        confirmed = result is not None
+        if not confirmed:
+            result = dict(self._expected_policy(plan), mode=plan["mode"])
         now = self.clock()
-        detail = (f"Applied. The hub checks the temperatures at {time.strftime('%H:%M', time.localtime(now + plan['settle_s']))}"
-                  f" ({plan['settle_s'] // 60} min).")
-        plan = self._update(plan_id, state="settling", detail=detail,
-                            apply={"at": now, "check_at": now + plan["settle_s"], "profile": result.get("profile"),
-                                   "targets": result.get("targets"), "mode": result.get("mode")})
-        self._note(plan, detail)
+        check = (f"{time.strftime('%H:%M', time.localtime(now + plan['settle_s']))}"
+                 f" ({plan['settle_s'] // 60} min)")
+        apply = {"at": sent, "check_at": now + plan["settle_s"], "profile": result.get("profile"),
+                 "targets": result.get("targets"), "mode": result.get("mode")}
+        if confirmed:
+            detail = f"Applied. The hub checks the temperatures at {check}."
+        else:
+            apply["confirmed"] = False
+            detail = (f"Outcome unknown: the change was sent but no reply came back ({lost}), and the policy "
+                      f"does not show it yet or cannot be read. It may still take effect. The hub reads the "
+                      f"policy again and checks the temperatures at {check}; look at the BMC tab.")
+        plan = self._update(plan_id, state="settling", detail=detail, apply=apply)
+        self._note(plan, detail, kind="assistant" if confirmed else "error")
+        if not confirmed:
+            self.agents.record_alert(f"Fan tuning plan {plan_id}: {detail}", plan.get("conversation"))
         return {"plan": plan_id, "state": "settling", "profile": result.get("profile"),
                 "targets": result.get("targets"), "check_at": plan["apply"]["check_at"]}
+
+    def _not_applied(self, plan_id, error):
+        plan = self._update(plan_id, state="apply_failed", detail=f"Not applied: {error}")
+        self._note(plan, f"The thermal policy was not changed: {error}", kind="error")
+        return IpmiError(str(error), "failed")
+
+    @staticmethod
+    def _expected_policy(plan):
+        """The {profile, targets} the sidecar would report once the plan's change is in effect."""
+        targets = dict(plan["before"]["targets"])
+        for name, value in (plan["changes"].get("targets") or {}).items():
+            if value is None:
+                targets.pop(name, None)
+            else:
+                targets[name] = value
+        return {"profile": plan["changes"].get("profile") or plan["before"]["profile"], "targets": targets}
 
     def verify(self, plan_id, actor):
         """Did the temperatures stay in bounds since the plan was applied? A loosening change that let a
@@ -583,11 +628,32 @@ class ThermalTuner:
                 self.agents.record_alert(f"Fan tuning plan {plan_id}: {detail}", plan.get("conversation"))
                 self._note(plan, detail, kind="error")
                 return plan
+            unconfirmed = plan["apply"].get("confirmed") is False
+            if unconfirmed:
+                # The reply to the apply was lost: find out what is live before judging it. An
+                # unreadable policy raises, so the poller keeps the check and tries again.
+                if not self._policy_drift(self._expected_policy(plan)):
+                    unconfirmed = False
+                    plan = self._update(plan_id, apply=dict(plan["apply"], confirmed=True))
+                elif not self._policy_drift(plan["before"]):
+                    if self.clock() < plan["apply"]["check_at"]:     # it can still land: do not close it early
+                        raise TuningError(f"plan {plan_id}: the policy has not changed yet; the hub decides after "
+                                          "the settling window", 409)
+                    detail = "Not applied: the reply was lost and the policy never changed."
+                    plan = self._update(plan_id, state="apply_failed", detail=detail)
+                    self._audit("thermal_verify", actor, ok=False, plan=plan_id, state="apply_failed",
+                                problems=[detail])
+                    self._note(plan, detail, kind="error")
+                    return plan
             report = self.report(since=plan["apply"]["at"])
             check = report["check"]
             result = {"at": self.clock(), "by": actor, "status": check["status"], "problems": check["problems"],
                       "samples": check["samples"], "summary": check["summary"]}
-            if check["status"] == "in_bounds":
+            if check["status"] == "in_bounds" and unconfirmed:
+                state = "unverified"
+                detail = ("The temperatures stayed in bounds, but the live policy is neither this plan's nor the one "
+                          "before it; read it on the BMC tab.")
+            elif check["status"] == "in_bounds":
                 state = "verified"
                 detail = (f"Every sensor stayed under its limit over {check['samples']} samples since the change, with "
                           "nothing forced to full speed.")
@@ -602,6 +668,8 @@ class ThermalTuner:
             self._audit("thermal_verify", actor, ok=state == "verified", plan=plan_id, state=state,
                         problems=check["problems"][:5])
             self._note(plan, f"Check ({actor}): {detail}", kind="assistant" if state != "out_of_bounds" else "error")
+            if state == "unverified" and unconfirmed:
+                self.agents.record_alert(f"Fan tuning plan {plan_id}: {detail}", plan.get("conversation"))
             if state == "out_of_bounds" and first and plan["loosens"]:
                 plan = self._revert(plan)
             elif state == "out_of_bounds":
@@ -624,6 +692,10 @@ class ThermalTuner:
             policy = self.sidecar.request("GET", "/thermal-policy")
         except TuningError as error:
             raise TuningError(f"the current policy cannot be read ({error})") from error
+        return self._drift(policy, expected)
+
+    @staticmethod
+    def _drift(policy, expected):
         drifted = []
         if expected.get("profile") and policy.get("profile") != expected["profile"]:
             drifted.append(f"profile is {policy.get('profile')}")
@@ -800,7 +872,7 @@ class ThermalTuner:
                                      f"the experiment was {state} before a decision; the measurement does not "
                                      "exist", evidence)
                 return
-            if plan["state"] not in self.APPLIED_STATES:
+            if plan["state"] not in self.APPLIED_STATES or (plan.get("apply") or {}).get("confirmed") is False:
                 self._end_validation(plan["id"], "incomplete",
                                      f"the experiment ended {state} but the change was never applied, so the "
                                      "measurement does not include it", evidence)
