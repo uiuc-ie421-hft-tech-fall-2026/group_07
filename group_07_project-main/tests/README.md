@@ -11,9 +11,10 @@ There are no pip or npm dependencies. The suite builds both applications from
 source, uses temporary files and loopback HTTP servers, and needs no root access
 or Raspberry Pi hardware. A clean checkout is sufficient; do not run install.sh.
 The commit-tests workflow additionally installs `websockets==13.1` and checks
-`websockets.asyncio.server` before running `ServedReadinessTest` explicitly.
-That loopback handshake test is optional in a local dependency-free run but
-must finish without a skip in CI.
+`websockets.asyncio.server` and `websockets.asyncio.client` before running
+`ServedReadinessTest` and `ServedConsoleClientTest` explicitly. Those loopback
+handshake tests are optional in a local dependency-free run but must finish
+without a skip in CI.
 
 | Target | Coverage |
 | --- | --- |
@@ -29,7 +30,7 @@ must finish without a skip in CI.
 | `make test-rescue` | Alpine bundle builder and NFS work-storage helper with synthetic assets and mounts. |
 | `make test-bmc` | Read-only Redfish capability discovery with synthetic BMC resources and link validation. |
 | `make test-bmc-mcp` | BMC MCP server: RMCP/IPMI detection packets, X9 driver (cipher suite 3, fan duty, ATEN console preview), SOL screen rendering, access levels, plan impact, the audit log and the stdio MCP protocol against a fake X9 BMC. |
-| `make test-bmc-video` | Browser bridge target selection; `password_file` confined to `/etc/kvm/secrets`; live INI and password-file reloads; the configured HTTPS transport and kvm-mcp's TLS context, also against a fake X9 web login with a self-signed certificate (refused with `verify_tls`, reached over TLS 1.0 without it); readiness (one shared check, kept answers and the 9 s budget, plus that budget under the real websockets server when websockets 13 or later is installed); and the ATEN bridge itself against a fake browser and a fake X9 iKVM port on loopback. |
+| `make test-bmc-video` | Browser bridge target selection; `password_file` confined to `/etc/kvm/secrets`; live INI and password-file reloads; the configured HTTPS transport and kvm-mcp's TLS context, also against a fake X9 web login with a self-signed certificate (refused with `verify_tls`, reached over TLS 1.0 without it); readiness (one shared check, kept answers and the 9 s budget, plus that budget under the real websockets server when websockets 13 or later is installed); and the ATEN bridge itself against a fake browser and a fake X9 iKVM port on loopback, including a successful real-client `/bmc-vnc` upgrade and exchange through the real websockets server. |
 | `make test-hub-gateway` | Hub gateway: one/two-port network roles and DHCP config, a LAN inside Tailscale's 100.64.0.0/10 kept reachable (`lan-guard` with a fake `ip` and `iptables`), bearer tokens, MCP over HTTP with per-token access caps, the Hub page API behind the console sign-in, and the hosted agent (Claude via a fake SDK client and a fake OpenAI-compatible endpoint, approvals, health-check alerts), and the fleet view (every server's snapshot, worst first, and the agent-written summary with its auto-rewrite rules). |
 | `make test-frontend` | Real app.js with browser doubles: WHEP/HID, media, boot catalog and controls. The BMC console page's script with a stand-in noVNC viewer. Console views with DOM doubles: status pills, overview, triage parity with the agent, power/reset/CMOS confirmation, EDAC drafting, inventory, memory findings, BMC. Hub and Servers page helpers. |
 
