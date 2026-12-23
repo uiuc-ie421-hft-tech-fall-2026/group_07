@@ -7,6 +7,8 @@ by bench-booted machines, so the tests are about what never gets through.
 import json
 from pathlib import Path
 import re
+import resource
+import signal
 import tempfile
 import unittest
 
@@ -125,6 +127,26 @@ class ExperimentReportApiTest(unittest.TestCase):
         self.assertNotIn("future_field", load)
         echoed = json.loads(body)
         self.assertEqual(echoed["phases"]["settle"]["start"], 1000)
+
+    def test_a_failed_or_interrupted_write_does_not_lose_the_next_report(self):
+        self.server.preexec_fn = lambda: signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        self.server.restart()
+        self.store.write_text('{"machine_id": "cut sh')  # a crash left half a line
+
+        def limit_file_size(size):
+            resource.prlimit(self.server.proc.pid, resource.RLIMIT_FSIZE, (size, resource.RLIM_INFINITY))
+
+        def stored():
+            return [json.loads(line)["machine_id"] for line in self.store.read_text().splitlines()[1:]]
+
+        self.assertEqual(self.post(report(machine_id="target-01"))[0], 201)
+        before = self.store.read_bytes()
+        limit_file_size(len(before) + 100)  # the volume fills part way through the next report
+        self.assertEqual(self.post(report(machine_id="target-02"))[0], 503)
+        self.assertEqual(self.store.read_bytes(), before)
+        limit_file_size(resource.RLIM_INFINITY)
+        self.assertEqual(self.post(report(machine_id="target-03"))[0], 201)
+        self.assertEqual(stored(), ["target-01", "target-03"])
 
     def reject(self, payload, status=400):
         self.assertEqual(self.post(payload)[0], status)
