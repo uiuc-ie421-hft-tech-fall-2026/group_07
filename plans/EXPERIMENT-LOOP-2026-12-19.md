@@ -218,8 +218,11 @@ explicitly null — because these few endpoint-drift observations do not identif
 
 `analyze_noop_variance(runs, machine, workload)` handles a flat repeated-run set;
 `analyze_noop_experiment(record)` validates and flattens one product-path no-op experiment record.
-Both return schema `experiment-noop-variance/1`, deterministic JSON through `canonical_json`, with
-one overall outcome:
+`scripts/analyze_experiment_variance.py` is the offline command-line wrapper for the second form:
+it accepts a bare exported experiment, the hub API's `{"experiment": ...}` response shape, or an
+`experiments.json` state file with an explicit id when needed, and emits only the canonical analysis
+JSON. It does not contact the hub or any machine. Both analyzer forms return schema
+`experiment-noop-variance/1`, deterministic JSON through `canonical_json`, with one overall outcome:
 
 - `measured` — at least four complete admissible repetitions, cross-checked timing, no blocking
   integrity/core-telemetry uncertainty, and no throughput evidence past the not-repeatable

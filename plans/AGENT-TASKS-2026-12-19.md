@@ -858,6 +858,7 @@
   - **Implement** — Coordinated live runs on x9-lab per umbrella issue #49: no-op batches first (measurement variance study), then real change batches. Thermal time constants validated against the catalog durations.
   - **Verify** — Dated acceptance record: one no-op experiment end to end through the product path, then one real change with per-metric verdicts.
   - **Write up** — The variance study and the dated acceptance record.
+  - **Offline support result · 2026-12-23** — [ShadoHax/ie421fa26#49](https://github.com/ShadoHax/ie421fa26/issues/49): `scripts/analyze_experiment_variance.py` is built as an offline, no-network wrapper that turns an exported product experiment object, API response, or selected state-file record into the canonical no-op variance JSON. It is fixture-tested only and does not satisfy or advance the live x9-lab validation itself.
   - [Specific instructions for EXP06](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp06)
 
 <a id="exp07"></a>

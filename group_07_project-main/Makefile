@@ -323,7 +323,7 @@ test-bios-optimize:
 .PHONY: test-experiment
 test: test-experiment
 test-experiment: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment test_experiment_orchestrator test_experiment_report_api test_experiment_variance
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment test_experiment_orchestrator test_experiment_report_api test_experiment_variance test_analyze_experiment_variance
 
 # Uplink failover (S5) and NET02 role separation: rules with fake commands plus, as root,
 # real traffic between disposable network namespaces.
