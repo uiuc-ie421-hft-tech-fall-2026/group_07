@@ -191,7 +191,12 @@
   // ---- page -----------------------------------------------------------------------------
 
   const state = { connect: null, os: "windows", token: null, agent: null, catalog: null, conversation: null, poll: null,
-    pollGen: 0, screen: null, screenKey: "" };
+    pollGen: 0, screen: null, screenKey: "",
+    // The settings form: `base` is what it was loaded from (a save names its REVISION), `edits` counts the
+    // person's changes and `saved` how many of them are saved or discarded. `keyChanges` are the settings
+    // this page's own key additions and removals made since `base`.
+    base: null, edits: 0, saved: 0, saving: false, keyChanges: [] };
+  const formDirty = () => state.base !== null && state.edits !== state.saved;
   const $ = (id) => document.getElementById(id);
 
   async function api(path, options) {
@@ -309,7 +314,8 @@
 
   // Hosted agent ------------------------------------------------------------------------------
 
-  function renderKeys() {
+  // `chosen`: the unsaved choice of active keys to keep, as activeKeyChoices() gives it.
+  function renderKeys(chosen) {
     const config = state.agent.config;
     const keys = config.keys || [];
     const box = $("agent-keys");
@@ -322,7 +328,9 @@
     PROVIDERS.forEach((provider) => {
       const own = keys.filter((key) => key.provider === provider);
       if (!own.length) return;
-      const active = config["KEY_" + provider.toUpperCase()] || own[0].id;
+      const setting = "KEY_" + provider.toUpperCase();
+      const active = chosen && own.some((key) => key.id === chosen[setting]) ? chosen[setting] :
+        config[setting] || own[0].id;
       box.appendChild(el("strong", {}, PROVIDER_LABELS[provider]));
       own.forEach((key) => {
         const row = el("div", { class: "hub-row" });
@@ -364,6 +372,10 @@
         provider, label: $("key-label").value, base_url: $("key-base").value.trim(), secret: $("key-secret").value }) });
       $("key-secret").value = "";
       $("key-label").value = "";
+      state.keyChanges.push((settings) => {
+        const setting = "KEY_" + provider.toUpperCase();
+        settings[setting] = settings[setting] || result.key.id;
+      });
       note.textContent = "Added " + result.key.label + " (" + result.models + " models listed).";
       await loadAgent();
     } catch (error) {
@@ -375,6 +387,11 @@
   async function removeKey(key) {
     if (!confirm("Delete the key " + key.label + "? Models that use it stop working until another key is picked.")) return;
     await api("agent/keys/" + key.id, { method: "DELETE" });
+    state.keyChanges.push((settings) => {
+      ["KEY_ANTHROPIC", "KEY_OPENAI", "KEY_LOCAL", "CHAT_KEY", "WATCH_KEY", "SCREEN_KEY"].forEach((setting) => {
+        if (settings[setting] === key.id) settings[setting] = "";
+      });
+    });
     $("agent-keys-note").textContent = "Deleted " + key.label + ".";
     await loadAgent();
   }
@@ -451,10 +468,27 @@
     };
   }
 
+  // With unsaved edits the form's own choices are refilled, not the saved ones: new keys and models
+  // appear in the lists without undoing what the person picked or is typing.
   function fillModelFields() {
     const saved = savedChoices();
+    const typed = {};
+    if (formDirty()) {
+      [["agent-model", "chat"], ["agent-watch-model", "watch"]].forEach(([prefix, role]) => {
+        typed[prefix] = $(prefix + "-select").value === OTHER_MODEL;
+        saved[role] = Object.assign(modelChoice(prefix), { key: $(prefix + "-key").value });
+      });
+    }
     fillModelField("agent-model", "chat", saved.chat);
     fillModelField("agent-watch-model", "watch", saved.watch);
+    Object.entries(typed).forEach(([prefix, other]) => {
+      if (!other) return;
+      const role = prefix === "agent-model" ? "chat" : "watch";
+      $(prefix + "-select").value = OTHER_MODEL;
+      $(prefix + "-provider").value = saved[role].provider;
+      $(prefix + "-other").hidden = false;
+      fillKeyField(prefix, saved[role].key);
+    });
     applyEffort();
     fillScreenChoices(state.screenKey);
   }
@@ -530,20 +564,44 @@
     fillModelFields();
   }
 
-  async function loadAgent() {
+  // Whether two copies of the settings hold the same values (the rest is derived from them).
+  function sameSettings(a, b) {
+    const derived = ["keys", "API_KEY_SET", "API_KEY_HINT", "MODEL_EFFECTIVE", "REVISION"];
+    return Object.keys(Object.assign({}, a, b)).every((key) => derived.includes(key) ||
+      String(a[key] ?? "") === String(b[key] ?? ""));
+  }
+
+  // Reloads the agent's state. The settings form is refilled only while it has no unsaved edits (or
+  // `discard` drops them); everything else on the page always refreshes.
+  async function loadAgent(options) {
     state.agent = await api("agent");
     const config = state.agent.config;
+    if (options && options.discard) state.saved = state.edits;
+    const dirty = formDirty();
     const effort = $("agent-effort");
     if (!effort.options.length) {
       state.agent.efforts.forEach((value) => effort.appendChild(el("option", { value }, value)));
     }
-    $("agent-enabled").checked = config.PROVIDER !== "off";
     $("agent-show-older").checked = localStorage.getItem("hub.showOlderModels") === "1";
-    $("agent-access").value = config.ACCESS;
-    $("agent-confirm").value = config.CONFIRM;
-    effort.value = config.EFFORT || EFFORT_DEFAULT;
-    $("agent-watch").value = config.WATCH_INTERVAL_MIN;
-    $("agent-summary-auto").checked = config.SUMMARY_AUTO !== "0";
+    if (!dirty) {
+      state.base = config;
+      state.keyChanges = [];
+      $("agent-enabled").checked = config.PROVIDER !== "off";
+      $("agent-access").value = config.ACCESS;
+      $("agent-confirm").value = config.CONFIRM;
+      effort.value = config.EFFORT || EFFORT_DEFAULT;
+      $("agent-watch").value = config.WATCH_INTERVAL_MIN;
+      $("agent-summary-auto").checked = config.SUMMARY_AUTO !== "0";
+    } else if (state.keyChanges.length) {
+      // Adding or removing a key here changes the saved settings too. Move on to the new REVISION only
+      // if that is all that changed; anyone else's change still gets the save refused.
+      const expected = Object.assign({}, state.base);
+      state.keyChanges.forEach((change) => change(expected));
+      if (sameSettings(expected, config)) {
+        state.base = config;
+        state.keyChanges = [];
+      }
+    }
     const admin = state.agent.role === "admin";
     const operator = admin || state.agent.role === "operator";
     $("agent-form").querySelectorAll("input, select, button").forEach((node) => {
@@ -556,8 +614,8 @@
     const scopes = $("agent-scopes");
     scopes.textContent = "";
     scopeLines(state.agent.scopes).forEach((line) => scopes.appendChild(el("div", {}, line)));
-    renderKeys();
-    fillScreenFields();
+    renderKeys(dirty ? activeKeyChoices() : null);
+    if (!dirty) fillScreenFields();
     fillModelFields();
     loadScreenUsage();
     renderAlerts();
@@ -647,6 +705,7 @@
 
   async function saveAgent(event) {
     event.preventDefault();
+    if (state.saving) return;  // a second save would name the same REVISION and be refused
     showError(null);
     const chat = modelChoice("agent-model");
     const watch = modelChoice("agent-watch-model");
@@ -663,21 +722,30 @@
       WATCH_INTERVAL_MIN: $("agent-watch").value || "0",
       SUMMARY_AUTO: $("agent-summary-auto").checked ? "1" : "0",
       // The settings this form was loaded from: a save over someone else's newer change is refused.
-      REVISION: state.agent.config.REVISION,
+      REVISION: (state.base || state.agent.config).REVISION,
     }, activeKeyChoices(), screenFormBody());
+    const edits = state.edits;
+    state.saving = true;
     try {
-      await api("agent", { method: "PUT", body: JSON.stringify(body) });
+      const result = await api("agent", { method: "PUT", body: JSON.stringify(body) });
+      // What was sent is saved; anything edited since is still unsaved, on top of this new revision.
+      state.saved = edits;
+      state.base = result.config || state.base;
+      state.keyChanges = [];
       const warning = screenWarning(screenProvider(body.SCREEN_PROVIDER, body.PROVIDER === "off" ? "" : body.PROVIDER),
         body.SCREEN_MODEL);
-      $("agent-status").textContent = "Saved." + (warning ? " " + warning : "");
+      $("agent-status").textContent = (state.edits === edits ? "Saved." :
+        "Saved, except what you changed while saving: press Save again.") + (warning ? " " + warning : "");
       await loadAgent();
     } catch (error) {
       showError(error);
       if (error.status === 409) {
-        await loadAgent().catch(() => {});
+        await loadAgent({ discard: true }).catch(() => {});
         $("agent-status").textContent = "Not saved: the settings were changed elsewhere. The form now shows them; " +
           "make your change again.";
       }
+    } finally {
+      state.saving = false;
     }
   }
 
@@ -935,6 +1003,11 @@
     $("agent-model-provider").addEventListener("change", () => onModelSelect("agent-model"));
     $("agent-watch-model-provider").addEventListener("change", () => onModelSelect("agent-watch-model"));
     $("agent-form").addEventListener("submit", saveAgent);
+    // The new key's own fields and "Show older models" are not settings that Save sends.
+    const unsaved = ["key-provider", "key-label", "key-base", "key-secret", "agent-show-older"];
+    ["input", "change"].forEach((name) => $("agent-form").addEventListener(name, (event) => {
+      if (!unsaved.includes(event.target.id)) state.edits += 1;
+    }));
     $("agent-enabled").addEventListener("change", () => fillScreenChoices(state.screenKey));
     $("screen-provider").addEventListener("change", () => fillScreenChoices(state.screenKey));
     $("screen-key").addEventListener("change", () => { state.screenKey = $("screen-key").value; });
