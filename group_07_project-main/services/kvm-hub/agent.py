@@ -1849,15 +1849,26 @@ class AgentHost:
         return record
 
     def watch_forever(self):
+        waited = 0  # seconds of the current interval already slept
+        scheduled = 0  # the interval next_run was worked out for
         while not self._stop.is_set():
+            # Sleep at most a minute at a time, so a changed interval (or off) is noticed.
             minutes = int(self.config.load().get("WATCH_INTERVAL_MIN") or 0)
             if minutes <= 0:
                 self.watch_state["next_run"] = None
+                waited = scheduled = 0
                 self._stop.wait(60)
                 continue
-            self.watch_state["next_run"] = time.time() + minutes * 60
-            if self._stop.wait(minutes * 60):
-                return
+            if minutes != scheduled:
+                scheduled = minutes
+                self.watch_state["next_run"] = time.time() + max(0, minutes * 60 - waited)
+            if waited < minutes * 60:
+                step = min(60, minutes * 60 - waited)
+                if self._stop.wait(step):
+                    return
+                waited += step
+                continue  # read the settings again before running
+            waited = scheduled = 0
             if self._watch_running.locked():
                 continue  # one someone started from the Hub page is still running
             try:
