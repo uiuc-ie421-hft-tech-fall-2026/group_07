@@ -80,6 +80,47 @@ std::string json_escape(const std::string &s) {
   return out;
 }
 
+// Whether a line is one whole JSON object. A crash or full disk can leave part of a record, or two
+// run together, and the parser alone accepts text after the object.
+bool whole_record(const std::string &line) {
+  for (unsigned char ch : line) if (ch < 0x20) return false;
+  const char *end = nullptr;
+  cJSON *record = cJSON_ParseWithLengthOpts(line.data(), line.size(), &end, false);
+  const bool whole = cJSON_IsObject(record) && end == line.data() + line.size();
+  cJSON_Delete(record);
+  return whole;
+}
+
+// Append one record on a line of its own, or leave the log as it was. Called with the write lock held.
+bool append_record(const std::string &record) {
+  int fd = open(g_audit_path.c_str(), O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+  if (fd < 0) {
+    std::cerr << "audit: failed to open " << g_audit_path << std::endl;
+    return false;
+  }
+  struct stat st{};
+  bool ok = fstat(fd, &st) == 0;
+  // A line cut short earlier must not swallow this record.
+  char last = '\n';
+  if (ok && S_ISREG(st.st_mode) && st.st_size > 0) ok = pread(fd, &last, 1, st.st_size - 1) == 1;
+  if (ok) {
+    const std::string line = (last == '\n' ? "" : "\n") + record + "\n";
+    size_t written = 0;
+    while (written < line.size()) {
+      const ssize_t n = write(fd, line.data() + written, line.size() - written);
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) break;
+      written += static_cast<size_t>(n);
+    }
+    ok = written == line.size();
+    if (!ok && written > 0 && S_ISREG(st.st_mode) && ftruncate(fd, st.st_size) != 0)
+      std::cerr << "audit: could not remove a partly written record" << std::endl;
+  }
+  close(fd);
+  if (!ok) std::cerr << "audit: failed to write " << g_audit_path << std::endl;
+  return ok;
+}
+
 // The log is appended to forever, so readers walk it backwards from the end and
 // stop once they have enough lines: a request for the newest entry costs one
 // small read however long the log has grown.
@@ -287,25 +328,18 @@ std::string audit_log(const std::string &user, const std::string &action,
        << "\"via\":\"" << json_escape(via) << "\","
        << "\"result\":\"" << json_escape(result) << "\","
        << "\"meta\":" << meta
-       << "}\n";
+       << "}";
 
   std::lock_guard<std::mutex> lock(g_audit_write_mutex);
   off_t max_bytes = audit_max_bytes();
   struct stat st{};
   if (max_bytes > 0 && stat(g_audit_path.c_str(), &st) == 0 &&
-      st.st_size > 0 && st.st_size + static_cast<off_t>(line.str().size()) > max_bytes) {
+      st.st_size > 0 && st.st_size + static_cast<off_t>(line.str().size() + 1) > max_bytes) {
     std::string previous = g_audit_path + ".1";
     if (std::rename(g_audit_path.c_str(), previous.c_str()) != 0)
       std::cerr << "audit: failed to rotate " << g_audit_path << std::endl;
   }
-  std::ofstream out(g_audit_path, std::ios::app);
-  if (!out.is_open()) {
-    std::cerr << "audit: failed to open " << g_audit_path << std::endl;
-    return "";
-  }
-  out << line.str();
-  out.flush();
-  return out ? request_id : "";
+  return append_record(line.str()) ? request_id : "";
 }
 
 bool audit_handle_internal(struct mg_connection *c, struct mg_http_message *hm) {
@@ -381,7 +415,9 @@ bool audit_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
   // Newest first, for UI convenience.
   std::string needle = "\"action\":\"" + action_filter + "\"";
   std::vector<std::string> lines = audit_tail_lines(g_audit_path, static_cast<size_t>(limit),
-      [&](const std::string &line) { return !filter_action || line.find(needle) != std::string::npos; });
+      [&](const std::string &line) {
+        return (!filter_action || line.find(needle) != std::string::npos) && whole_record(line);
+      });
 
   mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n", "%s",
                 join_array(lines).c_str());
@@ -391,10 +427,6 @@ bool audit_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
 std::string audit_recent_json(size_t limit) {
   if (limit > 100) limit = 100;
   return join_array(audit_tail_lines(g_audit_path, limit, [](const std::string &line) {
-    if (line.size() > 16384) return false;
-    cJSON *record = cJSON_ParseWithLength(line.data(), line.size());
-    bool object = cJSON_IsObject(record);
-    cJSON_Delete(record);
-    return object;
+    return line.size() <= 16384 && whole_record(line);
   }));
 }
