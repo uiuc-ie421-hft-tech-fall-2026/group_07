@@ -92,6 +92,9 @@ operational network secrets. The initial files are:
   attributes are parser sentinels, not secrets.
 - `x509-public.pem` — public synthetic certificate for PAR07 metadata reads;
   no private key is present.
+- `x10-ddns-inventory.json` — PAR19 synthetic Dynamic DNS inventory with
+  documentation-only addresses and unexpected TSIG/secret-shaped fields that
+  must not survive the allowlist.
 
 Each JSON fixture names its `operation`, `server`, `driver`, `source`, raw
 scrubbed input and expected safe output or expected refusal. XML/text fixtures

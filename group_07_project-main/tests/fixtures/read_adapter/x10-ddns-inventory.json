@@ -1,0 +1,61 @@
+{
+  "description": "Synthetic scrubbed X10 Dynamic DNS inventory; documentation/example addresses only, no credentials, TSIG material, serials or network secrets.",
+  "operation": "ddns_inventory",
+  "server": "x10-lab",
+  "driver": "supermicro",
+  "source": "driver.ddns_inventory",
+  "raw": {
+    "update": {
+      "enabled": true,
+      "state": "reported",
+      "sources": ["aten-web-ddns-info", "smcipmitool-x10cfg-ddns-list"]
+    },
+    "dns_server": {
+      "address": "192.0.2.53",
+      "state": "reported",
+      "sources": ["aten-web-ddns-info", "smcipmitool-x10cfg-ddns-list"]
+    },
+    "hostname": {
+      "value": "bmc-example",
+      "state": "reported",
+      "sources": ["aten-web-ddns-info", "smcipmitool-x10cfg-ddns-list"]
+    },
+    "tsig": {
+      "authentication_enabled": false,
+      "state": "reported",
+      "sources": ["aten-web-ddns-info", "smcipmitool-x10cfg-ddns-list"],
+      "key_material_exposure": "not published"
+    },
+    "sources": ["aten-web-ddns-info", "smcipmitool-x10cfg-ddns-list"],
+    "conflict_count": 0,
+    "conflicts": [],
+    "tsig_key_file": "PAR19_TSIG_KEY_SENTINEL",
+    "notes": {"private": "fixture-secret"}
+  },
+  "expected_fields": {
+    "update": {
+      "enabled": true,
+      "state": "reported",
+      "sources": ["aten-web-ddns-info", "smcipmitool-x10cfg-ddns-list"]
+    },
+    "dns_server": {
+      "address": "192.0.2.53",
+      "state": "reported",
+      "sources": ["aten-web-ddns-info", "smcipmitool-x10cfg-ddns-list"]
+    },
+    "hostname": {
+      "value": "bmc-example",
+      "state": "reported",
+      "sources": ["aten-web-ddns-info", "smcipmitool-x10cfg-ddns-list"]
+    },
+    "tsig": {
+      "authentication_enabled": false,
+      "state": "reported",
+      "sources": ["aten-web-ddns-info", "smcipmitool-x10cfg-ddns-list"],
+      "key_material_exposure": "not published"
+    },
+    "sources": ["aten-web-ddns-info", "smcipmitool-x10cfg-ddns-list"],
+    "conflict_count": 0,
+    "conflicts": []
+  }
+}
