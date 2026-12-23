@@ -71,22 +71,32 @@ class FakeRedfishBios:
                 REGISTRY_URI: {"RegistryEntries": {"Attributes": registry}},
             })
         self.writes = []
+        self.version = 1
+
+    def tag(self):
+        return f'"settings-{self.version}"'
 
     def request(self, path, data=None, headers=None, timeout=None, method=None):
         if data is not None:
             body = json.loads(data)
             self.writes.append((method or "POST", path, body))
             if method == "PATCH" and path == SETTINGS:
+                sent = (headers or {}).get("If-Match")
+                if sent is not None and sent != self.tag():
+                    return 412, {}, b'{"error": {"message": "ETag mismatch"}}'
                 self.tree[SETTINGS]["Attributes"].update(body["Attributes"])
+                self.version += 1
                 return 202, {}, b""
             return 405, {}, b'{"error": {"message": "not allowed"}}'
         if path not in self.tree:
             return 404, {}, b'{"error": {"message": "not found"}}'
-        return 200, {}, json.dumps(self.tree[path]).encode()
+        reply_headers = {"ETag": self.tag()} if path == SETTINGS else {}
+        return 200, reply_headers, json.dumps(self.tree[path]).encode()
 
     def reboot(self):
         self.tree[BIOS]["Attributes"].update(self.tree[SETTINGS]["Attributes"])
         self.tree[SETTINGS]["Attributes"] = {}
+        self.version += 1
 
     def attributes(self):
         return self.tree[BIOS]["Attributes"]
@@ -187,12 +197,11 @@ class SupermicroIfMatchBios(FakeRedfishBios):
 
     def __init__(self, *args, header=True, **kwargs):
         super().__init__(*args, **kwargs)
-        self.version = 1
         self.header = header
         self.if_match = []
 
     def request(self, path, data=None, headers=None, timeout=None, method=None):
-        tag = f'"settings-{self.version}"'
+        tag = self.tag()
         if method == "PATCH" and path == SETTINGS:
             sent = (headers or {}).get("If-Match")
             self.if_match.append(sent)
@@ -200,12 +209,12 @@ class SupermicroIfMatchBios(FakeRedfishBios):
                 return 428, {}, b'{"error": {"message": "If-Match required"}}'
             if sent not in (tag, "*"):
                 return 412, {}, b'{"error": {"message": "ETag mismatch"}}'
-            self.version += 1
         status, reply_headers, body = super().request(path, data, headers, timeout, method)
         if path == SETTINGS and method is None and data is None:
             if self.header:
                 reply_headers = {**reply_headers, "ETag": tag}
             else:
+                reply_headers = {key: value for key, value in reply_headers.items() if key.lower() != "etag"}
                 body = json.dumps({**json.loads(body), "@odata.etag": tag}).encode()
         return status, reply_headers, body
 
@@ -221,6 +230,17 @@ class SupermicroNoEtagBios(SupermicroIfMatchBios):
             payload.pop("@odata.etag", None)
             body = json.dumps(payload).encode()
         return status, reply_headers, body
+
+
+class ConcurrentPendingRaceBios(FakeRedfishBios):
+    """A probe for the compare-and-set boundary: another pending write lands after the final read
+    but before this plan's PATCH is evaluated."""
+
+    def request(self, path, data=None, headers=None, timeout=None, method=None):
+        if method == "PATCH" and path == SETTINGS:
+            self.tree[SETTINGS]["Attributes"]["MemTest"] = "Enabled"
+            self.version += 1
+        return super().request(path, data, headers, timeout, method)
 
 
 class CoercingRedfishBios(FakeRedfishBios):
@@ -250,38 +270,47 @@ class RedfishIfMatchTest(unittest.TestCase):
         return redfish.RedfishClient({"host": "10.0.0.9", "user": "u", "password": "p"}, session=bmc,
                                      base="https://10.0.0.9")
 
-    def test_a_patch_the_bmc_refuses_without_if_match_is_sent_again_with_its_etag(self):
+    def test_read_redfish_carries_the_settings_resource_etag_from_header_or_body(self):
+        for header in (True, False):
+            info = bios.read_redfish(self.client(SupermicroIfMatchBios(DELL_ATTRIBUTES, header=header)),
+                                     registry=False)
+            self.assertEqual(info["settings_etag"], '"settings-1"')
+
+    def test_an_unanchored_patch_the_bmc_refuses_without_if_match_keeps_the_legacy_retry(self):
         for header in (True, False):   # the ETag header, or @odata.etag in the body
             bmc = SupermicroIfMatchBios(DELL_ATTRIBUTES, header=header)
-            pending = bios.apply_redfish(self.client(bmc), SETTINGS, {"ProcVirtualization": "Enabled"}, ["OnReset"])
+            self.client(bmc).patch(SETTINGS, {"Attributes": {"ProcVirtualization": "Enabled"}})
             self.assertEqual(bmc.if_match, [None, '"settings-1"'])
             self.assertEqual(bmc.tree[SETTINGS]["Attributes"], {"ProcVirtualization": "Enabled"})
-            self.assertEqual(pending["pending"], {"ProcVirtualization": "Enabled"})
 
-    def test_bmcs_that_need_no_if_match_get_none(self):
+    def test_a_bios_write_sends_the_reviewed_etag_even_when_the_bmc_does_not_require_one(self):
         bmc = FakeRedfishBios(DELL_ATTRIBUTES)
         client = self.client(bmc)
         sent = []
         original = bmc.request
         bmc.request = lambda path, data=None, headers=None, timeout=None, method=None: (
             sent.append((method, (headers or {}).get("If-Match"))), original(path, data, headers, timeout, method))[1]
-        bios.apply_redfish(client, SETTINGS, {"ProcVirtualization": "Enabled"}, ["OnReset"])
-        self.assertEqual([entry for entry in sent if entry[0] == "PATCH"], [("PATCH", None)])
-
-    def test_a_missing_etag_uses_only_the_existence_precondition_after_a_428(self):
-        bmc = SupermicroNoEtagBios(DELL_ATTRIBUTES)
-        pending = bios.apply_redfish(self.client(bmc), SETTINGS, {"ProcVirtualization": "Enabled"}, ["OnReset"])
-        self.assertEqual(bmc.if_match, [None, "*"])
+        pending = bios.apply_redfish(client, SETTINGS, {"ProcVirtualization": "Enabled"}, ["OnReset"],
+                                     if_match='"settings-1"')
+        self.assertEqual([entry for entry in sent if entry[0] == "PATCH"], [("PATCH", '"settings-1"')])
         self.assertEqual(pending["pending"], {"ProcVirtualization": "Enabled"})
+
+    def test_a_bios_write_without_a_settings_etag_fails_closed(self):
+        bmc = SupermicroNoEtagBios(DELL_ATTRIBUTES)
+        with self.assertRaises(IpmiError) as caught:
+            bios.apply_redfish(self.client(bmc), SETTINGS, {"ProcVirtualization": "Enabled"}, ["OnReset"])
+        self.assertEqual(caught.exception.kind, "conflict")
+        self.assertEqual(bmc.if_match, [])
+        self.assertEqual(bmc.tree[SETTINGS]["Attributes"], {})
 
     def test_a_stale_etag_is_reported_not_retried(self):
         bmc = SupermicroIfMatchBios(DELL_ATTRIBUTES)
         client = self.client(bmc)
-        client.etag = lambda path: '"settings-0"'
         with self.assertRaises(IpmiError) as caught:
-            client.patch(SETTINGS, {"Attributes": {"ProcVirtualization": "Enabled"}})
+            client.patch(SETTINGS, {"Attributes": {"ProcVirtualization": "Enabled"}}, if_match='"settings-0"')
         self.assertEqual(caught.exception.kind, "conflict")
-        self.assertEqual(bmc.if_match, [None, '"settings-0"'])
+        self.assertEqual(bmc.if_match, ['"settings-0"'])
+        self.assertEqual(bmc.tree[SETTINGS]["Attributes"], {})
 
 
 class CatalogTest(unittest.TestCase):
@@ -321,6 +350,12 @@ class ResolveTest(unittest.TestCase):
         ambiguous = bios.resolve("turbo", {"TurboModeA": "Enabled", "TurboModeB": "Enabled"})
         self.assertEqual(ambiguous["status"], "ambiguous")
 
+    def test_serial_console_redirection_is_not_mistaken_for_a_serial_number(self):
+        self.assertFalse(bios.sensitive_attribute("SerialConsoleRedirection", "Enabled"))
+        self.assertFalse(bios.sensitive_attribute("SerialPortConsoleRedirection", "Enabled"))
+        self.assertTrue(bios.sensitive_attribute("SystemSerialNumber", "ABC123"))
+        self.assertTrue(bios.sensitive_attribute("BoardSerial", "ABC123"))
+
     def test_target_values_come_from_the_registry_or_follow_the_current_style(self):
         spec = bios.SETTINGS["vt_x"]
         self.assertEqual(bios.target_raw(spec, "X", "enabled", "Disable"), ("Enable", "inferred"))
@@ -347,6 +382,7 @@ class RedfishPlanTest(OptimizerCase):
         self.optimizer.set_mode(True, "alice")
         plan = self.optimizer.propose("r640", "virtualization", "bob")
         self.assertEqual(plan["state"], "awaiting_approval")
+        self.assertEqual(plan["redfish"]["settings_etag"], '"settings-1"')
         self.assertEqual({c["id"]: (c["raw_from"], c["raw_to"]) for c in plan["changes"]},
                          {"vt_x": ("Disabled", "Enabled"), "vt_d": ("Disabled", "Enabled"),
                           "sriov": ("Disabled", "Enabled"), "power_profile": ("PerfPerWattOptimizedDapc",
@@ -422,6 +458,31 @@ class RedfishPlanTest(OptimizerCase):
         self.assertEqual(retry.exception.kind, "denied")
         self.assertEqual(self.bmc.patches(), [])
 
+    def test_a_decision_losing_the_transition_cannot_resurrect_a_withdrawn_plan(self):
+        self.optimizer.set_mode(True, "alice")
+        plan = self.optimizer.propose("r640", "low_power", "bob")
+        original_transition = self.optimizer._decision_transition
+        raced = []
+
+        def racing_transition(plan_id, expected_batch, **fields):
+            # The withdrawal wins in the narrow gap between the decision callback's first read and
+            # its final transition. The real transition must compare state again instead of writing.
+            with self.optimizer.lock:
+                current = self.optimizer._plan(plan_id)
+                if current["state"] == "awaiting_approval":
+                    current.update(state="withdrawn", detail="Withdrawn concurrently; nothing was done.")
+                    self.optimizer._save()
+                    raced.append(plan_id)
+            return original_transition(plan_id, expected_batch, **fields)
+
+        self.optimizer._decision_transition = racing_transition
+        self.approve(plan)
+        plan = self.plan(plan["id"])
+        self.assertEqual(raced, [plan["id"]])
+        self.assertEqual(plan["state"], "withdrawn")
+        self.assertIsNone(plan["approval"])
+        self.assertEqual(self.bmc.patches(), [])
+
     def test_a_new_proposal_replaces_the_waiting_one_and_proposals_expire(self):
         self.optimizer.set_mode(True, "alice")
         first = self.optimizer.propose("r640", "low_power", "bob")
@@ -438,6 +499,30 @@ class RedfishPlanTest(OptimizerCase):
         restarted = self.make()
         self.assertEqual(restarted.get(plan["id"])["state"], "expired")
         self.assertTrue(restarted.state["mode"]["enabled"])
+
+    def test_a_restart_scrubs_sensitive_snapshots_left_by_an_older_state_file(self):
+        secret = "FAN06_LEGACY_SNAPSHOT_SECRET"
+        path = self.dir / "agent" / "bios.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"mode": {"enabled": True}, "records": {}, "plans": [
+            {"id": "bdeadbeef01", "state": "verified",
+             "items": [{"id": "vt_x", "attribute": "BmcAdminPwd", "raw": secret, "pending_raw": secret}],
+             "changes": [{"id": "vt_x", "attribute": "BmcAdminPwd", "raw_from": secret, "raw_to": secret}],
+             "redfish": {"snapshot": {"BmcAdminPwd": secret, "SysProfile": "Custom"}, "pending": {},
+                         "changes": {"BmcAdminPwd": secret}},
+             "apply": {"pending_state": {"BmcAdminPwd": secret}}}]}))
+        restarted = self.make()
+        plan = restarted.get("bdeadbeef01")
+        self.assertEqual(plan["redfish"]["snapshot"]["BmcAdminPwd"], bios.REDACTED)
+        self.assertEqual(plan["redfish"]["snapshot"]["SysProfile"], "Custom")
+        self.assertEqual(plan["redfish"]["changes"]["BmcAdminPwd"], bios.REDACTED)
+        self.assertEqual(plan["items"][0]["raw"], bios.REDACTED)
+        self.assertEqual(plan["items"][0]["pending_raw"], bios.REDACTED)
+        self.assertEqual((plan["changes"][0]["raw_from"], plan["changes"][0]["raw_to"]),
+                         (bios.REDACTED, bios.REDACTED))
+        self.assertEqual(plan["apply"]["pending_state"]["BmcAdminPwd"], bios.REDACTED)
+        self.assertIn("BmcAdminPwd", plan["redfish"]["snapshot_fingerprints"])
+        self.assertNotIn(secret, path.read_text())
 
     def test_a_target_without_full_access_blocks_redfish_plans(self):
         self.hub.targets["r640"] = make_target("r640", access="control")
@@ -475,6 +560,104 @@ class RedfishPlanTest(OptimizerCase):
         self.assertEqual(plan["redfish"]["changes"]["SysProfile"], "PerfOptimized")
         self.assertEqual(plan["redfish"]["changes"]["ProcVirtualization"], "Enabled")
 
+    def test_sensitive_raw_snapshot_values_are_redacted_but_still_drift_checked(self):
+        secret = "FAN06_SYNTHETIC_PASSWORD_SECRET"
+        replacement = "FAN06_SYNTHETIC_REPLACEMENT_SECRET"
+        attributes = dict(DELL_ATTRIBUTES, BmcSetupPassword=secret)
+        self.bmc = FakeRedfishBios(attributes)
+        self.hub.drivers["r640"] = FakeDriver(self.bmc)
+        self.optimizer.set_mode(True, "alice")
+        plan = self.optimizer.propose("r640", "low_power", "bob")
+        self.assertEqual(plan["redfish"]["snapshot"]["BmcSetupPassword"], bios.REDACTED)
+        self.assertIn("BmcSetupPassword", plan["redfish"]["snapshot_fingerprints"])
+        self.assertNotIn(secret, json.dumps(plan))
+        settings = self.optimizer.settings("r640", raw=True)
+        self.assertEqual(settings["attributes"]["BmcSetupPassword"], bios.REDACTED)
+        self.assertNotIn(secret, json.dumps(settings))
+        self.bmc.attributes()["BmcSetupPassword"] = replacement
+        self.approve(plan)
+        plan = self.plan(plan["id"])
+        self.assertEqual((plan["state"], plan["stale"]), ("apply_failed", True))
+        self.assertIn("BmcSetupPassword", plan["detail"])
+        self.assertEqual(self.bmc.patches(), [])
+        persisted = (self.dir / "agent" / "bios.json").read_text()
+        self.assertNotIn(secret, persisted)
+        self.assertNotIn(replacement, persisted)
+
+    def test_a_sensitive_preexisting_pending_write_is_redacted_and_preserved_exactly(self):
+        secret = "FAN06_SYNTHETIC_PENDING_SECRET"
+        self.bmc.tree[SETTINGS]["Attributes"] = {"BmcAdminPwd": secret}
+        self.optimizer.set_mode(True, "alice")
+        plan = self.optimizer.propose("r640", "low_power", "bob")
+        self.assertEqual(plan["redfish"]["pending"], {"BmcAdminPwd": bios.REDACTED})
+        self.assertNotIn(secret, json.dumps(plan))
+        self.approve(plan)
+        plan = self.plan(plan["id"])
+        self.assertEqual(plan["state"], "pending_reboot")
+        self.assertEqual(self.bmc.tree[SETTINGS]["Attributes"]["BmcAdminPwd"], secret)
+        self.assertEqual(plan["apply"]["pending_state"]["BmcAdminPwd"], bios.REDACTED)
+        self.assertNotIn(secret, json.dumps(plan))
+        self.assertNotIn(secret, (self.dir / "agent" / "bios.json").read_text())
+
+    def test_a_catalog_mapped_sensitive_attribute_is_redacted_and_never_written(self):
+        sensitive = "BmcSetupPassword"
+        current_secret = "FAN06_CURRENT_RAW_SECRET"
+        target_secret = "FAN06_TARGET_RAW_SECRET"
+        names = bios.SETTINGS["vt_x"]["redfish"]["names"]
+        self.assertNotIn(sensitive, names)
+        names[sensitive] = {"enabled": [target_secret], "disabled": [current_secret]}
+        self.addCleanup(lambda: names.pop(sensitive, None))
+        attributes = dict(DELL_ATTRIBUTES)
+        del attributes["ProcVirtualization"]
+        attributes[sensitive] = current_secret
+        self.bmc = FakeRedfishBios(attributes)
+        self.hub.drivers["r640"] = FakeDriver(self.bmc)
+        self.optimizer.set_mode(True, "alice")
+
+        preview = self.optimizer.preview("r640", "virtualization", "bob")
+        item = next(item for item in preview["items"] if item["id"] == "vt_x")
+        self.assertEqual((item["status"], item["sensitive_write_refused"], item["raw"]),
+                         ("unknown", True, bios.REDACTED))
+        self.assertNotIn("raw_target", item)
+        self.assertNotIn(sensitive, preview["redfish"]["changes"])
+        self.assertNotIn(current_secret, json.dumps(preview))
+        self.assertNotIn(target_secret, json.dumps(preview))
+
+        plan = self.optimizer.propose("r640", "virtualization", "bob")
+        warning = next(w for w in plan["warnings"] if w["kind"] == "sensitive_setting")
+        self.assertEqual(warning["severity"], "high")
+        self.assertNotIn("vt_x", [change["id"] for change in plan["changes"]])
+        self.assertNotIn(current_secret, json.dumps(plan))
+        self.assertNotIn(target_secret, json.dumps(plan))
+        self.assertNotIn(current_secret, self.optimizer.proposal_text(plan))
+        self.assertNotIn(target_secret, self.optimizer.proposal_text(plan))
+        persisted = (self.dir / "agent" / "bios.json").read_text()
+        self.assertNotIn(current_secret, persisted)
+        self.assertNotIn(target_secret, persisted)
+
+        self.approve(plan)
+        plan = self.plan(plan["id"])
+        self.assertEqual(plan["state"], "pending_reboot")
+        self.assertTrue(self.bmc.patches())
+        self.assertIn("IntelVtd", self.bmc.patches()[0]["Attributes"])  # ordinary writes still happen
+        self.assertNotIn(sensitive, self.bmc.patches()[0]["Attributes"])
+        self.assertNotIn(current_secret, json.dumps(self.bmc.writes))
+        self.assertNotIn(target_secret, json.dumps(self.bmc.writes))
+
+    def test_serial_console_redirection_remains_an_ordinary_redfish_write(self):
+        attributes = dict(DELL_ATTRIBUTES, SerialConsoleRedirection="Disabled")
+        self.bmc = FakeRedfishBios(attributes)
+        self.hub.drivers["r640"] = FakeDriver(self.bmc)
+        self.optimizer.set_mode(True, "alice")
+        plan = self.optimizer.propose("r640", "netboot", "bob")
+        change = next(change for change in plan["changes"] if change["id"] == "console_redirection")
+        self.assertEqual((change["attribute"], change["raw_from"], change["raw_to"]),
+                         ("SerialConsoleRedirection", "Disabled", "Enabled"))
+        self.assertEqual(plan["redfish"]["changes"], {"SerialConsoleRedirection": "Enabled"})
+        self.assertFalse(any(w["kind"] == "sensitive_setting" for w in plan["warnings"]))
+        self.approve(plan)
+        self.assertEqual(self.bmc.patches()[0]["Attributes"], {"SerialConsoleRedirection": "Enabled"})
+
     def test_pending_write_drift_requires_a_fresh_review(self):
         self.bmc.tree[SETTINGS]["Attributes"] = {"MemTest": "Enabled"}
         self.optimizer.set_mode(True, "alice")
@@ -500,6 +683,23 @@ class RedfishPlanTest(OptimizerCase):
         self.assertIn("settings endpoint or supported apply times changed", plan["detail"])
         self.assertEqual(self.bmc.writes, [])
 
+    def test_unverified_cooling_is_prominent_in_review_and_apply_evidence(self):
+        self.optimizer.set_mode(True, "alice")
+        plan = self.optimizer.propose("r640", "low_power", "bob")
+        warning = next(w for w in plan["warnings"] if w["kind"] == "fan_policy")
+        self.assertEqual(warning["severity"], "warning")
+        self.assertIn("cooling intent is unverified", warning["text"])
+        self.assertIn("cooling intent is unverified", self.optimizer.proposal_text(plan))
+        self.approve(plan)
+        plan = self.plan(plan["id"])
+        self.assertEqual(plan["state"], "pending_reboot")  # surfaced as evidence, not silently treated as verified
+        self.assertFalse(plan["approval"]["cooling_verified"])
+        self.assertEqual(plan["approval"]["cooling"]["reason"], "unconfigured")
+        self.assertFalse(plan["apply"]["cooling_verified"])
+        before_reset = self.optimizer.verify(plan["id"], "bob")
+        self.assertFalse(before_reset["verification"]["cooling_verified"])
+        self.assertEqual(before_reset["verification"]["reviewed_cooling"]["reason"], "unconfigured")
+
     def test_cooling_policy_drift_requires_a_fresh_review(self):
         tuner = self.thermal()
         self.optimizer.set_mode(True, "alice")
@@ -518,15 +718,31 @@ class RedfishPlanTest(OptimizerCase):
         self.optimizer.set_mode(True, "alice")
         plan = self.optimizer.propose("r640", "low_power", "bob")
         client = self.hub.drivers["r640"].redfish
-        client.etag = lambda path: '"settings-0"'
+        original_patch = client.patch
+        client.patch = lambda path, body, if_match=None: original_patch(path, body, if_match='"settings-0"')
         self.approve(plan)
         plan = self.plan(plan["id"])
         self.assertEqual((plan["state"], plan["stale"]), ("apply_failed", True))
-        self.assertEqual(self.bmc.if_match, [None, '"settings-0"'])
+        self.assertEqual(self.bmc.if_match, ['"settings-0"'])
         self.assertEqual(self.bmc.tree[SETTINGS]["Attributes"], {})
         with self.assertRaises(IpmiError):
             self.optimizer.apply(plan["id"], "r640")
-        self.assertEqual(self.bmc.if_match, [None, '"settings-0"'])
+        self.assertEqual(self.bmc.if_match, ['"settings-0"'])
+
+    def test_a_concurrent_pending_write_between_readback_and_patch_loses_the_compare_and_set(self):
+        self.bmc = ConcurrentPendingRaceBios(DELL_ATTRIBUTES)
+        self.hub.drivers["r640"] = FakeDriver(self.bmc)
+        self.optimizer.set_mode(True, "alice")
+        plan = self.optimizer.propose("r640", "low_power", "bob")
+        self.approve(plan)
+        plan = self.plan(plan["id"])
+        self.assertEqual((plan["state"], plan["stale"]), ("apply_failed", True))
+        # The competing intent remains, but none of this plan's values overwrote it or rode alongside it.
+        self.assertEqual(self.bmc.tree[SETTINGS]["Attributes"], {"MemTest": "Enabled"})
+        self.assertNotIn("SysProfile", self.bmc.tree[SETTINGS]["Attributes"])
+        with self.assertRaises(IpmiError):
+            self.optimizer.apply(plan["id"], "r640")
+        self.assertEqual(self.bmc.tree[SETTINGS]["Attributes"], {"MemTest": "Enabled"})
 
     def test_the_admin_approval_is_bound_to_the_reviewed_batch(self):
         self.optimizer.set_mode(True, "alice")
@@ -633,6 +849,132 @@ class ChecklistPlanTest(OptimizerCase):
         with self.assertRaises(bios_optimize.BiosError):
             self.optimizer.step(plan["id"], 1, True, "", "bob")
         self.assertFalse([entry for entry in self.audit() if entry["tool"] == "apply_bios_plan"])
+
+    def test_a_newer_record_before_approval_stales_the_checklist(self):
+        self.optimizer.set_mode(True, "alice")
+        self.optimizer.record("x9", {"network_stack": "disabled"}, "bob")
+        plan = self.optimizer.propose("x9", "netboot", "bob")
+        self.assertEqual(plan["source"]["record_digest"], bios_optimize.record_digest(self.optimizer.latest_record("x9")))
+        self.clock.now += 60
+        self.optimizer.record("x9", {"network_stack": "enabled"}, "carol")  # contradictory newer evidence
+        self.approve(plan)
+        plan = self.plan(plan["id"])
+        self.assertEqual((plan["state"], plan["stale"]), ("apply_failed", True))
+        self.assertIn("newer BIOS record exists", plan["detail"])
+        with self.assertRaises(bios_optimize.BiosError):
+            self.optimizer.step(plan["id"], 1, True, "", "bob")
+
+    def test_the_frozen_source_record_is_validated_before_checklist_use(self):
+        self.optimizer.set_mode(True, "alice")
+        self.optimizer.record("x9", {"network_stack": "disabled"}, "bob")
+        plan = self.optimizer.propose("x9", "netboot", "bob")
+        with self.optimizer.lock:
+            record = self.optimizer.state["records"]["x9"][-1]
+            record["settings"]["network_stack"] = "enabled"  # damaged stored evidence, not a new record
+            self.optimizer._save()
+        self.approve(plan)
+        plan = self.plan(plan["id"])
+        self.assertEqual((plan["state"], plan["stale"]), ("apply_failed", True))
+        self.assertIn("reviewed BIOS record no longer matches", plan["detail"])
+
+    def test_damaged_source_evidence_closes_an_approved_checklist_before_step_use(self):
+        self.optimizer.set_mode(True, "alice")
+        self.optimizer.record("x9", {"network_stack": "disabled"}, "bob")
+        plan = self.optimizer.propose("x9", "netboot", "bob")
+        self.approve(plan)
+        self.assertEqual(self.plan(plan["id"])["state"], "approved")
+        with self.optimizer.lock:
+            record = self.optimizer.state["records"]["x9"][-1]
+            record["settings"]["network_stack"] = "enabled"
+            self.optimizer._save()
+        with self.assertRaises(bios_optimize.BiosError) as stepped:
+            self.optimizer.step(plan["id"], 1, True, "", "bob")
+        self.assertIn("reviewed BIOS record no longer matches", str(stepped.exception))
+        self.assertEqual((self.plan(plan["id"])["state"], self.plan(plan["id"])["stale"]),
+                         ("apply_failed", True))
+
+    def test_a_newer_record_before_checklist_use_requires_fresh_review(self):
+        self.optimizer.set_mode(True, "alice")
+        self.optimizer.record("x9", {"network_stack": "disabled"}, "bob")
+        plan = self.optimizer.propose("x9", "netboot", "bob")
+        self.approve(plan)
+        self.assertEqual(self.plan(plan["id"])["state"], "approved")
+        self.clock.now += 60
+        self.optimizer.record("x9", {"network_stack": "enabled"}, "carol")
+        with self.assertRaises(bios_optimize.BiosError) as stepped:
+            self.optimizer.step(plan["id"], 1, True, "", "bob")
+        self.assertIn("newer BIOS record exists since this checklist was approved", str(stepped.exception))
+        self.assertEqual((self.plan(plan["id"])["state"], self.plan(plan["id"])["stale"]),
+                         ("apply_failed", True))
+
+    def strip_legacy_record_boundary(self, plan_id):
+        with self.optimizer.lock:
+            approval = self.optimizer._plan(plan_id)["approval"]
+            approval.pop("after_record", None)
+            approval.pop("after_record_digest", None)
+            self.optimizer._save()
+
+    def test_a_legacy_approved_checklist_verifies_from_the_approval_timestamp_boundary(self):
+        self.optimizer.set_mode(True, "alice")
+        self.optimizer.record("x9", {"network_stack": "disabled"}, "bob")
+        plan = self.optimizer.propose("x9", "netboot", "bob")
+        self.approve(plan)
+        self.strip_legacy_record_boundary(plan["id"])
+
+        plan = self.optimizer.step(plan["id"], 1, True, "already done", "bob")
+        self.assertTrue(plan["steps"][0]["done"])
+        with self.assertRaises(bios_optimize.BiosError) as premature:
+            self.optimizer.verify(plan["id"], "bob")
+        self.assertIn("record the settings as they are now", str(premature.exception))
+        self.clock.now += 60
+        self.optimizer.record("x9", {"network_stack": "enabled", "ipv4_pxe": "enabled", "pxe_oprom": "uefi",
+                                     "console_redirection": "enabled"}, "bob")
+        self.assertEqual(self.optimizer.verify(plan["id"], "bob")["state"], "verified")
+
+    def test_a_legacy_approved_checklist_closes_on_newer_record_evidence_before_step_use(self):
+        self.optimizer.set_mode(True, "alice")
+        self.optimizer.record("x9", {"network_stack": "disabled"}, "bob")
+        plan = self.optimizer.propose("x9", "netboot", "bob")
+        self.approve(plan)
+        self.strip_legacy_record_boundary(plan["id"])
+        self.clock.now += 60
+        self.optimizer.record("x9", {"network_stack": "enabled"}, "carol")
+        with self.assertRaises(bios_optimize.BiosError) as stepped:
+            self.optimizer.step(plan["id"], 1, True, "", "bob")
+        self.assertIn("newer BIOS record exists since this checklist was approved", str(stepped.exception))
+        self.assertEqual((self.plan(plan["id"])["state"], self.plan(plan["id"])["stale"]),
+                         ("apply_failed", True))
+
+    def test_checklist_step_use_rechecks_cooling(self):
+        tuner = self.thermal()
+        self.optimizer.set_mode(True, "alice")
+        self.optimizer.record("x9", {"network_stack": "disabled"}, "bob")
+        plan = self.optimizer.propose("x9", "netboot", "bob")
+        self.approve(plan)
+        plan = self.plan(plan["id"])
+        self.assertEqual(plan["state"], "approved")
+        tuner.report.return_value["policy"]["profile"] = "quiet"
+        with self.assertRaises(bios_optimize.BiosError) as stepped:
+            self.optimizer.step(plan["id"], 1, True, "", "bob")
+        self.assertIn("fan policy or its target changed", str(stepped.exception))
+        self.assertEqual((self.plan(plan["id"])["state"], self.plan(plan["id"])["stale"]),
+                         ("apply_failed", True))
+
+    def test_checklist_verification_rechecks_cooling_before_accepting_readback(self):
+        tuner = self.thermal()
+        self.optimizer.set_mode(True, "alice")
+        self.optimizer.record("x9", {"network_stack": "disabled"}, "bob")
+        plan = self.optimizer.propose("x9", "netboot", "bob")
+        self.approve(plan)
+        self.clock.now += 60
+        self.optimizer.record("x9", {"network_stack": "enabled", "ipv4_pxe": "enabled", "pxe_oprom": "uefi",
+                                     "console_redirection": "enabled"}, "bob")
+        tuner.report.return_value["policy"]["profile"] = "quiet"
+        with self.assertRaises(bios_optimize.BiosError) as verified:
+            self.optimizer.verify(plan["id"], "bob")
+        self.assertIn("verification is not accepted", str(verified.exception))
+        self.assertIn("fan policy or its target changed", str(verified.exception))
+        self.assertIsNone(self.plan(plan["id"])["verification"])
 
     def test_a_checklist_approval_is_bound_to_the_reviewed_steps(self):
         self.optimizer.set_mode(True, "alice")

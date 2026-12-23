@@ -72,25 +72,69 @@ def copy(value):
     return json.loads(json.dumps(value, default=str))
 
 
+def json_digest(value):
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def record_digest(record):
+    """A stable fingerprint of the structured BIOS evidence a checklist review used."""
+    if not isinstance(record, dict):
+        return None
+    material = {key: record.get(key) for key in
+                ("id", "server", "source", "reviewed", "recorded_by", "recorded_at", "bios_version", "note",
+                 "settings", "paths")}
+    return json_digest(material)
+
+
+def protected_difference(reviewed, reviewed_fingerprints, current, current_fingerprints):
+    """Attribute names whose protected maps cannot be proven identical.
+
+    Safe values compare directly. Redacted values compare through the optimizer-local keyed
+    fingerprints; when either side lacks the fingerprint needed for that comparison, the attribute is
+    treated as drifted rather than silently assumed unchanged.
+    """
+    reviewed = reviewed or {}
+    current = current or {}
+    reviewed_fingerprints = reviewed_fingerprints or {}
+    current_fingerprints = current_fingerprints or {}
+    drifted = set(reviewed) ^ set(current)
+    for key in set(reviewed) & set(current):
+        if reviewed.get(key) != current.get(key):
+            drifted.add(key)
+    for key in set(reviewed_fingerprints) | set(current_fingerprints):
+        if reviewed_fingerprints.get(key) != current_fingerprints.get(key):
+            drifted.add(key)
+    for key in set(reviewed) & set(current):
+        redacted = reviewed.get(key) == bios.REDACTED or current.get(key) == bios.REDACTED
+        if redacted and (key not in reviewed_fingerprints or key not in current_fingerprints):
+            drifted.add(key)
+    return sorted(drifted)
+
+
 def plan_batch(plan):
     """A stable fingerprint of the exact reviewed batch an approval belongs to."""
     material = {"server": plan.get("server"), "method": plan.get("method"), "changes": [
         {key: change.get(key) for key in ("id", "attribute", "from", "to", "raw_from", "raw_to", "check_only")}
         for change in plan.get("changes") or []]}
     material["cooling"] = plan.get("cooling")
+    material["source"] = {key: (plan.get("source") or {}).get(key) for key in
+                          ("kind", "record", "record_digest", "recorded_at", "recorded_by", "reviewed", "bios_version")}
     if plan.get("method") == "redfish":
         redfish = plan.get("redfish") or {}
         material["write"] = redfish.get("changes")
         material["settings_path"] = redfish.get("settings_path")
+        material["settings_etag"] = redfish.get("settings_etag")
         material["apply_times"] = redfish.get("apply_times")
         material["bios_version"] = redfish.get("bios_version")
         material["pending"] = redfish.get("pending")
+        material["pending_fingerprints"] = redfish.get("pending_fingerprints")
         material["snapshot"] = redfish.get("snapshot")
+        material["snapshot_fingerprints"] = redfish.get("snapshot_fingerprints")
     else:
         material["steps"] = [{key: step.get(key) for key in ("n", "kind", "text", "how", "keys", "check", "setting")}
                              for step in plan.get("steps") or []]
-    encoded = json.dumps(material, sort_keys=True, separators=(",", ":"), default=str).encode()
-    return hashlib.sha256(encoded).hexdigest()[:24]
+    return json_digest(material)[:24]
 
 
 class BiosOptimizer:
@@ -100,7 +144,8 @@ class BiosOptimizer:
         self.clock = clock
         self.approval_ttl = approval_ttl
         self.path = Path(state_dir) / STATE_FILE
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self.redaction_key = os.urandom(32)  # process-local; waiting approvals do not survive restarts
         self.registry_cache = {}  # server -> (time, registry name, entries)
         self.state = self._load()
         hub.bios = self  # the MCP tools (bios.py's tool specs in server.py) reach the plans through this
@@ -122,6 +167,44 @@ class BiosOptimizer:
         state.setdefault("records", {})
         changed = False
         for plan in state["plans"]:
+            # Scrub sensitive-looking raw values left by releases before redacted snapshots. Review-state
+            # maps also gain local fingerprints; if that makes an old batch no longer reproducible, the
+            # batch correctly fails closed instead of treating unverifiable evidence as current.
+            redfish_state = plan.get("redfish") or {}
+            values = redfish_state.get("changes")
+            if isinstance(values, dict):
+                redacted = bios.redact_attributes(values)
+                if redacted != values:
+                    # Replacing a persisted write payload intentionally invalidates the old batch:
+                    # apply() recomputes its fingerprint and fails closed rather than writing REDACTED.
+                    redfish_state["changes"] = redacted
+                    changed = True
+            for item in plan.get("items") or []:
+                if isinstance(item, dict):
+                    before = copy(item)
+                    bios.redact_plan_item(item)
+                    changed = changed or item != before
+            for change in plan.get("changes") or []:
+                if isinstance(change, dict):
+                    before = copy(change)
+                    bios.redact_plan_change(change)
+                    changed = changed or change != before
+            for field in ("snapshot", "pending"):
+                values = redfish_state.get(field)
+                if isinstance(values, dict) and any(value != bios.REDACTED and bios.sensitive_attribute(key, value)
+                                                    for key, value in values.items()):
+                    redacted, fingerprints = self._protect_attributes(values)
+                    redfish_state[field] = redacted
+                    redfish_state[field + "_fingerprints"] = fingerprints
+                    changed = True
+            apply_evidence = plan.get("apply") or {}
+            for field in ("snapshot", "sent", "pending", "pending_state"):
+                values = apply_evidence.get(field)
+                if isinstance(values, dict):
+                    redacted = bios.redact_attributes(values)
+                    if redacted != values:
+                        apply_evidence[field] = redacted
+                        changed = True
             # As with the agent's own approvals, nothing waiting survives a restart.
             if plan.get("state") == "awaiting_approval":
                 plan.update(state="expired", detail="The hub restarted before anyone decided; nothing was done.")
@@ -159,6 +242,22 @@ class BiosOptimizer:
     def _update(self, plan_id, **fields):
         with self.lock:
             plan = self._plan(plan_id)
+            plan.update(fields)
+            self._save()
+            return copy(plan)
+
+    def _decision_transition(self, plan_id, expected_batch, **fields):
+        """Atomically move an awaiting plan to its decision state, or return None when lost.
+
+        The decision callback validates outside the lock because cooling and record checks can call
+        other hub machinery. This compare-and-set is the synchronization point: a concurrent expire,
+        withdrawal, supersede or first decision wins by changing the state, and the loser must not
+        resurrect the plan or start a write.
+        """
+        with self.lock:
+            plan = self._plan(plan_id)
+            if plan.get("state") != "awaiting_approval" or plan.get("batch") != expected_batch:
+                return None
             plan.update(fields)
             self._save()
             return copy(plan)
@@ -216,6 +315,17 @@ class BiosOptimizer:
             records = self.state["records"].get(server) or []
             return copy(records[-1]) if records else None
 
+    def _record_by_id(self, server, record_id):
+        with self.lock:
+            record = next((item for item in self.state["records"].get(server) or []
+                           if item.get("id") == record_id), None)
+            return copy(record) if record else None
+
+    def _protect_attributes(self, attributes):
+        """Redacted values plus local equality fingerprints for drift comparison."""
+        return (bios.redact_attributes(attributes),
+                bios.attribute_fingerprints(attributes, self.redaction_key))
+
     def _current(self, server, driver=None):
         """(source, {setting id: found}, redfish info or None, record or None)."""
         self._target(server)
@@ -240,19 +350,30 @@ class BiosOptimizer:
     def settings(self, server, driver=None, raw=False):
         """A server's BIOS settings as the catalog names them, and where they came from."""
         source, found, info, record = self._current(server, driver)
+        def presented(key, value):
+            item = {k: v for k, v in value.items() if k in
+                    ("status", "value", "attribute", "raw", "pending", "pending_raw", "read_only",
+                     "display", "candidates")}
+            attribute = item.get("attribute") or key
+            if any(bios.sensitive_attribute(attribute, item.get(field))
+                   for field in ("value", "raw", "pending", "pending_raw")):
+                for field in ("value", "raw", "pending", "pending_raw"):
+                    if field in item:
+                        item[field] = bios.REDACTED
+            return item
+
         result = {"server": server, "source": source, "record": record,
-                  "settings": {key: {k: v for k, v in value.items() if k in
-                                     ("status", "value", "attribute", "raw", "pending", "pending_raw", "read_only",
-                                      "display", "candidates")}
-                               for key, value in found.items()}}
+                  "settings": {key: presented(key, value) for key, value in found.items()}}
         if info is not None:
             result.update({"bios_version": info.get("bios_version"),
                            "attribute_registry": info.get("attribute_registry"),
                            "registry": info.get("registry_entries") is not None,
                            "settings_path": info.get("settings_path"), "apply_times": info.get("apply_times"),
-                           "pending": info.get("pending"), "attribute_count": len(info["attributes"])})
+                           "pending": bios.redact_attributes(info.get("pending")),
+                           "attribute_count": len(info["attributes"])})
             if raw:
-                result["attributes"] = dict(list(info["attributes"].items())[:400])
+                result["attributes"] = dict(list(bios.redact_attributes(info["attributes"]).items())[:400])
+                result["redacted"] = any(value == bios.REDACTED for value in result["attributes"].values())
         elif source == "none":
             result["note"] = (f"{server} has no Redfish BIOS attributes and no recorded settings. Record them from "
                               "a walk through BIOS setup on the BIOS page (or let the agent record what it reads).")
@@ -275,7 +396,9 @@ class BiosOptimizer:
         floor or protection change makes the review stale, while ordinary temperature movement does not."""
         tuner = getattr(self.hub, "thermal", None)
         if tuner is None:
-            return {"available": False, "reason": "unconfigured"}, None
+            return {"available": False, "reason": "unconfigured"}, (
+                "fan_policy", f"No fan controller is configured for {server}: cooling intent is unverified. "
+                "Check cooling on this machine before approving a BIOS change.", "warning")
         try:
             before = copy(tuner.machine(server))
             report = copy(tuner.report())
@@ -303,7 +426,8 @@ class BiosOptimizer:
             return snapshot, warning
         except (TuningError, KeyError, ValueError, TypeError, AttributeError, OSError):
             return {"available": False, "reason": "unverified"}, (
-                "fan_policy", f"No verified fan policy for {server}. Check cooling on this machine.", "info")
+                "fan_policy", f"No verified fan policy for {server}: cooling intent is unverified. Check cooling "
+                "on this machine before approving a BIOS change.", "warning")
 
     def _fan_policy(self, server, warn):
         """Check the identity around the read. The sidecar controls only one machine."""
@@ -330,10 +454,76 @@ class BiosOptimizer:
                     "admin reviews the current cooling intent")
         return None
 
+    def _record_review_difference(self, plan, require_latest=False):
+        """Validate the frozen source record behind a checklist plan.
+
+        At approval `require_latest` also closes the plan when any newer record exists: that newer
+        evidence may contradict what the admin reviewed, so it needs a fresh plan rather than a guess
+        about which record was correct. After approval the approval's `after_record` boundary is the
+        comparison point, because verification intentionally requires a newer post-change record.
+        """
+        if plan.get("method") != "checklist":
+            return None
+        source = plan.get("source") or {}
+        if source.get("kind") != "record":
+            return "the checklist has no reviewed BIOS record to validate; make a new plan"
+        record_id = source.get("record")
+        digest = source.get("record_digest")
+        if not record_id or not digest:
+            return "the reviewed BIOS record was not frozen with this plan; make a new plan"
+        if require_latest:
+            latest = self.latest_record(plan["server"])
+            if latest is None:
+                return "the reviewed BIOS record is no longer available; make a new plan"
+            if latest.get("id") != record_id:
+                return ("a newer BIOS record exists since this batch was reviewed; make a new plan so an admin "
+                        "reviews that evidence")
+        record = self._record_by_id(plan["server"], record_id)
+        if record is None:
+            return "the reviewed BIOS record is no longer available; make a new plan"
+        if record_digest(record) != digest:
+            return "the reviewed BIOS record no longer matches the approved evidence; make a new plan"
+        return None
+
+    def _approved_record_difference(self, plan, for_verification=False):
+        difference = self._record_review_difference(plan)
+        if difference:
+            return difference
+        source = plan.get("source") or {}
+        approval = plan.get("approval") or {}
+        boundary = approval.get("after_record")
+        if boundary and boundary != source.get("record"):
+            return "the approval is not bound to the reviewed BIOS record; make a new plan"
+        if (approval.get("after_record_digest") is not None and
+                approval.get("after_record_digest") != source.get("record_digest")):
+            return "the approval's BIOS record evidence no longer matches the reviewed record; make a new plan"
+        if not for_verification and plan.get("state") == "approved":
+            latest = self.latest_record(plan["server"])
+            if boundary:
+                newer = latest is None or latest.get("id") != boundary
+            else:
+                # Approvals written before after_record existed have only their timestamp as a boundary.
+                # A different latest record is unreviewed pre-verification evidence even when its clock
+                # value is not newer; verification itself may use a post-approval timestamped record.
+                approved_at = approval.get("at") or plan.get("created_at") or 0
+                newer = (latest is None or latest.get("id") != source.get("record") or
+                         (latest.get("recorded_at") or 0) > approved_at)
+            if newer:
+                return ("a newer BIOS record exists since this checklist was approved; make a new plan so an "
+                        "admin reviews that evidence")
+        return None
+
     def _review_difference(self, plan):
         if plan.get("batch") != plan_batch(plan):
             return "the reviewed batch no longer matches the plan; make a new plan"
-        return self._cooling_difference(plan)
+        return (self._cooling_difference(plan) or
+                self._record_review_difference(plan, require_latest=True))
+
+    def _use_difference(self, plan, for_verification=False):
+        if plan.get("batch") != plan_batch(plan):
+            return "the reviewed batch no longer matches the plan; make a new plan"
+        return (self._cooling_difference(plan) or
+                self._approved_record_difference(plan, for_verification=for_verification))
 
     def _warnings(self, server, settings_list, items, source, info, record):
         warnings = []
@@ -380,6 +570,9 @@ class BiosOptimizer:
             if not info.get("settings_path"):
                 warn("settings_object", "The BMC names no BIOS settings object, so it cannot take changes over "
                      "Redfish.", "high")
+            elif not info.get("settings_etag"):
+                warn("settings_etag", "The BMC's BIOS settings object exposes no ETag, so an approved write cannot "
+                     "be anchored against the reviewed snapshot and will be refused.", "high")
         if record is not None:
             if not record.get("reviewed"):
                 warn("unreviewed", "These settings were read from the screen by the agent and nobody has confirmed "
@@ -388,6 +581,9 @@ class BiosOptimizer:
                 warn("stale_record", f"The record is from {iso(record['recorded_at'])}; settings may have changed "
                      "since.")
         for item in items:
+            if item.get("sensitive_write_refused"):
+                warn("sensitive_setting", f"{item['label']} resolves to sensitive-looking BIOS data. This "
+                     "optimizer only writes performance and boot settings, so it will not write that attribute.", "high")
             if item["importance"] == "required" and item["status"] in ("unsupported", "ambiguous", "read_only"):
                 detail = {"unsupported": "was not found on this board",
                           "ambiguous": "matches several attributes (" + ", ".join(item.get("candidates", [])) + ")",
@@ -402,10 +598,16 @@ class BiosOptimizer:
         redfish = None
         if source == "redfish":
             changes, notes = bios.redfish_changes(items, info)
-            redfish = {"settings_path": info.get("settings_path"), "apply_times": info.get("apply_times"),
-                       "changes": changes, "registry": info.get("registry_entries") is not None,
-                       "bios_version": info.get("bios_version"), "pending": copy(info.get("pending") or {}),
-                       "snapshot": copy(info.get("attributes") or {})}
+            snapshot, snapshot_fingerprints = self._protect_attributes(info.get("attributes") or {})
+            pending, pending_fingerprints = self._protect_attributes(info.get("pending") or {})
+            redfish = {"settings_path": info.get("settings_path"), "settings_etag": info.get("settings_etag"),
+                       "apply_times": info.get("apply_times"), "changes": changes,
+                       "registry": info.get("registry_entries") is not None,
+                       "bios_version": info.get("bios_version"), "pending": pending,
+                       "pending_fingerprints": pending_fingerprints, "snapshot": snapshot,
+                       "snapshot_fingerprints": snapshot_fingerprints}
+        for item in items:
+            bios.redact_plan_item(item)
         warnings, battery, cooling = self._warnings(server, settings_list, items, source, info, record)
         method = "redfish" if source == "redfish" else "checklist"
         steps = None
@@ -422,7 +624,8 @@ class BiosOptimizer:
         return {
             "id": None, "server": server, "profile": profile, "kind": kind, "method": method, "state": "preview",
             "created_at": self.clock(), "created_by": actor, "source": {
-                "kind": source, "record": (record or {}).get("id"), "recorded_at": (record or {}).get("recorded_at"),
+                "kind": source, "record": (record or {}).get("id"), "record_digest": record_digest(record),
+                "recorded_at": (record or {}).get("recorded_at"),
                 "recorded_by": (record or {}).get("recorded_by"), "reviewed": (record or {}).get("reviewed"),
                 "bios_version": (record or {}).get("bios_version") or (info or {}).get("bios_version")},
             "items": items, "changes": changes, "notes": notes, "warnings": warnings, "redfish": redfish,
@@ -526,32 +729,51 @@ class BiosOptimizer:
             plan = copy(plan)
         now = self.clock()
         approval = {"decision": "approved" if approved else "declined", "by": user, "at": now,
-                    "batch": plan.get("batch")}
+                    "batch": plan.get("batch"), "cooling": copy(plan.get("cooling")),
+                    "cooling_verified": (plan.get("cooling") or {}).get("available") is True,
+                    "source": copy(plan.get("source"))}
         if not approved:
-            self._update(plan_id, state="declined", approval=approval, detail=f"{user} declined; nothing was done.")
+            decided_plan = self._decision_transition(
+                plan_id, plan.get("batch"), state="declined", approval=approval,
+                detail=f"{user} declined; nothing was done.")
+            if decided_plan is None:
+                return
             self._note(plan, f"{user} declined. Nothing was changed on {plan['server']}.")
             return
         if now - plan["created_at"] > self.approval_ttl:
-            self._update(plan_id, state="expired", approval=approval,
-                         detail="Approved after the plan expired; nothing was done.")
+            decided_plan = self._decision_transition(
+                plan_id, plan.get("batch"), state="expired", approval=approval,
+                detail="Approved after the plan expired; nothing was done.")
+            if decided_plan is None:
+                return
             self._note(plan, "This plan had expired, so nothing was done. Make a new one.", kind="error")
             return
         if plan["method"] == "checklist":
             review_difference = self._review_difference(plan)
             if review_difference:
                 detail = "Not approved for use: " + review_difference + "."
-                self._update(plan_id, state="apply_failed", approval=approval, stale=True, detail=detail)
+                decided_plan = self._decision_transition(
+                    plan_id, plan.get("batch"), state="apply_failed", approval=approval, stale=True, detail=detail)
+                if decided_plan is None:
+                    return
                 self._note(plan, detail, kind="error")
                 return
             # Verify wants a record made after this; which one was latest says so even if the clock steps.
-            approval["after_record"] = (self.latest_record(plan["server"]) or {}).get("id")
-            self._update(plan_id, state="approved", approval=approval,
-                         detail=f"Approved by {user}: follow the checklist on the BIOS page, then record the "
-                                "settings again and press Verify.")
+            boundary = self.latest_record(plan["server"]) or {}
+            approval["after_record"] = boundary.get("id")
+            approval["after_record_digest"] = record_digest(boundary) if boundary else None
+            decided_plan = self._decision_transition(
+                plan_id, plan.get("batch"), state="approved", approval=approval,
+                detail=f"Approved by {user}: follow the checklist on the BIOS page, then record the "
+                       "settings again and press Verify.")
+            if decided_plan is None:
+                return
             self._note(plan, f"Approved by {user}. Follow the checklist on the BIOS page (/bios.html?plan={plan_id}); "
                              "the hub changes nothing itself.")
             return
-        self._update(plan_id, state="approved", approval=approval)
+        decided_plan = self._decision_transition(plan_id, plan.get("batch"), state="approved", approval=approval)
+        if decided_plan is None:
+            return
         self._note(plan, f"Approved by {user}. Writing {len(plan['changes'])} setting(s) to the BMC.")
         try:
             self.hub.call("apply_bios_plan", {"server": plan["server"], "plan": plan_id},
@@ -611,21 +833,32 @@ class BiosOptimizer:
                     info.get("bios_version") != plan["redfish"].get("bios_version")):
                 raise IpmiError("the BMC's BIOS version, settings endpoint or supported apply times changed since "
                                 "the plan was made; make a new plan", "conflict")
+            reviewed_etag = plan["redfish"].get("settings_etag")
+            current_etag = info.get("settings_etag")
+            if not reviewed_etag or not current_etag:
+                raise IpmiError("the BMC's BIOS settings resource did not expose comparable ETags both at review "
+                                "and now; refusing an unanchored write, make a new plan", "conflict")
+            if current_etag != reviewed_etag:
+                raise IpmiError("the BMC's BIOS settings ETag changed since the plan was made; make a new plan "
+                                "so an admin reviews the current pending state", "conflict")
             reviewed_snapshot = (plan["redfish"].get("snapshot") or
                                  {c["attribute"]: c["raw_from"] for c in plan["changes"]})
-            drifted = sorted((set(info["attributes"]) - set(reviewed_snapshot)) |
-                             {attribute for attribute, reviewed in reviewed_snapshot.items()
-                              if info["attributes"].get(attribute) != reviewed})
+            current_snapshot, current_snapshot_fingerprints = self._protect_attributes(info["attributes"])
+            drifted = protected_difference(reviewed_snapshot, plan["redfish"].get("snapshot_fingerprints"),
+                                           current_snapshot, current_snapshot_fingerprints)
             if drifted:
                 raise IpmiError("the settings changed since the plan was made (" + ", ".join(drifted) +
                                 "); make a new plan", "conflict")
             reviewed_pending = plan["redfish"].get("pending") or {}
-            if (info.get("pending") or {}) != reviewed_pending:
-                names = sorted(set(info.get("pending") or {}) | set(reviewed_pending))
+            current_pending, current_pending_fingerprints = self._protect_attributes(info.get("pending") or {})
+            pending_drift = protected_difference(reviewed_pending, plan["redfish"].get("pending_fingerprints"),
+                                                 current_pending, current_pending_fingerprints)
+            if pending_drift:
                 raise IpmiError("the BMC's pending BIOS writes changed since the plan was made (" +
-                                ", ".join(names[:8]) + "); make a new plan", "conflict")
+                                ", ".join(pending_drift[:8]) + "); make a new plan", "conflict")
             result = bios.apply_redfish(client, info.get("settings_path") or plan["redfish"]["settings_path"],
-                                        plan["redfish"]["changes"], info.get("apply_times") or ())
+                                        plan["redfish"]["changes"], info.get("apply_times") or (),
+                                        if_match=reviewed_etag)
         except IpmiError as error:
             stale = error.kind == "conflict"
             detail = f"Not written: {error}"
@@ -640,24 +873,37 @@ class BiosOptimizer:
         missing = [key for key, value in plan["redfish"]["changes"].items()
                    if result["pending"] is not None and result["pending"].get(key) != value]
         expected_pending = dict(reviewed_pending)
-        expected_pending.update(plan["redfish"]["changes"])
+        expected_fingerprints = dict(plan["redfish"].get("pending_fingerprints") or {})
+        for key, value in plan["redfish"]["changes"].items():
+            if bios.sensitive_attribute(key, value):
+                expected_pending[key] = bios.REDACTED
+                expected_fingerprints.update(bios.attribute_fingerprints({key: value}, self.redaction_key))
+            else:
+                expected_pending[key] = value
+                expected_fingerprints.pop(key, None)
         actual_pending = result.get("pending_all")
         # Some firmware's settings resource is a complete future BIOS resource rather than a delta.
         # Compare the same effective-pending projection read_redfish reviews before approval.
-        actual_effective = ({key: value for key, value in actual_pending.items()
-                             if info["attributes"].get(key) != value}
-                            if isinstance(actual_pending, dict) else None)
+        actual_effective_raw = ({key: value for key, value in actual_pending.items()
+                                 if info["attributes"].get(key) != value}
+                                if isinstance(actual_pending, dict) else None)
         unconfirmed = None
-        if actual_effective is None:
+        actual_effective = actual_effective_fingerprints = None
+        if actual_effective_raw is None:
             unconfirmed = "the BMC did not expose its pending BIOS settings after the write"
-        elif actual_effective != expected_pending:
-            different = sorted(key for key in set(actual_effective) | set(expected_pending)
-                               if actual_effective.get(key) != expected_pending.get(key))
-            unconfirmed = ("the BMC's pending BIOS settings do not match the approved batch (" +
-                           ", ".join(different[:8]) + ")")
-        apply_evidence = {"at": self.clock(), "sent": result["sent"], "apply_time": result["apply_time"],
-                          "pending": result["pending"], "pending_state": actual_effective, "not_pending": missing,
-                          "snapshot": copy(info.get("attributes") or {})}
+        else:
+            actual_effective, actual_effective_fingerprints = self._protect_attributes(actual_effective_raw)
+            different = protected_difference(expected_pending, expected_fingerprints,
+                                             actual_effective, actual_effective_fingerprints)
+            if different:
+                unconfirmed = ("the BMC's pending BIOS settings do not match the approved batch (" +
+                               ", ".join(different[:8]) + ")")
+        apply_evidence = {"at": self.clock(), "sent": bios.redact_attributes(result["sent"]),
+                          "apply_time": result["apply_time"], "pending": bios.redact_attributes(result["pending"]),
+                          "pending_state": actual_effective, "not_pending": missing,
+                          "snapshot": current_snapshot, "cooling": copy(plan.get("cooling")),
+                          "cooling_verified": (plan.get("cooling") or {}).get("available") is True,
+                          "settings_etag": reviewed_etag}
         if unconfirmed:
             detail = ("The approved write is not confirmed: " + unconfirmed + ". Do not retry this batch; make a "
                       "new plan so an admin reviews the BMC's actual pending state.")
@@ -668,14 +914,20 @@ class BiosOptimizer:
                   "(a power action with its own approval), then press Verify.")
         plan = self._update(plan_id, state="pending_reboot", detail=detail, apply=apply_evidence)
         self._note(plan, detail)
-        return {"server": plan["server"], "plan": plan_id, "state": plan["state"], "sent": result["sent"],
-                "pending": result["pending"]}
+        return {"server": plan["server"], "plan": plan_id, "state": plan["state"],
+                "sent": bios.redact_attributes(result["sent"]), "pending": bios.redact_attributes(result["pending"])}
 
     def step(self, plan_id, number, done, note, actor):
         with self.lock:
             plan = self._plan(plan_id)
             if plan["method"] != "checklist" or plan["state"] not in ("approved", "mismatch"):
                 raise BiosError("only an approved checklist's steps can be ticked", 409)
+            difference = self._use_difference(plan)
+            if difference:
+                detail = "Checklist not used: " + difference + "."
+                plan.update(state="apply_failed", stale=True, detail=detail)
+                self._save()
+                raise BiosError(detail, 409)
             step = next((s for s in plan["steps"] if s["n"] == number), None)
             if step is None:
                 raise BiosError("no such step", 404)
@@ -694,6 +946,13 @@ class BiosOptimizer:
             ("approved", "verified", "mismatch")
         if plan["state"] not in allowed:
             raise BiosError(f"plan {plan_id} is {plan['state']}; nothing to verify", 409)
+        difference = self._use_difference(plan, for_verification=True)
+        if difference:
+            raise BiosError("verification is not accepted: " + difference, 409)
+
+        def evidence_value(attribute, value):
+            return bios.REDACTED if bios.sensitive_attribute(attribute, value) else value
+
         results = []
         if plan["method"] == "redfish":
             client = self._redfish_client(plan["server"], driver or self._driver(plan["server"]))
@@ -707,13 +966,14 @@ class BiosOptimizer:
                 now = info["attributes"].get(change["attribute"])
                 status = "applied" if now == change["raw_to"] else \
                     "pending" if info["pending"].get(change["attribute"]) == change["raw_to"] else "mismatch"
-                results.append({"id": change["id"], "attribute": change["attribute"], "expected": change["raw_to"],
-                                "now": now, "status": status})
+                results.append({"id": change["id"], "attribute": change["attribute"],
+                                "expected": evidence_value(change["attribute"], change["raw_to"]),
+                                "now": evidence_value(change["attribute"], now), "status": status})
             source = {"kind": "redfish", "bios_version": info.get("bios_version")}
         else:
             record = self.latest_record(plan["server"])
             approval = plan.get("approval") or {}
-            if "after_record" in approval:   # the record list is in the order they were made
+            if approval.get("after_record"):   # the record list is in the order they were made
                 stale = record is None or record["id"] == approval["after_record"]
             else:   # approved before after_record was kept
                 stale = record is None or record["recorded_at"] <= (approval.get("at") or plan["created_at"])
@@ -723,9 +983,10 @@ class BiosOptimizer:
             for change in plan["changes"]:
                 now = record["settings"].get(change["id"])
                 status = "applied" if now == change["to"] else "not_recorded" if now is None else "mismatch"
-                results.append({"id": change["id"], "expected": change["to"], "now": now, "status": status})
-            source = {"kind": "record", "record": record["id"], "reviewed": record.get("reviewed"),
-                      "recorded_at": record["recorded_at"]}
+                results.append({"id": change["id"], "expected": evidence_value(change["id"], change["to"]),
+                                "now": evidence_value(change["id"], now), "status": status})
+            source = {"kind": "record", "record": record["id"], "record_digest": record_digest(record),
+                      "reviewed": record.get("reviewed"), "recorded_at": record["recorded_at"]}
         statuses = {r["status"] for r in results}
         if statuses == {"applied"}:
             state, detail = "verified", "Every change is in effect."
@@ -739,8 +1000,11 @@ class BiosOptimizer:
             if plan["method"] == "checklist":
                 detail += (" If they were saved, the CMOS battery may have lost them; if a value was never "
                            "recorded, record it.")
+        cooling_now, _ = self._cooling_policy(plan["server"])
         plan = self._update(plan_id, state=state, detail=detail,
-                            verification={"at": self.clock(), "by": actor, "results": results, "source": source})
+                            verification={"at": self.clock(), "by": actor, "results": results, "source": source,
+                                          "reviewed_cooling": copy(plan.get("cooling")), "cooling": cooling_now,
+                                          "cooling_verified": cooling_now.get("available") is True})
         self._audit("bios_verify", actor, ok=state == "verified", server=plan["server"], plan=plan_id, state=state)
         self._note(plan, f"Verify ({actor}): {detail}")
         return plan
