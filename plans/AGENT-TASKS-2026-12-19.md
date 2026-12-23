@@ -4,7 +4,7 @@
 
 [Progress and first dispatch](PROJECT-PROGRESS-2026-12-19.md) · [Feature crosswalk](FEATURE-MAP-2026-12-19.md) · [Manual and apartment gates](MANUAL-CHECKLIST-2026-12-19.md) · [Fabrication only](HARDWARE-CHECKLIST-2026-12-19.md)
 
-**146 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
+**150 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
 
 - Claim one small result at a time through `gh` under [AGENTS.md](../AGENTS.md). Re-fetch first. Respect #4 and PR #20, claim #12 for target records and coordinate #18 via one active owner and separate scoped issues. A prerequisite means the named result must be available. It does not authorize work on a claimed file.
 - Paths and commands start in `group_07_project-main/` unless marked `../`. Run Python in Ubuntu 22.04 WSL. Register new test modules in the applicable Make target. Strip **all** `GIT_*` variables from fixture Git subprocesses. The staged full hook remains required. Use temporary fake services and non-sensitive fixtures by default.
@@ -33,7 +33,7 @@
 | [AG · Supervised diagnosis and recovery](#ag) | 8 | R10, R13 |
 | [EV · M8 evaluation and reproducible evidence](#ev) | 6 | W10, R13 |
 | [DEL · Optional delegation beyond supervised workflows](#del) | 4 | Owner opt-in only, R14 |
-| [PAR · Supermicro parity · read models and per-server UI](#par) | 15 | #18, R05, R14 |
+| [PAR · Supermicro parity · read models and per-server UI](#par) | 19 | #18, R05, R14 |
 | [ADM · Supermicro parity · proposed administration and maintenance](#adm) | 12 | #18, owner design decision before writes |
 | [OPT · Parked imaging and research](#opt) | 5 | No departure time allocated |
 | [RUN · Evidence collection and integration handoffs](#run) | 8 | Each row needs its own owner and the referenced manual gate |
@@ -1202,6 +1202,15 @@
   - **Write up** — Result table for the POST domain.
   - [Specific instructions for PAR18](AGENT-TASKS-SPECIFIC-2026-12-19.md#par18)
   - **Result · 2026-12-19** — [Issue #160](https://github.com/ShadoHax/ie421fa26/issues/160): `services/kvm-mcp/post_codes.py` preserves published entry order and original timestamps; repeated codes stay distinct, out-of-order sequences are reported as published, absent POST surface is unsupported. Offline `test_bmc_fallbacks` + `ReadAdapterTest` passed; fixture-only evidence.
+
+<a id="par19"></a>
+
+- [x] **PAR19 · Model Dynamic DNS inventory** · P2 · After [PAR02](#par02)
+  - **Implement** — Add a small independent parser under `services/kvm-mcp/` for the read-only ATEN `DDNS_INFO` form and Supermicro OEM `x10cfg ddns list` output. Preserve per-field provenance, valid reported zero values and null-not-guessed missing data; report cross-source conflicts instead of arbitrating them. Never copy TSIG key material.
+  - **Verify** — Fixtures with matching and conflicting sources, disabled/empty values, malformed or truncated responses, sentinel redaction, policy denial and capability absence. No write, key upload, gateway registration, UI or live action.
+  - **Write up** — Surface availability and integration boundary.
+  - [Specific instructions for PAR19](AGENT-TASKS-SPECIFIC-2026-12-19.md#par19)
+  - **Result · 2026-12-23** — [Issue #300](https://github.com/ShadoHax/ie421fa26/issues/300) adds `services/kvm-mcp/ddns_inventory.py`, synthetic ATEN/OEM/read-adapter fixtures and [BMC-DDNS-INVENTORY.md](../group_07_project-main/docs/BMC-DDNS-INVENTORY.md). Focused `test_ddns_inventory` passed 12/12 and `make test-bmc-mcp` passed 294/294. Offline fixture evidence only; no integrated driver read, gateway, UI, write, deployment or Live status is claimed.
 
 <a id="adm"></a>
 
