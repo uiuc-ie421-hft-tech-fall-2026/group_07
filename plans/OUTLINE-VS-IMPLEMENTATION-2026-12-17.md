@@ -198,7 +198,7 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 | D3 unattended routine reversible tasks | direction item | **Built**, partially live | Daily sweep live on the hub (produced the X9 VBAT finding); approval flows fake-tested. |
 | D4 fan policy/tuning over BMC | direction item | **Built**, fakes only | See feature 10. |
 | Multi-server fleet orientation: dashboard grid with live screen snapshots, per-server focus pages, fleet summary | post-pivot growth | **Deployed** | In daily use; snapshots freshness work merged 2026-12-17. |
-| Multi-BMC console: several targets, per-target access tiers, takeover semantics, viewer admission | post-pivot growth | **Deployed** | Hardened 2026-12-17 (the register's #1–#4 console issues closed). |
+| Multi-BMC console: several targets, per-target access tiers, takeover semantics, viewer admission | post-pivot growth | **Deployed** | Hardened 2026-12-17 (the register's #1–#4 console issues closed). CON07 [#286](https://github.com/ShadoHax/ie421fa26/issues/286) proposes the private MCP keyboard path; focused offline fixtures passed, but activation and live input remain open. |
 | Daily routine checks with dated reports | post-pivot growth | **Built**, live on hub | D3 above. |
 | Hung-host recovery playbook | post-pivot growth | **Built** | Never run on a target. |
 | Rack elevation 2D + 3D datacenter walk | S8 stretch, over-delivered | **Built** | Offline INV07 fixture covers two-BMC/peripheral/legacy-console round trips, edit conflicts and 2D/3D navigation; not yet laid out for the real rack. |

@@ -6,6 +6,10 @@ Wants=network-online.target
 [Service]
 Type=simple
 DynamicUser=yes
+# Private root-to-bridge keyboard IPC; no external listener or browser route.
+RuntimeDirectory=kvm-bmc-video
+RuntimeDirectoryMode=0700
+Environment=KVM_BMC_INPUT_SOCKET=/run/kvm-bmc-video/input.sock
 # The network-facing bridge stays a dynamic user. kvmconf is only its read grant for
 # /etc/kvm/bmc-targets.ini and password files under /etc/kvm/secrets, so edits reach it live.
 SupplementaryGroups=kvmconf
