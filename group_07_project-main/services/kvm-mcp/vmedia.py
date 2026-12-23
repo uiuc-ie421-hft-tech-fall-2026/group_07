@@ -53,7 +53,13 @@ def parse_image(url):
     host = parts.hostname or ""
     if not host:
         raise ImageError("image URL has no host")
+    try:
+        port = parts.port
+    except ValueError:
+        raise ImageError("image URL has an invalid port") from None
     path = urllib.parse.unquote(parts.path)
+    if any(ord(ch) < 0x21 and ch != " " or ord(ch) == 0x7F for ch in path):
+        raise ImageError("image URL contains control characters")
     segments = path.split("/")
     if not path.startswith("/") or any(segment in (".", "..") for segment in segments) or "\\" in path:
         raise ImageError("image path must be absolute, without '.', '..' or backslashes")
@@ -61,7 +67,7 @@ def parse_image(url):
         raise ImageError("image must be an .iso or .img file")
     return {"url": urllib.parse.urlunsplit((scheme, parts.netloc, parts.path, parts.query, "")),
             "scheme": "smb" if scheme == "cifs" else scheme, "protocol": SCHEMES[scheme],
-            "host": host.lower(), "port": parts.port, "path": path}
+            "host": host.lower(), "port": port, "path": path}
 
 
 def parse_sources(value):
@@ -121,7 +127,7 @@ def insertion_state(inserted, image=None, *, inserted_present=True, presence_imp
 
 # The X9 web page's own check of the image path (js/utils.js CheckPath in Supermicro's GPL SDK
 # for X9 firmware 3.17): \share\[folder\]file.iso, letters, digits, _ $ . - and spaces.
-ATEN_PATH_RE = re.compile(r"^\\[a-zA-Z0-9_$.\- ]+\\([a-zA-Z0-9_$.\- ]+\\*)+(\.[iI][sS][oO])$")
+ATEN_PATH_RE = re.compile(r"^\\[a-zA-Z0-9_$.\- ]+(?:\\[a-zA-Z0-9_$.\- ]+)*\\[a-zA-Z0-9_$.\- ]+\.[iI][sS][oO]$")
 ATEN_NO_DISK = 0xFF
 
 
