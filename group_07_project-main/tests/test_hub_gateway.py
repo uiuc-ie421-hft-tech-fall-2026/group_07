@@ -2452,6 +2452,54 @@ class HostedAgentTest(GatewayCase):
         alerts = self.service.agents.alerts()
         self.assertEqual([a["status"] for a in alerts], ["alert"])
 
+    def scheduled_checks(self, changes, interval="1440", runs=1):
+        """Run the watch loop on a simulated clock, saving each of `changes` ({second: interval}) as
+        its time comes. Returns when checks ran, giving up after two days."""
+        config = self.service.agents.config
+        config.update({"WATCH_INTERVAL_MIN": interval})
+        host, changes, now, ran = self.restarted(), dict(changes), [0], []
+        stop = threading.Event()
+
+        def wait(seconds):
+            now[0] += seconds
+            for second in [s for s in changes if s <= now[0]]:
+                config.update({"WATCH_INTERVAL_MIN": changes.pop(second)})
+            if now[0] >= 2 * 86400:
+                stop.set()
+            return stop.is_set()
+
+        def watch_once():
+            ran.append(now[0])
+            if len(ran) == runs:
+                stop.set()
+
+        stop.wait, host._stop, host.watch_once = wait, stop, watch_once
+        host.watch_forever()
+        return ran
+
+    def test_turning_the_health_check_off_cancels_the_scheduled_one(self):
+        self.assertEqual(self.scheduled_checks({600: "0"}), [])
+
+    def test_a_shorter_health_check_interval_does_not_wait_out_the_old_one(self):
+        self.assertEqual(self.scheduled_checks({60: "15"}), [15 * 60])
+        # Already overdue under the new interval: run within a minute of the change.
+        self.assertEqual(self.scheduled_checks({3600: "15"}), [3600])
+
+    def test_an_unchanged_health_check_interval_keeps_its_schedule(self):
+        self.assertEqual(self.scheduled_checks({}, interval="15", runs=3), [900, 1800, 2700])
+
+    def test_stop_ends_a_waiting_health_check_timer(self):
+        self.service.agents.config.update({"WATCH_INTERVAL_MIN": "1440"})
+        host = self.restarted()
+        thread = threading.Thread(target=host.watch_forever, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 5
+        while not host.watch_state.get("next_run") and time.monotonic() < deadline:
+            time.sleep(0.01)
+        host.stop()
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+
     def test_a_failed_health_check_is_never_ok(self):
         self.configure()
         # "OK" said before a tool call is not the answer, and the run then fails.
