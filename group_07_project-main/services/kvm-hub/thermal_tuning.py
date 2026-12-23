@@ -172,8 +172,17 @@ class ThermalTuner:
                 plan.update(state="expired", detail="The hub restarted before anyone decided; nothing was done.")
                 changed = True
             elif plan.get("state") == "applying":
-                plan.update(state="apply_failed", detail="The hub restarted while applying; read the policy on the "
-                                                         "BMC tab before trying again.")
+                # apply() records `apply` before it posts, so the change may be live: settle it unconfirmed
+                # and let verify() read the policy. Older files have no record to check against.
+                sent = plan.get("apply")
+                if isinstance(sent, dict) and all(isinstance(sent.get(key), (int, float))
+                                                  for key in ("at", "check_at")):
+                    plan.update(state="settling", detail="Outcome unknown: the hub restarted while applying. It reads "
+                                                         "the policy and checks the temperatures after the settling "
+                                                         "window; look at the BMC tab.")
+                else:
+                    plan.update(state="apply_failed", detail="The hub restarted while applying; read the policy on "
+                                                             "the BMC tab before trying again.")
                 changed = True
         if changed:
             self._write(state)
@@ -551,6 +560,9 @@ class ThermalTuner:
         except TuningError as error:
             raise self._not_applied(plan_id, error) from error
         sent, lost = self.clock(), None
+        # Saved before the POST, so that a hub restart from here on can still check and revert the change.
+        self._update(plan_id, apply=dict(self._expected_policy(plan), at=sent, check_at=sent + plan["settle_s"],
+                                         mode=plan["mode"], confirmed=False))
         try:
             result = self.sidecar.request("POST", "/thermal-policy", {**plan["changes"], "admin": True})
         except TuningError as error:
@@ -588,7 +600,7 @@ class ThermalTuner:
                 "targets": result.get("targets"), "check_at": plan["apply"]["check_at"]}
 
     def _not_applied(self, plan_id, error):
-        plan = self._update(plan_id, state="apply_failed", detail=f"Not applied: {error}")
+        plan = self._update(plan_id, state="apply_failed", apply=None, detail=f"Not applied: {error}")
         self._note(plan, f"The thermal policy was not changed: {error}", kind="error")
         return IpmiError(str(error), "failed")
 
