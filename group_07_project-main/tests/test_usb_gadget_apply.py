@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import json
+import os
 from contextlib import ExitStack
 from pathlib import Path
 import tempfile
@@ -216,6 +217,34 @@ class UsbProfilesTest(unittest.TestCase):
                 self.assertEqual(raised.exception.stage, stage)
                 self.assertFalse(raised.exception.recovery_needed)
                 self.assert_profile(source)
+
+    def test_rollback_restores_links_under_configfs_target_rules(self):
+        # ConfigFS resolves a new target against the working directory, but reads
+        # it back relative to the folder holding the link.
+        def configfs_symlink_to(link, target, target_is_directory=False):
+            function = Path(target).resolve()
+            if not function.is_dir():
+                raise FileNotFoundError(f"no such ConfigFS function: {target}")
+            os.symlink(os.path.relpath(function, link.parent.resolve()), link)
+
+        config = self.root / "configs/c.1"
+        # A link's own name need not match the name of its function.
+        wanted = {"hid.usb0": "hid.usb0", "hid.usb1": "hid.usb1",
+                  "mass_storage.usb0": "mass_storage.usb1"}
+        (self.root / "functions/mass_storage.usb1").mkdir()
+        for name, function in wanted.items():
+            (config / name).unlink()
+            configfs_symlink_to(config / name, self.root / "functions" / function)
+        patcher, fired = self.fail_once(
+            "write_text", lambda path, data="", *args: path == self.root / "UDC" and data == "test-udc")
+        with patcher, patch.object(Path, "symlink_to", configfs_symlink_to):
+            with self.assertRaises(profiles.ProfileApplyError) as raised:
+                profiles.apply(self.root, "full", modprobe=lambda: None)
+        self.assertTrue(fired)
+        self.assertEqual(raised.exception.stage, "bind")
+        self.assertFalse(raised.exception.recovery_needed, str(raised.exception))
+        self.assert_profile("kvm")
+        self.assertEqual({name: (config / name).resolve().name for name in self.links()}, wanted)
 
     def test_rollback_unwind_order_is_deterministic(self):
         profiles.apply(self.root, "netboot", modprobe=lambda: None)
