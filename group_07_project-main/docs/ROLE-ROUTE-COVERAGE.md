@@ -150,7 +150,8 @@ only WebSocket route that does. Caddy forwards auth to the hub's `/hub/nbd-auth`
 requires a `khub_` bearer token with nbd, control or full access. Caddy then proxies to
 loopback-only kvm-web adding `X-KVM-NBD-Authorized: yes` plus the client and hub addresses;
 kvm-web requires a loopback peer and verifies the forwarded token against the shared hub
-token store. The control and mounted drive credentials are tracked separately through
+token store. The socket carries disk messages only: keyboard and mouse events sent on it are
+ignored, whatever the token's access. The control and mounted drive credentials are tracked separately through
 [revocation and teardown](AUTH.md#network-drive-lifetime-usb03-201). No session cookie is needed.
 
 ## Auth boundaries, one example each

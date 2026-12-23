@@ -65,10 +65,20 @@ bool hid_uart_status(HidEmulatorStatus &status);
 // The "input" object of /api/agent/observation for the UART transport.
 std::string hid_uart_observation_json();
 
+// The three report functions below return true when the report's key or button
+// state was written, or is held because the line is full (or something older is
+// still waiting for it) and will be written later without another call. False
+// means that state is lost: no UART transport, the link is closed or has just
+// failed, or no absolute pointer. Relative motion and wheel steps of a held
+// report are dropped either way. A held state can still be discarded afterwards,
+// by a release-all, by losing the link or, for the absolute pointer, by losing
+// the capability.
 bool hid_uart_keyboard(uint8_t modifiers, const uint8_t keys[6]);
 bool hid_uart_mouse(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel);
 // x and y run from 0 (left, top) to 32767 (right, bottom) of the target's screen.
 // Dropped unless a fresh firmware >=1.1 status attests to the absolute pointer.
 bool hid_uart_mouse_absolute(uint8_t buttons, uint16_t x, uint16_t y, int8_t wheel);
+// True only if written now. A release-all that was not is still retried.
 bool hid_uart_release_all();
+// True only if written now. Keepalives are never held.
 bool hid_uart_keepalive();
