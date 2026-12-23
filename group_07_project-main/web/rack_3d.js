@@ -374,12 +374,17 @@ function createAisle(THREE) {
     const bounds = renderer.domElement.getBoundingClientRect();
     mouse.set((event.clientX - bounds.left) / bounds.width * 2 - 1, -(event.clientY - bounds.top) / bounds.height * 2 + 1);
     raycaster.setFromCamera(mouse, camera);
-    return raycaster.intersectObjects(pickables, false)[0]?.object || null;
+    // Pick what is visibly foremost, not merely the nearest server face along the ray.
+    // Equipment, rack metal and the room itself are not destinations, but they do occlude
+    // servers in rows behind them; testing only `pickables` made clicks pass through them.
+    return raycaster.intersectObjects([room, racks], true)[0]?.object || null;
   }
   const canvas = renderer.domElement;
   canvas.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
-    drag = { x: event.clientX, y: event.clientY, yaw, pitch, targetX: target.x, targetZ: target.z, shift: event.shiftKey, moved: false };
+    if (event.button !== 0 || drag) return;
+    drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, yaw, pitch,
+      targetX: target.x, targetZ: target.z, shift: event.shiftKey, moved: false,
+      detail: rack3dClickDetail(hit(event)) };
     canvas.setPointerCapture(event.pointerId);
     host.classList.add("dragging");
   });
@@ -389,9 +394,10 @@ function createAisle(THREE) {
       // Hover picking at most once a frame; it does not redraw.
       if (hoverPending) return;
       hoverPending = true;
-      requestAnimationFrame(() => { hoverPending = false; canvas.style.cursor = hit(event) ? "pointer" : "grab"; });
+      requestAnimationFrame(() => { hoverPending = false; canvas.style.cursor = rack3dClickDetail(hit(event)) ? "pointer" : "grab"; });
       return;
     }
+    if (event.pointerId !== drag.pointerId) return;
     const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 5) drag.moved = true;
     if (!drag.moved) return;
@@ -406,14 +412,18 @@ function createAisle(THREE) {
     request();
   });
   canvas.addEventListener("pointerup", (event) => {
-    if (!drag) return;
-    const wasMoved = drag.moved;
+    if (!drag || event.pointerId !== drag.pointerId || event.button !== 0) return;
+    const wasMoved = drag.moved, detail = drag.detail;
     drag = null; host.classList.remove("dragging");
     if (wasMoved) return;
-    const detail = rack3dClickDetail(hit(event));
     if (detail) host.dispatchEvent(new CustomEvent("rack:select", { detail }));
   });
-  canvas.addEventListener("pointercancel", () => { drag = null; host.classList.remove("dragging"); });
+  const cancelDrag = (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    drag = null; host.classList.remove("dragging");
+  };
+  canvas.addEventListener("pointercancel", cancelDrag);
+  canvas.addEventListener("lostpointercapture", cancelDrag);
   canvas.addEventListener("wheel", (event) => {
     event.preventDefault();
     distance = clamp(distance + Math.sign(event.deltaY) * 1.1, 9.5, 26);
