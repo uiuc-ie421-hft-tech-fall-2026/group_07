@@ -467,15 +467,17 @@
     }
     // The boot editor appears only under a successful boot read, only when the fleet called
     // the session able to control, and it stays disabled while one submission is in flight.
-    let bootBusy = false;
-    let bootMessage = null;
+    // Pending writes and their results belong to the server written to, never to whichever
+    // server is focused when the reply lands.
+    const bootBusy = new Set();
+    const bootMessages = new Map();
     async function submitBoot(state, requested) {
       const server = state.server;
       const fleetServer = (opts.root.kvmFleetServers || {})[server] || {};
       const endpoint = fleetServer.endpoint;
       const host = fleetServer.host;
       const boot = state.bodies.boot;
-      if (!endpoint || !host || !boot) return;
+      if (!endpoint || !host || !boot || bootBusy.has(server)) return;
       const mode = requested.persistent ? "every boot" : "the next boot only";
       const firmware = requested.efi ? "EFI" : "legacy";
       const action = requested.device === "none" ? "Clear the boot override" :
@@ -483,8 +485,8 @@
       const question = action + " (" + mode + ", " + firmware + ") on " + server +
         " (BMC " + host + ")?\n\nThis never restarts the server: the override arms the next boot.";
       if (typeof opts.root.confirm !== "function" || !opts.root.confirm(question)) return;
-      bootBusy = true;
-      bootMessage = null;
+      bootBusy.add(server);
+      bootMessages.delete(server);
       draw(controller.state);
       const body = { device: requested.device, persistent: requested.persistent, efi: requested.efi,
         confirm: { server, host, endpoint, device: requested.device, persistent: requested.persistent, efi: requested.efi },
@@ -492,7 +494,8 @@
       const reply = await controller.fetchJson("bmc/" + encodeURIComponent(server) + "/boot-device",
         { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify(body) });
-      bootBusy = false;
+      bootBusy.delete(server);
+      let bootMessage;
       if (reply.status === 200) {
         bootMessage = { error: false, text: readbackNote(requested, reply.body && reply.body.readback) +
           " No power action was sent." };
@@ -503,17 +506,21 @@
       } else {
         bootMessage = { error: true, text: "The boot override change failed" + (reply.status ? " (" + reply.status + ")" : "") + "." };
       }
-      controller.select(server);  // re-read every domain; a stale review refreshes what the operator sees
+      bootMessages.set(server, bootMessage);
+      // Re-read every domain so a stale review refreshes what the operator sees, but never pull
+      // the panel back to a server the operator has left.
+      if (controller.state.server === server) controller.select(server);
     }
     function maybeBootEditor(section, state) {
       if (!canEditBoot(opts.root) || !state.bodies.boot || state.domains.boot.state !== "ok") return;
       const fleetServer = (opts.root.kvmFleetServers || {})[state.server] || {};
       const { form } = bootEditForm(document, {
         server: state.server, host: fleetServer.host, endpoint: fleetServer.endpoint,
-        boot: state.bodies.boot, busy: bootBusy,
+        boot: state.bodies.boot, busy: bootBusy.has(state.server),
         submit: (requested) => submitBoot(state, requested),
       });
       section.appendChild(form);
+      const bootMessage = bootMessages.get(state.server);
       if (bootMessage) {
         const note = document.createElement("p");
         note.className = bootMessage.error ? "server-info-error" : "muted";
@@ -525,21 +532,21 @@
     // The fan controls appear only under a successful fan-status read, only for sessions the
     // fleet called able to control, and each write kind stays disabled exactly when the
     // gateway's own eligibility verdict deads it — the reasons render as the control's title.
-    let fanBusy = false;
-    let fanMessage = null;
+    const fanBusy = new Set();
+    const fanMessages = new Map();
     async function submitFan(state, kind, payload) {
       const server = state.server;
       const fleetServer = (opts.root.kvmFleetServers || {})[server] || {};
       const endpoint = fleetServer.endpoint;
       const host = fleetServer.host;
       const status = state.bodies.fans;
-      if (!endpoint || !host || !status) return;
+      if (!endpoint || !host || !status || fanBusy.has(server)) return;
       const action = kind === "mode" ? "Set the fan mode of " + server + " to " + payload.mode
         : "Set zone " + payload.zone + " duty on " + server + " to " + payload.percent + "%";
       const question = action + " (BMC " + host + ")?\n\nFan duty affects cooling. This never powers the server off.";
       if (typeof opts.root.confirm !== "function" || !opts.root.confirm(question)) return;
-      fanBusy = true;
-      fanMessage = null;
+      fanBusy.add(server);
+      fanMessages.delete(server);
       draw(controller.state);
       const body = { ...payload,
         confirm: { server, host, endpoint, ...payload },
@@ -547,7 +554,8 @@
       const reply = await controller.fetchJson("bmc/" + encodeURIComponent(server) + "/fan-" + kind,
         { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify(body) });
-      fanBusy = false;
+      fanBusy.delete(server);
+      let fanMessage;
       if (reply.status === 200) {
         const back = reply.body && reply.body.readback;
         const seen = back && back.mode != null ? "mode reads back as " + back.mode : "no mode readback";
@@ -559,18 +567,20 @@
       } else {
         fanMessage = { error: true, text: "The fan change failed" + (reply.status ? " (" + reply.status + ")" : "") + "." };
       }
-      controller.select(server);
+      fanMessages.set(server, fanMessage);
+      if (controller.state.server === server) controller.select(server);
     }
     function maybeFanEditor(section, state) {
       if (!canEditBoot(opts.root) || !state.bodies.fans || state.domains.fans.state !== "ok") return;
       const status = state.bodies.fans;
       const control = fanControlState(status);
       const { form } = fanControlForm(document, {
-        status, busy: fanBusy, control,
+        status, busy: fanBusy.has(state.server), control,
         submitMode: (mode) => submitFan(state, "mode", { mode }),
         submitDuty: (zone, percent) => submitFan(state, "duty", { zone, percent }),
       });
       section.appendChild(form);
+      const fanMessage = fanMessages.get(state.server);
       if (fanMessage) {
         const note = document.createElement("p");
         note.className = fanMessage.error ? "server-info-error" : "muted";
