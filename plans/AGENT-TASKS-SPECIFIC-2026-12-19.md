@@ -1129,6 +1129,7 @@
   - **Check the result** — Run-to-run spread of identical arms measured and recorded; the noise floors in `experiment.py` revisited against it.
   - **Verify** — Dated acceptance record: no-op experiment, then one real change with per-metric verdicts.
   - **Write up** — The variance study and the dated acceptance record.
+  - **Offline support result · 2026-12-23** — [ShadoHax/ie421fa26#49](https://github.com/ShadoHax/ie421fa26/issues/49): `scripts/analyze_experiment_variance.py` is built as an offline, no-network wrapper that turns an exported product experiment object, API response, or selected state-file record into the canonical no-op variance JSON. It is fixture-tested only and does not satisfy or advance the live x9-lab validation itself.
 
 <a id="exp07"></a>
 
