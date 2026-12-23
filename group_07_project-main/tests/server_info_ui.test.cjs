@@ -350,6 +350,39 @@ test("the boot editor applies once with the reviewed echo and readback compariso
   assert.match(text(page.mountPoint), /Readback matches/);
 });
 
+test("a sent but unconfirmed boot override is never reported as matching or failed", async () => {
+  const page = bootPage();
+  bootPage.reply = { status: 200, body: { unconfirmed: true, readback: { error: "the BMC timed out" } } };
+  page.controller.select("x9-lab");
+  await settleDom();
+  const form = (function find(node) {
+    if (node.className === "server-info-boot-edit") return node;
+    for (const child of node.children) { const hit = find(child); if (hit) return hit; }
+    return null;
+  })(page.mountPoint);
+  form.children[0].children[0].value = "cdrom";
+  form.children.find((child) => child.tag === "button").listeners.click();
+  await settleDom();
+  await settleDom();
+  assert.match(text(page.mountPoint), /Sent, but unconfirmed: the readback failed \(the BMC timed out\)/);
+  assert.doesNotMatch(text(page.mountPoint), /Readback matches|change failed/);
+});
+
+test("a sent but unconfirmed fan write says so instead of applied", async () => {
+  const page = fanPage();
+  fanPage.reply = { status: 200, body: { unconfirmed: true, readback: { error: "the BMC timed out" } } };
+  page.controller.select("x9-lab");
+  await settleDom();
+  const form = findForm(page.mountPoint, "server-info-fan-edit");
+  form.children[0].children[0].value = "full";
+  form.children.find((child) => child.tag === "button").listeners.click();
+  await settleDom();
+  await settleDom();
+  assert.equal(page.posts.length, 1);
+  assert.match(text(page.mountPoint), /Sent, but unconfirmed: the readback failed \(the BMC timed out\)/);
+  assert.doesNotMatch(text(page.mountPoint), /Applied;|change failed/);
+});
+
 test("a declined confirmation sends nothing; viewers never see the form", async () => {
   const page = bootPage();
   page.root.answer = false;
@@ -393,6 +426,10 @@ test("readback mismatches are displayed, never hidden", () => {
   assert.match(readbackNote({ device: "cdrom", persistent: false, efi: true }, { device: "pxe", persistent: false, efi: true }), /MISMATCH.*device/);
   assert.equal(readbackNote({ device: "cdrom", persistent: false, efi: true }, { device: "cdrom", persistent: false, efi: true }),
     "Readback matches the requested override.");
+  const requested = { device: "cdrom", persistent: false, efi: true };
+  for (const readback of [undefined, null, {}, { device: "cdrom" }]) {
+    assert.match(readbackNote(requested, readback), /^Sent, but unconfirmed/);
+  }
   assert.deepEqual(reviewedFrom({ device: "pxe", persistent: false, efi: true, valid: true, extra: "dropped" }),
     { device: "pxe", persistent: false, efi: true, valid: true });
 });
