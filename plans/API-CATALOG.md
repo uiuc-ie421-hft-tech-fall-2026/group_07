@@ -401,6 +401,65 @@ HTTP: `401` auth, `403` role, `409` conflict/interlock, `503` dependency/stale v
 
 ---
 
+## Change-review contract (offline validation only)
+
+Typed per-operation preview envelopes, validated offline by `services/kvm-hub/change_review.py`.
+The validator never dispatches anything: a valid envelope is **reviewable**, a valid confirmation
+is **acknowledged**, and neither word ever means executable — no execution transport exists in
+the contract. A future dispatcher must re-validate immediately before acting.
+
+### Preview envelope
+
+| Field | Meaning |
+|---|---|
+| `operation` | One of the typed operations below. Anything else is denied — there is no universal passthrough. |
+| `actor` | `{name, role}` of the principal the review is for. Role is capability: `viewer` → read, `operator` → control, `admin` → full; an envelope asking above the role's access is denied as insufficient access. |
+| `target` | `{machine, revision}` — machine identity plus the upstream revision (inventory/observation generation) the preview was read from. |
+| `current` | Observed current state the change is relative to. Missing or empty → needs-reconciliation. |
+| `requested` | The requested after-state. Keys outside the operation's schema are denied as unspecified arguments. |
+| `evidence` | Non-empty list of references backing the current-state read. Missing → needs-reconciliation. |
+| `expires_at` | Exact expiry (unix seconds). Missing, non-numeric, past, or more than one hour out → denied. |
+| `audit` | Audit record id; a confirmation that never arrives leaves this record unresolved. |
+| `recovery` | Explicit recovery path. Required for every write operation; missing → denied. |
+
+### Typed operations
+
+| Operation | Access | Writes | Allowed request fields |
+|---|---|---|---|
+| `identify_led` | control | yes | `duration_seconds`: int 1–15 |
+| `set_boot_device` | control | yes | `device`: `pxe\|disk\|cdrom\|bios_setup`; `persistent`: bool |
+| `set_fan_mode` | control | yes | `mode`: `auto\|full\|quiet` |
+| `read_sensors` | read | no | `sensor`: machine-name string |
+
+### Confirmation binding
+
+A confirmation is `{actor, digest, approve, at}` where `digest` is the canonical SHA-256 (first
+32 hex chars) of the exact envelope, sorted keys, no whitespace — the same canonicalization as
+the agent's call digest. Validation order and outcomes:
+
+| Failure | Decision |
+|---|---|
+| Any envelope field changed after review (digest mismatch) | non-executable |
+| Confirming actor's name or role differs from the reviewed actor | non-executable |
+| `at` missing or non-numeric | non-executable |
+| `at` later than `expires_at`, or approval used at/after `expires_at` | non-executable |
+| Same digest acknowledged before (replay) | non-executable |
+| `approve` not literally true | non-executable |
+| All checks pass | **acknowledged** — a record, never a dispatch |
+
+### Decision matrix for previews
+
+| Envelope state | Decision |
+|---|---|
+| Unknown operation, unspecified arguments, out-of-range fields, missing recovery, missing/past/unbounded/ambiguous expiry, malformed actor or target, actor role below the operation's access | denied |
+| Missing evidence, unrecorded current state, unrecorded audit id | needs-reconciliation |
+| Complete and exact | reviewable (preview only) |
+
+Candidate driver boundaries: the schemas above are the contract surface; a driver may implement
+only a subset, and an operation with no driver stays reviewable-but-never-dispatched.
+
+---
+
 ## Change control
 
 Edits to this file require updating Feature 13 `04-component-and-api-map.md` and `ARCHITECTURE.md` in the same change.
