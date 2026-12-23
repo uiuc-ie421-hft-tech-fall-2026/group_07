@@ -402,7 +402,8 @@ static const int HID_WRITE_WAIT_MS = 20;
 static bool s_hid_kybd_stalled = false;
 static bool s_hid_mouse_stalled = false;
 
-static void hid_write_report_locked(int fd, bool &stalled, const uint8_t *report, size_t size,
+// Returns false if the report did not reach the endpoint.
+static bool hid_write_report_locked(int fd, bool &stalled, const uint8_t *report, size_t size,
                                     const char *what) {
     for (int attempt = 0; attempt < 2; ++attempt) {
         const ssize_t sent = write(fd, report, size);
@@ -410,11 +411,11 @@ static void hid_write_report_locked(int fd, bool &stalled, const uint8_t *report
             if (sent != static_cast<ssize_t>(size))
                 std::cerr << "Warning: Short write to " << what << " HID" << std::endl;
             stalled = false;
-            return;
+            return true;
         }
         if (errno != EAGAIN && errno != EWOULDBLOCK) {
             std::cerr << "Error writing to " << what << " HID: " << std::strerror(errno) << std::endl;
-            return;
+            return false;
         }
         if (stalled || attempt > 0) break;
         struct pollfd ready{};
@@ -425,6 +426,7 @@ static void hid_write_report_locked(int fd, bool &stalled, const uint8_t *report
     if (!stalled) std::cerr << "Warning: the target is not taking " << what
                             << " reports; dropping them until it does" << std::endl;
     stalled = true;
+    return false;
 }
 
 // Bind the gadget to the board's UDC, once more after a short wait if that fails.
@@ -572,30 +574,25 @@ std::string get_file_list_json() {
 // --- HID Helper Functions ---
 // Reports go to the RP2040 input emulator when KVM_HID_UART selects it, and to
 // the USB gadget endpoints on this board otherwise.
-void send_mouse_report(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
-    if (hid_uart_enabled()) {
-        hid_uart_mouse(buttons, dx, dy, wheel);
-        return;
-    }
+// Both return false if the report was dropped.
+bool send_mouse_report(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
+    if (hid_uart_enabled()) return hid_uart_mouse(buttons, dx, dy, wheel);
     std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
     hid_reopen_lost_locked();
-    if (g_mouse_fd < 0) return;
+    if (g_mouse_fd < 0) return false;
     uint8_t report[4] = {buttons, (uint8_t)dx, (uint8_t)dy, (uint8_t)wheel};
-    hid_write_report_locked(g_mouse_fd, s_hid_mouse_stalled, report, sizeof(report), "mouse");
+    return hid_write_report_locked(g_mouse_fd, s_hid_mouse_stalled, report, sizeof(report), "mouse");
 }
 
-void send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
-    if (hid_uart_enabled()) {
-        hid_uart_keyboard(modifiers, keys);
-        return;
-    }
+bool send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
+    if (hid_uart_enabled()) return hid_uart_keyboard(modifiers, keys);
     std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
     hid_reopen_lost_locked();
-    if (g_kybd_fd < 0) return;
+    if (g_kybd_fd < 0) return false;
     uint8_t report[8] = {0};
     report[0] = modifiers;
     memcpy(&report[2], keys, 6);
-    hid_write_report_locked(g_kybd_fd, s_hid_kybd_stalled, report, sizeof(report), "keyboard");
+    return hid_write_report_locked(g_kybd_fd, s_hid_kybd_stalled, report, sizeof(report), "keyboard");
 }
 
 // A number from a control message as an integer in [lo, hi]. It is clamped
@@ -608,9 +605,10 @@ static int control_number(double value, int lo, int hi) {
     return static_cast<int>(value);
 }
 
-// Browser HID sockets and the session each was opened with. When the last one
-// closes, anything still held is released so a dropped session cannot leave a
-// key or button stuck down.
+// Browser HID sockets and the session each was opened with. They all drive one
+// keyboard and pointer, so a socket that closes releases what it left held, and
+// the last one releases everything: a dropped session cannot leave a key or
+// button stuck down.
 static std::map<unsigned long, std::string> s_control_sockets;
 static struct mg_mgr *s_mgr = nullptr;
 
@@ -639,6 +637,44 @@ static void hid_release_all() {
     const uint8_t no_keys[6] = {0};
     send_kybd_report(0, no_keys);
     send_mouse_report(0, 0, 0, 0);
+}
+
+// Each report is the whole state of its device, so whoever sent the last one with
+// something down holds that device. Holders are socket ids; 0 means nothing is down.
+enum HidDevice { HID_DEV_KEYBOARD, HID_DEV_MOUSE, HID_DEV_POINTER, HID_DEV_COUNT };
+static unsigned long s_hid_holder[HID_DEV_COUNT] = {};
+static uint16_t s_pointer_x = 0, s_pointer_y = 0;  // where the absolute pointer last was
+
+// A dropped report changed nothing on the target, so it changes no holder.
+static void hid_note_report(HidDevice device, unsigned long socket, bool down, bool sent) {
+    if (sent) s_hid_holder[device] = down ? socket : 0;
+}
+
+// Called once a control socket is gone from s_control_sockets.
+static void hid_release_closed_socket(unsigned long socket) {
+    bool mine[HID_DEV_COUNT] = {};
+    bool any_mine = false, any_other = false;
+    for (int device = 0; device < HID_DEV_COUNT; ++device) {
+        mine[device] = s_hid_holder[device] == socket;
+        if (mine[device]) any_mine = true;
+        else if (s_hid_holder[device]) any_other = true;
+        if (mine[device]) s_hid_holder[device] = 0;
+    }
+    // Release-all is retried until the emulator link takes it, so it is used
+    // whenever no other socket is holding anything that it would let go of.
+    bool everything = s_control_sockets.empty() || (any_mine && !any_other);
+    if (!everything) {
+        bool sent = true;
+        const uint8_t no_keys[6] = {0};
+        if (mine[HID_DEV_KEYBOARD]) sent = send_kybd_report(0, no_keys) && sent;
+        if (mine[HID_DEV_MOUSE]) sent = send_mouse_report(0, 0, 0, 0) && sent;
+        if (mine[HID_DEV_POINTER]) sent = hid_uart_mouse_absolute(0, s_pointer_x, s_pointer_y, 0) && sent;
+        // A refused emulator frame must not leave the key held: let go of everything.
+        everything = !sent && hid_uart_enabled();
+    }
+    if (!everything) return;
+    hid_release_all();
+    for (unsigned long &holder : s_hid_holder) holder = 0;
 }
 
 struct HidEndpointState {
@@ -1010,7 +1046,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         if (netboot_handle_http_headers(c, hm)) return;
     }
     if (ev == MG_EV_CLOSE) {
-        if (s_control_sockets.erase(c->id) && s_control_sockets.empty()) hid_release_all();
+        if (s_control_sockets.erase(c->id)) hid_release_closed_socket(c->id);
         kvm_on_close(c);
         return;
     }
@@ -1708,7 +1744,8 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                     char p[32]; snprintf(p,32,"$.keys[%d]",i);
                     double v=0; if(mg_json_get_num(json,p,&v)) keys[i]=(uint8_t)control_number(v, 0, 255);
                 }
-                send_kybd_report(modifiers, keys);
+                const bool down = modifiers || std::any_of(keys, keys + 6, [](uint8_t key) { return key != 0; });
+                hid_note_report(HID_DEV_KEYBOARD, c->id, down, send_kybd_report(modifiers, keys));
             }
             else if (strcmp(type, "mouse") == 0) {
                 uint8_t buttons = 0;
@@ -1722,7 +1759,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 if (mg_json_get_num(json, "$.movementY", &v)) dy = (int8_t)control_number(v, -127, 127);
                 if (mg_json_get_num(json, "$.deltaY", &v))    wheel = (int8_t)control_number(v, -127, 127);
 
-                send_mouse_report(buttons, dx, dy, wheel);
+                hid_note_report(HID_DEV_MOUSE, c->id, buttons != 0, send_mouse_report(buttons, dx, dy, wheel));
             }
             else if (strcmp(type, "mouse_abs") == 0 && hid_uart_enabled()) {
                 // Only the input emulator has an absolute pointer; the gadget's mouse is relative.
@@ -1735,7 +1772,11 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 if (mg_json_get_num(json, "$.x", &v)) x = (uint16_t)control_number(v, 0, 32767);
                 if (mg_json_get_num(json, "$.y", &v)) y = (uint16_t)control_number(v, 0, 32767);
                 if (mg_json_get_num(json, "$.deltaY", &v)) wheel = (int8_t)control_number(v, -127, 127);
-                hid_uart_mouse_absolute(buttons, x, y, wheel);
+                if (hid_uart_mouse_absolute(buttons, x, y, wheel)) {
+                    s_pointer_x = x;
+                    s_pointer_y = y;
+                    hid_note_report(HID_DEV_POINTER, c->id, buttons != 0, true);
+                }
             }
             mg_free(type);
         }
