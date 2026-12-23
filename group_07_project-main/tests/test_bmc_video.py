@@ -2417,15 +2417,19 @@ class LoopbackBmc:
         return self
 
     async def close(self):
-        if self.server is not None:
-            self.server.close()
-            await self.server.wait_closed()
-            self.server = None
+        server = self.server
+        if server is not None:
+            server.close()
+        # Python 3.12's asyncio.Server.wait_closed() also waits for accepted
+        # connections; close those before waiting for the listener.
         for session in self.sessions:
             session.writer.transport.abort()
         tasks = [session.task for session in self.sessions]
         if tasks:
             await asyncio.wait(tasks, timeout=5)
+        if server is not None:
+            await server.wait_closed()
+            self.server = None
 
     async def serve(self, reader, writer):
         session = LoopbackBmcSession(writer)
