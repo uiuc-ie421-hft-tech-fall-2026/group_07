@@ -875,6 +875,7 @@
   - **Implement** — Boot-failure detection (screen reading exists) gating automatic rollback of a change batch; automation of the X9 recorded-checklist path over SOL.
   - **Verify** — Offline simulation first; live only with explicit per-action owner approval.
   - **Write up** — Failure-injection matrix and the exact moments a person is still required.
+  - **Offline support result · 2026-12-23** — [ShadoHax/ie421fa26#321](https://github.com/ShadoHax/ie421fa26/issues/321): EXP07a builds the offline failure-injection gate: during a BIOS-plan batch boot, only a fresh high-confidence model reading of explicit POST/firmware error evidence abandons the dead measurement and opens the ordinary BIOS rollback proposal. Uncertainty, baseline/manual boots and boot-media errors never trigger it. Applying, resetting and verifying the rollback remain person-approved steps; SOL checklist automation and live validation remain open.
   - [Specific instructions for EXP07](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp07)
 
 <a id="ag"></a>

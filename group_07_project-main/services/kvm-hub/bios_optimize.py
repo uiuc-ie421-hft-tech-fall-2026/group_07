@@ -745,8 +745,15 @@ class BiosOptimizer:
         self._note(plan, f"Verify ({actor}): {detail}")
         return plan
 
-    def rollback(self, plan_id, actor, driver=None):
-        """Propose a new plan that sets the changed settings back to their earlier values."""
+    def rollback(self, plan_id, actor, driver=None, assume_applied=False):
+        """Propose a new plan that sets the changed settings back to their earlier values.
+
+        Ordinary rollback re-reads what can be read and leaves already-restored values out. A boot
+        failure is different: the experiment's change gate is the person's confirmation that the batch
+        went in, but the failed boot can leave the newest checklist record impossible to make. With
+        `assume_applied`, a checklist rollback therefore reverses every recorded batch change instead
+        of trusting the pre-change record as proof that there is nothing to do. It is still only a
+        proposal; the person reviewing it owns the drift judgment and every machine-touching step."""
         self._expire()
         with self.lock:
             plan = copy(self._plan(plan_id))
@@ -757,6 +764,33 @@ class BiosOptimizer:
         if not settings_list:
             raise BiosError("the plan recorded no earlier values to go back to", 409)
         rollback = self._build(plan["server"], settings_list, None, "rollback", actor, driver)
+        required = {setting for setting, _target, _importance, _why in settings_list}
+        covered = {change["id"] for change in rollback["changes"] if not change.get("check_only")}
+        if assume_applied and plan["method"] == "checklist" and rollback["method"] == "checklist" \
+                and covered != required:
+            assumed = {c["id"]: {"status": "recorded", "value": c["to"]}
+                       for c in plan["changes"] if c.get("from") and not c.get("check_only")}
+            items = bios.compare_targets(settings_list, assumed, "record")
+            changes = [{"id": i["id"], "label": i["label"], "from": i.get("current"), "to": i["target"]}
+                       for i in sorted((item for item in items if item["status"] == "change"),
+                                       key=lambda item: item["order"])]
+            if changes:
+                record = self.latest_record(plan["server"])
+                battery = any(w.get("kind") == "cmos_battery" for w in rollback["warnings"])
+                rollback["items"] = items
+                rollback["changes"] = changes
+                rollback["steps"] = bios.checklist(items, plan["server"], battery_flagged=battery,
+                                                   record_paths=(record or {}).get("paths"))
+                rollback["source"] = dict(rollback["source"], assumed_applied=True)
+                rollback["notes"].append(
+                    f"Boot-failure rollback: the batch of plan {plan_id} was confirmed in effect, but the "
+                    "current settings could not be proven after the failed boot; every recorded change is "
+                    "reversed rather than trusting the pre-change record.")
+                rollback["warnings"].append(
+                    {"kind": "assumed_current", "severity": "warning",
+                     "text": "This rollback assumes the confirmed batch was applied. Review any BIOS changes "
+                             "made outside the plan before approving; verification after the power cycle is "
+                             "still required."})
         rollback["rollback_of"] = plan_id
         return self._propose(rollback, actor)
 

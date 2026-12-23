@@ -1149,6 +1149,7 @@
   - **Check the result** — Detection uncertainty never triggers a revert on its own; live only with explicit per-action owner approval.
   - **Verify** — Offline simulation first.
   - **Write up** — Failure-injection matrix and the exact moments a person is still required.
+  - **Offline support result · 2026-12-23** — [ShadoHax/ie421fa26#321](https://github.com/ShadoHax/ie421fa26/issues/321): the EXP07a offline slice is built. The orchestrator probes only BIOS-plan batch boots, treats every low-confidence, stale, substituted, non-model, ordinary-POST, kernel/boot or boot-media reading as uncertainty, and on explicit high-confidence POST/firmware error evidence records a `post_failure` incident, abandons the dead measurement and calls the BIOS optimizer's rollback proposal path. The X9 checklist boot-failure mode reverses the reviewed batch when the failed first boot means no post-change record can exist, clearly warning that applied state is assumed. Fixture coverage includes that real checklist composition and proves no power action or rollback execution is automatic. `docs/EXPERIMENTS.md` carries the failure-injection matrix and person-required moments. SOL checklist automation and any hardware validation remain open.
 
 <a id="ag"></a>
 
