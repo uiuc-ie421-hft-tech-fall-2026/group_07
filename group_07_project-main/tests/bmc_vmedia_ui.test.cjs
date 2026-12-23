@@ -270,3 +270,123 @@ test("a stale BMC-tab callback is discarded after server focus changes", async (
   await nodes["bmc-vmedia-refresh"].listeners.click();
   assert.equal(nodes["bmc-vmedia-boot"].disabled, false);
 });
+
+test("switching servers resets UEFI and persistent boot flags and clears prior status tone", async () => {
+  let failFirst = true;
+  const { nodes } = await readyBmcTab({
+    statusResponder: () => {
+      if (failFirst) {
+        failFirst = false;
+        return { ok: false, status: 503, json: async () => ({ error: "BMC timeout" }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ devices: [{ id: "CD1", media_types: ["CD"], inserted: false }] }) };
+    },
+  });
+  assert.equal(nodes["bmc-vmedia-status"].dataset.tone, "fault");
+  nodes["bmc-vmedia-efi"].checked = true;
+  nodes["bmc-vmedia-efi"].listeners.change();
+  nodes["bmc-vmedia-persistent"].checked = true;
+  nodes["bmc-vmedia-persistent"].listeners.change();
+
+  nodes["bmc-vmedia-server"].value = OTHER;
+  nodes["bmc-vmedia-server"].listeners.change();
+  await settle();
+
+  assert.equal(nodes["bmc-vmedia-efi"].checked, false);
+  assert.equal(nodes["bmc-vmedia-persistent"].checked, false);
+  assert.equal(nodes["bmc-vmedia-status"].dataset.tone, undefined);
+  assert.match(nodes["bmc-vmedia-intent"].textContent, /one-time CD boot override \(next boot only\)/);
+  assert.doesNotMatch(nodes["bmc-vmedia-intent"].textContent, /UEFI|persistent/);
+});
+
+test("editing the image URL during a refresh still updates drive status and clears stale boot interlock", async () => {
+  let releaseRefresh = null;
+  let reads = 0;
+  const { nodes } = await readyBmcTab({
+    statusResponder: () => {
+      reads += 1;
+      if (reads === 1) {
+        return { ok: true, status: 200, json: async () => ({ devices: [{ id: "CD1", media_types: ["CD"], inserted: false }] }) };
+      }
+      return new Promise((resolve) => {
+        releaseRefresh = () => resolve({ ok: true, status: 200,
+          json: async () => ({ devices: [{ id: "CD1", media_types: ["CD"], inserted: false }] }) });
+      });
+    },
+  });
+  nodes["bmc-vmedia-image"].value = fixtures.IMAGE;
+  nodes["bmc-vmedia-image"].listeners.input();
+  await nodes["bmc-vmedia-boot"].listeners.click();
+  assert.equal(nodes["bmc-vmedia-boot"].disabled, true);
+
+  const refreshing = nodes["bmc-vmedia-refresh"].listeners.click();
+  await settle();
+  nodes["bmc-vmedia-image"].value = SOURCE + "next.iso";
+  nodes["bmc-vmedia-image"].listeners.input();
+  releaseRefresh();
+  await refreshing;
+  await settle();
+
+  assert.equal(nodes["bmc-vmedia-status"].textContent, "The virtual CD is empty.");
+  assert.equal(nodes["bmc-vmedia-boot"].disabled, false);
+});
+
+test("switching servers during an in-flight refresh automatically reads the newly selected server", async () => {
+  let releaseFirst = null;
+  let reads = 0;
+  const { nodes, requests } = await readyBmcTab({
+    statusResponder: (url) => {
+      reads += 1;
+      if (reads === 1) {
+        return { ok: true, status: 200,
+          json: async () => ({ devices: [{ id: "CD1", media_types: ["CD"], inserted: false }] }) };
+      }
+      if (url.endsWith("server=" + SERVER) && !releaseFirst) {
+        return new Promise((resolve) => {
+          releaseFirst = () => resolve({ ok: true, status: 200,
+            json: async () => ({ devices: [{ id: "CD1", media_types: ["CD"], inserted: true, image: "old.iso" }] }) });
+        });
+      }
+      return { ok: true, status: 200,
+        json: async () => ({ devices: [{ id: "CD1", media_types: ["CD"], inserted: true, image: "other.iso" }] }) };
+    },
+  });
+  const refreshing = nodes["bmc-vmedia-refresh"].listeners.click();
+  await settle();
+  nodes["bmc-vmedia-server"].value = OTHER;
+  nodes["bmc-vmedia-server"].listeners.change();
+  releaseFirst();
+  await refreshing;
+  await settle();
+
+  assert.equal(nodes["bmc-vmedia-status"].textContent, "Inserted: other.iso");
+  assert.ok(requests.some(([url, method]) => method === "GET" && url === "/api/bmc/virtual-media?server=" + OTHER));
+});
+
+test("editing intent while a mount is in flight reports the discarded outcome instead of sticking on Inserting", async () => {
+  let releaseMount = null;
+  let reads = 0;
+  const { nodes } = await readyBmcTab({
+    statusResponder: () => {
+      reads += 1;
+      if (reads === 1) {
+        return { ok: true, status: 200, json: async () => ({ devices: [{ id: "CD1", media_types: ["CD"], inserted: false }] }) };
+      }
+      return new Promise((resolve) => {
+        releaseMount = () => resolve({ ok: true, status: 200,
+          json: async () => ({ devices: [{ id: "CD1", media_types: ["CD"], inserted: true, image: fixtures.IMAGE }] }) });
+      });
+    },
+  });
+  nodes["bmc-vmedia-image"].value = fixtures.IMAGE;
+  nodes["bmc-vmedia-image"].listeners.input();
+  const mounting = nodes["bmc-vmedia-insert"].listeners.click();
+  await settle();
+  nodes["bmc-vmedia-image"].value = SOURCE + "edited.iso";
+  nodes["bmc-vmedia-image"].listeners.input();
+  releaseMount();
+  await mounting;
+  await settle();
+
+  assert.match(nodes["bmc-vmedia-status"].textContent, /outcome was discarded/);
+});
