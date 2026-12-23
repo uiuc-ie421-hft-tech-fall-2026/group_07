@@ -100,7 +100,13 @@ python3 services/kvm-mcp/hub_network.py isolation-policy rollback --lab \
 
 Rollback uses the saved rule positions relative to unrelated rules; it does not flush or replace
 the chain, so unrelated sentinel rules and overlay access rules survive in their original order.
-The disposable-namespace NET02 checks are the verification boundary: baseline routes are compared
+The versioned state records that complete ordered unrelated-rule sequence as well as the owned
+rules. If unrelated rules have since been reordered, replaced, added or removed, rollback refuses
+before touching netfilter rather than guessing at a different chain. Before mutating it writes a
+`<state>.before-rollback` journal that can itself be passed as `--state` after an interrupted
+rollback. Rollback is still not atomic: owned rules are removed and reinserted one command at a
+time, and concurrent external firewall writers are outside this recovery boundary. The
+disposable-namespace NET02 checks are the verification boundary: baseline routes are compared
 before and after apply/rollback, cross-zone traffic is denied while forwarding remains enabled,
 and cross-zone positive control passes again after rollback. This is not authorization to install
 or test the policy on the production hub; that requires the physical installation and operator
