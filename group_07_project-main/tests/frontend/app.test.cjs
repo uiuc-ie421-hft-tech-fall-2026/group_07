@@ -1516,3 +1516,92 @@ test("custom USB gadget composition names unmanaged functions instead of a manag
   assert.match(h.byId("usb-profile-details").textContent, /acm\.usb0/);
   assert.match(h.byId("usb-profile-details").textContent, /refuses to mutate/);
 });
+
+test("BMC video takeover stops active HID capture, releases held keys, and keeps BMC capture status", async () => {
+  const h = createHarness((url) => url === "/bmc-video-ready" ? response(null) : undefined,
+    { immediateTimerDelays: [] });
+  await h.settle();
+  const socket = latestSocket(h);
+  const area = h.byId("capture-area");
+  await area.fire("mousedown", { button: 0 });
+  assert.equal(h.document.pointerLockElement, area);
+  await h.document.fire("keydown", { code: "KeyA" });
+  const sentBefore = socket.sent.length;
+
+  let finishUnlock = null;
+  h.document.exitPointerLock = function () {
+    finishUnlock = async () => {
+      this.pointerLockElement = null;
+      await this.fire("pointerlockchange");
+    };
+  };
+  const frame = h.byId("bmc-video");
+  frame.contentWindow = {};
+  bmcReport(h, "active");
+
+  assert.notEqual(finishUnlock, null);
+  assert.deepEqual(socket.sent[sentBefore], { type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] });
+  const afterRelease = socket.sent.length;
+  const key = await h.document.fire("keydown", { code: "KeyB" });
+  assert.equal(key.defaultPrevented, false);
+  assert.equal(socket.sent.length, afterRelease);
+
+  await finishUnlock();
+  assert.equal(h.byId("capture-status").textContent, "Keyboard and mouse are handled by the BMC console");
+});
+
+test("leaving the console view stops active HID capture and releases held keys", async () => {
+  const h = createHarness(undefined, { immediateTimerDelays: [], extraIds: ["console-view"] });
+  await h.settle();
+  const socket = latestSocket(h);
+  const area = h.byId("capture-area");
+  await area.fire("mousedown", { button: 0 });
+  assert.equal(h.document.pointerLockElement, area);
+  await h.document.fire("keydown", { code: "KeyA" });
+  const sentBefore = socket.sent.length;
+
+  h.byId("console-view").hidden = true;
+  await h.document.fire("rack:view");
+
+  assert.equal(h.document.pointerLockElement, null);
+  assert.deepEqual(socket.sent[sentBefore], { type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] });
+  const afterLeave = socket.sent.length;
+  const key = await h.document.fire("keydown", { code: "KeyB" });
+  assert.equal(key.defaultPrevented, false);
+  assert.equal(socket.sent.length, afterLeave);
+
+  await area.fire("mousedown", { button: 0 });
+  assert.equal(h.document.pointerLockElement, null);
+});
+
+test("a late pointer lock or click while BMC video is active does not start HID capture", async () => {
+  const h = createHarness((url) => url === "/bmc-video-ready" ? response(null) : undefined,
+    { immediateTimerDelays: [] });
+  await h.settle();
+  const socket = latestSocket(h);
+  const area = h.byId("capture-area");
+  let grant = null;
+  let lockRequests = 0;
+  area.requestPointerLock = () => {
+    lockRequests += 1;
+    grant = () => h.document.fire("pointerlockchange");
+    return Promise.resolve();
+  };
+  await area.fire("mousedown", { button: 0 });
+  assert.equal(lockRequests, 1);
+
+  const frame = h.byId("bmc-video");
+  frame.contentWindow = {};
+  bmcReport(h, "active");
+
+  h.document.pointerLockElement = area;
+  await grant();
+  assert.equal(h.document.pointerLockElement, null);
+  const sent = socket.sent.length;
+  const key = await h.document.fire("keydown", { code: "KeyA" });
+  assert.equal(key.defaultPrevented, false);
+  assert.equal(socket.sent.length, sent);
+
+  await area.fire("mousedown", { button: 0 });
+  assert.equal(lockRequests, 1);
+});
