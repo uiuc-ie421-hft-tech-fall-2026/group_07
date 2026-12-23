@@ -15,6 +15,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import resource
 import socket
 import subprocess
 import sys
@@ -161,6 +162,8 @@ class ServerTests(unittest.TestCase):
         self.process = subprocess.Popen(
             [str(SERVER_BINARY)], cwd=self.root, env=env,
             stdout=self.log, stderr=subprocess.STDOUT,
+            # Python ignores SIGXFSZ. Keep that, so a write past a file size limit fails like a full disk.
+            restore_signals=False,
         )
         self.addCleanup(self.stop_server)
         self.addCleanup(self.release_pin_block)  # runs before stop_server if a race test fails
@@ -480,6 +483,37 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn("Set-Cookie", self.request("POST", "/api/auth/login", {
             "username": "auditor", "password": PASSWORD,
         })[1])
+
+    def test_sign_in_fails_when_the_session_cannot_be_saved(self):
+        kept = self.login()
+        sessions = self.root / "sessions"
+        before = sorted(sessions.iterdir())
+        credentials = {"username": "admin", "password": PASSWORD}
+        # Nothing can be written, then all but the last byte of a session file.
+        size = len((sessions / kept.split("=", 1)[1]).read_bytes())
+        soft, hard = resource.prlimit(self.process.pid, resource.RLIMIT_FSIZE)
+        for limit in (0, size - 1):
+            with self.subTest(limit=limit):
+                resource.prlimit(self.process.pid, resource.RLIMIT_FSIZE, (limit, hard))
+                status, headers, body = self.request("POST", "/api/auth/login", credentials)
+                resource.prlimit(self.process.pid, resource.RLIMIT_FSIZE, (soft, hard))
+                self.assertEqual((status, json.loads(body)["error"]), (500, "session_error"))
+                self.assertNotIn("Set-Cookie", headers)
+                self.assertEqual(sorted(sessions.iterdir()), before)
+        self.assertEqual(self.request("GET", "/api/auth/me", cookie=kept)[0], 200)
+        self.assertEqual(self.request("GET", "/api/auth/me", cookie=self.login())[0], 200)
+
+    def test_sign_in_is_audited_as_an_error_when_the_session_cannot_be_saved(self):
+        self.login()
+        sessions = self.root / "sessions"
+        sessions.rename(self.root / "sessions-away")
+        status, headers, body = self.request("POST", "/api/auth/login", {
+            "username": "admin", "password": PASSWORD,
+        })
+        self.assertEqual((status, json.loads(body)["error"]), (500, "session_error"))
+        self.assertNotIn("Set-Cookie", headers)
+        self.assertEqual([(r["user"], r["result"]) for r in self.audit(include_logins=True)],
+                         [("admin", "ok"), ("admin", "error")])
 
     def test_capabilities_and_logout_reflect_the_integrated_server(self):
         cookie = self.login()
