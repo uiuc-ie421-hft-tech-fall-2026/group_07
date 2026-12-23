@@ -425,6 +425,42 @@ class ControllerTest(unittest.TestCase):
         # Fresh telemetry: still in auto, so the hub takes over again.
         self.assertTrue(h.tick(cool_server())["engaged"])
 
+    def stale_then(self, h):
+        h.controller.configure(mode="auto")
+        h.tick(cool_server())
+        for _ in range(fans.STALE_TICKS):
+            state = h.tick({"reachable": False})
+        return state
+
+    def test_the_stale_fault_clears_once_the_hub_has_the_fans_again(self):
+        h = Harness()
+        self.assertRegex(self.stale_then(h)["fault"], "stale")
+        state = h.tick(cool_server())
+        self.assertEqual((state["engaged"], state["fault"]), (True, None))
+        self.assertIn("stale", [item["kind"] for item in h.controller.tuning_data()["incidents"]])
+
+    def test_the_stale_fault_stays_when_control_does_not_resume(self):
+        backend = RecordingBackend()
+        h = Harness(backend=backend)
+        self.stale_then(h)
+        backend.set_mode = lambda mode: None      # the takeover write is ignored
+        state = h.tick(cool_server())
+        self.assertIsNotNone(state["fault"])
+        self.assertNotEqual(state["controller_owner"], "hub")
+
+    def test_a_fault_the_stale_one_covered_or_replaced_is_not_cleared(self):
+        h = Harness()
+        h.controller.configure(mode="auto")
+        h.tick(cool_server())
+        h.controller.fault = "Could not save the fan recovery state"
+        for _ in range(fans.STALE_TICKS):
+            h.tick({"reachable": False})
+        self.assertIsNotNone(h.tick(cool_server())["fault"])
+        h = Harness()
+        self.stale_then(h)
+        h.controller.fault = "another fault"
+        self.assertEqual(h.tick(cool_server())["fault"], "another fault")
+
     def test_failed_write_falls_back_to_advise(self):
         class Flaky(fans.DryRunBackend):
             def set_duty(self, zone, duty):
