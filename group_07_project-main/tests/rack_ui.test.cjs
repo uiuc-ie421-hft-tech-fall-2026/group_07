@@ -107,8 +107,18 @@ function rack3dHarness() {
   }
   class Raycaster {
     static hit = null;
+    static hits = null;
     setFromCamera(mouse, camera) { this.mouse = mouse; this.camera = camera; }
-    intersectObjects(objects) { return objects.includes(Raycaster.hit) ? [{ object: Raycaster.hit }] : []; }
+    intersectObjects(objects, recursive = false) {
+      const candidates = [];
+      const visit = (object) => {
+        candidates.push(object);
+        if (recursive) for (const child of object.children || []) visit(child);
+      };
+      for (const object of objects) visit(object);
+      const hits = Raycaster.hits || (Raycaster.hit ? [Raycaster.hit] : []);
+      return hits.filter((object) => candidates.includes(object)).map((object) => ({ object }));
+    }
   }
 
   function canvasElement() {
@@ -200,12 +210,13 @@ function rack3dHarness() {
   const aisle = context.createAisle(THREE);
   const canvas = WebGLRenderer.instances[0].domElement;
 
-  function click(face, { dx = 0 } = {}) {
+  function click(face, { dx = 0, through = null, pointerId = 7 } = {}) {
     events.length = 0;
     Raycaster.hit = face;
-    canvas.fire("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId: 7 });
-    if (dx) canvas.fire("pointermove", { clientX: 100 + dx, clientY: 100, pointerId: 7 });
-    canvas.fire("pointerup", { clientX: 100 + dx, clientY: 100, pointerId: 7 });
+    Raycaster.hits = through || (face ? [face] : []);
+    canvas.fire("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId });
+    if (dx) canvas.fire("pointermove", { clientX: 100 + dx, clientY: 100, pointerId });
+    canvas.fire("pointerup", { button: 0, clientX: 100 + dx, clientY: 100, pointerId });
     return events.filter((event) => event.type === "rack:select").map((event) => ({ ...event.detail }));
   }
 
@@ -504,7 +515,8 @@ test("the 3D rack requires config, detail click-through preserves exact targets,
 test("the 3D aisle uses the same U placement and only server entries click through", () => {
   const { context, source } = rack3dTestModule();
   assert.match(source, /if \(rack3dPickable\(item\)\) pickables\.push\(face\)/);
-  assert.match(source, /const detail = rack3dClickDetail\(hit\(event\)\);\s*if \(detail\) host\.dispatchEvent/);
+  assert.match(source, /detail: rack3dClickDetail\(hit\(event\)\)/);
+  assert.match(source, /if \(detail\) host\.dispatchEvent/);
 
   const physical = clone(roundtripFixture).racks[0];
   const x9 = physical.items.find((entry) => entry.server === "x9-lab");
@@ -557,6 +569,83 @@ test("the 3D aisle's click wiring emits the picked server and never a peripheral
     "the unmapped shortcut stays @console; it does not become x9-lab or x10-db");
   assert.deepEqual(harness.click(pdu), [], "equipment is visible but not a server destination");
   assert.deepEqual(harness.click(x10, { dx: 12 }), [], "dragging the aisle is not a click-through");
+});
+
+test("a visible rack or equipment face occludes servers behind it when picking", () => {
+  const harness = rack3dHarness();
+  harness.aisle.build({ grid: { depth: 2, width: 1 }, racks: [
+    { id: "front", name: "Front", height: 12, row: 1, col: 1, items: [{ kind: "pdu", label: "Front PDU", bottom: 4, height: 2 }] },
+    { id: "rear", name: "Rear", height: 12, row: 2, col: 1, items: [{ server: "x10-db", bottom: 4, height: 2 }] },
+  ] });
+  const meshes = harness.Mesh.instances;
+  const x10 = meshes.find((mesh) => mesh.userData?.item?.server === "x10-db");
+  const pdu = meshes.find((mesh) => mesh.userData?.item?.kind === "pdu");
+  assert.ok(x10 && pdu);
+  assert.deepEqual(harness.click(x10, { through: [pdu, x10] }), [],
+    "the nearer non-server face must block the pick instead of clicking through to x10-db");
+});
+
+test("the 3D aisle ignores non-primary and additional-pointer click releases", () => {
+  const harness = rack3dHarness();
+  harness.aisle.build(clone(roundtripFixture));
+  const x10 = harness.Mesh.instances.find((mesh) => mesh.userData?.item?.server === "x10-db");
+  assert.ok(x10);
+  harness.Raycaster.hit = x10;
+  harness.Raycaster.hits = [x10];
+  harness.events.length = 0;
+  harness.canvas.fire("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId: 7 });
+  harness.canvas.fire("pointerup", { button: 2, clientX: 100, clientY: 100, pointerId: 7 });
+  assert.deepEqual(harness.events.filter((event) => event.type === "rack:select"), [],
+    "releasing another button must not complete a left-click pick");
+  harness.canvas.fire("pointercancel", { pointerId: 7 });
+
+  harness.events.length = 0;
+  harness.canvas.fire("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId: 7 });
+  harness.canvas.fire("pointerdown", { button: 0, clientX: 200, clientY: 100, pointerId: 8 });
+  harness.canvas.fire("pointerup", { button: 0, clientX: 200, clientY: 100, pointerId: 8 });
+  assert.deepEqual(harness.events.filter((event) => event.type === "rack:select"), [],
+    "a second simultaneous pointer must not hijack the first pointer's drag or click");
+  harness.canvas.fire("pointercancel", { pointerId: 7 });
+});
+
+test("a sub-threshold 3D click activates the server pressed, not a neighbor under release", () => {
+  const harness = rack3dHarness();
+  harness.aisle.build(clone(roundtripFixture));
+  const meshes = harness.Mesh.instances;
+  const x9 = meshes.find((mesh) => mesh.userData?.item?.server === "x9-lab");
+  const x10 = meshes.find((mesh) => mesh.userData?.item?.server === "x10-db");
+  assert.ok(x9 && x10);
+  harness.events.length = 0;
+  harness.Raycaster.hit = x10;
+  harness.Raycaster.hits = [x10];
+  harness.canvas.fire("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId: 7 });
+  harness.canvas.fire("pointermove", { clientX: 103, clientY: 100, pointerId: 7 });
+  harness.Raycaster.hit = x9;
+  harness.Raycaster.hits = [x9];
+  harness.canvas.fire("pointerup", { button: 0, clientX: 103, clientY: 100, pointerId: 7 });
+  assert.deepEqual(harness.events.filter((event) => event.type === "rack:select").map((event) => ({ ...event.detail })),
+    [{ server: "x10-db" }], "small handheld/touch jitter must not slip onto the adjacent U row");
+});
+
+test("losing 3D pointer capture does not leave the aisle stuck in drag state", () => {
+  const harness = rack3dHarness();
+  harness.aisle.build(clone(roundtripFixture));
+  const x10 = harness.Mesh.instances.find((mesh) => mesh.userData?.item?.server === "x10-db");
+  assert.ok(x10);
+  harness.canvas.fire("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId: 7 });
+  harness.canvas.fire("lostpointercapture", { pointerId: 7 });
+  assert.deepEqual(harness.click(x10, { pointerId: 9 }), [{ server: "x10-db" }],
+    "the next click remains a pick instead of being swallowed by the stale drag");
+});
+
+test("3D informational overlays never intercept scene clicks", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../web/styles.css"), "utf8");
+  const rule = (selector) => {
+    const match = css.match(new RegExp(`(?:^|\\n)${selector.replaceAll(".", "\\.")}\\s*\\{([^}]*)`));
+    return match?.[1] || "";
+  };
+  assert.match(rule(".rack-floor-label"), /pointer-events:\s*none/);
+  assert.match(rule(".rack-camera-help"), /pointer-events:\s*none/);
 });
 
 test("the IP-KVM console is never counted as a server", () => {
@@ -633,6 +722,24 @@ test("the layout editor no longer offers the IP-KVM console as an item to place"
   const source = fs.readFileSync(path.join(__dirname, "../web/rack.js"), "utf8");
   assert.doesNotMatch(source, /label: "Connection"/);
   assert.doesNotMatch(source, /value: `server:\$\{RACK_CONSOLE_ID\}`/);
+});
+
+test("the editor and 3D scene reserve explicit rack cells before automatic placement", async () => {
+  const automatic = { id: "rack-auto", name: "Auto", height: 12, items: [] };
+  const explicit = { id: "rack-explicit", name: "Explicit", height: 12, items: [], row: 1, col: 2 };
+  const cells = (racks) => clone(racks.map(({ id, row, col }) => ({ id, row, col })));
+  const expected = [ { id: automatic.id, row: 1, col: 1 }, { id: explicit.id, row: 1, col: 2 } ];
+  for (const racks of [[automatic, explicit], [explicit, automatic]]) {
+    const view = { version: 3, can_edit: true, servers: [], grid: { depth: 1, width: 2 }, racks };
+    const order = racks.map(({ id }) => expected.find((cell) => cell.id === id));
+    const draft = rack.createRackDraft(view);
+    assert.deepEqual(cells(draft.racks), order);
+    assert.deepEqual(draft.problems(), []);
+    assert.equal(draft.dirty(), false);
+    const page = await openRackPage(view);
+    assert.deepEqual(cells(page.scene.rackLayout.racks), order);
+    assert.equal(automatic.row, undefined);
+  }
 });
 
 test("the editor's draft places, moves and removes, and sends a clean layout", () => {

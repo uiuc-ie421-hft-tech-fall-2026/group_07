@@ -11,14 +11,44 @@ shared ledger. Neither is optional.
 - `hardware/` — schematics, PCB, chassis documentation
 - Worktrees of this repo live under `.claude/worktrees/`; each agent works in its own
 
+## Repositories and remotes
+
+| Remote | Repository | Use |
+|---|---|---|
+| `origin` | `uiuc-ie421-hft-tech-fall-2026/group_07` (**public**) | All code, branches and new pull requests |
+| `shadohax` | `ShadoHax/ie421fa26` (private) | Issue ledger and pre-migration history. Do not push new work here |
+
+Check `git remote -v` before your first push. To move an older clone over:
+
+```bash
+git remote rename origin shadohax
+git remote add origin https://github.com/uiuc-ie421-hft-tech-fall-2026/group_07.git
+git fetch origin
+```
+
+`git remote rename` also moves branch upstreams to `shadohax`. Reset them before pushing with
+`git branch --set-upstream-to=origin/<branch> <branch>`.
+
+**Everything pushed to `origin` is public immediately**, including unfinished branches, commit
+messages and pull request text. Deleting it later does not remove it from history or from other
+people's clones. Before every push:
+
+- Fetch, then read everything the push would publish:
+  `git log -p -m HEAD --not --remotes=origin`.
+- Look for credentials, invite links, private addresses, hostnames, login names, and logs or
+  screenshots from the live system. If you find any, stop and ask the user.
+- If the user has said not to push, that overrides the push rules below.
+
 ## Coordination protocol (required)
 
-GitHub Issues on `ShadoHax/ie421fa26` is the single ledger of claimed and completed work.
-The repo is private; use `gh` (authenticated) for all issue operations.
+GitHub Issues on the private `ShadoHax/ie421fa26` is the single ledger of claimed and completed
+work. Issues are turned off on `group_07`. Pass `-R ShadoHax/ie421fa26` to every `gh issue`
+command, and write issue references in full (`ShadoHax/ie421fa26#N`) in commits and pull
+requests, because a bare `#N` on `group_07` does not point at the ledger.
 
 1. **Fetch first.** `git fetch origin` before anything. Someone — human or agent — may have
    pushed since your session started. If your branch is behind, integrate before writing code.
-2. **Check the ledger before claiming.** `gh issue list --state open`. Read anything tagged
+2. **Check the ledger before claiming.** `gh issue list -R ShadoHax/ie421fa26 --state open`. Read anything tagged
    `agent-claimed` or already assigned — that work is taken. Pick disjoint work or integrate first.
    Also read both consolidated status documents (`plans/SCOPE-VS-IMPLEMENTATION-2026-12-17.md` and
    `plans/OUTLINE-VS-IMPLEMENTATION-2026-12-17.md`, or their successors per `plans/README.md`)
@@ -27,13 +57,14 @@ The repo is private; use `gh` (authenticated) for all issue operations.
    below before picking a task. Work that contradicts the evidence usually means a stale read.
 3. **Claim before writing code.** Assign the issue to yourself and add the `agent-claimed` label
    with a comment stating your agent name, branch, and the files you expect to touch:
-   `gh issue edit N --add-assignee @me --add-label agent-claimed`
+   `gh issue edit N -R ShadoHax/ie421fa26 --add-assignee @me --add-label agent-claimed`
    If no issue exists for the task, create it first, then claim it.
 4. **Branch per task.** `agent/<issue>-<slug>` e.g. `devin/10-bridge-eligibility`.
    Never commit directly to `main` for task work (merge commits and protocol/docs updates excepted).
 5. **Small scopes, file-disjoint.** Claims overlapping another active claim's files need the
    other owner's awareness — comment on their issue first.
-6. **Push early, push often.** Push your branch within the first hour and after every commit.
+6. **Push early, push often.** Push your branch to `origin` within the first hour and after every
+   commit, once it passes the [public push check](#repositories-and-remotes).
    Unpushed work is invisible and uncoordinated work collides — this has already happened once.
 7. **Never force-push** any branch you did not create. Never rewrite shared history.
 8. **Updating the status documents is part of done.** When your work changes the truth a row
@@ -128,13 +159,28 @@ same as any other commit, and the hook output is visible in the log.
 
 ## Deployment runbook
 
-Hub: `sshin@100.94.42.24` (Tailscale). Key auth is set up (`~/.ssh/id_ed25519` authorized,
-copied to both WSL distros as well). sudo on the hub is passwordless.
+The hub is reached over Tailscale with SSH key auth. Its address and login are not recorded in
+this public repository. Get them from a teammate and keep them in `hub.env` inside the shared Git
+directory, where every worktree can read the file and Git cannot commit it:
+
+```bash
+# <git common dir>/hub.env
+KVM_HUB_SSH=<user>@<address>
+KVM_HUB_IP=<address>
+KVM_HUB_HOST=<HTTPS hostname>
+```
+
+Load it in the same shell before any command below. If it is missing, ask the user; do not guess
+or paste the values into tracked files:
+
+```bash
+source "$(git rev-parse --git-common-dir)/hub.env"
+```
 
 **Deploy committed HEAD:**
 
 ```bash
-bash group_07_project-main/scripts/deploy_to_hub.sh sshin@100.94.42.24
+bash group_07_project-main/scripts/deploy_to_hub.sh "$KVM_HUB_SSH"
 ```
 
 - Only **committed** files deploy — the archive is built from the git ref, never the working tree.
@@ -149,10 +195,10 @@ bash group_07_project-main/scripts/deploy_to_hub.sh sshin@100.94.42.24
 **Post-deploy verification checklist:**
 
 ```bash
-ssh sshin@100.94.42.24 "readlink /opt/pikvm; systemctl is-active kvm-web kvm-hub; systemctl list-units --failed --no-legend; python3 /opt/pikvm/scripts/startup_state_report.py"
-curl -skI --resolve orangepi4pro.taild8fc1b.ts.net:443:100.94.42.24 https://orangepi4pro.taild8fc1b.ts.net/ | head -3
+ssh "$KVM_HUB_SSH" "readlink /opt/pikvm; systemctl is-active kvm-web kvm-hub; systemctl list-units --failed --no-legend; python3 /opt/pikvm/scripts/startup_state_report.py"
+curl -skI --resolve "$KVM_HUB_HOST:443:$KVM_HUB_IP" "https://$KVM_HUB_HOST/" | head -3
 # Only when the BMC sidecar is configured and expected on this installation:
-ssh sshin@100.94.42.24 "curl -fsS --max-time 3 http://127.0.0.1:8002/fans"
+ssh "$KVM_HUB_SSH" "curl -fsS --max-time 3 http://127.0.0.1:8002/fans"
 ```
 
 Treat `kvm-web`, `kvm-hub` and the HTTPS response as core readiness. In the startup report,
@@ -171,7 +217,7 @@ Note: bare `localhost` fails the TLS handshake on the hub (no SNI) — use the r
   No service restarts, config edits, or experiments outside a deploy without explicit user approval.
 - X9/X10 are **live servers**. Never issue power actions, reboots, or virtual-media state changes
   without explicit user approval for that specific action. Read-only BMC inventory queries are fine.
-- Never commit secrets. Never log credentials. The hub sudoers change (blanket NOPASSWD) is a
+- Never commit secrets. Never log credentials. The hub's sudo configuration is a
   deliberate user choice — do not "fix" it.
 
 ## Documentation culture
@@ -189,6 +235,6 @@ Note: bare `localhost` fails the TLS handshake on the hub (no SNI) — use the r
   Passing tests is not Live — the suites run against fakes. A manual or hand-driven success
   is evidence of the machine's capability only, never of the product path. Never inflate
   status in docs, issues, commits, or conversation — this project has been burned by it.
-- Do not copy operational details (IP addresses, hostnames, network topology, credential
-  paths) into GitHub issues, comments, or commit messages. Reference the repo docs instead —
-  the issues can travel further than the private repo does.
+- Do not copy operational details (IP addresses, hostnames, login names, network topology,
+  credential paths) into tracked files, GitHub issues, comments, pull requests or commit messages.
+  The code repository is public. Refer to `hub.env` or ask the user instead.
