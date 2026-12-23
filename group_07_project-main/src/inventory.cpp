@@ -11,9 +11,11 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <mutex>
 #include <string>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -57,13 +59,28 @@ std::string now_utc() {
 }
 
 bool append(const std::string &data) {
-    int fd = open(path().c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    int fd = open(path().c_str(), O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return false;
     struct stat st{};
-    const std::string line = data + "\n";
-    bool okay = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
-                write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size()) &&
-                fsync(fd) == 0;
+    bool okay = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    // The rescue importers append to this store too, under this lock. Never wait for
+    // it: this thread also carries keyboard and mouse input. Without it the record is
+    // still appended; only the truncate below, which could take one of their lines,
+    // is skipped.
+    const bool locked = okay && flock(fd, LOCK_EX | LOCK_NB) == 0;
+    if (okay) okay = fstat(fd, &st) == 0;
+    // A line cut short earlier (crash, full disk) must not swallow this record.
+    char last = '\n';
+    if (okay && st.st_size > 0) okay = pread(fd, &last, 1, st.st_size - 1) == 1;
+    if (okay) {
+        const std::string line = (last == '\n' ? "" : "\n") + data + "\n";
+        okay = write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size()) &&
+               fsync(fd) == 0;
+        // Take back whatever part of a failed record reached the file. Should that
+        // not be possible, the next append still starts on a new line.
+        if (!okay && (!locked || ftruncate(fd, st.st_size) != 0))
+            std::cerr << "Inventory: could not remove a partly written record" << std::endl;
+    }
     close(fd);
     return okay;
 }
