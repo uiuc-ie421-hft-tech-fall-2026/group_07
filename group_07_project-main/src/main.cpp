@@ -1690,6 +1690,9 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
     // WEBSOCKET (HID)
     else if (ev == MG_EV_WS_MSG) {
         if (kvm_try_handle_ws(c, ev, ev_data)) return;
+        // Input comes only from /control. The disk socket is authorized for disk
+        // use (an nbd token is enough), even after another client replaces it.
+        if (!s_control_sockets.count(c->id)) return;
 
         struct mg_ws_message *wm = (struct mg_ws_message *) ev_data;
         mg_str json = mg_str_n(wm->data.buf, wm->data.len);
