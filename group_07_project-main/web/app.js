@@ -5,7 +5,7 @@
 // and index.html drops its <script type="module" src="rack_3d.js">.
 window.kvmLoadRack3d = (() => {
   let loading = null;
-  return () => (loading ||= import("./rack_3d.js?v=grid1"));
+  return () => (loading ||= import("./rack_3d.js?v=grid2"));
 })();
 
 document.addEventListener("DOMContentLoaded", async () => {
