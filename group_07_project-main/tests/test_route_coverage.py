@@ -144,6 +144,16 @@ class HubRuntimeProbeTest(GatewayCase):
             self.assertEqual(status, 200)
             self.assertIn("servers", fleet)
 
+    def test_read_probe_get_telemetry_for_the_four_roles(self):
+        path = "/hub/api/telemetry/x9-lab"
+        self.assertEqual(self.json_request("GET", path)[0], 401)
+        for headers in (self.VIEWER, self.OPERATOR, self.ADMIN):
+            status, telemetry = self.json_request("GET", path, headers=headers)
+            self.assertEqual(status, 200)
+            self.assertEqual(telemetry["server"], "x9-lab")
+            self.assertIn("series", telemetry)
+            self.assertEqual(self.json_request("GET", "/hub/api/telemetry/unknown", headers=headers)[0], 404)
+
     def test_confirmed_mutation_probe_power_echo_and_audit(self):
         """The hub's canonical confirmed mutation: the body must echo server/host/action/endpoint
         exactly as presented, a fresh session is required, and the success is audited."""

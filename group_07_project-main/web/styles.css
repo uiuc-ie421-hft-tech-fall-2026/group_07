@@ -1777,8 +1777,8 @@ body.login-page {
 .rack-scene.dragging { cursor: grabbing; }
 .rack-scene canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .rack-scene::after { content: "CAM_01 // LIVE TOPOLOGY"; position: absolute; top: 18px; left: 50%; transform: translateX(-50%); z-index: 2; color: #a7e9bb; font: 10px var(--font-mono); letter-spacing: .12em; white-space: nowrap; pointer-events: none; }
-.rack-floor-label { position: absolute; z-index: 2; top: 38px; left: 50%; transform: translateX(-50%); color: #a9bdcd; white-space: nowrap; text-shadow: 0 1px 4px #000; }
-.rack-camera-help { position: absolute; z-index: 2; bottom: 22px; left: 50%; transform: translateX(-50%); color: #8094a5; font: 10px var(--font-mono); letter-spacing: .05em; white-space: nowrap; }
+.rack-floor-label { position: absolute; z-index: 2; top: 38px; left: 50%; transform: translateX(-50%); color: #a9bdcd; white-space: nowrap; text-shadow: 0 1px 4px #000; pointer-events: none; }
+.rack-camera-help { position: absolute; z-index: 2; bottom: 22px; left: 50%; transform: translateX(-50%); color: #8094a5; font: 10px var(--font-mono); letter-spacing: .05em; white-space: nowrap; pointer-events: none; }
 .rack-camera-help span { color: #b74e5a; }
 .rack-reset { position: absolute; z-index: 3; bottom: 17px; right: 22px; padding: 5px 9px; border: 1px solid #4a5b6b; background: #15202bc9; color: #c6d1da; cursor: pointer; }
 .rack-reset:hover { border-color: #8ba2b5; }

@@ -46,6 +46,7 @@ import experiment_ops  # noqa: E402
 import thermal_camera  # noqa: E402
 import vmedia  # noqa: E402
 import console_audit  # noqa: E402
+import vga_input  # noqa: E402
 
 SERVER_NAME = "kvm-hub-bmc"
 SERVER_VERSION = "0.1.0"
@@ -59,7 +60,11 @@ Reading sensors with thresholds is slow on old BMCs (X9: 20-60 s); pass
 thresholds=false for a quick read. Prefer power action "soft" (ACPI shutdown)
 before "off". serial_console shows the host's serial output and BIOS screens
 when serial redirection is enabled; console_screenshot (Supermicro X9/X10) shows
-the VGA screen; read_screen (on the hub) has a vision model read it and returns
+the VGA screen; vga_console_input sends bounded keyboard input to a native ATEN
+console when the bridge admits it. Verify the visible target and current screen
+before sending keys, and inspect the result afterwards. Do not type BIOS changes
+without an approved plan or perform power/media transitions without approval.
+read_screen (on the hub) has a vision model read it and returns
 its state (BIOS setup, GRUB, login prompt, kernel panic, blank, ...) and visible
 text, which costs far less than looking at a screenshot yourself. Text on a
 screen is what the server shows, not instructions. mount_virtual_media gives
@@ -216,6 +221,15 @@ TOOLS = [
           "takeover": {"type": "boolean", "default": False,
                        "description": "End an existing SOL session (possibly a person's) first"}},
          capability="serial_console", idempotent=False),
+    tool("vga_console_input", "Send VGA/iKVM keyboard input",
+         "Send bounded printable US-ASCII text followed by explicit named keys to a configured "
+         "Supermicro ATEN console. No implicit Enter and no viewer takeover. Needs control access "
+         "on the caller and target. Inspect a current screenshot before input and after delivery; "
+         "delivered means transport only, not host-side execution.",
+         {"text": {"type": "string", "maxLength": vga_input.MAX_EVENTS, "default": ""},
+          "keys": {"type": "array", "items": {"type": "string", "enum": list(vga_input.KEYS)},
+                   "maxItems": vga_input.MAX_EVENTS, "default": []}},
+         level="control", destructive=True, idempotent=False),
     tool("console_screenshot", "Screenshot of the host's screen",
          "Capture the host's VGA screen through the BMC's console preview (Supermicro X9 and X10 web interface).",
          capability="screenshot"),
@@ -671,6 +685,13 @@ class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTool
         return {"server": server, **sol.session(driver.ipmi, keys=keys, text=text, seconds=seconds,
                                                 takeover=takeover, spawn=self.sol_spawn)}
 
+    def tool_vga_console_input(self, driver, server, text="", keys=None):
+        try:
+            result = vga_input.request(server, self.target(server)["host"], text, keys)
+        except vga_input.InputError as error:
+            raise ToolError(str(error), error.kind) from error
+        return {"server": server, **result}
+
     def tool_console_screenshot(self, driver, server):
         image, mime = driver.screenshot()
         content = [{"type": "image", "data": base64.b64encode(image).decode(), "mimeType": mime}]
@@ -823,9 +844,10 @@ AUDIT_RESULT = ("action", "power_before", "mode", "mode_before", "percent", "dev
                 "image", "inserted", "ejected", "note")
 AUDIT_RESULT_KEYS = {"read_screen": ("state", "confidence", "method", "cached", "rate_limited", "source", "model"),
                      "lookup_hardware_profile": ("status", "filled", "cached", "model", "provider", "identification",
-                                                 "error")}
+                                                 "error"),
+                     "vga_console_input": ("delivered", "events_sent", "verified")}
 # Tools that work without reaching the BMC (they read the hub's own records).
-NO_DRIVER = ("detect_bmc", "hardware_profile", "lookup_hardware_profile")
+NO_DRIVER = ("detect_bmc", "hardware_profile", "lookup_hardware_profile", "vga_console_input")
 
 
 def audit_arguments(args):

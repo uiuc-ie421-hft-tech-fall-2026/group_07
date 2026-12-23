@@ -2287,5 +2287,95 @@ class ServedReadinessTest(unittest.IsolatedAsyncioTestCase):
         self.assertLess(seconds, 10)
 
 
+class KeyboardInputTest(BridgeCase):
+    def request(self, **changes):
+        return {"server": TARGET["name"], "expected_host": TARGET["host"],
+                "text": "aA!", "keys": ["enter"], **changes}
+
+    async def test_native_keyboard_uses_bridge_and_releases_every_key(self):
+        bmc = await FakeBmc().start(self)
+        console = video.Console(TARGET["name"], TARGET)
+        result = await video.keyboard_action(self.request(), lambda name: console)
+        self.assertEqual(result, {"ok": True, "events_sent": 4})
+        self.assertTrue(await until(lambda: bmc.sessions[0].ended.is_set()))
+        self.assertEqual(bmc.sessions[0].credentials, credentials(1))
+        expected = b"\x37\x07\x07\x80" + b"".join(
+            video.vga_input.stroke(codes) for codes in ((4,), (225, 4), (225, 30), (40,)))
+        self.assertEqual(bmc.sessions[0].input(), expected)
+        self.assertFalse(console.admission.locked())
+
+    async def test_busy_viewer_denied_without_takeover_or_connection(self):
+        console = video.Console(TARGET["name"], TARGET)
+        original = (object(), object())
+        console.active = original
+        with self.assertRaisesRegex(video.vga_input.InputError, "already in use"):
+            await video.keyboard_action(self.request(), lambda name: console)
+        self.assertIs(console.active, original)
+        self.assertFalse(self.logins)
+
+    async def test_access_and_identity_checked_before_connection(self):
+        read_only = video.Console(TARGET["name"], {**TARGET, "access": "read"})
+        with self.assertRaisesRegex(video.vga_input.InputError, "control access"):
+            await video.keyboard_action(self.request(), lambda name: read_only)
+        console = video.Console(TARGET["name"], {**TARGET, "host": "127.0.0.2"})
+        with self.assertRaisesRegex(video.vga_input.InputError, "changed"):
+            await video.keyboard_action(self.request(), lambda name: console)
+        self.assertFalse(self.logins)
+
+    async def test_endpoint_drift_mid_sequence_stops_remaining_input(self):
+        bmc = await FakeBmc().start(self)
+        console = video.Console(TARGET["name"], TARGET)
+        selected = [console]
+        action = self.launch(video.keyboard_action(self.request(text="a" * 40, keys=[]),
+                                                   lambda name: selected[0]))
+        self.assertTrue(await until(lambda: bmc.ready(0)))
+        selected[0] = video.Console(TARGET["name"], {**TARGET, "host": "127.0.0.2"})
+        with self.assertRaises(video.vga_input.InputError):
+            await action
+        self.assertFalse(console.admission.locked())
+        self.assertLess(len(bmc.sessions[0].input()), 40 * 36)
+
+    async def test_private_socket_rejects_nonroot_peer(self):
+        class Writer:
+            def __init__(self):
+                self.result = b""
+            def get_extra_info(self, name):
+                return types.SimpleNamespace(getsockopt=lambda *args: struct.pack("3i", 77, 1000, 1000))
+            def write(self, data):
+                self.result += data
+            async def drain(self):
+                pass
+            def close(self):
+                pass
+            async def wait_closed(self):
+                pass
+
+        writer = Writer()
+        with patch.object(video.socket, "SO_PEERCRED", 17, create=True):
+            await video.keyboard_connection(None, writer, lambda name: self.fail("resolved unauthorized peer"))
+        response = json.loads(writer.result)
+        self.assertEqual(response["kind"], "denied")
+        self.assertFalse(response["ok"])
+
+    async def test_interrupted_peer_has_explicit_pending_release(self):
+        peer = video.vga_input.KeyboardPeer([(225, 4)], lambda: None, pause=0)
+        frames = peer.__aiter__()
+        await anext(frames)
+        self.assertEqual(await anext(frames), video.vga_input.packet(225, True) +
+                         video.vga_input.packet(4, True))
+        await frames.aclose()
+        self.assertEqual(peer.release_pending(), video.vga_input.packet(4, False) +
+                         video.vga_input.packet(225, False))
+        self.assertEqual(peer.release_pending(), b"")
+
+    async def test_invalid_text_rejected_before_any_connection(self):
+        console = video.Console(TARGET["name"], TARGET)
+        for text, keys in (("bad\n", []), ("é", []), ("a" * 257, []), ("", []), ("", ["raw"])):
+            with self.subTest(text_length=len(text), keys=keys):
+                with self.assertRaises(video.vga_input.InputError):
+                    await video.keyboard_action(self.request(text=text, keys=keys), lambda name: console)
+        self.assertFalse(self.logins)
+
+
 if __name__ == "__main__":
     unittest.main()

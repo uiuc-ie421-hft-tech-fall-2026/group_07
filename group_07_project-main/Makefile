@@ -159,7 +159,7 @@ test-thermal-tuning:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_thermal_tuning test_thermal_experiment
 
 test-bmc-mcp:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp test_bmc_fallbacks test_bmc_vmedia test_x10_aten_web test_ddns_inventory
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp test_bmc_fallbacks test_bmc_vmedia test_x10_aten_web test_ddns_inventory test_kcs_ssdp_inventory
 
 test-bmc-video:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_video
@@ -323,7 +323,7 @@ test-bios-optimize:
 .PHONY: test-experiment
 test: test-experiment
 test-experiment: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment test_experiment_orchestrator test_experiment_report_api test_experiment_variance
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment test_experiment_orchestrator test_experiment_report_api test_experiment_variance test_analyze_experiment_variance
 
 # Uplink failover (S5) and NET02 role separation: rules with fake commands plus, as root,
 # real traffic between disposable network namespaces.

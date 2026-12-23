@@ -370,6 +370,11 @@ class UsbGadgetScriptTest(unittest.TestCase):
             shim.write_text("""#!/bin/bash
 set -euo pipefail
 path="${!#}"
+# Model a kernel refusal independently of the test runner's UID (including root).
+if [[ -n "${CONFIGFS_FIXTURE_FAIL_RMDIR:-}" && "$path" == "$CONFIGFS_FIXTURE_FAIL_RMDIR" ]]; then
+    echo "configfs fixture: injected rmdir failure for $path" >&2
+    exit 1
+fi
 if [[ "$path" == functions/mass_storage.usb0 ]]; then
     if compgen -G "$path/lun.[1-9]*" >/dev/null; then
         echo "configfs fixture: additional LUNs must be removed first" >&2
@@ -467,12 +472,13 @@ exec /usr/bin/rmdir "$@"
         first = self.run_gadget(USB_GADGET_STORAGE_PROFILE="dual", **env)
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         function = self.gadgets / "pikvm" / "functions/mass_storage.usb0"
-        subprocess.run(["chmod", "-R", "a-w", str(function)], check=True)
-        try:
-            second = self.run_gadget(USB_GADGET_STORAGE_PROFILE="dual", **env)
-        finally:
-            subprocess.run(["chmod", "-R", "u+w", str(function)], check=True)
+        # chmod a-w does not prevent removal by root. Inject a configfs-like
+        # refusal of the additional LUN removal instead, for every runner UID.
+        second = self.run_gadget(USB_GADGET_STORAGE_PROFILE="dual", **env,
+                                 CONFIGFS_FIXTURE_FAIL_RMDIR="functions/mass_storage.usb0/lun.1")
         self.assertNotEqual(second.returncode, 0)
+        self.assertIn("configfs fixture: injected rmdir failure for functions/mass_storage.usb0/lun.1",
+                      second.stderr)
         self.assertNotIn("configured successfully", second.stdout)
         self.assertTrue((function / "lun.1").is_dir())
         self.assertEqual((function / "lun.1/ro").read_text(), "1\n")

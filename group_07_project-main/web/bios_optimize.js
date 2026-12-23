@@ -102,7 +102,10 @@
   if (typeof document === "undefined" || !document.addEventListener) return;
 
   const $ = (id) => document.getElementById(id);
-  const state = { data: null, settings: null, preview: null, recordInputs: {}, timer: null };
+  // `settings` and `preview` hold what is on screen and the server (and profile) it belongs to; actions
+  // post those, never whatever the dropdowns say now. The generations drop replies for a left selection.
+  const state = { data: null, settings: null, preview: null, recordInputs: {}, timer: null,
+    serverGen: 0, readGen: 0, previewGen: 0 };
 
   function el(tag, text, className) {
     const node = document.createElement(tag);
@@ -167,6 +170,7 @@
       (s.redfish_detected ? " (Redfish)" : s.record ? " (recorded)" : ""))));
     if (previous) server.value = previous;
     if (!server.value && state.data.servers && state.data.servers.length) server.value = state.data.servers[0].name;
+    if (previous && server.value !== previous) serverChanged();  // the selected server is gone
     const profile = $("bios-profile");
     if (!profile.children.length) {
       profile.replaceChildren(...Object.entries(state.data.profiles || {}).map(([key, p]) => option(key, p.label)));
@@ -197,8 +201,40 @@
     }
   }
 
-  function renderSettings(settings) {
-    state.settings = settings;
+  function clearPreview() {
+    state.previewGen += 1;
+    state.preview = null;
+    $("bios-plan-summary").textContent = "Compare a server with a profile to see what would change.";
+    $("bios-plan-warnings").replaceChildren();
+    $("bios-plan-body").replaceChildren();
+    $("bios-plan-steps").replaceChildren();
+    $("bios-plan-steps").hidden = true;
+    $("bios-propose").disabled = true;
+    $("bios-propose-status").textContent = "";
+  }
+
+  function serverChanged() {
+    state.serverGen += 1;
+    state.readGen += 1;
+    state.settings = null;
+    state.recordInputs = {};
+    $("bios-source").textContent = "Pick a server and read its settings.";
+    $("bios-settings-body").replaceChildren();
+    $("bios-record-body").replaceChildren();
+    $("bios-record-version").value = "";
+    $("bios-record-note").value = "";
+    $("bios-record-status").textContent = "";
+    clearPreview();
+    showError(null);
+  }
+
+  function profileChanged() {
+    renderProfileAbout();
+    clearPreview();
+  }
+
+  function renderSettings(settings, server) {
+    state.settings = { server, data: settings };
     $("bios-source").textContent = sourceLine(settings);
     const body = $("bios-settings-body");
     body.replaceChildren();
@@ -213,8 +249,8 @@
     renderRecordForm(settings.record);
   }
 
-  function renderPreview(plan) {
-    state.preview = plan;
+  function renderPreview(plan, server, profile) {
+    state.preview = { server, profile };
     $("bios-plan-summary").textContent = summaryLine(plan);
     const warnings = $("bios-plan-warnings");
     warnings.replaceChildren(...(plan.warnings || []).map((w) => {
@@ -341,11 +377,15 @@
 
   async function readSettings() {
     const server = $("bios-server").value;
+    const gen = ++state.readGen;
     $("bios-source").textContent = `Reading ${server}…`;
     try {
-      renderSettings(await api(`bios/servers/${encodeURIComponent(server)}/settings`));
+      const settings = await api(`bios/servers/${encodeURIComponent(server)}/settings`);
+      if (gen !== state.readGen) return;
+      renderSettings(settings, server);
       showError(null);
     } catch (error) {
+      if (gen !== state.readGen) return;
       $("bios-source").textContent = "";
       showError(error);
     }
@@ -353,49 +393,64 @@
 
   async function preview() {
     const server = $("bios-server").value;
+    const profile = $("bios-profile").value;
+    clearPreview();
+    const gen = state.previewGen;
     $("bios-plan-summary").textContent = `Comparing ${server}…`;
     try {
-      renderPreview((await api(`bios/servers/${encodeURIComponent(server)}/preview`,
-        { method: "POST", body: { profile: $("bios-profile").value } })).plan);
+      const { plan } = await api(`bios/servers/${encodeURIComponent(server)}/preview`,
+        { method: "POST", body: { profile } });
+      if (gen !== state.previewGen) return;
+      renderPreview(plan, server, profile);
       showError(null);
     } catch (error) {
+      if (gen !== state.previewGen) return;
       $("bios-plan-summary").textContent = "";
       showError(error);
     }
   }
 
   async function propose() {
+    const shown = state.preview;
+    if (!shown) return;
     const button = $("bios-propose");
     button.disabled = true;
     try {
       const { plan } = await api("bios/plans", { method: "POST",
-        body: { server: $("bios-server").value, profile: $("bios-profile").value } });
-      $("bios-propose-status").textContent = plan.state === "blocked" ? plan.detail
-        : `Plan ${plan.id} is waiting for an admin's approval on the Hub page.`;
-      showError(null);
+        body: { server: shown.server, profile: shown.profile } });
+      if (state.preview === shown) {
+        $("bios-propose-status").textContent = plan.state === "blocked" ? plan.detail
+          : `Plan ${plan.id} is waiting for an admin's approval on the Hub page.`;
+        showError(null);
+      }
     } catch (error) {
-      showError(error);
-      button.disabled = false;
+      if (state.preview === shown) {
+        showError(error);
+        button.disabled = false;
+      }
     }
     await load();
   }
 
   async function saveRecord() {
+    const server = state.settings && state.settings.server;
+    const gen = state.serverGen;
     const values = {};
     for (const [key, select] of Object.entries(state.recordInputs)) values[key] = select.value;
     const body = recordPayload(values, $("bios-record-version").value, $("bios-record-note").value);
-    if (!Object.keys(body.settings).length) {
-      $("bios-record-status").textContent = "Pick at least one value you saw in BIOS setup.";
+    if (!server || !Object.keys(body.settings).length) {
+      $("bios-record-status").textContent = server ? "Pick at least one value you saw in BIOS setup."
+        : "Read this server's settings first, then pick the values you saw.";
       return;
     }
     try {
-      const { record } = await api(`bios/servers/${encodeURIComponent($("bios-server").value)}/record`,
-        { method: "POST", body });
+      const { record } = await api(`bios/servers/${encodeURIComponent(server)}/record`, { method: "POST", body });
+      if (gen !== state.serverGen) return;
       $("bios-record-status").textContent = `Saved record ${record.id} (${Object.keys(record.settings).length} settings).`;
       showError(null);
       await readSettings();
     } catch (error) {
-      showError(error);
+      if (gen === state.serverGen) showError(error);
     }
   }
 
@@ -416,7 +471,8 @@
     $("bios-preview").addEventListener("click", preview);
     $("bios-propose").addEventListener("click", propose);
     $("bios-record-save").addEventListener("click", saveRecord);
-    $("bios-profile").addEventListener("change", renderProfileAbout);
+    $("bios-server").addEventListener("change", serverChanged);
+    $("bios-profile").addEventListener("change", profileChanged);
     await load();
   });
 })(typeof window !== "undefined" ? window : globalThis);

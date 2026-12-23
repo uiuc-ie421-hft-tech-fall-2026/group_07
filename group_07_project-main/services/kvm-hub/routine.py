@@ -337,7 +337,9 @@ class Sweep:
             else:
                 carried = ()
             for fid, finding in previous_findings.items():
-                if finding.get("server") == name and fid not in findings and finding.get("kind") in carried:
+                if finding.get("server") != name or fid in findings:
+                    continue
+                if finding.get("kind") in carried or self._unread(finding, entry.get("unread")):
                     findings[fid] = dict(finding, unconfirmed=True)
             if sel is not None and self._full(sel, threshold):
                 archive = self._archive(name, sel, started)
@@ -443,6 +445,20 @@ class Sweep:
         entry["attention"] = [item for item in overview.get("attention") or [] if isinstance(item, str)]
         if sensors.get("error"):
             entry["attention"].append("sensors unreadable: " + short(sensors["error"]))
+        # Which part of the overview each attention line came from, and which parts went unread, so a
+        # finding is not reported cleared by a sweep that never looked.
+        pcie = overview.get("pcie") if isinstance(overview.get("pcie"), dict) else {}
+        reported = {"chassis": {key.replace("_", " ") for key, value in chassis.items() if value},
+                    "sensors": {f"{s.get('name')} is {s.get('status')}" for s in sensors.get("problems") or []},
+                    "pcie": set(pcie.get("attention") or [])}
+        entry["sections"] = {item: {section for section, items in reported.items() if item in items}
+                             for item in entry["attention"]}
+        entry["unread"] = set()
+        if sensors.get("error"):
+            entry["unread"].add("sensors")
+        # pcie.py reports a source it could not read as a note, not as an error.
+        if pcie.get("error") or any("unavailable:" in str(note) for note in pcie.get("notes") or []):
+            entry["unread"].add("pcie")
         entry["sensor_count"] = sensors.get("count")
         entry["hottest"] = sensors.get("hottest")
         try:
@@ -456,6 +472,16 @@ class Sweep:
                         "percent": percent(log.get("percent_used")), "overflow": log.get("overflow") is True,
                         "last_add_time": log.get("last_add_time"), "events": events}
         return entry
+
+    @staticmethod
+    def _unread(finding, unread):
+        """Whether every part of the overview that reported this attention finding went unread."""
+        if finding.get("kind") != "attention" or not unread:
+            return False
+        sections = finding.get("sections")
+        if sections is None:   # filed before sections were recorded: tell by the wording
+            sections = ["pcie" if ": PCIe " in finding.get("text", "") else "sensors"]
+        return bool(sections) and set(sections) <= unread
 
     @staticmethod
     def _full(sel, threshold):
@@ -472,13 +498,16 @@ class Sweep:
             return found
         if entry.get("power") == "off":
             add("power-off", "warn", f"{name} is powered off", "power")
-        keys = set()
+        keys = {}
         for item in entry.get("attention") or []:
             key = attention_key(item)
+            sections = entry["sections"].get(item) or set()
             if key in keys:
+                keys[key]["sections"] = sorted(sections.union(keys[key]["sections"]))
                 continue
-            keys.add(key)
             add(f"attention:{key}", "fault" if FAULT_WORDS.search(item) else "warn", f"{name}: {item}", "attention")
+            keys[key] = found[-1]
+            keys[key]["sections"] = sorted(sections)
         sel = entry.get("sel")
         if sel is None:
             return found

@@ -1,9 +1,12 @@
 """Reviewed DMI snapshot import, persistence, and validation."""
 
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import resource
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -179,6 +182,49 @@ class InventoryApiTest(unittest.TestCase):
                 handle.write(json.dumps({**snapshot, "machine_id": "target-02"}) + "\n")
             machines = json.loads(server.request("/api/inventory")[2])["machines"]
             self.assertEqual(sorted(machine["machine_id"] for machine in machines), ["target-01", "target-02"])
+
+    def test_a_failed_write_is_removed_without_touching_another_writers_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Path(directory) / "inventory.jsonl"
+            store.write_text('{"machine_id": "cut sh')  # a crash left half a line
+            server = ServerFixture(extra_env={"KVM_INVENTORY_PATH": str(store)})
+            server.preexec_fn = lambda: signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            server.start()
+            self.addCleanup(server.stop)
+
+            def post(machine):
+                return server.request("/api/inventory/manual", "POST", {
+                    "machine_id": machine, "source": "linux_dmi",
+                    "observed_at": "2026-11-15T12:00:00Z", "status": "observed",
+                    "system": {}, "board": {}, "bios": {}})[0]
+
+            def limit_file_size(size):
+                resource.prlimit(server.proc.pid, resource.RLIMIT_FSIZE, (size, resource.RLIM_INFINITY))
+
+            def machines():
+                body = server.request("/api/inventory")[2]
+                return [machine["machine_id"] for machine in json.loads(body)["machines"]]
+
+            self.assertEqual(post("target-01"), 201)
+            before = store.read_bytes()
+            limit_file_size(len(before) + 100)  # the volume fills part way through the next record
+            self.assertEqual(post("target-02"), 503)
+            self.assertEqual(store.read_bytes(), before)
+            limit_file_size(resource.RLIM_INFINITY)
+            self.assertEqual(post("target-03"), 201)
+            self.assertEqual(machines(), ["target-01", "target-03"])
+
+            # A rescue importer holds this lock while it appends. The server does not wait for it, and
+            # does not truncate a failed record while the importer may be writing.
+            with store.open("rb") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                before = store.read_bytes()
+                limit_file_size(len(before) + 100)
+                self.assertEqual(post("target-04"), 503)
+                self.assertEqual(len(store.read_bytes()), len(before) + 100)
+                limit_file_size(resource.RLIM_INFINITY)
+                self.assertEqual(post("target-05"), 201)
+            self.assertEqual(machines(), ["target-01", "target-03", "target-05"])
 
 
 if __name__ == "__main__":

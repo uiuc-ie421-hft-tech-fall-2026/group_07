@@ -5,7 +5,7 @@
     <title>Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <script src="ui_prefs.js?v=rack1"></script>
-    <link rel="stylesheet" href="styles.css?v=rack1" />
+    <link rel="stylesheet" href="styles.css?v=rack2" />
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <link rel="stylesheet" href="dashboard.css?v=dash4" />
     <script src="poll.js?v=snap2" defer></script>
@@ -18,7 +18,7 @@
     <script src="console_status.js?v=vitals1" defer></script>
     <script src="server_vitals.js?v=vitals2" defer></script>
     <script src="telemetry_graphs.js?v=telem1" defer></script>
-    <script src="overview.js?v=vitals1" defer></script>
+    <script src="overview.js?v=history1" defer></script>
     <script src="playbook.js" defer></script>
     <script src="diagnostic_run_ui.js" defer></script>
     <script src="power_controls.js" defer></script>
@@ -37,11 +37,11 @@
     <script src="iscsi_luns.js" defer></script>
     <script src="inventory_ui.js" defer></script>
     <script src="servers.js?v=vitals1" defer></script>
-    <script src="rack.js?v=rack1" defer></script>
+    <script src="rack.js?v=rack3" defer></script>
     <script src="dashboard.js?v=dash4" defer></script>
     <script src="ai_banner.js?v=psu1" defer></script>
     <script src="console_frames.js?v=snap2" defer></script>
-    <script src="app.js?v=rack1" defer></script>
+    <script src="app.js?v=rack2" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -273,11 +273,13 @@
             </section>
 
             <section id="overview-history-section" class="panel-section" data-panel-tab="overview" hidden>
-              <div class="section-title">
-                <h3>Telemetry history</h3>
-                <span id="overview-history-meta" class="section-meta">last 24 hours</span>
+              <div id="overview-history-content" hidden>
+                <div class="section-title">
+                  <h3>Telemetry history</h3>
+                  <span id="overview-history-meta" class="section-meta">last 24 hours</span>
+                </div>
+                <div id="overview-history-body" class="telemetry-body"></div>
               </div>
-              <div id="overview-history-body" class="telemetry-body"></div>
             </section>
 
             <section class="panel-section" data-panel-tab="overview">
