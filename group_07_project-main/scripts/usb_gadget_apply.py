@@ -343,7 +343,9 @@ def _rollback(root, config, udc, old_links, bound_udc, made_ncm, restart):
                 link.unlink()
         stage = "rollback_restore_links"
         for name, target in old_links.items():
-            (config / name).symlink_to(target)
+            # ConfigFS reads a link back relative to its folder but resolves a new
+            # target against the working directory, so rebuild the function path.
+            (config / name).symlink_to(root / "functions" / Path(target).name)
         stage = "rollback_bind"
         udc.write_text(bound_udc)
         stage = "rollback_remove_created_ncm"
