@@ -334,6 +334,8 @@ class ExperimentOrchestrator:
         self.stale_telemetry_s = stale_telemetry_s
         self.path = Path(state_dir) / STATE_FILE
         self.lock = threading.Lock()
+        # Serialises read-then-write sequences on the netboot menu. Never taken while holding self.lock.
+        self.netboot_lock = threading.Lock()
         self._stop = threading.Event()
         self.state = self._load()
         hub.experiments = self  # the MCP tools (experiment_ops.py's specs) reach it through this
@@ -772,22 +774,37 @@ class ExperimentOrchestrator:
         except Exception as error:
             self._fail_boot(experiment_id, arm, index, "boot_failed", str(error), boot=boot)
             raise ExperimentError(str(error), 409) from error
+        # Abandon can arrive at any moment, so every write below first checks that this same
+        # approved step is still the current one.
+        approval = experiment["pending"].get("approval")
+
+        def current():
+            return self._boot_current(experiment_id, arm, index, approval)
+
         # 1. Arm the netboot menu, remembering what was selected before.
-        try:
-            boot["previous"] = self.netboot.current()
-            self.netboot.select(experiment["image"])
-            boot["netboot_armed"] = True
-            boot["actions"]["netboot"] = {"ok": True, "image": experiment["image"],
-                                          "previous": boot["previous"]}
-        except Exception as error:
-            boot["actions"]["netboot"] = {"ok": False, "error": str(error)[:300]}
+        failure = None
+        with self.netboot_lock:
+            try:
+                previous = self.netboot.current()
+                if current():
+                    self.netboot.select(experiment["image"])
+                    boot["netboot_armed"] = True
+                    # Recorded even if the experiment was just abandoned: the rollback needs it.
+                    boot["previous"] = self._arm_netboot_record(experiment_id, experiment["image"], previous)
+                    boot["actions"]["netboot"] = {"ok": True, "image": experiment["image"],
+                                                  "previous": boot["previous"]}
+            except Exception as error:
+                failure = error
+        if failure is not None:
+            boot["actions"]["netboot"] = {"ok": False, "error": str(failure)[:300]}
             self._save_boot(experiment_id, boot)
-            reason = f"the netboot menu was not armed: {error}"
+            reason = f"the netboot menu was not armed: {failure}"
             self._fail_boot(experiment_id, arm, index, "boot_failed", reason, boot=boot)
-            raise ExperimentError(reason, 409) from error
-        self._arm_netboot_record(experiment_id, experiment["image"], boot["previous"])
+            raise ExperimentError(reason, 409) from failure
         self._save_boot(experiment_id, boot)
         # 2. The one-time network boot. A failure here still has time to put the menu back.
+        if not current():
+            self._stop_boot(experiment, arm, index, boot, caller)
         try:
             result, _ = self.hub.call("set_boot_device", {"server": server, "device": "pxe"}, caller=caller)
             boot["actions"]["boot_device"] = {"ok": True, "result": result}
@@ -807,6 +824,9 @@ class ExperimentOrchestrator:
             self._save_boot(experiment_id, boot)
             self._fail_boot(experiment_id, arm, index, "boot_failed", str(error), boot=boot)
             raise ExperimentError(str(error), 409) from error
+        # The last check, after the slow power read: only the call itself is left unguarded.
+        if not current():
+            self._stop_boot(experiment, arm, index, boot, caller)
         try:
             result, _ = self.hub.call("power", {"server": server, "action": action}, caller=caller)
             boot["actions"]["power"] = {"ok": True, "action": action, "result": result}
@@ -827,23 +847,67 @@ class ExperimentOrchestrator:
         with self.lock:
             experiment = self._experiment(experiment_id)
             pending = experiment.get("pending")
-            if not pending or pending.get("stage") != "executing":
-                raise ExperimentError("the experiment moved on while booting; the machine booted regardless",
-                                      409)
-            pending.update(stage="in-flight", booted_at=now, deadline=deadline)
-            self._log(experiment, "booted", f"{arm} run {index} powered into the bench ({action})")
-            self._save()
+            booted = bool(pending) and pending.get("stage") == "executing"
+            if booted:
+                pending.update(stage="in-flight", booted_at=now, deadline=deadline)
+                self._log(experiment, "booted", f"{arm} run {index} powered into the bench ({action})")
+                self._save()
+        if not booted:
+            self.agents.record_alert(
+                f"Experiment {experiment_id} was abandoned while its power action was being sent: {server} "
+                f"was still powered ({action}); check it.", experiment.get("conversation"))
+            raise ExperimentError("the experiment moved on while booting; the machine booted regardless", 409)
         self._audit("experiment_booted", caller["name"], experiment=experiment_id, arm=arm, run=index,
                     action=action)
         return {"experiment": experiment_id, "arm": arm, "run": index, "state": "in-flight",
                 "power_action": action, "deadline": deadline, "deadline_in_s": int(deadline - now)}
 
-    def _arm_netboot_record(self, experiment_id, image, previous):
+    def _boot_current(self, experiment_id, arm, index, approval):
+        """Whether the approved boot step being executed is still the experiment's current step."""
         with self.lock:
             experiment = self._experiment(experiment_id)
+            pending = experiment.get("pending") or {}
+            return (experiment["state"] not in FINAL_STATES and pending.get("kind") == "boot"
+                    and pending.get("arm") == arm and pending.get("run") == index
+                    and pending.get("stage") == "executing" and pending.get("approval") == approval)
+
+    def _stop_boot(self, experiment, arm, index, boot, caller):
+        """End a boot whose step is no longer current: undo what it wrote, send no power. Raises."""
+        experiment_id = experiment["id"]
+        self._rollback_boot(experiment, boot, caller)
+        with self.lock:
+            stored = self._experiment(experiment_id)
+            for attempt in stored["attempts"]:
+                if attempt.get("arm") == arm and attempt.get("index") == index and attempt["outcome"] == "abandoned":
+                    attempt["boot"] = copy(boot)
+            self._log(stored, "boot-stopped", f"{arm} run {index} stopped before power; rolled back")
+            self._save()
+        override = boot["rollback"].get("boot_device")
+        if override and not override["ok"]:
+            self.agents.record_alert(
+                f"Experiment {experiment_id} was abandoned during its boot, but the one-time network boot on "
+                f"{experiment['server']} could not be cleared ({override['error']}); check it.",
+                experiment.get("conversation"))
+        self._audit("experiment_boot_stopped", "experiments", ok=False, experiment=experiment_id, arm=arm,
+                    run=index)
+        raise ExperimentError("the experiment was abandoned during the boot; no power action was sent", 409)
+
+    def _arm_netboot_record(self, experiment_id, image, previous):
+        """Record what was armed; returns the selection to restore later. When the menu still held the
+        image of an arming that was never restored (this experiment's or another's), that record's
+        previous selection is inherited, so a bench image is never "restored" as the default."""
+        with self.lock:
+            experiment = self._experiment(experiment_id)
+            for other in self.state["experiments"]:
+                record = other.get("netboot")
+                if record and record.get("active") and record.get("image") == previous:
+                    previous = record.get("previous")
+                    record["active"] = False
+                    record["restored"] = {"ok": True, "superseded_by": experiment_id}
             experiment["netboot"] = {"image": image, "previous": previous, "armed_at": self.clock(),
                                      "active": True, "restored": None, "alerted": False}
             self._save()
+        return previous
 
     def _rollback_boot(self, experiment, boot, caller, clear_override=True):
         """Undo what a failed boot changed, best-effort, every outcome reported. Restoring the netboot
@@ -859,48 +923,57 @@ class ExperimentOrchestrator:
             restored = self._restore_netboot(experiment["id"])
             boot["rollback"]["netboot"] = restored
 
-    def _restore_netboot(self, experiment_id):
+    def _restore_netboot(self, experiment_id, retry=False):
         """Put the netboot selection back after a run's arming window: report arrival, abort, or the
-        window passing. Best-effort, honest about every failure; never raises. Returns the record."""
-        with self.lock:
-            experiment = self._experiment(experiment_id)
-            netboot = experiment.get("netboot")
-            if not netboot or not netboot.get("active"):
-                return {"ok": True, "note": "nothing armed"}
-            netboot = copy(netboot)
-        try:
-            if netboot.get("previous"):
-                self.netboot.select(netboot["previous"])
-                record = {"ok": True, "selection": netboot["previous"]}
-            else:
-                # No previous selection: restoring means clearing back to the local-disk default,
-                # not reselecting anything. Before the clear operation existed this was the honest
-                # failure the record described; now it is one POST.
-                self.netboot.clear()
-                record = {"ok": True, "selection": None, "cleared": True}
-        except Exception as error:
-            record = {"ok": False, "error": str(error)[:300]}
-        with self.lock:
-            experiment = self._experiment(experiment_id)
-            current_record = experiment.get("netboot")
-            if current_record and current_record.get("active") \
-                    and current_record.get("armed_at") == netboot.get("armed_at"):
-                current_record["restored"] = record
-                if record["ok"]:
-                    current_record["active"] = False
-                self._save()
-        if not record["ok"] and not netboot.get("alerted"):
+        window passing. Best-effort, honest about every failure; never raises. Returns the record.
+
+        A retry (a leftover arming, or one whose restore already failed) is late enough that someone
+        may have chosen something else since: it writes only if the menu still holds this experiment's
+        bench image and no experiment has armed it afterwards."""
+        with self.netboot_lock:
+            with self.lock:
+                experiment = self._experiment(experiment_id)
+                netboot = experiment.get("netboot")
+                if not netboot or not netboot.get("active"):
+                    return {"ok": True, "note": "nothing armed"}
+                netboot = copy(netboot)
+                retry = retry or (netboot.get("restored") or {}).get("ok") is False
+                armed_since = any((other.get("netboot") or {}).get("armed_at", 0) > netboot.get("armed_at", 0)
+                                  for other in self.state["experiments"])
+            try:
+                if retry and armed_since:
+                    record = {"ok": True, "left_alone": True,
+                              "note": "another experiment armed the menu since, so it was not changed"}
+                elif retry and self.netboot.current() != netboot["image"]:
+                    record = {"ok": True, "left_alone": True,
+                              "note": "the menu no longer held this experiment's bench image, so it was not changed"}
+                elif netboot.get("previous"):
+                    self.netboot.select(netboot["previous"])
+                    record = {"ok": True, "selection": netboot["previous"]}
+                else:
+                    # No previous selection: restoring means clearing back to the local-disk default,
+                    # not reselecting anything.
+                    self.netboot.clear()
+                    record = {"ok": True, "selection": None, "cleared": True}
+            except Exception as error:
+                record = {"ok": False, "error": str(error)[:300]}
             with self.lock:
                 experiment = self._experiment(experiment_id)
                 current_record = experiment.get("netboot")
-                if current_record and current_record.get("armed_at") == netboot.get("armed_at"):
-                    current_record["alerted"] = True
+                alert = False
+                if current_record and current_record.get("active") \
+                        and current_record.get("armed_at") == netboot.get("armed_at"):
+                    current_record["restored"] = record
+                    if record["ok"]:
+                        current_record["active"] = False
+                    elif not current_record.get("alerted"):
+                        current_record["alerted"] = alert = True
                     self._save()
+        if alert:
             self.agents.record_alert(
-                f"Experiment {experiment_id}: the netboot menu still defaults to the bench image "
-                f"{netboot['image']} ({record['error']}); anything netbooting gets the bench until a "
-                "different image is selected in the console — there is no API to restore the "
-                "local-disk default (deleting the bench image also clears it).")
+                f"Experiment {experiment_id}: the netboot menu may still default to the bench image "
+                f"{netboot['image']} ({record['error']}); anything netbooting would get the bench. The hub "
+                "keeps retrying; you can also select another image or clear the selection in the console.")
         return record
 
     def _fail_boot(self, experiment_id, arm, index, outcome, reason, approval=None, boot=None):
@@ -1247,7 +1320,8 @@ class ExperimentOrchestrator:
             in_window = pending.get("kind") == "boot" and pending.get("stage") == "in-flight" \
                 and now < armed_at + self.boot_window_s
             if not in_window:
-                self._restore_netboot(experiment_id)
+                # With no boot pending, this is an arming some earlier step left behind.
+                self._restore_netboot(experiment_id, retry=pending.get("kind") != "boot")
         if not snapshot.get("pending") and snapshot["state"] not in FINAL_STATES:
             self._advance(experiment_id)
 
@@ -1291,6 +1365,11 @@ class ExperimentOrchestrator:
         self._expire()
         with self.lock:
             ids = [item["id"] for item in self.state["experiments"] if item["state"] not in FINAL_STATES]
+            # A finished experiment can still own the menu: its restore failed, or the hub restarted.
+            leftover = [item["id"] for item in self.state["experiments"]
+                        if item["state"] in FINAL_STATES and (item.get("netboot") or {}).get("active")]
+        for experiment_id in leftover:
+            self._restore_netboot(experiment_id, retry=True)
         for experiment_id in ids:
             try:
                 self._poll_experiment(experiment_id)

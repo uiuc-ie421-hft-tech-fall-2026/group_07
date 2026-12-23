@@ -54,6 +54,12 @@ re-boots on its own. You read what happened, then retry the step or abandon the 
 no automatic retry anywhere in the loop, because after something went wrong the honest question is
 whether trying again even makes sense.
 
+Abandoning while a boot step is running stops it before its next write and undoes what it had
+written. A power action already being sent cannot be recalled; the hub raises an alert if that
+happens. The one thing the hub does retry by itself is putting the netboot selection back, also for
+abandoned experiments and after a restart. It changes nothing if the menu no longer holds that
+experiment's bench image.
+
 ## The first experiment on a machine: no-op variance
 
 Before any real change batch, run the control experiment: choose **None — measure the variance**.

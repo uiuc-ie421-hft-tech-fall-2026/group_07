@@ -588,6 +588,147 @@ class PersistenceTest(OrchestratorCase):
         self.assertEqual(self.netboot.selected, "debian-installer")
 
 
+class AbandonTest(OrchestratorCase):
+    """Abandon can arrive at any moment of the boot step; the hub-wide menu must end restored."""
+
+    def abandon_when(self, obj, name, matches, after=True):
+        """Abandon the experiment around the first matching call of obj.name."""
+        real = getattr(obj, name)
+        done = []
+
+        def wrapper(*args, **kwargs):
+            hit = not done and matches(*args)
+            if hit:
+                done.append(True)
+                if not after:
+                    self.orchestrator.abandon(self.xid, "alice")
+            result = real(*args, **kwargs)
+            if hit and after:
+                self.orchestrator.abandon(self.xid, "alice")
+            return result
+
+        setattr(obj, name, wrapper)
+
+    def boot_abandoned(self):
+        self.approve_pending(self.xid)
+        self.advance(3600)
+        experiment = self.experiment(self.xid)
+        self.assertEqual(experiment["state"], "abandoned")
+        self.assertEqual(self.netboot.selected, "debian-installer")
+        self.assertFalse((experiment["netboot"] or {}).get("active"))
+        return experiment
+
+    def test_abandon_before_the_menu_is_armed_writes_nothing(self):
+        self.xid = self.create()["id"]
+        # The first power read comes before anything is written.
+        self.abandon_when(self.driver, "power_state", lambda: True)
+        self.boot_abandoned()
+        self.assertEqual((self.netboot.writes, self.driver.boot_devices, self.driver.power_calls), ([], [], []))
+
+    def test_abandon_while_the_menu_is_being_armed(self):
+        for after in (False, True):
+            with self.subTest(after=after):
+                self.setUp()
+                self.xid = self.create()["id"]
+                # Abandon takes the netboot lock to restore, so it runs beside the boot step.
+                real, threads = self.netboot.select, []
+
+                def select(image):
+                    if image == "alpine-bench" and not threads:
+                        threads.append(threading.Thread(
+                            target=self.orchestrator.abandon, args=(self.xid, "alice")))
+                        if after:
+                            real(image)
+                        threads[0].start()
+                        deadline = time.monotonic() + 5
+                        while self.experiment(self.xid)["state"] != "abandoned" and time.monotonic() < deadline:
+                            time.sleep(0.01)
+                        if after:
+                            return
+                    real(image)
+
+                self.netboot.select = select
+                self.approve_pending(self.xid)
+                threads[0].join(10)
+                self.assertEqual(self.netboot.selected, "debian-installer")
+                self.assertFalse(self.experiment(self.xid)["netboot"]["active"])
+                self.assertEqual((self.driver.boot_devices, self.driver.power_calls), ([], []))
+
+    def test_abandon_while_the_boot_device_is_set_clears_it_and_sends_no_power(self):
+        self.xid = self.create()["id"]
+        self.abandon_when(self.driver, "set_boot_device", lambda device, *rest: device == "pxe")
+        self.boot_abandoned()
+        self.assertEqual([call[0] for call in self.driver.boot_devices], ["pxe", "none"])
+        self.assertEqual(self.driver.power_calls, [])
+
+    def test_abandon_during_the_last_power_read_sends_no_power(self):
+        self.xid = self.create()["id"]
+        reads = []
+        self.abandon_when(self.driver, "power_state", lambda: reads.append(1) or len(reads) == 2)
+        self.boot_abandoned()
+        self.assertEqual([call[0] for call in self.driver.boot_devices], ["pxe", "none"])
+        self.assertEqual(self.driver.power_calls, [])
+
+    def failed_abandon(self):
+        """An abandoned run whose restore could not be written: the menu still holds the bench."""
+        xid = self.create()["id"]
+        self.approve_pending(xid)
+        self.netboot.refuse_writes = True
+        self.orchestrator.abandon(xid, "alice")
+        self.netboot.refuse_writes = False
+        self.assertEqual(self.netboot.selected, "alpine-bench")
+        return xid
+
+    def alerts(self):
+        try:
+            return (self.dir / "agent" / "alerts.jsonl").read_text().count("netboot menu")
+        except OSError:
+            return 0
+
+    def test_a_failed_restore_of_an_abandoned_experiment_is_retried_after_a_restart(self):
+        xid = self.failed_abandon()
+        self.orchestrator = self.make()
+        self.orchestrator.poll_once()
+        self.assertEqual(self.netboot.selected, "debian-installer")
+        self.assertFalse(self.experiment(xid)["netboot"]["active"])
+
+    def test_retries_alert_once_and_wait_while_the_selection_cannot_be_read(self):
+        xid = self.failed_abandon()
+        real = self.netboot.current
+
+        def unreadable():
+            raise orchestration.ExperimentError("kvm-web did not answer the netboot request")
+
+        self.netboot.current = unreadable
+        writes = list(self.netboot.writes)
+        self.advance(300)
+        self.assertEqual((self.netboot.writes, self.alerts()), (writes, 1))
+        self.assertTrue(self.experiment(xid)["netboot"]["active"])
+        self.netboot.current = real
+        self.advance(30)
+        self.assertEqual(self.netboot.selected, "debian-installer")
+
+    def test_a_retry_never_overwrites_a_selection_made_since(self):
+        xid = self.failed_abandon()
+        self.netboot.images.add("memtest")
+        self.netboot.selected = "memtest"
+        self.advance(60)
+        record = self.experiment(xid)["netboot"]
+        self.assertEqual((self.netboot.selected, record["active"]), ("memtest", False))
+        self.assertIn("not changed", record["restored"]["note"])
+
+    def test_a_later_experiment_on_the_same_image_inherits_the_selection_to_restore(self):
+        first = self.failed_abandon()
+        second = self.create()["id"]
+        self.approve_pending(second)
+        self.assertEqual(self.experiment(second)["netboot"]["previous"], "debian-installer")
+        self.assertFalse(self.experiment(first)["netboot"]["active"])
+        self.advance(60)          # the older record must not disarm the newer run
+        self.assertEqual(self.netboot.selected, "alpine-bench")
+        self.orchestrator.abandon(second, "alice")
+        self.assertEqual(self.netboot.selected, "debian-installer")
+
+
 class RouteTest(OrchestratorCase):
     def test_routes_gate_roles_and_shape(self):
         status, payload = self.orchestrator.route("GET", "experiments", lambda: {}, "alice", "viewer")
