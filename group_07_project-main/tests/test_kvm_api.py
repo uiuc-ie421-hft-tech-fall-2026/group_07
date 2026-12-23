@@ -1666,6 +1666,34 @@ class StalledTargetTest(unittest.TestCase):
             time.sleep(0.02)
         self.assertIn(bytes([0, 0, 30, 0, 0, 0, 0, 0]), received)
 
+    def test_closing_a_socket_whose_release_was_dropped_releases_again(self):
+        idle = WebSocket(self.server.port, "/control")  # a second tab, sending nothing
+        self.addCleanup(idle.close)
+        typing = WebSocket(self.server.port, "/control")
+        self.addCleanup(typing.close)
+
+        def received(name, report):
+            data = b""
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and report not in data:
+                data += self.drain(name)
+                time.sleep(0.02)
+            self.assertIn(report, data)
+
+        typing.send({"type": "keyboard", "modifiers": 0, "keys": [4]})
+        received("hidg0", bytes([0, 0, 4, 0, 0, 0, 0, 0]))
+        filler = os.open(self.hid / "hidg0", os.O_WRONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, filler)
+        with self.assertRaises(BlockingIOError):
+            while True:
+                os.write(filler, b"\xff")
+        typing.send({"type": "keyboard", "modifiers": 0, "keys": []})  # the target does not take it
+        typing.send({"type": "mouse", "movementX": 3})  # handled after it, on the same socket
+        received("hidg1", bytes([0, 3, 0, 0]))
+        self.drain("hidg0")
+        typing.close()
+        received("hidg0", bytes(8))
+
 
 class InputEmulatorLinkTest(unittest.TestCase):
     """KVM_HID_UART sends framed reports to the RP2040 input emulator."""
@@ -1675,7 +1703,9 @@ class InputEmulatorLinkTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.link = Path(directory.name) / "uart"
         self.link.write_bytes(b"")
-        self.server = ServerFixture(extra_env={"KVM_HID_UART": str(self.link)}).start()
+        self.tokens = self.link.with_name("hub-tokens")
+        self.server = ServerFixture(extra_env={"KVM_HID_UART": str(self.link),
+                                               "KVM_HUB_TOKENS": str(self.tokens)}).start()
         self.addCleanup(self.server.stop)
 
     def frames(self, wanted, timeout=5):
@@ -1774,6 +1804,92 @@ class InputEmulatorLinkTest(unittest.TestCase):
         self.assertEqual(reports, [(0x01, bytes([255, 0, 255, 0, 4, 0, 0, 0])),
                                    (0x02, bytes([255, 127, 0x81, 127])),
                                    (0x02, bytes([0, 0x81, 12, 0x81]))])
+
+    def test_disk_sockets_cannot_send_input(self):
+        # An nbd token grants a disk, not the target's keyboard and mouse.
+        token = "khub_" + "a" * 43
+        self.tokens.write_text(f"disk:{hashlib.sha256(token.encode()).hexdigest()}:nbd:0\n")
+        # What Caddy forwards once the hub's /hub/nbd-auth has accepted the token.
+        proxied = ["X-KVM-NBD-Authorized: yes", f"Authorization: Bearer {token}"]
+
+        def connect(path, headers=()):
+            ws = WebSocket(self.server.port, path, headers)
+            self.addCleanup(ws.close)
+            if path == "/ws/client":
+                self.assertEqual(ws.receive(), {"cmd": "list"})
+            return ws
+
+        def try_input(ws):
+            ws.send({"type": "keyboard", "modifiers": 5, "keys": [76]})  # Ctrl+Alt+Delete
+            ws.send({"type": "mouse", "buttons": 1, "movementX": 10})
+            ws.send({"type": "mouse_abs", "x": 100, "y": 100, "buttons": 1})
+            # The pong shows that the server has read everything sent before the ping.
+            ws.sock.sendall(b"\x89\x80\0\0\0\0")
+            self.assertEqual(ws.read(2), b"\x8a\x00")
+
+        first = connect("/ws/client", proxied)
+        try_input(first)
+        try_input(connect("/ws/client"))  # reached directly, without Caddy
+        try_input(first)  # no longer the current disk client, but still connected
+
+        control = connect("/control")
+        control.send({"type": "keyboard", "modifiers": 0, "keys": [30]})
+        control.send({"type": "mouse", "buttons": 0, "movementX": 2})
+        frames = self.frames(lambda items: (0x02, bytes([0, 2, 0, 0])) in items)
+        self.assertEqual([frame for frame in frames if frame[0] in (0x01, 0x02, 0x05)],
+                         [(0x01, bytes([0, 0, 30, 0, 0, 0, 0, 0])), (0x02, bytes([0, 2, 0, 0]))])
+    KEY_DOWN = (0x01, bytes([0, 0, 4, 0, 0, 0, 0, 0]))
+    BUTTON_DOWN = (0x02, bytes([1, 0, 0, 0]))
+    RELEASE = (0x03, b"")
+
+    def tab(self):
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        return ws
+
+    def after(self, marker, wanted):
+        """The input and release frames that follow marker, once wanted is among them."""
+        frames = self.frames(lambda items: marker in items and wanted in items[items.index(marker) + 1:])
+        return [frame for frame in frames[frames.index(marker) + 1:] if frame[0] != 0x04]
+
+    def test_closing_the_socket_that_holds_input_releases_it_while_another_stays_open(self):
+        self.tab()  # a second tab, sending nothing
+        for down, message in ((self.KEY_DOWN, {"type": "keyboard", "modifiers": 0, "keys": [4]}),
+                              (self.BUTTON_DOWN, {"type": "mouse", "buttons": 1})):
+            with self.subTest(message=message["type"]):
+                holder = self.tab()
+                holder.send(message)
+                self.assertIn(down, self.frames(lambda items: down in items))
+                holder.close()
+                self.assertIn(self.RELEASE, self.after(down, self.RELEASE))
+
+    def test_closing_an_idle_socket_does_not_disturb_another_tabs_input(self):
+        idle, typing = self.tab(), self.tab()
+        # A tab that typed and let go again holds nothing either.
+        idle.send({"type": "keyboard", "modifiers": 0, "keys": [5]})
+        idle.send({"type": "keyboard", "modifiers": 0, "keys": []})
+        idle_up = (0x01, bytes(8))
+        self.assertIn(idle_up, self.frames(lambda items: idle_up in items))
+        typing.send({"type": "keyboard", "modifiers": 0, "keys": [4]})
+        self.assertIn(self.KEY_DOWN, self.frames(lambda items: self.KEY_DOWN in items))
+        idle.close()
+        time.sleep(0.5)
+        typing.send({"type": "keyboard", "modifiers": 2, "keys": [4]})
+        shifted = (0x01, bytes([2, 0, 4, 0, 0, 0, 0, 0]))
+        self.assertEqual(self.after(self.KEY_DOWN, shifted), [shifted])
+
+    def test_closing_one_holder_leaves_the_other_tabs_key_down(self):
+        typing, pointing = self.tab(), self.tab()
+        typing.send({"type": "keyboard", "modifiers": 0, "keys": [4]})
+        self.assertIn(self.KEY_DOWN, self.frames(lambda items: self.KEY_DOWN in items))
+        pointing.send({"type": "mouse", "buttons": 1})
+        self.assertIn(self.BUTTON_DOWN, self.frames(lambda items: self.BUTTON_DOWN in items))
+        pointing.close()
+        button_up = (0x02, bytes(4))
+        self.assertEqual(self.after(self.BUTTON_DOWN, button_up), [button_up])
+        # The key's own tab is now the only one left, and closing it releases everything.
+        typing.close()
+        self.assertEqual(self.after(button_up, self.RELEASE), [self.RELEASE])
 
 
 class InputEmulatorSlowActionTest(unittest.TestCase):
@@ -2169,6 +2285,26 @@ class InputEmulatorStatusTest(unittest.TestCase):
         frames = self.received
         self.assertFalse(any(kind in input_types for kind, _ in frames[release_index + 1:]))
         self.assertEqual(self.frame_count(absolute), accepted)
+
+    def test_closing_the_pointer_tab_lifts_its_button_and_keeps_another_tabs_key(self):
+        typing = WebSocket(self.server.port, "/control")
+        self.addCleanup(typing.close)
+        pointing = WebSocket(self.server.port, "/control")
+        self.addCleanup(pointing.close)
+        absolute = pico_firmware.MOUSE_ABSOLUTE
+        self.emulator_says(1, pico_firmware.STATUS_USB | pico_firmware.STATUS_HUB |
+                           pico_firmware.STATUS_ABSOLUTE)
+        self.wait_for(lambda value: value["emulator"] is not None and value["emulator"]["sequence"] == 1)
+        typing.send({"type": "keyboard", "modifiers": 0, "keys": [4]})
+        self.hub_frames(lambda items: any(kind == pico_firmware.KEYBOARD for kind, _ in items))
+        pointing.send({"type": "mouse_abs", "x": 100, "y": 200, "buttons": 1})
+        self.hub_frames(lambda items: self.frame_count(absolute) >= 1)
+        releases = self.frame_count(pico_firmware.RELEASE_ALL)
+        pointing.close()
+        frames = self.hub_frames(lambda items: self.frame_count(absolute) >= 2, timeout=1)
+        self.assertEqual([payload for kind, payload in frames if kind == absolute],
+                         [bytes([1, 100, 0, 200, 0, 0]), bytes([0, 100, 0, 200, 0, 0])])
+        self.assertEqual(self.frame_count(pico_firmware.RELEASE_ALL), releases)
 
 
 if __name__ == "__main__":
