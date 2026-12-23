@@ -1,10 +1,10 @@
 # Specific agent instructions · 19 December 2026 UTC
 
-[Choose a task in the short list](AGENT-TASKS-2026-12-19.md). This guide expands the same 146 cards. Each card is one assignment, including when it appears in several rows of the feature map.
+[Choose a task in the short list](AGENT-TASKS-2026-12-19.md). This guide expands the same 151 cards. Each card is one assignment, including when it appears in several rows of the feature map.
 
 [Progress and first dispatch](PROJECT-PROGRESS-2026-12-19.md) · [Feature crosswalk](FEATURE-MAP-2026-12-19.md) · [Manual and apartment gates](MANUAL-CHECKLIST-2026-12-19.md) · [Fabrication only](HARDWARE-CHECKLIST-2026-12-19.md)
 
-**150 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
+**151 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
 
 - Claim one small result at a time through `gh` under [AGENTS.md](../AGENTS.md). Re-fetch first. Respect #4 and PR #20, claim #12 for target records and coordinate #18 via one active owner and separate scoped issues. A prerequisite means the named result must be available. It does not authorize work on a claimed file.
 - Paths and commands start in `group_07_project-main/` unless marked `../`. Run Python in Ubuntu 22.04 WSL. Register new test modules in the applicable Make target. Strip **all** `GIT_*` variables from fixture Git subprocesses. The staged full hook remains required. Use temporary fake services and non-sensitive fixtures by default.
@@ -33,7 +33,7 @@
 | [REL · Releases, build evidence and service continuity](#rel) | 9 | R01–R02, W03 |
 | [NET · Management isolation and remote reachability](#net) | 5 | W02–W05, R14 |
 | [UI · Authorization, dashboard and capability behavior](#ui) | 7 | R03, W04 |
-| [CON · BMC consoles, snapshots and per-server control](#con) | 7 | #4 reserved, R04–R05 |
+| [CON · BMC consoles, snapshots and per-server control](#con) | 8 | #4 reserved, R04–R05 |
 | [VID · Capture, video health and interpretation](#vid) | 6 | W08, R03, R10 |
 | [MED · Image boot and virtual media](#med) | 4 | R04, R07 |
 | [BOOT · Catalog, PXE and RAM rescue](#boot) | 5 | W05–W06, R06–R07 |
@@ -72,14 +72,15 @@
 <a id="rel02"></a>
 
 - [ ] **REL02 · Run the real WebSocket test in CI** · P0 · No preceding task
-  - **Open** — [`../.github/workflows/tests.yml`](../.github/workflows/tests.yml) · [`tests/test_bmc_video.py`](../group_07_project-main/tests/test_bmc_video.py) → `ServedReadinessTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel02)
-  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_video.ServedReadinessTest`
-  - **Implement** — In `../.github/workflows/tests.yml` install a reviewed compatible websockets release into the actual test interpreter. Require the exact `websockets.asyncio.server` import and execute `ServedReadinessTest` alongside the full suite. Keep the lightweight fallback for local tests.
-  - **First step** — Place the import probe immediately before the matrix test command. Use the same Python executable for installing the dependency, importing `serve` and running the loopback class. Capture only its version and test count.
-  - **Check the result** — In a fresh environment the missing import must stop the job before unittest. With the dependency present require one completed handshake test, zero skips and a response within the test's timeout.
-  - **Verify** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_video.ServedReadinessTest` must run a test. Remove the dependency in an isolated environment and confirm CI's preflight fails instead of turning green on a skip.
+  - **Open** — [`../.github/workflows/tests.yml`](../.github/workflows/tests.yml) · [`tests/test_bmc_video.py`](../group_07_project-main/tests/test_bmc_video.py) → `ServedReadinessTest` and `ServedConsoleClientTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel02)
+  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_video.ServedReadinessTest test_bmc_video.ServedConsoleClientTest`
+  - **Implement** — In `../.github/workflows/tests.yml` install a reviewed compatible websockets release into the actual test interpreter. Require the exact `websockets.asyncio.server` and `websockets.asyncio.client` imports and execute `ServedReadinessTest` and `ServedConsoleClientTest` alongside the full suite. Keep the lightweight fallback for local tests.
+  - **First step** — Place the import probe immediately before the matrix test command. Use the same Python executable for installing the dependency, importing `serve` and `connect` and running the loopback classes. Capture only its version and test count.
+  - **Check the result** — In a fresh environment the missing import must stop the job before unittest. With the dependency present require both completed handshake tests, zero skips and responses within the tests' timeouts.
+  - **Verify** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_video.ServedReadinessTest test_bmc_video.ServedConsoleClientTest` must run both tests. Remove the dependency in an isolated environment and confirm CI's preflight fails instead of turning green on a skip.
   - **Write up** — Interpreter, dependency version and non-skipped result.
   - **Offline result / Blocker · 2026-12-19** — [Issue #30](https://github.com/ShadoHax/ie421fa26/issues/30) / PR #31 (`de0ec16`) merged the workflow install/preflight and passed local `websockets` 13.1 `ServedReadinessTest` (1/1, 0 skips). Kept unchecked: hosted GitHub Actions execution is blocked by the repository billing/spending limit ([R01](REMOTE-ACCEPTANCE-2026-12-19.md#r01)).
+  - **Update · 2026-12-23** — [CON08](#con08) adds the missing successful `/bmc-vnc` client-upgrade fixture offline and names it in the same CI preflight. Hosted execution remains the REL02 gate.
 
 <a id="rel03"></a>
 
@@ -395,6 +396,17 @@
   - **Implement** - One root-only local socket in the existing bridge, shared per-target admission, current endpoint and access checks before every keystroke, no arbitrary wire frames and no takeover. Redact text; expose delivery, not host execution.
   - **Verify** - `make test-bmc-video test-bmc-mcp test-hub-gateway` plus full staged hook. Mock the ATEN handshake, shifted characters, interrupted key release, read-only and busy denial, endpoint changes, and non-root peer. Keep R05 hardware verification open until a fresh screen shows the benign key effect.
   - **Write up** - [#286](https://github.com/ShadoHax/ie421fa26/issues/286) candidate focused native Windows suite passed 21 tests. WSL and activation remain gated; do not claim Live.
+
+<a id="con08"></a>
+
+- [x] **CON08 · Exercise /bmc-vnc through a real loopback WebSocket client** · P0 · After [CON04](#con04)
+  - **Open** — [`tests/test_bmc_video.py`](../group_07_project-main/tests/test_bmc_video.py) → `ServedConsoleClientTest` · [`services/kvm-bmc-video/main.py`](../group_07_project-main/services/kvm-bmc-video/main.py) → `main` and `bridge` · [`../.github/workflows/tests.yml`](../.github/workflows/tests.yml) · [Short card](AGENT-TASKS-2026-12-19.md#con08)
+  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_video.ServedConsoleClientTest`
+  - **Implement** — Start the bridge's `main()` through the real `websockets.asyncio.server` on port zero. Apart from port-zero/capture wiring around the real server constructor, patch only configuration, session status, the web login and the BMC iKVM dial; redirect that dial to a loopback fake BMC without touching the WebSocket client's own TCP stack. Connect `websockets.asyncio.client` to `/bmc-vnc?server=x9-lab` with the binary subprotocol, matching Origin/Host and a test session cookie, then complete the RFB/ATEN exchange through real frames. In `../.github/workflows/tests.yml` require both asyncio client/server imports and name the test class explicitly.
+  - **First step** — Capture the real server object while substituting only port zero. Use a non-loopback configured BMC host and a module-local asyncio proxy whose single behavioral change is to redirect `(that host, 5900)` to the fake BMC's ephemeral loopback listener.
+  - **Check the result** — The client must receive `RFB 003.008\n`, security type 0x10, the 24-byte challenge, the accepted result plus ServerInit and screen bytes as binary frames. The fake BMC must receive the client version, 0x10, substituted padded token credentials rather than the 48-byte placeholder, absolute-mouse setup and browser input. Close code 1000, an empty server connection set, an ended fake BMC session and no new unfinished tasks are the cleanliness control.
+  - **Verify** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_video.ServedConsoleClientTest` with a reviewed websockets release. Assert the version, security-type and challenge exchange, credential substitution, accepted result plus ServerInit, binary browser-visible frames, input relay, clean close and no connection or task leak. Confirm a missing dependency fails the CI preflight rather than green-skipping.
+  - **Write up** — [#322](https://github.com/ShadoHax/ie421fa26/issues/322) · Offline only. Under WSL with `websockets` 13.1 the new client test passed 1/1 in five consecutive runs and passed with `ServedReadinessTest` plus the CON07 keyboard fixtures (9/9 combined); the dependency-free `python3 -S` import probe failed with `ModuleNotFoundError` as required. No hardware, deployment or live action.
 
 <a id="vid"></a>
 

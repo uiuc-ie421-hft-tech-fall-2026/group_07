@@ -2377,5 +2377,254 @@ class KeyboardInputTest(BridgeCase):
         self.assertFalse(self.logins)
 
 
+# The loopback console client's fake BMC uses the same RFB/ATEN bytes as the
+# direct bridge fixtures above, but is small and separate so the served-client
+# test can change without disturbing those fixtures.
+LOOPBACK_SCREEN = b"framebuffer bytes visible in the browser"
+LOOPBACK_INPUT = b"keyboard bytes from the browser"
+
+
+class LoopbackBmcSession:
+    """One accepted iKVM connection and the bytes the product bridge sent it."""
+
+    def __init__(self, writer):
+        self.writer = writer
+        self.version = None
+        self.choice = None
+        self.credentials = None
+        self.mouse = None
+        self.received = bytearray()
+        self.ready = asyncio.Event()
+        self.ended = asyncio.Event()
+
+    def input(self):
+        """Browser input after the handshake, without the bridge's heartbeat frames."""
+        return bytes(self.received).replace(HEARTBEAT, b"")
+
+
+class LoopbackBmc:
+    """A minimal ATEN iKVM endpoint on ephemeral loopback TCP."""
+
+    def __init__(self):
+        self.sessions = []
+        self.server = None
+        self.port = None
+
+    async def start(self, case):
+        self.server = await asyncio.start_server(self.serve, "127.0.0.1", 0)
+        self.port = self.server.sockets[0].getsockname()[1]
+        case.addAsyncCleanup(self.close)
+        return self
+
+    async def close(self):
+        if self.server is not None:
+            self.server.close()
+            await self.server.wait_closed()
+            self.server = None
+        for session in self.sessions:
+            session.writer.transport.abort()
+        tasks = [session.task for session in self.sessions]
+        if tasks:
+            await asyncio.wait(tasks, timeout=5)
+
+    async def serve(self, reader, writer):
+        session = LoopbackBmcSession(writer)
+        session.task = asyncio.current_task()
+        self.sessions.append(session)
+        try:
+            writer.write(VERSION)
+            session.version = await reader.readexactly(12)
+            writer.write(b"\x01\x10")  # one security type: ATEN (16)
+            session.choice = await reader.readexactly(1)
+            writer.write(CHALLENGE)
+            session.credentials = await reader.readexactly(49)
+            writer.write(ACCEPTED + SERVER_INIT)
+            session.mouse = await reader.readexactly(3)
+            writer.write(LOOPBACK_SCREEN)
+            await writer.drain()
+            session.ready.set()
+            while data := await reader.read(65536):
+                session.received += data
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            session.ended.set()
+
+
+class BmcDialRedirect:
+    """video.py's asyncio module with only its BMC TCP dial redirected.
+
+    The object replaces the module reference inside video.py rather than
+    patching asyncio.open_connection itself, so the real WebSocket client's
+    own TCP connections still use the unmodified asyncio implementation.
+    """
+
+    def __init__(self, expected_host, loopback_port):
+        self.expected_host = expected_host
+        self.loopback_port = loopback_port
+        self.dialed = []
+
+    def __getattr__(self, name):
+        return getattr(asyncio, name)
+
+    async def open_connection(self, host, port):
+        self.dialed.append((host, port))
+        if (host, port) != (self.expected_host, 5900):
+            raise RuntimeError("unexpected iKVM dial")
+        return await asyncio.open_connection("127.0.0.1", self.loopback_port)
+
+
+async def unfinished_tasks_since(baseline, within=5):
+    """Tasks created after baseline that are still running, after a short grace period."""
+    deadline = time.monotonic() + within
+    while True:
+        current = asyncio.current_task()
+        extra = {task for task in asyncio.all_tasks()
+                 if task not in baseline and task is not current and not task.done()}
+        if not extra or time.monotonic() >= deadline:
+            return extra
+        await asyncio.sleep(0.01)
+
+
+@unittest.skipIf(video.serve is None, "needs websockets 13 or later (websockets.asyncio.server)")
+class ServedConsoleClientTest(unittest.IsolatedAsyncioTestCase):
+    """A real WebSocket client completes /bmc-vnc through the real server."""
+
+    async def start_main(self):
+        """Start video.main() on port 0 and return (task, Server, bound port).
+
+        The wrapper still constructs websockets.asyncio.server.serve; it only
+        substitutes port zero and exposes the Server object so the test can
+        learn the ephemeral port and inspect connection cleanup.
+        """
+        started = asyncio.get_running_loop().create_future()
+        real_serve = video.serve
+
+        class CapturingServe(real_serve):
+            async def __aenter__(self):
+                server = await super().__aenter__()
+                if not started.done():
+                    started.set_result(server)
+                return server
+
+        def ephemeral_serve(handler, host, port, **options):
+            return CapturingServe(handler, host, 0, **options)
+
+        patcher = patch.object(video, "serve", ephemeral_serve)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        task = asyncio.create_task(video.main())
+        try:
+            server = await asyncio.wait_for(started, 5)
+        except Exception:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            raise
+        port = server.sockets[0].getsockname()[1]
+        return task, server, port
+
+    async def stop_main(self, task):
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    async def test_real_client_completes_the_aten_exchange_through_bmc_vnc(self):
+        from websockets.asyncio.client import connect
+
+        baseline = set(asyncio.all_tasks())
+        bmc = await LoopbackBmc().start(self)
+        bmc_host = "loopback-bmc.invalid"
+        target = dict(TARGET, host=bmc_host)
+        consoles = ({"x9-lab": target}, "x9-lab")
+        dial = BmcDialRedirect(bmc_host, bmc.port)
+        logins = []
+        session_cookies = []
+
+        def new_session(target_arg):
+            logins.append(target_arg)
+            return "token-user", "token-pass"
+
+        def session_status(cookie):
+            session_cookies.append(cookie)
+            return 200
+
+        with patch.dict(os.environ, {"KVM_BMC_INPUT_SOCKET": ""}), \
+                patch.object(video, "configuration", return_value=consoles), \
+                patch.object(video, "session_status", session_status), \
+                patch.object(video, "new_session", new_session), \
+                patch.object(video, "asyncio", dial):
+            main = None
+            try:
+                main, server, port = await self.start_main()
+                origin = f"http://127.0.0.1:{port}"
+                uri = f"ws://127.0.0.1:{port}/bmc-vnc?server=x9-lab"
+                frames = []
+
+                async def receive_binary(browser):
+                    frame = await asyncio.wait_for(browser.recv(), 5)
+                    self.assertIs(type(frame), bytes, "browser-visible data must be binary frames")
+                    frames.append(frame)
+                    return frame
+
+                async with connect(uri, origin=origin, subprotocols=["binary"],
+                                   additional_headers={"Cookie": "kvm_session=loopback"},
+                                   compression=None) as browser:
+                    self.assertEqual(browser.subprotocol, "binary")
+                    self.assertEqual(await receive_binary(browser), VERSION)
+                    await browser.send(REPLY)
+                    self.assertEqual(await receive_binary(browser), b"\x01\x10")
+                    await browser.send(b"\x10")
+                    self.assertEqual(await receive_binary(browser), CHALLENGE)
+                    await browser.send(PLACEHOLDER)
+                    accepted = await receive_binary(browser)
+                    while len(accepted) < len(ACCEPTED + SERVER_INIT):
+                        accepted += await receive_binary(browser)
+                    self.assertEqual(accepted, ACCEPTED + SERVER_INIT)
+                    await browser.send(CLIENT_INIT)
+                    await browser.send(LOOPBACK_INPUT)
+                    screen = b""
+                    while len(screen) < len(LOOPBACK_SCREEN):
+                        screen += await receive_binary(browser)
+                    self.assertEqual(screen, LOOPBACK_SCREEN)
+
+                    self.assertTrue(await until(lambda: len(bmc.sessions) == 1 and bmc.sessions[0].ready.is_set(), 5),
+                                    "the fake BMC handshake did not finish")
+                    session = bmc.sessions[0]
+                    expected = (b"token-user".ljust(24, b"\0") +
+                                b"token-pass".ljust(24, b"\0") + CLIENT_INIT)
+                    self.assertEqual(session.version, REPLY)
+                    self.assertEqual(session.choice, b"\x10")
+                    self.assertEqual(session.credentials, expected)
+                    self.assertNotIn(PLACEHOLDER, session.credentials)
+                    self.assertEqual(session.mouse, b"\x36\x00\x01")
+                    self.assertTrue(await until(lambda: session.input() == LOOPBACK_INPUT, 5),
+                                    "browser input did not reach the fake BMC")
+
+                close_code = getattr(browser, "close_code", None)
+                if close_code is None:  # websockets 13 exposes it on the Sans-I/O protocol
+                    close_code = browser.protocol.close_code
+                self.assertEqual(close_code, 1000)
+                await asyncio.wait_for(browser.wait_closed(), 5)
+                self.assertTrue(await until(lambda: session.ended.is_set(), 5),
+                                "the fake BMC connection was left open")
+                self.assertTrue(await until(lambda: not server.connections, 5),
+                                "the WebSocket server kept a connection after close")
+                self.assertEqual(logins, [target])
+                self.assertEqual(dial.dialed, [(bmc_host, 5900)])
+                self.assertIn("kvm_session=loopback", session_cookies)
+                self.assertTrue(all(cookie == "kvm_session=loopback" for cookie in session_cookies))
+                self.assertEqual([type(frame) for frame in frames], [bytes] * len(frames))
+            finally:
+                if main is not None:
+                    await self.stop_main(main)
+
+        await bmc.close()
+        extra = await unfinished_tasks_since(baseline)
+        self.assertEqual(extra, set(), "tasks leaked: " + repr(extra))
+
+
 if __name__ == "__main__":
     unittest.main()

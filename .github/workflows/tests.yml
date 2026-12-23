@@ -37,8 +37,8 @@ jobs:
         working-directory: group_07_project-main
         run: |
           python -m pip install websockets==13.1
-          python -c 'from websockets.asyncio.server import serve; import websockets; print("websockets", websockets.__version__)'
-          PYTHONPATH=tests python -m unittest -v test_bmc_video.ServedReadinessTest
+          python -c 'from websockets.asyncio.server import serve; from websockets.asyncio.client import connect; import websockets; print("websockets", websockets.__version__)'
+          PYTHONPATH=tests python -m unittest -v test_bmc_video.ServedReadinessTest test_bmc_video.ServedConsoleClientTest
       - name: Run all feature tests
         working-directory: group_07_project-main
         run: make test PYTHON=python CC=${{ matrix.cc }} CXX=${{ matrix.cxx }}
