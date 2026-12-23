@@ -227,11 +227,14 @@ def parse_sdr_elist(text):
             sensors.append({"name": cells[0], "kind": UNIT_KIND.get(unit.lower(), "other"), "unit": unit,
                             "value": _number(match.group(1)), "status": status, **entity})
         elif reading.lower() in ("no reading", "disabled", ""):
-            # An absent fan or probe: guess its kind from the name so fan lists stay complete.
+            # An absent fan or probe: guess its kind from the name so fan lists stay complete. A blank
+            # reading the BMC calls "ok" is a sensor with a state but no number (the X9's CPU Temp), not an
+            # absent one, so it keeps the BMC's status.
             name = cells[0].lower()
             kind = "fan" if "fan" in name else "temperature" if "temp" in name else "other"
-            sensors.append({"name": cells[0], "kind": kind, "unit": None, "value": None, "status": "unavailable",
-                            **entity})
+            stateless_ok = reading == "" and status == "ok"
+            sensors.append({"name": cells[0], "kind": kind, "unit": None, "value": None,
+                            "status": "ok" if stateless_ok else "unavailable", **entity})
         else:
             sensors.append({"name": cells[0], "kind": "discrete", "unit": "discrete", "value": None,
                             "state": reading, "status": status, **entity})

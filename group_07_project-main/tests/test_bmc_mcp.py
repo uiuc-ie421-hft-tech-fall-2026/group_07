@@ -221,6 +221,17 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(sensors["FAN2"]["status"], "unavailable")
         self.assertEqual(sensors["PS1 Status"]["state"], "Presence detected")
 
+    def test_sdr_elist_blank_reading_keeps_the_bmc_status(self):
+        # The X9 lists CPU Temp with status ok and no reading: it reports a state, not degrees.
+        rows = ("CPU Temp         | 12h | ok  |  3.1 |\n"
+                "FAN3             | 43h | ns  | 29.3 | No Reading\n"
+                "P2 Temp          | 13h | ns  |  3.2 |\n")
+        sensors = {s["name"]: s for s in ipmi.parse_sdr_elist(rows)}
+        self.assertEqual((sensors["CPU Temp"]["status"], sensors["CPU Temp"]["value"], sensors["CPU Temp"]["kind"]),
+                         ("ok", None, "temperature"))
+        self.assertEqual(sensors["FAN3"]["status"], "unavailable")
+        self.assertEqual(sensors["P2 Temp"]["status"], "unavailable")
+
     def test_colon_blocks_handle_continuations(self):
         info = ipmi.parse_colon_block(self.fixture("MC_INFO"))
         self.assertEqual(info["Manufacturer ID"], "10876")
@@ -1078,6 +1089,18 @@ class ClassifyTest(unittest.TestCase):
 
     def test_nothing_answering_has_no_driver(self):
         self.assertIsNone(detect.classify({"ipmi": None, "redfish": None})["family"])
+
+    def test_empty_fru_takes_the_board_from_the_bmc_product(self):
+        # The lab X10DRU-XLL has an empty FRU; `mc info` still names the board.
+        identity = {"bmc": {"manufacturer_id": 10876, "product": "X10DRU-XLL"}, "board": None, "fru": {}}
+        result = detect.classify({"ipmi": {"ipmi_supported": True}, "redfish": {"version": "1.0.0", "oem": []},
+                                  "identity": identity})
+        self.assertEqual((result["family"], result["confidence"], result["generation"]), ("supermicro", "high", 10))
+        self.assertIn("board X10DRU-XLL is generation X10 (from the BMC product ID)", result["evidence"])
+        self.assertEqual(detect.identity_board(identity), ("X10DRU-XLL", "BMC product ID"))
+        # The FRU wins when it names a board; a product name that is no board model is not used.
+        self.assertEqual(detect.identity_board({**identity, "board": "X10DRU-i+"}), ("X10DRU-i+", "FRU"))
+        self.assertEqual(detect.identity_board({"bmc": {"product": "Unknown (0x085C)"}}), (None, None))
 
 
 class X9DriverTest(unittest.TestCase):
