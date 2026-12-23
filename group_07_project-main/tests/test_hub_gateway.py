@@ -1380,6 +1380,88 @@ class HubApiTest(GatewayCase):
         status, result = self.json_request("POST", path, clear, self.OPERATOR)
         self.assertEqual((status, result["readback"]["device"]), (200, "none"))
 
+    def failing_after_write(self, writer, reader, error):
+        """Patch hub.call so `reader` raises once `writer` has been accepted by the BMC."""
+        real, accepted = self.service.hub.call, []
+
+        def call(name, arguments, caller=None):
+            if name == reader and accepted:
+                raise error
+            result = real(name, arguments, caller=caller)
+            if name == writer:
+                accepted.append(arguments)
+            return result
+
+        return mock.patch.object(self.service.hub, "call", call), accepted
+
+    def test_accepted_boot_override_with_failed_readback_is_unconfirmed_not_failed(self):
+        path = "/hub/api/bmc/x9-lab/boot-device"
+        fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]
+        endpoint = next(item["endpoint"] for item in fleet["servers"] if item["name"] == "x9-lab")
+        before = self.json_request("GET", path, headers=self.OPERATOR)[1]
+        body = {"device": "pxe", "persistent": True, "efi": False,
+                "reviewed": {key: before[key] for key in ("device", "persistent", "efi", "valid") if key in before},
+                "confirm": {"server": "x9-lab", "host": "127.0.0.1", "device": "pxe", "persistent": True,
+                            "efi": False, "endpoint": endpoint}}
+        # a write the BMC refused or never answered is still an error
+        for kind, expected in (("unsupported", 409), ("timeout", 503)):
+            real = self.service.hub.call
+
+            def refuse(name, arguments, caller=None, kind=kind, real=real):
+                if name == "set_boot_device":
+                    raise mcp.IpmiError("the write failed", kind)
+                return real(name, arguments, caller=caller)
+
+            with mock.patch.object(self.service.hub, "call", refuse):
+                status, reply = self.json_request("POST", path, body, self.OPERATOR)
+            self.assertEqual((status, reply), (expected, {"error": "the write failed"}))
+        patch, accepted = self.failing_after_write("set_boot_device", "get_boot_device",
+                                                   mcp.IpmiError("the BMC timed out", "unreachable"))
+        with patch:
+            status, reply = self.json_request("POST", path, body, self.OPERATOR)
+        self.assertEqual(len(accepted), 1)
+        self.assertEqual((status, reply.get("unconfirmed")), (200, True))
+        self.assertEqual(reply["readback"], {"error": "the BMC timed out"})
+        audited = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
+        self.assertEqual([entry["ok"] for entry in audited if entry["tool"] == "set_boot_device"], [True])
+
+    def test_accepted_fan_writes_with_failed_readback_are_unconfirmed_and_audited(self):
+        fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]
+        endpoint = next(item["endpoint"] for item in fleet["servers"] if item["name"] == "x9-lab")
+        idle = {"engaged": False, "mode": "advise", "sample_fresh": True,
+                "sidecar": {"host": "127.0.0.1", "stale": False}}
+        failure = mcp.IpmiError("the BMC timed out", "unreachable")
+        with mock.patch.object(hub, "fan_sidecar_state", return_value=idle):
+            for kind, body in (("mode", self.fan_write_body(endpoint)),
+                               ("duty", self.fan_write_body(endpoint, zone=1, percent=50))):
+                # the gateway's own status read before the write must still succeed
+                patch, accepted = self.failing_after_write("set_fan_" + kind, "get_fan_status", failure)
+                with patch:
+                    status, reply = self.json_request("POST", "/hub/api/bmc/x9-lab/fan-" + kind, body,
+                                                      self.OPERATOR)
+                self.assertEqual(len(accepted), 1)
+                self.assertEqual((status, reply.get("unconfirmed")), (200, True))
+                self.assertEqual(reply["readback"], {"error": "the BMC timed out"})
+            # the status read can also succeed and lose only the written zone's duty
+            real, written = self.service.hub.call, []
+
+            def lost_zone(name, arguments, caller=None):
+                result, extra = real(name, arguments, caller=caller)
+                if name == "set_fan_duty":
+                    written.append(arguments)
+                elif name == "get_fan_status" and written:
+                    result = dict(result, zones=[{"zone": 1, "error": "duty read timed out"}])
+                return result, extra
+
+            with mock.patch.object(self.service.hub, "call", lost_zone):
+                status, reply = self.json_request("POST", "/hub/api/bmc/x9-lab/fan-duty",
+                                                  self.fan_write_body(endpoint, zone=1, percent=55), self.OPERATOR)
+            self.assertEqual((status, reply.get("unconfirmed")), (200, True))
+            self.assertEqual(reply["readback"]["error"], "duty read timed out")
+        audited = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
+        self.assertEqual([entry["tool"] for entry in audited if entry["tool"] in ("fan_mode", "fan_duty")],
+                         ["fan_mode", "fan_duty", "fan_duty"])
+
     def fan_write_body(self, endpoint, mode="full", zone=None, percent=None, reviewed=None):
         body = {"mode": mode, "reviewed": reviewed or {"mode": "standard"},
                 "confirm": {"server": "x9-lab", "host": "127.0.0.1", "mode": mode, "endpoint": endpoint}}

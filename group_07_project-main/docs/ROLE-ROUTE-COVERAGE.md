@@ -77,7 +77,8 @@ several of them is the control role because the global method gate cannot tell t
    lock (the same lock virtual-media boots serialize on, so an edit cannot interleave with
    a media boot) and answers 409 with the current state when it no longer matches.
 3. Only then one `set_boot_device` call, an immediate re-read through the same driver, and
-   a reply carrying before/readback. The route never calls power — the response states that
+   a reply carrying before/readback. Once the BMC accepted the write, a failed re-read still
+   answers 200, with `unconfirmed: true` and `readback.error`. The route never calls power — the response states that
    the override only arms the next boot. Control-level: read-only targets refuse even an
    admin before any setter runs; the mutation is audited.
 
@@ -109,7 +110,8 @@ several of them is the control role because the global method gate cannot tell t
    ownership is re-probed under the fan lock immediately before the write; a change since the
    admitting probe is a 409.
 4. Only then one control-level write (`set_fan_mode` / `set_fan_duty`), audited once, and a
-   readback. X9 boards that refuse duty writes answer 409 unsupported (permanent, not a
+   readback. An accepted write whose readback fails (including the written zone's duty)
+   answers 200 with `unconfirmed: true` and `readback.error`, and is still audited. X9 boards that refuse duty writes answer 409 unsupported (permanent, not a
    retryable 503). The reply's note repeats what the driver already says: a duty write is an
    acknowledged command, and on X9 the "duty" readback is only the last value this hub
    requested — the panel labels it "last requested, not readback".

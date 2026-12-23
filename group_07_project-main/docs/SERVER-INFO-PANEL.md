@@ -53,7 +53,8 @@ that applying never restarts the server. The POST carries the reviewed echo — 
 state the panel displays, since the display is the review — and the hub re-validates it
 against a live re-read. A 409 refreshes the domain instead of retrying, so the operator
 always reviews the state that is actually current. Readback mismatches are displayed, never
-hidden. One submission at a time; viewers never see the form.
+hidden, and a write the BMC accepted but that could not be read back is shown as sent but
+unconfirmed, not as failed. One submission at a time; viewers never see the form.
 
 ## Further adapters to register
 

@@ -209,12 +209,18 @@
   // Compare requested with read-back values; any mismatch is shown, never hidden.
   function readbackNote(requested, readback) {
     const parts = [];
+    const missing = [];
     for (const key of ["device", "persistent", "efi"]) {
-      if (readback && key in readback && readback[key] !== requested[key]) {
+      if (!readback || !(key in readback)) missing.push(key);
+      else if (readback[key] !== requested[key]) {
         parts.push(key + " read back as " + JSON.stringify(readback[key]) + ", not the requested " + JSON.stringify(requested[key]));
       }
     }
     if (parts.length) return "MISMATCH: " + parts.join("; ");
+    if (readback && readback.error) {
+      return "Sent, but unconfirmed: the readback failed (" + readback.error + "). The override may be in effect.";
+    }
+    if (missing.length) return "Sent, but unconfirmed: no readback of " + missing.join(", ") + ".";
     return "Readback matches the requested override.";
   }
 
@@ -559,7 +565,9 @@
       if (reply.status === 200) {
         const back = reply.body && reply.body.readback;
         const seen = back && back.mode != null ? "mode reads back as " + back.mode : "no mode readback";
-        fanMessage = { error: false, text: "Applied; " + seen + ". A duty write is an acknowledged command, not a measurement." };
+        fanMessage = { error: false, text: back && back.error
+          ? "Sent, but unconfirmed: the readback failed (" + back.error + "). The change may be in effect."
+          : "Applied; " + seen + ". A duty write is an acknowledged command, not a measurement." };
       } else if (reply.status === 409) {
         fanMessage = { error: true, text: (reply.body && reply.body.error) || "The fan state changed since review; review it again." };
       } else if (reply.status === 403 || reply.status === 401) {
