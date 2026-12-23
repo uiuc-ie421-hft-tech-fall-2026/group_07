@@ -265,6 +265,11 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(file_sha256(self.directory / filename), hashlib.sha256(body).hexdigest())
         self.assertEqual(list(self.directory.iterdir()), [self.directory / filename])
 
+    def test_quoted_filename_is_escaped_in_success_reply(self):
+        filename = 'Disk "A" (1).iso'
+        self.assert_success(self.server.upload(filename, b"payload"), filename, 7)
+        self.assertEqual((self.directory / filename).read_bytes(), b"payload")
+
     def test_fragmented_http_headers_and_multipart_body(self):
         filename = "fragmented.iso"
         data = BLOCK[:1027]
