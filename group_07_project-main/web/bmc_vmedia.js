@@ -8,6 +8,7 @@
   let canMount = false;
   let busy = false;
   let intentVersion = 0;
+  let selectionVersion = 0;
   const staleBoot = {};
   let bootEvidenceActive = false;
 
@@ -120,24 +121,27 @@
   async function refresh() {
     const server = selected();
     if (!server || busy) return;
-    const ticket = ticketFor({ server: server.server });
+    const selection = selectionVersion;
     busy = true;
     controls();
-    $("bmc-vmedia-status").textContent = "Checking virtual CD…";
+    const status = $("bmc-vmedia-status");
+    delete status.dataset.tone;
+    status.textContent = "Checking virtual CD…";
     try {
       const result = await request("/api/bmc/virtual-media?server=" + encodeURIComponent(server.server));
-      if (!isCurrent(ticket)) return;
+      if (selection !== selectionVersion) return;
       bootEvidenceActive = false;
       renderEvidence(null);
       renderDriveStatus(result);
       delete staleBoot[server.server];
     } catch (error) {
-      if (!isCurrent(ticket)) return;
-      $("bmc-vmedia-status").textContent = "Virtual CD unavailable: " + error.message;
-      $("bmc-vmedia-status").dataset.tone = "fault";
+      if (selection !== selectionVersion) return;
+      status.textContent = "Virtual CD unavailable: " + error.message;
+      status.dataset.tone = "fault";
     } finally {
       busy = false;
       controls();
+      if (selection !== selectionVersion && selected() && !freshStateRequired(selected())) refresh();
     }
   }
 
@@ -196,6 +200,7 @@
         bootEvidenceActive = false;
         renderEvidence(null);
         await refreshAfterMediaChange(server, ticket, action);
+        if (!isCurrent(ticket)) discarded = true;
       }
     } catch (error) {
       if (!isCurrent(ticket)) {
@@ -209,10 +214,13 @@
       }
     } finally {
       busy = false;
-      if (discarded && action === "boot") {
+      if (discarded) {
         const status = $("bmc-vmedia-status");
-        status.textContent = "The previous virtual-media boot finished after the displayed server or boot intent changed; " +
-          "its outcome was discarded. Refresh CD status before acting.";
+        status.textContent = action === "boot"
+          ? "The previous virtual-media boot finished after the displayed server or boot intent changed; " +
+            "its outcome was discarded. Refresh CD status before acting."
+          : "The previous virtual-media action finished after the displayed server or intent changed; " +
+            "its outcome was discarded. Refresh CD status before acting.";
         delete status.dataset.tone;
       }
       controls();
@@ -222,13 +230,19 @@
   root.document.addEventListener("DOMContentLoaded", async () => {
     if (!$("bmc-vmedia-server")) return;
     $("bmc-vmedia-server").addEventListener("change", () => {
+      selectionVersion += 1;
       intentVersion += 1;
       clearBootEvidence();
+      const status = $("bmc-vmedia-status");
+      delete status.dataset.tone;
+      status.textContent = "";
+      $("bmc-vmedia-efi").checked = false;
+      $("bmc-vmedia-persistent").checked = false;
       const server = selected();
       $("bmc-vmedia-image").value = server && (server.sources || [])[0] || "";
       controls();
       if (busy) {
-        $("bmc-vmedia-status").textContent = "A virtual-media action is still finishing; refresh this server after it completes.";
+        status.textContent = "A virtual-media action is still finishing; refresh this server after it completes.";
         return;
       }
       refresh();
