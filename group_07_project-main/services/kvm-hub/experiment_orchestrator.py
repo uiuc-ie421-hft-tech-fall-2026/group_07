@@ -37,9 +37,13 @@ is assembled: monotonic-anchored phase windows (the clock cross-check against re
 sidecar telemetry covering them, the verbatim report. Then the machine advances — never before.
 
 What is deliberately not here: applying the change (the person does it, or the BIOS / fan-tuning
-plan machinery with its own approvals), rolling it back (same), and driving the bench on the
+plan machinery with its own approvals), executing a rollback (same), and driving the bench on the
 booted machine. The keep/revert/inconclusive decision is the person's record of the outcome,
-honestly labelled as a record — a "reverted" decision does not itself roll anything back.
+honestly labelled as a record — a "reverted" decision does not itself roll anything back. The one
+automatic rollback step is narrower still: a confident POST-error screen reading during the batch
+boot of a BIOS-plan experiment abandons that dead measurement and opens the BIOS machinery's
+ordinary rollback proposal. The proposal writes nothing; approval, reset and verification remain
+the person's explicit steps. Uncertain screen evidence never opens it.
 
 Integration boundaries, honestly: the netboot selection is read and written through kvm-web's
 loopback API. Reading works with the monitor token. Writing is refused by kvm-web in a deployment
@@ -52,6 +56,7 @@ tests/test_experiment_orchestrator.py.
 
 import calendar
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -71,6 +76,16 @@ APPROVAL_TTL_S = 4 * 3600
 BOOT_WINDOW_S = 15 * 60          # POST + PXE + menu + boot allowance; the arming window too
 REPORT_SLACK_S = 5 * 60          # report deadline slack beyond the boot window and the workload
 STALE_TELEMETRY_S = 90           # three missed fan-controller samples (30 s apart)
+POST_FAILURE_PROBE_DELAY_S = 90  # let ordinary POST/PXE start before spending a screen-model read
+POST_FAILURE_PROBE_INTERVAL_S = 120
+POST_FAILURE_MIN_CONFIDENCE = 0.85
+POST_FAILURE_TEXT_RE = re.compile(
+    r"\b(?:post|power[- ]on self[- ]test|memory training|memory test|memory initialization|"
+    r"cpu initialization|cmos|firmware|bios|dxe|pei)\b",
+    re.IGNORECASE)
+BOOT_MEDIA_ERROR_RE = re.compile(
+    r"\b(?:no bootable device|boot device not found|operating system not found|pxe boot|grub)\b",
+    re.IGNORECASE)
 CLOCK_TOLERANCE_S = 60           # beyond this the target's clock is wrong and windows are corrected
 MAX_EXPERIMENTS = 50
 MAX_ATTEMPTS = 50
@@ -107,6 +122,45 @@ def parse_iso(value):
         return float(calendar.timegm(time.strptime(value, "%Y-%m-%dT%H:%M:%SZ")))
     except ValueError:
         return None
+
+
+def post_failure_evidence(reading):
+    """A sanitized evidence record when a screen reading is strong enough to mean POST failure,
+    else None. The gate is deliberately one-sided: only a fresh model reading of an explicit
+    firmware error screen at high confidence, with POST/firmware/memory evidence in the visible
+    text or codes, is failure evidence. Unknown, blank, ordinary POST, kernel/boot states, generic
+    boot-media errors, low confidence, stale or rate-limited substituted readings, and non-model
+    answers are all uncertainty, and uncertainty never reverts anything."""
+    if not isinstance(reading, dict) or reading.get("state") != "error_screen":
+        return None
+    if reading.get("method") != "model" or reading.get("stale") or reading.get("rate_limited"):
+        return None
+    confidence = reading.get("confidence")
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) \
+            or not math.isfinite(confidence) or confidence < POST_FAILURE_MIN_CONFIDENCE:
+        return None
+    fields = reading.get("fields") if isinstance(reading.get("fields"), dict) else {}
+    codes = fields.get("error_codes") if isinstance(fields.get("error_codes"), list) else []
+    lines = reading.get("text_lines") if isinstance(reading.get("text_lines"), list) else []
+    copied = " ".join([str(line) for line in lines[:10]] + [str(code) for code in codes[:10]])
+    if not POST_FAILURE_TEXT_RE.search(copied):
+        return None
+    # screen_read's error_screen state also covers ordinary boot-media errors. Those can mean the
+    # bench image, PXE or netboot path failed; even when the word POST is nearby they are not evidence
+    # that the BIOS batch broke POST, so mixed wording stays uncertainty rather than a revert trigger.
+    # The positive match above uses only copied lines/codes: the model's own summary can exclude a
+    # reading here, but can never manufacture the required visible evidence on its own.
+    visible = " ".join([str(reading.get("summary") or ""), copied])
+    if BOOT_MEDIA_ERROR_RE.search(visible):
+        return None
+    evidence = {"state": "error_screen", "confidence": float(confidence),
+                "method": reading.get("method"), "summary": str(reading.get("summary") or "")[:300],
+                "read_at": (str(reading.get("read_at"))[:64] if reading.get("read_at") is not None else None)}
+    if codes:
+        evidence["error_codes"] = [str(code)[:64] for code in codes[:10]]
+    if lines:
+        evidence["text_lines"] = [str(line)[:160] for line in lines[:5]]
+    return evidence
 
 
 def provision_spec(name, definition):
@@ -1266,6 +1320,178 @@ class ExperimentOrchestrator:
         self._restore_netboot(experiment_id)
         self._advance(experiment_id)
 
+    # POST-failure protection (EXP07a) -------------------------------------------------------------
+
+    def _record_post_probe(self, experiment_id, arm, index, observation, now):
+        """Remember one uncertain probe and back off. An uncertain probe changes no outcome."""
+        with self.lock:
+            experiment = self._experiment(experiment_id)
+            pending = experiment.get("pending") or {}
+            if pending.get("kind") != "boot" or pending.get("stage") != "in-flight" \
+                    or pending.get("arm") != arm or pending.get("run") != index:
+                return
+            probe = dict(pending.get("post_failure_probe") or {})
+            probe["next_at"] = now + POST_FAILURE_PROBE_INTERVAL_S
+            observations = list(probe.get("observations") or [])
+            observations.append(observation)
+            probe["observations"] = observations[-12:]
+            pending["post_failure_probe"] = probe
+            self._save()
+
+    def _probe_post_failure(self, experiment_id):
+        """Read the screen during the high-risk batch boot of a BIOS-plan experiment. Returns True
+        only when the reading crossed the conservative failure gate and the incident was handled.
+
+        This deliberately probes only the batch arm of a BIOS-plan experiment: before the change,
+        or without a structured plan to roll back, the same screen is operational evidence for a
+        person but is not a rollback trigger. Every read failure or ambiguous answer is recorded
+        as uncertainty and leaves the ordinary report/deadline path in charge."""
+        with self.lock:
+            experiment = self._experiment(experiment_id)
+            pending = experiment.get("pending") or {}
+            change = experiment.get("change") or {}
+            if pending.get("kind") != "boot" or pending.get("stage") != "in-flight" \
+                    or pending.get("arm") != "batch" or change.get("kind") != "bios-plan" \
+                    or not change.get("plan"):
+                return False
+            now = self.clock()
+            booted_at = pending.get("booted_at") or now
+            probe = pending.get("post_failure_probe") or {}
+            next_at = probe.get("next_at", booted_at + POST_FAILURE_PROBE_DELAY_S)
+            if now < next_at:
+                return False
+            arm, index, server = pending["arm"], pending["run"], experiment["server"]
+        reader = getattr(self.hub, "screen_reader", None)
+        if reader is None:
+            return False
+        driver = None
+        try:
+            driver = self.hub.driver(server)
+        except Exception:
+            driver = None       # the reader may still have the hub capture path; failure is uncertainty
+        reading, error = None, None
+        try:
+            reading = reader.read(server, driver=driver)
+        except Exception as exc:  # screen reading must never break the experiment poller
+            error = exc
+        now = self.clock()
+        evidence = post_failure_evidence(reading)
+        if evidence is not None:
+            self._post_failure_incident(experiment_id, arm, index, evidence)
+            return True
+        observation = {"at": now, "result": "uncertain"}
+        if error is not None:
+            observation.update(kind="read_failed", reason=str(error)[:200])
+        elif isinstance(reading, dict):
+            confidence = reading.get("confidence")
+            if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) \
+                    or not math.isfinite(confidence):
+                confidence = None
+            observation.update(kind="reading",
+                               state=(str(reading.get("state"))[:64]
+                                      if reading.get("state") is not None else None),
+                               confidence=confidence,
+                               method=(str(reading.get("method"))[:64]
+                                       if reading.get("method") is not None else None),
+                               stale=bool(reading.get("stale")), rate_limited=bool(reading.get("rate_limited")))
+        else:
+            observation.update(kind="no_reading")
+        self._record_post_probe(experiment_id, arm, index, observation, now)
+        return False
+
+    def _post_failure_incident(self, experiment_id, arm, index, evidence):
+        """End the dead batch run as a boot-failure incident and propose the BIOS plan's rollback.
+
+        The rollback is the BIOS optimizer's ordinary plan: proposing it is automatic because it
+        mutates nothing; applying it still requires its own explicit approval, reset and verify.
+        The experiment itself is abandoned because the failed boot is not a measurement and the
+        machine's firmware state must be recovered before any new experiment can mean anything."""
+        now = self.clock()
+        with self.lock:
+            experiment = self._experiment(experiment_id)
+            pending = experiment.get("pending") or {}
+            if pending.get("kind") != "boot" or pending.get("stage") != "in-flight" \
+                    or pending.get("arm") != arm or pending.get("run") != index:
+                return
+            plan_id = (experiment.get("change") or {}).get("plan")
+            experiment["attempts"].append({"at": now, "arm": arm, "index": index,
+                                           "outcome": "post_failure",
+                                           "reason": "a confident screen reading showed a firmware POST error",
+                                           "evidence": copy(evidence), "boot": pending.get("boot")})
+            experiment["attempts"] = experiment["attempts"][-MAX_ATTEMPTS:]
+            experiment["pending"] = None
+            experiment["state"] = "abandoned"
+            experiment["rollback"] = {"rollback_of": plan_id, "state": "needed", "plan": None,
+                                      "approval_required": True, "requested_at": now,
+                                      "detail": "A BIOS rollback is needed; preparing its proposal."}
+            experiment["detail"] = ("A confident screen reading showed a firmware POST error after the BIOS "
+                                    "change batch. The measurement is abandoned as a boot-failure incident; "
+                                    "preparing the BIOS rollback proposal.")
+            self._log(experiment, "post-failure", "confident POST-error screen reading; preparing rollback")
+            self._save()
+            server = experiment["server"]
+        self._restore_netboot(experiment_id)
+
+        rollback_plan, rollback_error = None, None
+        optimizer = getattr(self.hub, "bios", None)
+        if optimizer is None or not hasattr(optimizer, "rollback"):
+            rollback_error = "the BIOS optimizer is not available"
+        else:
+            try:
+                rollback_plan = optimizer.rollback(plan_id, "experiments", assume_applied=True)
+            except Exception as error:
+                rollback_error = str(error)[:300]
+
+        blocked = rollback_plan is not None and rollback_plan.get("state") == "blocked"
+        if blocked:
+            rollback_error = str(rollback_plan.get("detail") or "the BIOS rollback plan is blocked")[:300]
+        proposed = rollback_plan is not None and not blocked
+
+        now = self.clock()
+        with self.lock:
+            experiment = self._experiment(experiment_id)
+            rollback = experiment.get("rollback") or {}
+            if proposed:
+                rollback.update({"plan": rollback_plan.get("id"), "state": "proposed",
+                                 "plan_state": rollback_plan.get("state"), "proposed_at": now, "error": None,
+                                 "detail": ("The BIOS rollback plan is proposed, not yet applied: it still "
+                                            "needs its own approval, reset and verification.")})
+                detail = (f"A confident screen reading showed a firmware POST error after BIOS plan {plan_id}. "
+                          f"The measurement is abandoned as a boot-failure incident. Rollback plan "
+                          f"{rollback_plan.get('id')} is proposed, not yet applied; approve, apply, reset and "
+                          "verify it through the BIOS plan machinery before starting a new experiment.")
+                event = "rollback-proposed"
+            elif rollback_plan is not None:
+                rollback.update({"plan": rollback_plan.get("id"), "state": "blocked",
+                                 "plan_state": rollback_plan.get("state"), "error": rollback_error,
+                                 "detail": "The BIOS rollback plan is blocked; use the BIOS page manually."})
+                detail = (f"A confident screen reading showed a firmware POST error after BIOS plan {plan_id}. "
+                          f"The measurement is abandoned as a boot-failure incident, but the rollback plan "
+                          f"is blocked ({rollback_error}); use the BIOS page to roll back before powering again.")
+                event = "rollback-proposal-blocked"
+            else:
+                rollback.update({"plan": None, "state": "proposal_failed", "error": rollback_error,
+                                 "detail": "The automatic rollback proposal failed; use the BIOS page manually."})
+                detail = (f"A confident screen reading showed a firmware POST error after BIOS plan {plan_id}. "
+                          f"The measurement is abandoned as a boot-failure incident, but the rollback proposal "
+                          f"failed ({rollback_error}); use the BIOS page to roll back before powering again.")
+                event = "rollback-proposal-failed"
+            experiment["rollback"] = rollback
+            experiment["detail"] = detail
+            self._log(experiment, event, detail)
+            self._save()
+            conversation = experiment.get("conversation")
+        self._audit("experiment_post_failure", "experiments", ok=proposed,
+                    experiment=experiment_id, arm=arm, run=index, plan=plan_id,
+                    rollback=(rollback_plan or {}).get("id") if rollback_plan else None)
+        outcome = (f"rollback plan {(rollback_plan or {}).get('id')} is proposed and still needs approval."
+                   if proposed else
+                   f"the rollback plan is blocked ({rollback_error})." if rollback_plan is not None else
+                   f"the automatic rollback proposal failed ({rollback_error}).")
+        self.agents.record_alert(
+            f"Experiment {experiment_id}: POST failure after BIOS plan {plan_id} on {server}; " + outcome,
+            conversation)
+
     def _abort_in_flight(self, experiment_id, outcome, reason):
         with self.lock:
             experiment = self._experiment(experiment_id)
@@ -1311,6 +1537,8 @@ class ExperimentOrchestrator:
                 self._abort_in_flight(experiment_id, "telemetry_stale",
                                       f"telemetry went stale mid-run ({why}); the partial measurement is "
                                       "not evidence, so the run is aborted")
+                return
+            if self._probe_post_failure(experiment_id):
                 return
         # Disarm whenever no boot still needs the menu: the boot window of an in-flight run has
         # passed, or the run ended (aborted, interrupted, failed) with the menu still armed.
