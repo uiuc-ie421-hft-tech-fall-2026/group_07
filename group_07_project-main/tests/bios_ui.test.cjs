@@ -182,3 +182,135 @@ test("an API error is shown, not thrown", async () => {
   assert.equal(nodes["bios-error"].hidden, false);
   assert.match(nodes["bios-error"].textContent, /not found/);
 });
+
+// ---- the dropdowns change under what is on screen ---------------------------------------------
+
+// Two servers, two profiles. `hold(url)` keeps that request's reply back until it is released.
+async function twoServers() {
+  const nodes = {};
+  const document = documentDouble(nodes);
+  document.getElementById = (id) => (nodes[id] ||= element(id === "bios-server" || id === "bios-profile" ? "select" : "div"));
+  const posts = [];
+  const held = new Map();
+  const releases = [];
+  const data = { ...STATE, mode: { enabled: true }, plans: [], servers: [{ name: "x9" }, { name: "x10" }],
+    profiles: { p: { label: "P", about: "" }, q: { label: "Q", about: "" } } };
+  const bodies = {
+    "/hub/api/bios": data,
+    "/hub/api/bios/servers/x9/settings": { server: "x9", source: "record",
+      record: { settings: { vt_x: "disabled" } }, settings: {} },
+    "/hub/api/bios/servers/x9/preview": { plan: { server: "x9", method: "checklist", mode_enabled: true,
+      source: { kind: "record" }, changes: [{ id: "vt_x" }], items: [] } },
+    "/hub/api/bios/servers/x9/record": { record: { id: "r2", settings: { vt_x: "disabled" } } },
+    "/hub/api/bios/plans": { plan: { id: "b1", state: "awaiting_approval" } },
+  };
+  vm.runInNewContext(script, {
+    document, setTimeout: () => 1, clearTimeout() {},
+    fetch: async (url, options = {}) => {
+      if (options.method === "POST") posts.push({ url, body: JSON.parse(options.body) });
+      const answer = () => {
+        const body = held.get(url)?.body || bodies[url];
+        return { ok: Boolean(body) && !body.error, status: body && !body.error ? 200 : 500, json: async () => body || {} };
+      };
+      if (held.has(url)) return new Promise((resolve) => releases.push(() => resolve(answer())));
+      return answer();
+    },
+  });
+  await document.ready();
+  await settle();
+  return {
+    nodes, posts, data,
+    hold: (url, body) => held.set(url, { body }),
+    async release() { releases.splice(0).forEach((go) => go()); await settle(); await settle(); },
+    select(id, value) { nodes[id].value = value; nodes[id].listeners.change?.({ target: nodes[id] }); },
+    async click(id) { nodes[id].listeners.click(); await settle(); await settle(); },
+    planPosts: () => posts.filter((post) => post.url === "/hub/api/bios/plans"),
+  };
+}
+
+test("changing the server or profile drops the preview, and nothing else can be proposed", async () => {
+  for (const [id, value] of [["bios-server", "x10"], ["bios-profile", "q"]]) {
+    const p = await twoServers();
+    await p.click("bios-preview");
+    assert.equal(p.nodes["bios-propose"].disabled, false);
+    p.select(id, value);
+    assert.equal(p.nodes["bios-propose"].disabled, true);
+    assert.doesNotMatch(p.nodes["bios-plan-summary"].textContent, /x9/);
+    await p.click("bios-mode-toggle");  // reloads the page's data
+    assert.equal(p.nodes["bios-propose"].disabled, true);
+    await p.click("bios-propose");
+    assert.deepEqual(p.planPosts(), []);
+  }
+});
+
+test("a proposal posts the previewed server and profile", async () => {
+  const p = await twoServers();
+  await p.click("bios-preview");
+  p.nodes["bios-server"].value = "x10";  // moved without a change event
+  await p.click("bios-propose");
+  assert.deepEqual(p.planPosts().map((post) => post.body), [{ server: "x9", profile: "p" }]);
+});
+
+test("a refused proposal for a left selection does not re-enable Propose", async () => {
+  const p = await twoServers();
+  await p.click("bios-preview");
+  p.hold("/hub/api/bios/plans", { error: "refused" });
+  await p.click("bios-propose");
+  p.select("bios-server", "x10");
+  await p.release();
+  assert.equal(p.nodes["bios-propose"].disabled, true);
+  assert.doesNotMatch(p.nodes["bios-error"].textContent, /refused/);
+});
+
+test("changing the server clears the settings and record form, which are never saved onto another server", async () => {
+  const p = await twoServers();
+  await p.click("bios-read");
+  p.nodes["bios-record-version"] = Object.assign(element("input"), { value: "2.3a" });
+  p.select("bios-server", "x10");
+  assert.equal(p.nodes["bios-settings-body"].children.length, 0);
+  assert.equal(p.nodes["bios-record-body"].children.length, 0);
+  assert.equal(p.nodes["bios-record-version"].value, "");
+  await p.click("bios-record-save");
+  assert.deepEqual(p.posts, []);
+  assert.match(p.nodes["bios-record-status"].textContent, /Read this server's settings first/);
+});
+
+test("late replies and errors for a left server are dropped", async () => {
+  const replies = [
+    ["bios-read", "/hub/api/bios/servers/x9/settings"],
+    ["bios-read", "/hub/api/bios/servers/x9/settings", { error: "BMC timed out" }],
+    ["bios-preview", "/hub/api/bios/servers/x9/preview"],
+    ["bios-preview", "/hub/api/bios/servers/x9/preview", { error: "BMC timed out" }],
+  ];
+  for (const [button, url, body] of replies) {
+    const p = await twoServers();
+    p.hold(url, body);
+    await p.click(button);
+    p.select("bios-server", "x10");
+    await p.release();
+    assert.equal(p.nodes["bios-settings-body"].children.length, 0);
+    assert.equal(p.nodes["bios-record-body"].children.length, 0);
+    assert.doesNotMatch(p.nodes["bios-plan-summary"].textContent, /x9/);
+    assert.equal(p.nodes["bios-propose"].disabled, true);
+    assert.doesNotMatch(p.nodes["bios-error"].textContent, /timed out/);
+  }
+});
+
+test("a server that disappears from the list takes its preview with it", async () => {
+  const p = await twoServers();
+  await p.click("bios-preview");
+  p.data.servers = [{ name: "x10" }];
+  // Unlike the double, a <select> loses its value when its options are replaced.
+  const server = p.nodes["bios-server"];
+  server.replaceChildren = (...options) => {
+    server.children = options;
+    let value = "";
+    Object.defineProperty(server, "value", { configurable: true, get: () => value,
+      set: (next) => { value = options.some((o) => o.value === next) ? next : ""; } });
+  };
+  await p.click("bios-mode-toggle");
+  assert.equal(server.value, "x10");
+  assert.equal(p.nodes["bios-propose"].disabled, true);
+  await p.click("bios-propose");
+  assert.deepEqual(p.planPosts(), []);
+});
