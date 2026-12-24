@@ -203,7 +203,8 @@
     }
     const image = $("vmedia-image").value.trim();
     const body = action === "mount" ? { action, image } : { action };
-    const ticket = ticketFor({ server: server.server, action, image });
+    // Editing the form does not change what was sent, so the result still shows; switching server does.
+    const selection = state.selectionVersion;
     state.busy = true;
     renderControls();
     $("vmedia-status").textContent = action === "mount"
@@ -211,7 +212,7 @@
     try {
       const result = await api("vmedia/" + encodeURIComponent(server.server),
         { method: "POST", body: JSON.stringify(body) });
-      if (!isCurrent(ticket)) return;
+      if (selection !== state.selectionVersion) return;
       state.bootEvidenceActive = false;
       renderEvidence(null);
       $("vmedia-status").textContent = action === "mount"
@@ -219,7 +220,7 @@
         : (result.note ? "Nothing to eject: " + result.note + "." : "Ejected.");
       showError(null);
     } catch (error) {
-      if (!isCurrent(ticket)) return;
+      if (selection !== state.selectionVersion) return;
       $("vmedia-status").textContent = "";
       showError(error);
     } finally {
