@@ -19,6 +19,9 @@ void kvm_on_close(struct mg_connection *c);
 // call once at startup (kernel modules)
 void kvm_startup();
 
+// Call once before exit: ejects, flushes and disconnects a network drive, within a limit.
+void kvm_shutdown();
+
 extern bool set_usb_image(const std::string& filename);
 // Ejects only if `media` is still attached; true once it is not.
 extern bool eject_usb_image_if_current(const std::string& media);

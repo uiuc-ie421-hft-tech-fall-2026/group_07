@@ -1463,6 +1463,107 @@ class NetworkDriveSessionTest(NetworkDriveFixture):
         self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
 
 
+class NetworkDriveFlushTest(NetworkDriveFixture):
+    """The drive's cached writes reach the disk client before it is disconnected, or it says not."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="kvm-nbd-flush-")
+        self.addCleanup(directory.cleanup)
+        self.fail_flush, self.hang_flush, self.hang_delay = (
+            Path(directory.name) / name for name in ("fail", "hang", "delay"))
+        self.extra_env = {"KVM_NBD_FLUSH_TIMEOUT_MS": "1500", "KVM_TEST_NBD_FLUSH_FAIL": str(self.fail_flush),
+                          "KVM_TEST_NBD_FLUSH_HANG": str(self.hang_flush),
+                          "KVM_TEST_USLEEP_BLOCK": str(self.hang_delay)}
+        super().setUp()
+        self.disconnects = []  # the commands run by the time of each disconnect
+        self.nbd.on_disconnect = lambda: self.disconnects.append(self.commands())
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        self.client.send({"type": "ready"})
+        self.wait_for(self.mounted)
+
+    def commands(self):
+        return self.server.command_log.read_text().splitlines()
+
+    def unmount(self):
+        self.assertEqual(self.json_request("/api/unmount", "POST"), (200, {"status": "ok"}))
+        self.assertEqual(self.command(), {"cmd": "stop"})
+
+    def unflushed(self):
+        return self.json_request("/api/drives")[1].get("unflushed", False)
+
+    def flush_results(self):
+        records = [json.loads(line) for line in Path(self.server.env["KVM_AUDIT_PATH"]).read_text().splitlines()]
+        return [record["result"] for record in records if record["action"] == "disk_flush"]
+
+    def assert_flushed_between_eject_and_disconnect(self, commands):
+        ejected = max(i for i, line in enumerate(commands) if line.startswith("echo > ") and "lun.0/file" in line)
+        self.assertIn("nbd flush", commands[ejected:], commands)
+
+    def mount_again(self):
+        self.wait_for(lambda: self.json_request("/api/mount", "POST", {"path": "/dev/sdc"})[0] == 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
+        self.assertFalse(self.unflushed())
+
+    def test_unmount_flushes_after_the_eject_and_before_the_disconnect(self):
+        self.unmount()
+        self.wait_for(lambda: self.disconnects)
+        self.assert_flushed_between_eject_and_disconnect(self.disconnects[0])
+        self.assertFalse(self.unflushed())
+        self.assertEqual(self.flush_results(), [])
+
+    def test_a_failed_flush_is_reported_and_still_disconnects(self):
+        self.fail_flush.touch()
+        self.unmount()
+        self.wait_for(lambda: self.disconnects)
+        self.assertTrue(self.unflushed())
+        self.assertEqual(self.flush_results(), ["failed"])
+        self.mount_again()
+
+    def test_a_client_that_hangs_the_flush_is_cut_off(self):
+        self.hang_flush.touch()
+        started = time.monotonic()
+        self.unmount()
+        self.assertLess(time.monotonic() - started, 1)
+        self.wait_for(lambda: self.disconnects)
+        self.assertGreater(time.monotonic() - started, 1.2)
+        self.wait_for(self.unflushed)
+        self.assertEqual(self.flush_results(), ["timeout"])
+        self.mount_again()
+
+    def test_a_client_that_hangs_the_eject_is_cut_off(self):
+        self.hang_delay.touch()  # the gadget switch stops part way, as it would on stuck I/O
+        self.addCleanup(self.hang_delay.unlink, missing_ok=True)
+        self.unmount()
+        self.wait_for(lambda: self.disconnects, timeout=4)
+        self.assertNotIn("nbd flush", self.disconnects[0])
+        self.hang_delay.unlink()
+        self.wait_for(self.unflushed)
+        self.assertEqual(self.flush_results(), ["timeout"])
+        self.mount_again()
+
+    def test_a_lost_connection_is_reported(self):
+        self.nbd.close_connections()
+        self.wait_for(self.unflushed)
+        self.assertEqual(self.flush_results(), ["connection_lost"])
+        self.mount_again()
+
+    def test_stopping_the_server_flushes_the_drive(self):
+        started = time.monotonic()
+        self.server._stop_process()
+        self.assertLess(time.monotonic() - started, 5)
+        self.wait_for(lambda: self.disconnects)
+        self.assert_flushed_between_eject_and_disconnect(self.disconnects[0])
+        self.assertEqual(self.flush_results(), [])
+
+    def test_stopping_the_server_does_not_wait_for_a_hung_client(self):
+        self.hang_flush.touch()
+        started = time.monotonic()
+        self.server._stop_process()
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(self.flush_results(), ["timeout"])
+
+
 class UnreachableDiskClientTest(NetworkDriveFixture):
     """A disk client whose NBD port drops packets, as behind a firewall.
 

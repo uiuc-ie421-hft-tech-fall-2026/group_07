@@ -2115,9 +2115,13 @@ document.addEventListener("DOMContentLoaded", async () => {
 
       const available = data.available !== false;
       if (driveAvailability) {
-        driveAvailability.hidden = available;
-        driveAvailability.textContent = available ? "" :
-          "This hub has no /dev/nbd0 block device. Enable kernel NBD support and the kvm-nbd service before mounting a PC drive.";
+        const note = !available
+          ? "This hub has no /dev/nbd0 block device. Enable kernel NBD support and the kvm-nbd service before mounting a PC drive."
+          : data.unflushed === true
+            ? "The last network drive did not disconnect cleanly: its latest writes may be lost. Check that disk."
+            : "";
+        driveAvailability.hidden = !note;
+        driveAvailability.textContent = note;
       }
       if (!available) {
         driveStatus.textContent = "Unavailable";
