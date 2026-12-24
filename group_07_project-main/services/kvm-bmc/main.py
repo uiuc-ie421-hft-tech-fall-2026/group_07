@@ -22,6 +22,7 @@ import tuning
 
 class SnapshotCache:
     HISTORY_POINTS = 120  # an hour at the default 30 s spacing
+    HISTORY_SENSORS = 128  # keeps /history under the 200 000 bytes kvm-web relays
 
     def __init__(self, config, client_factory=None, clock=time.monotonic, wall=time.time):
         self.config = config
@@ -57,7 +58,7 @@ class SnapshotCache:
                 if self.history_at is None or self.updated_at - self.history_at >= self.history_interval:
                     self.history_at = self.updated_at
                     readings = {}
-                    for sensor in data.get("sensors", [])[:64]:
+                    for sensor in data.get("sensors", [])[:self.HISTORY_SENSORS]:
                         if not isinstance(sensor, dict) or not isinstance(sensor.get("id"), str):
                             continue
                         value = sensor.get("value")
@@ -165,7 +166,7 @@ class SnapshotCache:
             data = self.data
             rows = list(self.history)
         series = []
-        for sensor in (data.get("sensors", []) if data else [])[:64]:
+        for sensor in (data.get("sensors", []) if data else [])[:self.HISTORY_SENSORS]:
             if not isinstance(sensor, dict) or not isinstance(sensor.get("id"), str):
                 continue
             values = [readings.get(sensor["id"]) for _, readings in rows]
@@ -189,6 +190,7 @@ class SnapshotCache:
                 "power": data.get("power") if data else None,
                 "firmwareVersion": data.get("firmwareVersion") if data else None,
                 "sensors": data.get("sensors", []) if data else [],
+                "sensors_dropped": data.get("sensors_dropped", 0) if data else 0,
                 "events": data.get("events", []) if data else []}
 
 

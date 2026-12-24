@@ -95,6 +95,8 @@ The controller reads whatever the sidecar polls:
 - **Redfish** (`PREFER=redfish`, the default): `Chassis/Sensors` or, on older BMCs such as Supermicro X10/X11 firmware, `Chassis/Thermal`, including upper critical thresholds. Health `Critical` counts as critical.
 - **IPMI** (`PREFER=ipmi`, for boards without Redfish such as the X9): the SDR (`ipmitool sdr elist full`) on every poll, which is quick but has no thresholds. The slow `ipmitool sensor` listing, which has them, runs at the second poll and then hourly (every ten minutes after a failure), and its upper critical thresholds are added to the SDR readings by sensor name. IPMI's `critical` and `non-recoverable` statuses count as critical. Sensors reading `No Reading` are skipped; a zone with none left runs at 100 %.
 
+Every temperature and fan the BMC lists reaches the controller, whatever its row, up to 256 of them (with up to 64 sensors of other kinds beside them). Over Redfish `Chassis/Sensors`, at most 320 members are fetched; a member past the first 64 of other kinds is not fetched again until the sidecar restarts. If anything is left out by the bound, the BMC tab shows a warning, the decision log records it and the sidecar logs it.
+
 So an IPMI-only board gets full advice: duties, the 100 % rules and the tuning history. Whether the hub may also write depends on the duty command, above.
 
 ## Tuning: suggestions an admin approves

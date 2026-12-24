@@ -1666,6 +1666,96 @@ class SidecarFanApiTest(unittest.TestCase):
                          (200, [False] * len(fans.CLASS_NAMES)))
 
 
+def redfish_chassis(sensors):
+    """(client, requested paths) for a Redfish BMC whose Chassis/Sensors holds these resources."""
+    root = "/redfish/v1/Chassis/1/Sensors"
+    tree = {"/redfish/v1/": {"Chassis": {"@odata.id": "/redfish/v1/Chassis"}},
+            "/redfish/v1/Chassis": {"Members": [{"@odata.id": "/redfish/v1/Chassis/1"}]},
+            "/redfish/v1/Chassis/1": {"Sensors": {"@odata.id": root}},
+            root: {"Members": [{"@odata.id": f"{root}/{n}"} for n in range(len(sensors))]}}
+    tree.update({f"{root}/{n}": {"Id": str(n), **item} for n, item in enumerate(sensors)})
+    asked = []
+
+    def transport(path):
+        asked.append(path)
+        return tree[path]
+
+    return probe.RedfishClient({}, transport=transport), asked
+
+
+def reading(name, value, unit="Cel", health="OK"):
+    return {"Name": name, "Reading": value, "ReadingUnits": unit, "Status": {"Health": health}}
+
+
+def volts(count):
+    return "".join(f"VCC{n:<12}| {n % 256:02x}h | ok  |  7.{n} | 1.20 Volts\n" for n in range(count))
+
+
+class SensorBoundTest(unittest.TestCase):
+    def test_a_hot_ipmi_sensor_far_down_the_listing_reaches_the_controller(self):
+        sdr = X9_SDR + volts(100) + "GPU1 Temp        | a0h | cr  | 11.1 | 96 degrees C\n"
+        data = ipmi_snapshot(sdr)
+        rig = Harness()
+        rig.controller.configure(mode="auto")
+        self.assertEqual([zone["duty"] for zone in rig.tick(data)["zones"]], [100, 100])
+        self.assertNotIn("sensors_dropped", data)
+        self.assertEqual(sum(item["unit"] == "Volts" for item in data["sensors"]), 64)
+
+    def test_a_hot_redfish_sensor_past_member_64_reaches_the_controller(self):
+        items = [reading(f"DIMM{n} Temp", 40) for n in range(69)] + [reading("CPU2 Temp", 99, health="Critical")]
+        client, _ = redfish_chassis(items)
+        self.assertIsNotNone(Harness().tick({"stale": False, **client.snapshot()})["override"])
+
+    def test_an_ordinary_board_asks_for_each_member_once_a_poll_and_a_large_one_skips_the_rest(self):
+        items = [reading("CPU1 Temp", 40)] + [reading(f"V{n}", 1.2, "V") for n in range(39)]
+        client, asked = redfish_chassis(items)
+        for _ in range(2):
+            del asked[:]
+            client.snapshot()
+            self.assertEqual(sum("/Sensors/" in path for path in asked), 40)
+        items = [reading(f"V{n}", 1.2, "V") for n in range(100)] + [reading("CPU1 Temp", 40),
+                                                                    reading("FAN1", 900, "RPM")]
+        client, asked = redfish_chassis(items)
+        client.snapshot()
+        del asked[:]
+        data = client.snapshot()
+        self.assertEqual(sum("/Sensors/" in path for path in asked), fans.MAX_OTHER_SENSORS + 2)
+        self.assertEqual([item["name"] for item in data["sensors"]][-2:], ["CPU1 Temp", "FAN1"])
+
+    def test_thermal_temperatures_and_fans_past_the_old_slices_are_read(self):
+        tree = {"/t": {"Temperatures": [{"Name": f"DIMM{n} Temp", "ReadingCelsius": 40} for n in range(60)],
+                       "Fans": [{"Name": f"FAN{n}", "Reading": 900} for n in range(40)]}}
+        client = probe.RedfishClient({}, transport=lambda path: tree["/t"])
+        self.assertEqual(len(client.thermal_sensors({"Thermal": {"@odata.id": "/redfish/v1/t"}})), 100)
+
+    def test_reaching_the_bound_is_shown_and_logged(self):
+        rows = "".join(f"DIMM{n:<11}| {n % 256:02x}h | ok  | 32.{n} | 40 degrees C\n"
+                       for n in range(fans.MAX_CONTROL_SENSORS + 3))
+        data = ipmi_snapshot(rows)
+        self.assertEqual((len(data["sensors"]), data["sensors_dropped"]), (fans.MAX_CONTROL_SENSORS, 3))
+        rig = Harness()
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            rig.tick(data)
+            state = rig.tick(data)
+        self.assertIn("3 BMC sensor(s) were not read", state["warnings"][-1]["text"])
+        self.assertEqual(log.getvalue().count("were not read"), 1)
+        self.assertEqual(sum("were not read" in item["text"] for item in state["decisions"]), 1)
+        client, _ = redfish_chassis([reading(f"DIMM{n} Temp", 40) for n in range(330)])
+        self.assertEqual(client.snapshot()["sensors_dropped"], 330 - fans.MAX_CONTROL_SENSORS)
+
+    def test_the_sidecar_passes_the_count_to_the_controller(self):
+        class Client:
+            def __init__(self, config):
+                pass
+
+            def snapshot(self):
+                return {"sensors": [], "sensors_dropped": 2}
+
+        cache = sidecar.SnapshotCache({"enabled": True}, client_factory=Client)
+        cache.poll_once()
+        self.assertEqual(cache.snapshot()["sensors_dropped"], 2)
+
+
 class StalledPollTest(unittest.TestCase):
     """The fan step must not wait for the BMC: a poll that hangs still hands the fans back.
 
