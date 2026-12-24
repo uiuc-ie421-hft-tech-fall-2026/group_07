@@ -48,6 +48,10 @@ ACCESS_LEVELS = ("read", "control", "full")
 # The most a person of each console role may have the agent do, by asking for it or approving it.
 ROLE_ACCESS = {"viewer": "read", "operator": "control", "admin": "full"}
 CONFIRM_POLICIES = ("control", "destructive", "never")  # strictest first
+# Tools whose results not every console role may see: account names, the BMC's network settings, and
+# whatever a raw command returns. The one list for the Servers page's named reads (hub.py), for who may
+# have the agent run them, and for who may see a conversation that did.
+TOOL_ROLES = {"get_bmc_users": "admin", "get_bmc_network": "operator", "ipmi_raw": "admin"}
 # A job is what one person's message (or one unattended run) sets going; resuming it after an approval
 # does not refill its budget. MAX_STEPS bounds its model turns; these bound its tool calls and the time
 # the hub spends working on it (waiting for a person is not counted).
@@ -184,6 +188,12 @@ def lower_role(*roles):
     return min(known, key=lambda role: order.index(role) if role in order else -1) if known else None
 
 
+def role_allows(role, needed):
+    """Whether a console role may see or do what needs `needed`. A role of None is an in-process caller."""
+    order = list(ROLE_ACCESS)
+    return role is None or needed is None or role in order and order.index(role) >= order.index(needed)
+
+
 def stricter_confirm(*policies):
     """The approval policy that asks about the most."""
     return min(policies, key=CONFIRM_POLICIES.index)
@@ -243,6 +253,10 @@ class AgentError(Exception):
 
 class AgentConflict(AgentError):
     """A stale or repeated request: the state it was made against has changed (HTTP 409)."""
+
+
+class AgentForbidden(AgentError):
+    """The person's console role is too low for this conversation (HTTP 403)."""
 
 
 class ReplyIncomplete(AgentError):
@@ -913,11 +927,32 @@ class Conversation:
         self.events.append({"type": kind, "time": time.time(), **fields})
         self.updated = time.time()
 
-    def public(self):
+    def needs_role(self):
+        """The least console role that may see this conversation, or None for any: the highest that a tool
+        it has run needs (TOOL_ROLES). Read from the events, which are kept whole across restarts."""
+        roles = [TOOL_ROLES[event["name"]] for event in list(self.events)
+                 if event.get("type") == "tool" and event.get("ok") and event.get("name") in TOOL_ROLES]
+        return max(roles, key=list(ROLE_ACCESS).index) if roles else None
+
+    def check_role(self, role):
+        needed = self.needs_role()
+        if not role_allows(role, needed):
+            raise AgentForbidden(f"this conversation read data that needs the {needed} role")
+
+    def public(self, role=None):
+        """The conversation as a browser gets it. Below needs_role() nothing said in it is sent: the replies,
+        the approval card and the person's own words can all repeat what was read."""
         title = next((e["text"] for e in self.events if e["type"] == "user"), "")[:80]
+        events, awaiting = self.events, self.awaiting
+        needed = self.needs_role()
+        if not role_allows(role, needed):
+            title = f"Hidden: needs the {needed} role"
+            events = [{"type": "error", "time": self.updated, "text": "This conversation read data that only "
+                       f"the {needed} role may see, so its contents are hidden from your role."}]
+            awaiting = None
         return {"id": self.id, "kind": self.kind, "started_as": self.started_as, "provider": self.provider_name,
-                "model": self.model, "access": self.access, "title": title, "busy": self.busy, "awaiting": self.awaiting,
-                "events": self.events, "created": self.created, "updated": self.updated}
+                "model": self.model, "access": self.access, "title": title, "busy": self.busy, "awaiting": awaiting,
+                "events": events, "created": self.created, "updated": self.updated}
 
     def saved(self):
         """A copy for conversations.json. Screenshots are left out (they would make every save rewrite
@@ -1100,10 +1135,10 @@ class AgentHost:
 
     # Public API (called from HTTP handlers) ---------------------------------------
 
-    def list(self):
+    def list(self, role=None):
         with self.lock:
             items = sorted(self.conversations.values(), key=lambda c: c.updated, reverse=True)
-        return [{key: value for key, value in c.public().items() if key != "events"} for c in items]
+        return [{key: value for key, value in c.public(role).items() if key != "events"} for c in items]
 
     def get(self, conversation_id):
         conversation = self.conversations.get(conversation_id)
@@ -1126,6 +1161,7 @@ class AgentHost:
             conversation.provider = provider
             self._remember(conversation)
         with conversation.lock:
+            conversation.check_role(role)
             if conversation.busy:
                 raise AgentError("the agent is still working on this conversation")
             if conversation.awaiting:
@@ -1189,6 +1225,7 @@ class AgentHost:
             raise AgentError("approve must be true or false")
         conversation = self.get(conversation_id)
         with conversation.lock:
+            conversation.check_role(role)
             awaiting = conversation.awaiting
             if not awaiting:
                 raise AgentConflict("nothing is waiting for approval: it was decided already or withdrawn")
@@ -1584,6 +1621,16 @@ class AgentHost:
         if role is not None and not level_allowed(level, ROLE_ACCESS.get(role, "read")):
             return (f"{name} needs access={level}, more than a person with the {role} role may have the agent "
                     "do; ask an admin")
+        needed = TOOL_ROLES.get(name)
+        if needed and (conversation is None or conversation.kind != "chat"):
+            return f"{name} runs only in a chat with a person: not every role may see what it reads"
+        if not role_allows(role, needed):
+            return f"{name} needs the {needed} role, as on the console's own pages; ask someone who has it"
+        if (name == "remember" or name == "change_hub_settings" and
+                "WATCH_PROMPT" in str(args.get("changes")).upper()) and conversation and conversation.needs_role():
+            # Notes and the health check's prompt are shown to every role.
+            return ("not saved: this conversation read data that not every role may see; a person can add it "
+                    "on the Hub page")
         if name in MEMORY_TOOLS and (conversation is None or conversation.kind != "chat"):
             return "memory changes only in a chat with a person; unattended runs only read it"
         if name in MEMORY_TOOLS and conversation.tool_output_seen:
@@ -1645,9 +1692,10 @@ class AgentHost:
                 return "not run: the approved action does not match this call", None, values
         values = self._current_values(values)
         actor_role = None
-        if changes_state(call["name"], call["arguments"]):
-            if values["PROVIDER"] == "off":
-                return "not run: the hub agent was turned off", None, values
+        changes = changes_state(call["name"], call["arguments"])
+        if changes and values["PROVIDER"] == "off":
+            return "not run: the hub agent was turned off", None, values
+        if changes or call["name"] in TOOL_ROLES:
             actor_role, problem = self._actor_role(conversation)
             if problem:
                 return problem, None, values

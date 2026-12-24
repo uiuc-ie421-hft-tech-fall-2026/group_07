@@ -51,6 +51,21 @@ several of them is the control role because the global method gate cannot tell t
    the requested target — a driver or endpoint mixup — the reply is 503, so a read issued
    against one machine can never deliver another machine's data.
 
+### The same rule in the hub agent's chats
+
+A conversation reaches the browser through `GET /hub/api/agent`, `GET /hub/api/agent/conversations/<id>`
+and the answers to `chat` and `decide`, which every role may read or (for the last two) operators may
+call. So the roles of the named reads apply there too, from one table (`TOOL_ROLES` in agent.py):
+
+- the agent runs `get_bmc_users` or `ipmi_raw` only for an admin, `get_bmc_network` only for an
+  operator or admin, and none of them in a health check, summary or image run, whose text every role reads;
+- once a conversation has run one, roles below see only that it exists: no title, messages, replies,
+  tool results or approval card, and `chat` and `decide` answer 403;
+- in such a conversation the agent saves no memory note and no health check prompt.
+
+Start a new chat to keep working with a lower role. Conversations that did not run these tools are
+unchanged.
+
 ### A timed physical mutation: `POST /hub/api/bmc/x9-lab/identify` with `{"seconds": 15, "confirm": {...}}`
 
 1. Same edge and fresh session path as power — the route ends in `/identify`, so a revoked
