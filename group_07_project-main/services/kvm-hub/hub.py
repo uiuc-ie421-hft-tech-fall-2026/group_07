@@ -2067,9 +2067,9 @@ def main(argv=None):
                 created = time.strftime("%Y-%m-%d", time.localtime(entry["created"])) if entry["created"] else "?"
                 print(f"{entry['name']:24} {entry['access']:8} {created}")
             return 0
-        if options.action == "rm":
-            return 0 if store.remove(options.name) else 1
         try:
+            if options.action == "rm":
+                return 0 if store.remove(options.name) else 1
             value = store.add(options.name, options.access)
         except TokenError as error:
             print(f"error: {error}", file=sys.stderr)

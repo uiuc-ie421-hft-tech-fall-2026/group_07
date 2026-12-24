@@ -414,10 +414,16 @@ class AgentConfig:
         self.update({"KEY_" + provider.upper(): entry["id"], "CLEAR_API_KEY": "1", "BASE_URL": ""})
         return entry
 
-    def load(self):
+    def load(self, writing=False):
+        """The settings; the defaults if the file cannot be read. A writer gets AgentError instead, so that
+        it never saves the defaults over settings it could not read."""
         try:
             raw = self.path.read_bytes()
-        except OSError:
+        except FileNotFoundError:
+            raw = b""
+        except OSError as error:
+            if writing:
+                raise AgentError(f"could not read {self.path}, so nothing was changed: {error}") from error
             raw = b""
         values = dict(DEFAULTS)
         saved = parse_conf(raw.decode("utf-8", "replace"))
@@ -443,7 +449,7 @@ class AgentConfig:
         """Apply `changes` to the saved settings. With `revision` (from load()), refuse with AgentConflict
         if the file has changed since; without, the changes are applied to whatever is saved now."""
         with self.lock:
-            values = self.load()
+            values = self.load(writing=True)
             if revision is not None and str(revision) != values["REVISION"]:
                 raise AgentConflict("the hub agent's settings were changed elsewhere since you loaded them; "
                                     "reload them and save again")
@@ -1428,8 +1434,10 @@ class AgentHost:
 
     def _load_conversations(self):
         """The conversations saved before the last restart (the newest MAX_CONVERSATIONS). A missing file
-        means none; an unreadable one is logged and ignored (the next save replaces it)."""
+        means none; a damaged one is logged and ignored (the next save replaces it). One that could not be read
+        is left alone until it can be (see _save_conversations)."""
         path = self.state_dir / CONVERSATIONS_FILE
+        self._unread = False
         try:
             data = json.loads(path.read_text())
             records = data["conversations"]
@@ -1438,6 +1446,7 @@ class AgentHost:
         except FileNotFoundError:
             return {}
         except (OSError, ValueError, TypeError, KeyError) as error:
+            self._unread = isinstance(error, OSError)
             print(f"kvm-hub: ignoring unreadable {path}: {error}", file=sys.stderr, flush=True)
             return {}
         restored = []
@@ -1455,6 +1464,13 @@ class AgentHost:
         every model turn or tool call (the hub's storage is often an SD card). It takes no conversation's lock, and nothing that holds self.lock or _save_lock waits
         for one, so it may be called with or without a conversation locked. A failed write is logged."""
         with self._save_lock:
+            if self._unread:  # saving now would replace chats that were never read
+                earlier = self._load_conversations()
+                if self._unread:
+                    return
+                with self.lock:
+                    for identifier, conversation in earlier.items():
+                        self.conversations.setdefault(identifier, conversation)
             with self.lock:
                 records = [c.saved() for c in self.conversations.values()]
             path = self.state_dir / CONVERSATIONS_FILE

@@ -8,6 +8,7 @@ OpenAI-compatible endpoint. No hardware, network or API key is needed.
 import base64
 import contextlib
 import copy
+import errno
 import hashlib
 import http.server
 import io
@@ -177,6 +178,21 @@ class HubNetworkTest(unittest.TestCase):
             self.assertEqual(names, ["opi4.tail1234.ts.net", "100.94.42.24"])
 
 
+@contextlib.contextmanager
+def unreadable(path):
+    """Reading `path`, and only it, fails as a disk error would."""
+    def failing(real):
+        def read(self, *args, **kwargs):
+            if self == path:
+                raise OSError(errno.EIO, "I/O error")
+            return real(self, *args, **kwargs)
+        return read
+
+    with mock.patch.object(Path, "read_text", failing(Path.read_text)), \
+            mock.patch.object(Path, "read_bytes", failing(Path.read_bytes)):
+        yield
+
+
 class TokenStoreTest(unittest.TestCase):
     def test_tokens_are_stored_hashed_and_verified(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -197,6 +213,20 @@ class TokenStoreTest(unittest.TestCase):
                 store.add("bad name", "read")
             with self.assertRaises(tokens.TokenError):
                 store.add("ok", "root")
+
+
+    def test_a_file_that_cannot_be_read_is_never_rewritten(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = tokens.TokenStore(Path(temp) / "tokens")
+            token = store.add("laptop", "full")
+            saved = store.path.read_text()
+            with unreadable(store.path):
+                self.assertIsNone(store.verify(token))
+                for change in (lambda: store.add("phone"), lambda: store.remove("laptop")):
+                    with self.assertRaisesRegex(tokens.TokenError, "nothing was changed"):
+                        change()
+            self.assertEqual(store.path.read_text(), saved)
+            self.assertEqual(store.verify(token)["name"], "laptop")
 
 
 # --- the HTTP service ------------------------------------------------------------------
@@ -2387,6 +2417,25 @@ class HostedAgentTest(GatewayCase):
     def configure(self, **values):
         self.service.agents.config.update({"PROVIDER": "anthropic", "API_KEY": "sk-ant-test", **values})
 
+    def test_unreadable_settings_keys_and_notes_are_never_rewritten(self):
+        agents = self.service.agents
+        self.configure(ACCESS="control")
+        key_id = agents.config.keys.add("anthropic", "sk-ant-kept-1234", "lab")["id"]
+        note_id = agents.memory.add("FAN5 is empty.")["id"]
+        stores = (
+            (agents.config.path, hosted.AgentError, [lambda: agents.config.update({"EFFORT": "low"})]),
+            (agents.config.keys.path, hosted.KeyStoreError,
+             [lambda: agents.config.keys.add("openai", "sk-other-5678"), lambda: agents.remove_key(key_id)]),
+            (agents.memory.path, hosted.NoteError, [lambda: agents.memory.add("FAN6 too."),
+                                                    lambda: agents.memory.forget(note_id)]))
+        for path, error, changes in stores:
+            saved = path.read_bytes()
+            with unreadable(path):
+                for number, change in enumerate(changes):
+                    with self.subTest(path.name, change=number), self.assertRaisesRegex(error, "nothing was"):
+                        change()
+            self.assertEqual(path.read_bytes(), saved, path.name)
+
     def chat(self, text, conversation=None):
         return self.service.agents.chat(text, conversation, user="bob", wait=True)
 
@@ -2645,6 +2694,20 @@ class HostedAgentTest(GatewayCase):
         with self.assertRaisesRegex(hosted.AgentError, "nothing is waiting"):
             agents.decide(waiting["id"], True, user="alice", wait=True)
         self.assertEqual(self.work.read_state()["power"], "on")
+
+    def test_chats_that_could_not_be_read_at_start_are_not_saved_over(self):
+        self.configure()
+        self.anthropic.replies = [message(block("text", text="One."))]
+        first = self.chat("first")["id"]
+        path = self.temp / "agent" / "conversations.json"
+        saved = path.read_text()
+        with unreadable(path), mock.patch("sys.stderr", new_callable=io.StringIO):
+            agents = self.restarted()
+            self.anthropic.replies = [message(block("text", text="Two."))]
+            second = agents.chat("second", user="bob", wait=True)["id"]
+        self.assertEqual(path.read_text(), saved)
+        agents._save_conversations()  # readable again: both are kept
+        self.assertEqual({c["id"] for c in self.restarted().list()}, {first, second})
 
     def test_a_damaged_conversations_file_starts_empty(self):
         self.configure()

@@ -32,11 +32,17 @@ class TokenStore:
         self.path = Path(path or os.environ.get("KVM_HUB_TOKENS") or TOKENS_PATH)
         self.lock = threading.Lock()
 
-    def _read(self):
+    def _read(self, writing=False):
+        """The saved entries. A file that cannot be read has none, so verify() refuses every token; a writer
+        gets TokenError instead, so that it never replaces tokens it could not read."""
         entries = []
         try:
             lines = self.path.read_text().splitlines()
-        except OSError:
+        except FileNotFoundError:
+            return entries
+        except (OSError, ValueError) as error:
+            if writing:
+                raise TokenError(f"could not read {self.path}, so nothing was changed: {error}") from error
             return entries
         for line in lines:
             parts = line.strip().split(":")
@@ -64,14 +70,14 @@ class TokenStore:
             raise TokenError(f"access must be one of {', '.join(ACCESS_LEVELS)}")
         token = PREFIX + secrets.token_urlsafe(32)
         with self.lock:
-            entries = [entry for entry in self._read() if entry["name"] != name]
+            entries = [entry for entry in self._read(writing=True) if entry["name"] != name]
             entries.append({"name": name, "hash": digest(token), "access": access, "created": int(time.time())})
             self._write(entries)
         return token
 
     def remove(self, name):
         with self.lock:
-            entries = self._read()
+            entries = self._read(writing=True)
             kept = [entry for entry in entries if entry["name"] != name]
             if len(kept) == len(entries):
                 return False
