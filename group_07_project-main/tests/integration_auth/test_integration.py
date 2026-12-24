@@ -487,8 +487,9 @@ class VideoTokenIntegrationTests(unittest.TestCase):
         self.assertEqual(self.proxy.post_offer(f"/whep/hdmi/whep/../hdmi/whep?token={token}"), 401)
         self.assertEqual(len(self.proxy.offers), 1)
 
-        # Expiry: the fixture TTL is two seconds, so the same offer is refused afterwards.
-        time.sleep(2.2)
+        # Expiry: the fixture TTL is two seconds, so the same offer is refused afterwards. The wait is
+        # longer because WSL can step the clock back by a second, making the token valid again.
+        time.sleep(3.5)
         self.assertEqual(self.proxy.post_offer(f"/whep/hdmi/whep?token={token}"), 401)
         self.assertEqual(len(self.proxy.offers), 1)
 
