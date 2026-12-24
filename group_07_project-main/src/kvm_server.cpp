@@ -13,13 +13,18 @@
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <net/if.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <unistd.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <fstream>
 #include <mutex>
 #include <cerrno>
+#include <poll.h>
+#include <thread>
 
 #include <cstdio>
 #include <cstdlib>
@@ -144,6 +149,61 @@ static uint64_t nbd_request_timeout_ms() {
   return timeout;
 }
 
+// How long ejecting and flushing the drive may take before its connection is cut.
+static std::chrono::milliseconds nbd_flush_limit() {
+  static const long long limit = [] {
+    const char *configured = std::getenv("KVM_NBD_FLUSH_TIMEOUT_MS");
+    const long long value = configured ? std::atoll(configured) : 0;
+    return value > 0 ? value : 120000LL;
+  }();
+  return std::chrono::milliseconds(limit);
+}
+// At exit the limit is shorter: systemd kills a service that takes 90 s to stop.
+static constexpr auto kNbdShutdownLimit = std::chrono::milliseconds(30000);
+
+// The last drive ended without its writes known to be on the disk client. /api/drives says so
+// until the next mount.
+static std::atomic<bool> g_nbd_unflushed{false};
+
+static void nbd_report_unflushed(const char *result, const char *why) {
+  g_nbd_unflushed = true;
+  MG_ERROR(("NBD: %s; the last writes to the network drive may be lost", why));
+  audit_log("system", "disk_flush", "", "nbd", result);
+}
+
+// Ejecting and flushing the drive wait on the disk client, and the kernel waits for one that
+// has hung for ever. Past the limit, this cuts the connection, which fails the waiting I/O.
+class NbdWatchdog {
+ public:
+  NbdWatchdog(int fd, std::chrono::milliseconds limit)
+      : thread_([this, fd, deadline = std::chrono::steady_clock::now() + limit] {
+          std::unique_lock<std::mutex> lock(mutex_);
+          if (done_changed_.wait_until(lock, deadline, [this] { return done_; })) return;
+          fired_ = true;
+          MG_ERROR(("NBD: The disk client did not finish in time; cutting its connection"));
+          ioctl(fd, NBD_CLEAR_SOCK);
+        }) {}
+  ~NbdWatchdog() { disarm(); }
+  // Whether the connection was cut.
+  bool disarm() {
+    if (thread_.joinable()) {
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        done_ = true;
+      }
+      done_changed_.notify_all();
+      thread_.join();
+    }
+    return fired_;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable done_changed_;
+  bool done_ = false, fired_ = false;
+  std::thread thread_;  // last: it uses the members above
+};
+
 static std::string json_quote(const std::string &value) {
   cJSON *item = cJSON_CreateString(value.c_str());
   char *printed = item ? cJSON_PrintUnformatted(item) : nullptr;
@@ -245,8 +305,10 @@ static void* delayed_mount_func(void* arg) {
     } else {
         MG_ERROR(("Delayed Mount: Failed to set USB image. Attempting recovery eject..."));
         eject_usb_image_if_current(NBD_DEV);
+        return nullptr;
     }
-    return nullptr;
+    // The target can write to the drive from here on.
+    return const_cast<char *>(NBD_DEV);
 }
 
 // A disk client's address, as Caddy's {remote_host} or a peer address gives
@@ -346,12 +408,89 @@ static std::string local_address(const struct mg_connection *c) {
   return normalized_client_address(client_address_text(addr));
 }
 
+// The client of a session that ended before the kernel took it over. That client holds its
+// drive open and locked until told to stop, which only the event loop can do.
+static std::atomic<unsigned long> g_nbd_abandoned{0};
+
+// Event loop only. A client that has since been replaced is left alone: the stop was never
+// meant for the new one. A mount calls this before its "serve", so a stop cannot follow it.
+static void nbd_send_abandoned_stop() {
+  const unsigned long number = g_nbd_abandoned.exchange(0);
+  if (number && g_client_ws && number == g_client_number)
+    mg_ws_send(g_client_ws, "{\"cmd\": \"stop\"}", 15, WEBSOCKET_OP_TEXT);
+}
+
+// Connecting back to the disk client. On its own connect() waits about two minutes for a
+// peer that drops packets (a firewall on the NBD port), so each try and the whole dial are
+// bounded. Refused tries come back at once and are retried 100 ms apart.
+static constexpr int kNbdDialTries = 50;
+static constexpr auto kNbdDialTryLimit = std::chrono::seconds(2);
+static constexpr auto kNbdDialLimit = std::chrono::seconds(10);
+
+// One try on a socket of its own: the connected socket, blocking again, or -1 with errno set.
+// Gives up at the deadline or on an unmount.
+static int nbd_dial_once(const struct sockaddr_storage &addr, socklen_t addr_len,
+                         const std::string &source,
+                         std::chrono::steady_clock::time_point deadline, bool first) {
+  const int sock = ::socket(addr.ss_family, SOCK_STREAM, 0);
+  if (sock < 0) return -1;
+  if (!source.empty()) {
+    struct sockaddr_storage from{};
+    socklen_t from_len = 0;
+    if (parse_client_address(source, from, from_len) && from.ss_family == addr.ss_family) {
+      // Port 0: any local port, from this address only.
+      if (::bind(sock, reinterpret_cast<struct sockaddr *>(&from), from_len) == 0) {
+        if (first) MG_INFO(("NBD Thread: Dialling from %s, the address the disk client reached", source.c_str()));
+      } else if (first) {
+        MG_ERROR(("NBD Thread: Cannot dial from %s (%s); letting the kernel choose", source.c_str(), strerror(errno)));
+      }
+    }
+  }
+  const int flags = fcntl(sock, F_GETFL, 0);
+  int error = 0;
+  if (flags < 0 || fcntl(sock, F_SETFL, flags | O_NONBLOCK) < 0) {
+    error = errno;
+  } else if (::connect(sock, reinterpret_cast<const struct sockaddr *>(&addr), addr_len) != 0) {
+    error = errno;
+    if (error == EINPROGRESS) {
+      error = ETIMEDOUT;
+      while (std::chrono::steady_clock::now() < deadline && !nbd_unmounted_since_ready()) {
+        struct pollfd waiting{sock, POLLOUT, 0};
+        const int ready = ::poll(&waiting, 1, 100);
+        if (ready == 0 || (ready < 0 && errno == EINTR)) continue;
+        socklen_t size = sizeof(error);
+        if (ready < 0 || getsockopt(sock, SOL_SOCKET, SO_ERROR, &error, &size) != 0) error = errno;
+        break;
+      }
+    }
+  }
+  if (!error && fcntl(sock, F_SETFL, flags) < 0) error = errno;
+  if (error) {
+    close(sock);
+    errno = error;
+    return -1;
+  }
+  return sock;
+}
+
 // NBD thread
 static void *nbd_thread_func(void *arg) {
   // However it ends, the session is over once this thread is.
   struct SessionEnd {
-    ~SessionEnd() { g_nbd_session = kNbdIdle; }
+    bool served = false;
+    ~SessionEnd() {
+      // g_serving_client cannot change until the session is idle again.
+      if (!served) g_nbd_abandoned = g_serving_client;
+      g_nbd_session = kNbdIdle;
+    }
   } session_end;
+  // A stop signal delivered to the thread in NBD_DO_IT would cut the connection before
+  // kvm_shutdown() has flushed the drive.
+  sigset_t stop_signals;
+  sigemptyset(&stop_signals);
+  sigaddset(&stop_signals, SIGINT);
+  sigaddset(&stop_signals, SIGTERM);
+  pthread_sigmask(SIG_BLOCK, &stop_signals, nullptr);
   // "target" or "target\nsource": the disk client's address, and this server's address to dial from.
   char *ip = static_cast<char *>(arg);
   std::string source;
@@ -373,38 +512,22 @@ static void *nbd_thread_func(void *arg) {
     reinterpret_cast<struct sockaddr_in6 *>(&addr)->sin6_port = htons(NBD_PORT);
   else
     reinterpret_cast<struct sockaddr_in *>(&addr)->sin_port = htons(NBD_PORT);
-  sock = ::socket(addr.ss_family, SOCK_STREAM, 0);
-  if (sock < 0) {
-      MG_ERROR(("NBD Thread: Failed to create socket: %s", strerror(errno)));
-      free(ip); return nullptr;
-  }
-
-  if (!source.empty()) {
-    struct sockaddr_storage from{};
-    socklen_t from_len = 0;
-    if (parse_client_address(source, from, from_len) && from.ss_family == addr.ss_family) {
-      // Port 0: any local port, from this address only.
-      if (::bind(sock, reinterpret_cast<struct sockaddr *>(&from), from_len) == 0) {
-        MG_INFO(("NBD Thread: Dialling from %s, the address the disk client reached", source.c_str()));
-      } else {
-        MG_ERROR(("NBD Thread: Cannot dial from %s (%s); letting the kernel choose", source.c_str(), strerror(errno)));
-      }
-    }
-  }
-
-  bool connected = false;
-  for (int i = 0; i < 50 && !nbd_unmounted_since_ready(); i++) {
-    if (::connect(sock, reinterpret_cast<struct sockaddr *>(&addr), addr_len) == 0) {
-        connected = true;
-        break;
-    }
-    if (i % 10 == 0) MG_INFO(("NBD Thread: Connect attempt %d failed: %s", i, strerror(errno)));
+  const auto dial_deadline = std::chrono::steady_clock::now() + kNbdDialLimit;
+  for (int i = 0; i < kNbdDialTries && !nbd_unmounted_since_ready(); i++) {
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= dial_deadline) break;
+    sock = nbd_dial_once(addr, addr_len, source,
+                         std::min(now + kNbdDialTryLimit, dial_deadline), i == 0);
+    if (sock >= 0) break;
+    // A try that timed out has waited long enough; say so each time.
+    if (i % 10 == 0 || errno == ETIMEDOUT)
+      MG_INFO(("NBD Thread: Connect attempt %d failed: %s", i, strerror(errno)));
     usleep(100000);
   }
 
-  if (!connected) {
+  if (sock < 0) {
       MG_ERROR(("NBD Thread: Failed to connect after retries. Aborting."));
-      close(sock); free(ip); return nullptr;
+      free(ip); return nullptr;
   }
 
   MG_INFO(("NBD Thread: TCP Connection established. Setting socket options..."));
@@ -463,6 +586,7 @@ static void *nbd_thread_func(void *arg) {
   if (!mount_started) MG_ERROR(("NBD Thread: Failed to create mount thread: %s", strerror(errno)));
 
   MG_INFO(("NBD Thread: Entering NBD_DO_IT (Blocking Kernel Loop)..."));
+  session_end.served = true;
 
   // Start processing requests (BLOCKING)
   int err = ioctl(nbd, NBD_DO_IT);
@@ -470,7 +594,11 @@ static void *nbd_thread_func(void *arg) {
   MG_INFO(("NBD Thread: Exited NBD_DO_IT. Return code: %d, Error: %s", err, strerror(errno)));
   // Let the mount attempt finish (it gives up within seconds once the device
   // is gone), so the cleanup below knows whether this drive was attached.
-  if (mount_started) pthread_join(m_tid, nullptr);
+  void *attached = nullptr;
+  if (mount_started) pthread_join(m_tid, &attached);
+  // Ending without an unmount, the connection was lost: nothing could be flushed.
+  if (attached && !nbd_unmounted_since_ready())
+    nbd_report_unflushed("connection_lost", "The connection to the disk client ended unasked");
 
   // --- PROPER CLEANUP SEQUENCE ---
   MG_INFO(("NBD Thread: Starting cleanup sequence..."));
@@ -527,49 +655,62 @@ void kvm_startup() {
     // Startup logic now in main
 }
 
-// Unmount, second half: disconnecting the device makes NBD_DO_IT return, and
-// nbd_thread_func then clears the device and ejects the USB image.
-static void nbd_disconnect_device() {
-    MG_INFO(("Unmount: Disconnecting NBD device..."));
-    int fd = open(NBD_DEV, O_RDWR);
-    if (fd >= 0) {
-        if (ioctl(fd, NBD_DISCONNECT) < 0) {
-            MG_ERROR(("Unmount: IOCTL DISCONNECT failed: %s", strerror(errno)));
-        } else {
-            MG_INFO(("Unmount: NBD_DISCONNECT successful"));
-        }
-        close(fd);
-    } else {
-        MG_ERROR(("Unmount: Failed to open device for disconnect: %s", strerror(errno)));
-    }
-}
-
-// Unmount in a safe order, off the event loop (the gadget switch takes
-// seconds): eject the drive from the gadget first, which closes its backing
-// file and so flushes the target's last writes through the still-open NBD
-// connection; only then disconnect, which sends the client NBD_CMD_DISC.
-static void *nbd_unmount_func(void *) {
-    struct EjectEnd {
-        ~EjectEnd() { g_ejecting = false; }
-    } done;
+// Unmount in a safe order, off the event loop (the gadget switch takes seconds): eject the
+// drive from the gadget, so the target writes no more; flush what /dev/nbd0 still caches to
+// the disk client; only then disconnect, which sends the client NBD_CMD_DISC, makes NBD_DO_IT
+// return and leaves nbd_thread_func to clear the device. Ejecting alone flushes nothing: the
+// NBD thread still holds the device open, and a block device is flushed on its last close.
+static void nbd_eject_flush_disconnect(std::chrono::milliseconds limit) {
     std::lock_guard<std::mutex> guard(g_attach_lock);
     pthread_mutex_lock(&g_nbd_mutex);
     const bool mounted = g_nbd_is_mounted;
     pthread_mutex_unlock(&g_nbd_mutex);
+    // Opened first: opening a device with a hung client might not return.
+    const int fd = open(NBD_DEV, O_RDWR);
+    if (fd < 0) {
+        MG_ERROR(("Unmount: Failed to open device for disconnect: %s", strerror(errno)));
+        return;
+    }
+    NbdWatchdog watchdog(fd, limit);
     if (mounted) {
         MG_INFO(("Unmount: Ejecting the network drive from the USB gadget..."));
-        if (!eject_usb_image_if_current(NBD_DEV)) {
+        if (!eject_usb_image_if_current(NBD_DEV) && !watchdog.disarm()) {
             MG_ERROR(("Unmount: Eject failed; retaining the backing connection for a safe retry"));
-            return nullptr;
+            close(fd);
+            return;
         }
     }
-    nbd_disconnect_device();
+    MG_INFO(("Unmount: Flushing the network drive..."));
+    const int flush_error = fsync(fd) == 0 ? 0 : errno;
+    if (watchdog.disarm()) {
+        nbd_report_unflushed("timeout", "The disk client did not take the writes in time");
+    } else if (flush_error) {
+        MG_ERROR(("Unmount: Flush failed: %s", strerror(flush_error)));
+        nbd_report_unflushed("failed", "Flushing the drive failed");
+    }
+    MG_INFO(("Unmount: Disconnecting NBD device..."));
+    if (ioctl(fd, NBD_DISCONNECT) < 0) {
+        MG_ERROR(("Unmount: IOCTL DISCONNECT failed: %s", strerror(errno)));
+    } else {
+        MG_INFO(("Unmount: NBD_DISCONNECT successful"));
+    }
+    close(fd);
+}
+
+static std::atomic<long long> g_eject_limit_ms{0};
+
+static void *nbd_unmount_func(void *) {
+    struct EjectEnd {
+        ~EjectEnd() { g_ejecting = false; }
+    } done;
+    nbd_eject_flush_disconnect(std::chrono::milliseconds(g_eject_limit_ms.load()));
     return nullptr;
 }
 
-static void start_disk_eject() {
+static void start_disk_eject(std::chrono::milliseconds limit = nbd_flush_limit()) {
   if (g_ejecting.exchange(true)) return;
   ++g_nbd_unmounts;
+  g_eject_limit_ms = limit.count();
   pthread_t tid;
   if (pthread_create(&tid, nullptr, nbd_unmount_func, nullptr) == 0) {
     pthread_detach(tid);
@@ -578,7 +719,30 @@ static void start_disk_eject() {
   }
 }
 
+void kvm_shutdown() {
+  if (g_nbd_session.load() != kNbdServing) return;
+  const auto limit = std::min(nbd_flush_limit(), kNbdShutdownLimit);
+  const auto deadline = std::chrono::steady_clock::now() + limit + std::chrono::seconds(5);
+  const auto wait_while = [deadline](auto busy) {
+    while (busy() && std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    return !busy();
+  };
+  start_disk_eject(limit);  // or wait for the one already running
+  const bool ejected = wait_while([] { return g_ejecting.load(); });
+  pthread_mutex_lock(&g_nbd_mutex);
+  const bool still_attached = g_nbd_is_mounted;
+  pthread_mutex_unlock(&g_nbd_mutex);
+  if (!ejected || still_attached) {
+    nbd_report_unflushed("shutdown", "Exiting with the drive not ejected");
+    return;
+  }
+  // The NBD thread clears the device and closes the connection.
+  wait_while([] { return g_nbd_session.load() == kNbdServing; });
+}
+
 void kvm_recheck_disk(void *) {
+  nbd_send_abandoned_stop();
   if (!g_client_digest.empty() && !disk_authorized(g_client_digest)) {
     auto *client = g_client_ws;
     mg_ws_send(client, "{\"cmd\": \"stop\"}", 15, WEBSOCKET_OP_TEXT);
@@ -665,10 +829,11 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
     const bool pending = g_client_ws && g_drive_cache.empty();
     mg_http_reply(c, 200, "Content-Type: application/json\r\n",
                   "{\"available\": %s, \"connected\": %s, \"mounted\": %s, \"pending\": %s, "
-                  "\"client\": %lu, \"drives\": %s}",
+                  "\"client\": %lu, %s\"drives\": %s}",
                   nbd_device_available() ? "true" : "false",
                   g_client_ws ? "true" : "false", mounted ? "true" : "false",
                   pending ? "true" : "false", g_client_ws ? g_client_number : 0UL,
+                  g_nbd_unflushed ? "\"unflushed\": true, " : "",
                   g_client_ws && !g_drive_cache.empty() ? g_drive_cache.c_str() : "[]");
     return true;
   }
@@ -732,6 +897,8 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
       return true;
     }
     g_nbd_requested_at = mg_millis();
+    g_nbd_unflushed = false;
+    nbd_send_abandoned_stop();  // one that arrived since the check above goes first
     MG_INFO(("API Mount: Requesting mount for path: %s", target.c_str()));
     const std::string msg = "{\"cmd\": \"serve\", \"path\": " + json_quote(target) + "}";
     mg_ws_send(g_client_ws, msg.data(), msg.size(), WEBSOCKET_OP_TEXT);
@@ -800,6 +967,7 @@ bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data) {
       if (pthread_create(&tid, nullptr, nbd_thread_func, ip) != 0) {
           MG_ERROR(("WS: Failed to spawn NBD thread: %s", strerror(errno)));
           free(ip);
+          g_nbd_abandoned = g_serving_client;
           g_nbd_session = kNbdIdle;
       } else {
           pthread_detach(tid);

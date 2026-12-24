@@ -266,7 +266,10 @@ int __wrap_ioctl(int fd, unsigned long request, ...) {
         switch (request) {
         case BLKGETSIZE64: *(unsigned long long *) arg = 512; return 0;
         case NBD_SET_SOCK: __atomic_store_n(&nbd_socket, (int) arg, __ATOMIC_SEQ_CST); return 0;
-        case NBD_CLEAR_SOCK: __atomic_store_n(&nbd_socket, -1, __ATOMIC_SEQ_CST); return 0;
+        case NBD_CLEAR_SOCK: /* the kernel shuts the socket, failing what waits on it */
+            if (sock >= 0) shutdown(sock, SHUT_RDWR);
+            __atomic_store_n(&nbd_socket, -1, __ATOMIC_SEQ_CST);
+            return 0;
         case NBD_DISCONNECT: if (sock >= 0) shutdown(sock, SHUT_RDWR); return 0;
         case NBD_DO_IT:
             /* Ask the disposable image for one sector. The regular file standing
@@ -306,6 +309,37 @@ int __wrap_usleep(useconds_t usec) {
             __real_usleep(10000);
     }
     return 0;
+}
+
+/* A flush of the stand-in NBD device is logged with the commands. While the file named by
+ * KVM_TEST_NBD_FLUSH_FAIL exists it fails; while KVM_TEST_NBD_FLUSH_HANG's does, it waits as
+ * one for a hung client would: until the connection is cut (bounded). */
+int __real_fsync(int fd);
+int __wrap_fsync(int fd) {
+    const char *nbd = getenv("KVM_TEST_NBD_DEVICE");
+    struct stat opened, device;
+    if (!nbd || !*nbd || fstat(fd, &opened) || stat(nbd, &device) ||
+        opened.st_dev != device.st_dev || opened.st_ino != device.st_ino)
+        return __real_fsync(fd);
+    const char *log = getenv("KVM_TEST_COMMAND_LOG");
+    FILE *stream = log ? fopen(log, "a") : NULL;
+    if (stream) {
+        fputs("nbd flush\n", stream);
+        fclose(stream);
+    }
+    const char *hang = getenv("KVM_TEST_NBD_FLUSH_HANG");
+    if (hang && *hang && __real_access(hang, F_OK) == 0) {
+        for (int slice = 0; slice < 2000 && __atomic_load_n(&nbd_socket, __ATOMIC_SEQ_CST) >= 0; ++slice)
+            __real_usleep(10000);
+        errno = EIO;
+        return -1;
+    }
+    const char *fail = getenv("KVM_TEST_NBD_FLUSH_FAIL");
+    if (fail && *fail && __real_access(fail, F_OK) == 0) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_fsync(fd);
 }
 
 /* The disk client's NBD server listens on the fixed port 10809, which parallel

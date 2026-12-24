@@ -1291,6 +1291,19 @@ test("network drive mount re-lists when the client no longer offers the drive", 
   assert.deepEqual(h.byId("drive-select").options.map((option) => option.value), ["/dev/sdb"]);
 });
 
+test("a network drive that did not disconnect cleanly is reported until the next mount", async () => {
+  let unflushed = true;
+  const h = createHarness((url) => url === "/api/drives" ? response({ available: true, connected: true,
+    mounted: false, pending: false, client: 1, drives: [], ...(unflushed ? { unflushed } : {}) }) : undefined);
+  await h.settle();
+  assert.equal(h.byId("drive-availability").hidden, false);
+  assert.match(h.byId("drive-availability").textContent, /latest writes may be lost/);
+  unflushed = false;
+  await h.byId("refresh-drives").fire("click");
+  await h.settle();
+  assert.equal(h.byId("drive-availability").hidden, true);
+});
+
 test("network drive mount says so when another drive is already mounted", async () => {
   const h = createHarness((url) => {
     if (url === "/api/drives") return response({ available: true, connected: true, mounted: true, pending: false,

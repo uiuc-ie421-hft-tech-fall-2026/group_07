@@ -1463,6 +1463,190 @@ class NetworkDriveSessionTest(NetworkDriveFixture):
         self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
 
 
+class NetworkDriveFlushTest(NetworkDriveFixture):
+    """The drive's cached writes reach the disk client before it is disconnected, or it says not."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="kvm-nbd-flush-")
+        self.addCleanup(directory.cleanup)
+        self.fail_flush, self.hang_flush, self.hang_delay = (
+            Path(directory.name) / name for name in ("fail", "hang", "delay"))
+        self.extra_env = {"KVM_NBD_FLUSH_TIMEOUT_MS": "1500", "KVM_TEST_NBD_FLUSH_FAIL": str(self.fail_flush),
+                          "KVM_TEST_NBD_FLUSH_HANG": str(self.hang_flush),
+                          "KVM_TEST_USLEEP_BLOCK": str(self.hang_delay)}
+        super().setUp()
+        self.disconnects = []  # the commands run by the time of each disconnect
+        self.nbd.on_disconnect = lambda: self.disconnects.append(self.commands())
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        self.client.send({"type": "ready"})
+        self.wait_for(self.mounted)
+
+    def commands(self):
+        return self.server.command_log.read_text().splitlines()
+
+    def unmount(self):
+        self.assertEqual(self.json_request("/api/unmount", "POST"), (200, {"status": "ok"}))
+        self.assertEqual(self.command(), {"cmd": "stop"})
+
+    def unflushed(self):
+        return self.json_request("/api/drives")[1].get("unflushed", False)
+
+    def flush_results(self):
+        records = [json.loads(line) for line in Path(self.server.env["KVM_AUDIT_PATH"]).read_text().splitlines()]
+        return [record["result"] for record in records if record["action"] == "disk_flush"]
+
+    def assert_flushed_between_eject_and_disconnect(self, commands):
+        ejected = max(i for i, line in enumerate(commands) if line.startswith("echo > ") and "lun.0/file" in line)
+        self.assertIn("nbd flush", commands[ejected:], commands)
+
+    def mount_again(self):
+        self.wait_for(lambda: self.json_request("/api/mount", "POST", {"path": "/dev/sdc"})[0] == 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
+        self.assertFalse(self.unflushed())
+
+    def test_unmount_flushes_after_the_eject_and_before_the_disconnect(self):
+        self.unmount()
+        self.wait_for(lambda: self.disconnects)
+        self.assert_flushed_between_eject_and_disconnect(self.disconnects[0])
+        self.assertFalse(self.unflushed())
+        self.assertEqual(self.flush_results(), [])
+
+    def test_a_failed_flush_is_reported_and_still_disconnects(self):
+        self.fail_flush.touch()
+        self.unmount()
+        self.wait_for(lambda: self.disconnects)
+        self.assertTrue(self.unflushed())
+        self.assertEqual(self.flush_results(), ["failed"])
+        self.mount_again()
+
+    def test_a_client_that_hangs_the_flush_is_cut_off(self):
+        self.hang_flush.touch()
+        started = time.monotonic()
+        self.unmount()
+        self.assertLess(time.monotonic() - started, 1)
+        self.wait_for(lambda: self.disconnects)
+        self.assertGreater(time.monotonic() - started, 1.2)
+        self.wait_for(self.unflushed)
+        self.assertEqual(self.flush_results(), ["timeout"])
+        self.mount_again()
+
+    def test_a_client_that_hangs_the_eject_is_cut_off(self):
+        self.hang_delay.touch()  # the gadget switch stops part way, as it would on stuck I/O
+        self.addCleanup(self.hang_delay.unlink, missing_ok=True)
+        self.unmount()
+        self.wait_for(lambda: self.disconnects, timeout=4)
+        self.assertNotIn("nbd flush", self.disconnects[0])
+        self.hang_delay.unlink()
+        self.wait_for(self.unflushed)
+        self.assertEqual(self.flush_results(), ["timeout"])
+        self.mount_again()
+
+    def test_a_lost_connection_is_reported(self):
+        self.nbd.close_connections()
+        self.wait_for(self.unflushed)
+        self.assertEqual(self.flush_results(), ["connection_lost"])
+        self.mount_again()
+
+    def test_stopping_the_server_flushes_the_drive(self):
+        started = time.monotonic()
+        self.server._stop_process()
+        self.assertLess(time.monotonic() - started, 5)
+        self.wait_for(lambda: self.disconnects)
+        self.assert_flushed_between_eject_and_disconnect(self.disconnects[0])
+        self.assertEqual(self.flush_results(), [])
+
+    def test_stopping_the_server_does_not_wait_for_a_hung_client(self):
+        self.hang_flush.touch()
+        started = time.monotonic()
+        self.server._stop_process()
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(self.flush_results(), ["timeout"])
+
+
+class UnreachableDiskClientTest(NetworkDriveFixture):
+    """A disk client whose NBD port drops packets, as behind a firewall.
+
+    A listener with a full accept queue stands in for it: Linux drops further
+    SYNs, so connect() neither succeeds nor is refused.
+    """
+
+    def setUp(self):
+        self.listener = socket.socket()
+        self.addCleanup(self.listener.close)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(0)
+        self.fillers = []
+        for _ in range(3):
+            filler = socket.socket()
+            self.addCleanup(filler.close)
+            filler.setblocking(False)
+            filler.connect_ex(self.listener.getsockname())
+            self.fillers.append(filler)
+        time.sleep(0.3)
+        self.extra_env = {"KVM_TEST_NBD_PORT": str(self.listener.getsockname()[1])}
+        super().setUp()
+
+    def mount(self):
+        return self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0]
+
+    def start_dialling(self):
+        self.assertEqual(self.mount(), 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        self.client.send({"type": "ready"})
+        self.wait_for(lambda: "NBD Thread: Connecting to" in self.log())
+
+    def log(self):
+        return (self.server.root / "kvm-web.log").read_text(encoding="utf-8", errors="replace")
+
+    def test_the_server_gives_up_and_tells_the_client_to_stop(self):
+        started = time.monotonic()
+        self.start_dialling()
+        self.assertEqual(self.mount(), 409)
+        self.client.sock.settimeout(20)
+        self.assertEqual(self.command(), {"cmd": "stop"})
+        self.assertGreater(time.monotonic() - started, 8)
+        self.assertLess(time.monotonic() - started, 18)
+        self.assertGreaterEqual(self.log().count("failed: Connection timed out"), 3)
+        self.assertEqual(self.mount(), 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+
+    def test_unmount_stops_the_dialling(self):
+        self.start_dialling()
+        self.assertEqual(self.json_request("/api/unmount", "POST")[0], 200)
+        self.assertEqual(self.command(), {"cmd": "stop"})
+        started = time.monotonic()
+        self.wait_for(lambda: self.mount() == 200, timeout=5)
+        self.assertLess(time.monotonic() - started, 1.5)
+
+    def test_a_replacement_client_is_not_told_to_stop(self):
+        self.start_dialling()
+        replacement = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(replacement.close)
+        self.assertEqual(replacement.receive(), {"cmd": "list"})
+        self.wait_for(lambda: "Failed to connect after retries" in self.log(), timeout=20)
+        time.sleep(1.5)  # past the one-second check that sends the stop
+        self.client = replacement
+        self.list_drives(self.drives)
+        self.assertEqual(self.mount(), 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+
+    def test_a_port_that_opens_late_is_still_reached(self):
+        self.start_dialling()
+        time.sleep(2.5)  # past the first try's limit
+        self.listener.settimeout(8)
+        for _ in range(8):  # empty the queue until the server's own connection turns up
+            connection, address = self.listener.accept()
+            self.addCleanup(connection.close)
+            if address not in [filler.getsockname() for filler in self.fillers]:
+                break
+        else:
+            self.fail("the server never connected")
+        handshake = b"NBDMAGIC" + bytes.fromhex("00420281861253") + b"\x00" + struct.pack("!Q", 512)
+        connection.sendall(handshake + bytes(152 - len(handshake)))
+        self.wait_for(self.mounted)
+
+
 class UnansweredMountTest(NetworkDriveFixture):
     """A client that never answers a mount request does not block mounts for good."""
 

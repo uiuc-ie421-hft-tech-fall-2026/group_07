@@ -1867,6 +1867,7 @@ int main(int argc, char *argv[]) {
 
     while (s_running) mg_mgr_poll(&mgr, upload_poll_timeout_ms());
 
+    kvm_shutdown();  // the network drive's last writes, while its client is still there
     // Let a running pulse or rebind finish so no pin is left driven low.
     deferred_shutdown();
     power_led_stop();
