@@ -230,6 +230,81 @@ class EmulatorTest(unittest.TestCase):
         print(f"\n  simulated HID release latency: {latency:.3f}s from the last valid frame "
               f"({latency - firmware.SILENCE_S:.3f}s after the watchdog)")
 
+    def later(self, emulator, seconds=2.0):
+        for _ in range(int(seconds / 0.01)):
+            self.now += 0.01
+            emulator.tick()
+
+    def test_a_refused_silence_release_is_retried(self):
+        self.emulator.handle(firmware.KEYBOARD, bytes([1, 0, 0x4C, 0, 0, 0, 0, 0]))
+        self.emulator.handle(firmware.MOUSE, bytes([1, 0, 0, 0]))
+        self.keyboard.fail = self.mouse.fail = True
+        self.now = 1.1
+        self.emulator.tick()
+        self.keyboard.fail = self.mouse.fail = False
+        self.later(self.emulator)
+        self.assertEqual((self.keyboard.reports[-1], self.mouse.reports[-1]), (bytes(8), bytes(4)))
+        sent = len(self.keyboard.reports)
+        self.later(self.emulator)
+        self.assertEqual(len(self.keyboard.reports), sent, "an accepted release is not repeated")
+
+    def test_a_refused_key_up_from_the_hub_is_retried_while_the_link_is_alive(self):
+        self.emulator.handle(firmware.KEYBOARD, bytes([0, 0, 0x28, 0, 0, 0, 0, 0]))
+        self.keyboard.fail = True
+        self.emulator.handle(firmware.KEYBOARD, bytes(8))
+        self.keyboard.fail = False
+        self.now = firmware.RETRY_S
+        self.emulator.handle(firmware.KEEPALIVE, b"")
+        self.assertTrue(self.emulator.tick())
+        self.assertEqual(self.keyboard.reports[-1], bytes(8))
+        self.assertFalse(self.emulator.send_failed)
+
+    def test_an_old_release_does_not_follow_a_newer_press(self):
+        self.keyboard.fail = True
+        self.emulator.handle(firmware.RELEASE_ALL, b"")
+        self.keyboard.fail = False
+        press = bytes([0, 0, 4, 0, 0, 0, 0, 0])
+        self.emulator.handle(firmware.KEYBOARD, press)
+        for _ in range(50):
+            self.now += 0.01
+            self.emulator.handle(firmware.KEEPALIVE, b"")
+            self.emulator.tick()
+        self.assertEqual(self.keyboard.reports, [press])
+
+    def test_retries_do_not_flood_usb(self):
+        attempts = []
+
+        class Refusing:
+            def send_report(self, report):
+                attempts.append(1)
+                raise OSError("USB busy")
+
+        emulator = firmware.Emulator(Refusing(), Device(), lambda: self.now)
+        attempts.clear()
+        for _ in range(1000):
+            self.now += 0.001
+            emulator.tick()
+        self.assertTrue(5 <= len(attempts) <= 11, len(attempts))
+
+    def test_refused_movement_is_not_replayed(self):
+        self.mouse.fail = True
+        self.emulator.handle(firmware.MOUSE, bytes([1, 5, 6, 1]))
+        self.mouse.fail = False
+        self.now = firmware.RETRY_S
+        self.emulator.tick()
+        self.assertEqual(self.mouse.reports, [bytes([1, 0, 0, 0])])
+
+    def test_a_refused_absolute_release_is_retried_where_the_pointer_is(self):
+        absolute = Device()
+        emulator = firmware.Emulator(Device(), Device(), lambda: self.now, absolute)
+        emulator.handle(firmware.MOUSE_ABSOLUTE, bytes([1, 0x10, 0x20, 0x30, 0x40, 0]))
+        absolute.fail = True
+        emulator.handle(firmware.RELEASE_ALL, b"")
+        absolute.fail = False
+        self.later(emulator)
+        self.assertEqual(absolute.reports[-1], bytes([0, 0x10, 0x20, 0x30, 0x40, 0]))
+        self.assertEqual(len(absolute.reports), 2)
+
     def test_usb_not_ready_does_not_stop_the_loop(self):
         emulator = firmware.Emulator(Device(fail=True), Device(fail=True), lambda: self.now)
         emulator.handle(firmware.KEYBOARD, bytes([2, 0, 4, 0, 0, 0, 0, 0]))

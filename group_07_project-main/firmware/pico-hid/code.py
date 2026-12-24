@@ -30,6 +30,7 @@ STATUS_ABSOLUTE = 0x08     # the absolute pointer device is present (boot.py)
 SILENCE_S = 1.0  # release everything if the hub says nothing for this long
 STATUS_INTERVAL_S = 0.5  # status heartbeat
 STATUS_MIN_GAP_S = 0.05  # a change is reported at once, but no faster than this
+RETRY_S = 0.1  # a report USB refused is offered again, but no faster than this
 
 
 def crc8(data):
@@ -92,6 +93,33 @@ class FrameParser:
         return frames
 
 
+class Output:
+    """One HID device and the newest report meant for it.
+
+    A report USB refuses stays pending until USB takes it or a newer one replaces
+    it, so a release is never lost and an old one never follows a newer press.
+    """
+
+    def __init__(self, device, length, motion_start=0, motion_end=0):
+        self.device = device
+        self.report = bytearray(length)
+        # Relative movement is not repeated late: a retry carries buttons and position only.
+        self.motion = slice(motion_start, motion_end)
+        self.still = bytes(motion_end - motion_start)
+        self.pending = False
+        self.tried = 0.0
+
+    def send(self, now):
+        try:
+            self.device.send_report(self.report)
+            self.pending = False
+        except OSError:  # target asleep, busy or not enumerated yet
+            self.pending = True
+            self.tried = now
+            self.report[self.motion] = self.still
+        return not self.pending
+
+
 class Emulator:
     """Applies frames to the HID devices and releases on silence."""
 
@@ -99,6 +127,12 @@ class Emulator:
         self.keyboard = keyboard
         self.mouse = mouse
         self.absolute = absolute  # None when boot.py did not add the absolute pointer
+        self.keys = Output(keyboard, 8)
+        self.pointer = Output(mouse, 4, 1, 4)
+        # The last absolute report always carries a position, so releasing its
+        # buttons repeats that position instead of jumping to the corner.
+        self.tablet = None if absolute is None else Output(absolute, 6, 5, 6)
+        self.outputs = (self.keys, self.pointer) + (() if absolute is None else (self.tablet,))
         self.clock = clock
         self.last_frame = clock()
         # Each report is the complete state of its device. Track the three
@@ -110,28 +144,24 @@ class Emulator:
         self.absolute_buttons = 0
         self.held = False
         self.send_failed = False
-        # The last absolute report. It always carries a position, so releasing
-        # its buttons repeats that position instead of jumping to the corner.
-        self.absolute_report = bytearray(6)
         self.release()
 
-    def _send(self, device, report):
-        try:
-            device.send_report(report)
-            self.send_failed = False
-        except OSError:
-            self.send_failed = True  # target asleep or not enumerated yet; the hub will send again
+    def _send(self, output):
+        self.send_failed = not output.send(self.clock())
 
     def _update_held(self):
         self.held = self.keyboard_held or bool(self.mouse_buttons) or bool(self.absolute_buttons)
 
     def release(self):
-        self._send(self.keyboard, bytes(8))
-        self._send(self.mouse, bytes(4))
-        if self.absolute is not None and self.absolute_report[0]:
-            self.absolute_report[0] = 0  # buttons up
-            self.absolute_report[5] = 0  # no wheel
-            self._send(self.absolute, bytes(self.absolute_report))
+        self.keys.report[:] = bytes(8)
+        self._send(self.keys)
+        self.pointer.report[:] = bytes(4)
+        self._send(self.pointer)
+        tablet = self.tablet
+        if tablet is not None and (tablet.report[0] or tablet.pending):
+            tablet.report[0] = 0  # buttons up
+            tablet.report[5] = 0  # no wheel
+            self._send(tablet)
         self.keyboard_held = False
         self.mouse_buttons = 0
         self.absolute_buttons = 0
@@ -140,16 +170,18 @@ class Emulator:
     def handle(self, kind, payload):
         self.last_frame = self.clock()
         if kind == KEYBOARD:
-            self._send(self.keyboard, payload)
+            self.keys.report[:] = payload
+            self._send(self.keys)
             self.keyboard_held = any(payload)
         elif kind == MOUSE:
-            self._send(self.mouse, payload)
+            self.pointer.report[:] = payload
+            self._send(self.pointer)
             self.mouse_buttons = payload[0]
         elif kind == MOUSE_ABSOLUTE:
             if self.absolute is None:
                 return  # boot.py left the absolute pointer out: ignore it like an unknown type
-            self.absolute_report[:] = payload
-            self._send(self.absolute, payload)
+            self.tablet.report[:] = payload
+            self._send(self.tablet)
             self.absolute_buttons = payload[0]
         elif kind == RELEASE_ALL:
             self.release()
@@ -157,9 +189,13 @@ class Emulator:
 
     def tick(self):
         """Call regularly. Returns True if the link is considered alive."""
-        alive = self.clock() - self.last_frame < SILENCE_S
+        now = self.clock()
+        alive = now - self.last_frame < SILENCE_S
         if not alive and self.held:
             self.release()
+        for output in self.outputs:
+            if output.pending and now - output.tried >= RETRY_S:
+                self._send(output)
         return alive
 
     def status_flags(self, usb_connected, alive):
