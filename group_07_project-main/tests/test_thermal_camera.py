@@ -5,15 +5,16 @@ the monitor's threshold alerts and the agent's read_thermal_camera tool. Run aft
 import base64
 import hashlib
 import importlib.util
-import io
 import json
 import os
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 import zlib
@@ -145,15 +146,30 @@ def uvc_buffer(width, height, temperatures, picture=b"\x80\x10"):
 
 
 class FakeProcess:
-    def __init__(self, data):
-        self.stdout = io.BytesIO(data)
+    """ffmpeg on a real pipe: data, then end of stream, or with live=True silence until killed."""
+
+    def __init__(self, data, live=False):
+        read, self.pipe = os.pipe()
+        self.stdout = os.fdopen(read, "rb")
         self.terminated = False
+        self.send(data)
+        if not live:
+            self.hang_up()
+
+    def send(self, data):
+        os.write(self.pipe, data)
+
+    def hang_up(self):
+        if self.pipe is not None:
+            os.close(self.pipe)
+            self.pipe = None
 
     def poll(self):
         return None
 
     def terminate(self):
         self.terminated = True
+        self.hang_up()
 
     def wait(self, timeout=None):
         return 0
@@ -211,31 +227,83 @@ class SourceTest(unittest.TestCase):
             sources.UvcSource("/dev/no-such-camera", spawn=spawn).read(0)
 
     def test_close_interrupts_a_stalled_uvc_read(self):
-        started, stopped = threading.Event(), threading.Event()
         source = sources.UvcSource()
-        process = source.process = FakeProcess(b"")
+        process = source.process = FakeProcess(b"", live=True)
+        errors = []
 
-        def stalled(size):
-            started.set()
-            stopped.wait(3)
-            return b""
+        def read():
+            try:
+                source.read(0)
+            except sources.SourceError as error:
+                errors.append(str(error))
 
-        process.stdout = mock.Mock(read=stalled)
-        process.terminate = stopped.set
-        reader = threading.Thread(target=lambda: self.assertRaises(sources.SourceError, source.read, 0))
+        reader = threading.Thread(target=read, daemon=True)
         reader.start()
-        self.assertTrue(started.wait(1))
-        closer = threading.Thread(target=source.close)
-        closer.start()
-        try:
-            self.assertTrue(stopped.wait(1), "close must terminate ffmpeg before read returns")
-        finally:
-            stopped.set()
-            reader.join(2)
-            closer.join(2)
-        self.assertFalse(reader.is_alive() or closer.is_alive())
+        time.sleep(0.1)
+        source.close()
+        reader.join(2)
+        self.assertFalse(reader.is_alive(), "close must end a blocked read")
+        self.assertTrue(process.terminated and process.stdout.closed)
+        self.assertEqual(errors, ["the camera stream ended"])
         with self.assertRaisesRegex(sources.SourceError, "closed"):
             source.read(1)
+
+    def silent_source(self, device, processes, **limits):
+        def spawn(command, **_options):
+            processes.append(FakeProcess(b"", live=True))
+            self.addCleanup(processes[-1].hang_up)
+            return processes[-1]
+
+        return sources.UvcSource(device, 4, 3, fps=30, spawn=spawn, **limits)
+
+    def test_a_silent_ffmpeg_is_stopped_and_started_again(self):
+        frame = uvc_buffer(4, 3, [30.0] * 12)
+        processes = []
+        with tempfile.NamedTemporaryFile() as device:
+            source = self.silent_source(device.name, processes, stall_s=0.2, start_s=1.0)
+            for count in (1, 2):
+                with self.assertRaisesRegex(sources.SourceError, "sent nothing for 1 s"):
+                    source.read(0)
+                self.assertEqual(len(processes), count)
+                self.assertTrue(processes[-1].terminated and processes[-1].stdout.closed)
+            # One that stops after a frame is noticed after the shorter stall time.
+            source._start()
+            processes[-1].send(frame)
+            self.assertAlmostEqual(source.read(0).values[0], 30.0, delta=0.02)
+            with self.assertRaisesRegex(sources.SourceError, "sent nothing for 0.2 s"):
+                source.read(0)
+
+    def test_a_slow_start_is_not_a_stall(self):
+        processes = []
+        with tempfile.NamedTemporaryFile() as device:
+            source = self.silent_source(device.name, processes, stall_s=0.1, start_s=5.0)
+            source._start()
+            timer = threading.Timer(0.5, processes[0].send, [uvc_buffer(4, 3, [30.0] * 12)])
+            timer.start()
+            self.addCleanup(timer.join)
+            self.assertAlmostEqual(source.read(0).values[0], 30.0, delta=0.02)
+            self.assertFalse(processes[0].terminated)
+
+    def test_no_second_ffmpeg_while_a_killed_one_has_not_exited(self):
+        processes = []
+        with tempfile.NamedTemporaryFile() as device:
+            source = self.silent_source(device.name, processes, stall_s=0.1, start_s=0.1)
+            source._start()
+            stuck = processes[0]
+
+            def wait(timeout=None):
+                raise subprocess.TimeoutExpired("ffmpeg", timeout)
+
+            stuck.wait = wait
+            with self.assertRaisesRegex(sources.SourceError, "sent nothing"):
+                source.read(0)
+            with self.assertRaisesRegex(sources.SourceError, "has not exited"):
+                source.read(0)
+            self.assertEqual(len(processes), 1)
+            stuck.poll = lambda: -9
+            with self.assertRaisesRegex(sources.SourceError, "sent nothing"):
+                source.read(0)
+            self.assertEqual(len(processes), 2)
 
     def test_make_source_follows_the_config(self):
         config = sidecar.parse_config("ENABLED=1\nSOURCE=uvc\nUVC_DEVICE=/dev/video2\nUVC_WIDTH=160\nUVC_HEIGHT=120\n")

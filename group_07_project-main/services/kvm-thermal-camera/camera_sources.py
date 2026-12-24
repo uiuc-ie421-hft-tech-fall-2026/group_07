@@ -10,6 +10,7 @@ uvc   A radiometric USB (UVC) camera of the Topdon TC001 / InfiRay P2 kind, read
 
 import math
 import os
+import select
 import struct
 import subprocess
 import threading
@@ -86,11 +87,17 @@ class UvcSource:
     paced = True    # ffmpeg delivers frames at the configured rate
 
     def __init__(self, device="/dev/video0", width=256, height=192, fps=2.0, ffmpeg="ffmpeg",
-                 units_per_kelvin=64.0, spawn=subprocess.Popen):
+                 units_per_kelvin=64.0, spawn=subprocess.Popen, stall_s=10.0, start_s=20.0):
         self.device, self.width, self.height = device, width, height
         self.fps, self.ffmpeg, self.units_per_kelvin = fps, ffmpeg, units_per_kelvin
         self.spawn = spawn
+        # ffmpeg is restarted after stall_s without a byte (never less than three frame times),
+        # and is given start_s for the first one while it opens the camera.
+        self.stall_s = max(stall_s, 3 / fps)
+        self.start_s = max(start_s, self.stall_s)
+        self.starting = False
         self.process = None
+        self.stuck = None   # a killed ffmpeg that has not exited yet
         self.lock = threading.Lock()
         self.closed = False
 
@@ -100,6 +107,10 @@ class UvcSource:
                 "-i", self.device, "-r", f"{self.fps:g}", "-f", "rawvideo", "-pix_fmt", "yuyv422", "-"]
 
     def _start(self):
+        if self.stuck is not None:
+            if self.stuck.poll() is None:
+                raise SourceError("the previous ffmpeg has not exited")
+            self.stuck = None
         if not os.path.exists(self.device):
             raise SourceError(f"{self.device} does not exist: is the camera plugged in?")
         try:
@@ -107,6 +118,7 @@ class UvcSource:
                                       stderr=subprocess.DEVNULL)
         except OSError as error:
             raise SourceError(f"cannot start ffmpeg: {error}") from None
+        self.starting = True
 
     def read(self, now):
         with self.lock:
@@ -118,13 +130,20 @@ class UvcSource:
         # close() must be able to terminate ffmpeg even when no bytes arrive.
         size = self.width * self.height * 4
         data = bytearray()
+        # Read the descriptor itself, so select() sees everything that has not been read.
+        pipe = process.stdout.fileno()
         while len(data) < size:
-            chunk = process.stdout.read(size - len(data))
+            limit = self.start_s if self.starting else self.stall_s
+            ready = select.select([pipe], [], [], limit)[0]
+            chunk = os.read(pipe, size - len(data)) if ready else b""
             if not chunk:
                 with self.lock:
                     if self.process is process:
                         self._stop()
-                raise SourceError("the camera stream ended")
+                process.stdout.close()
+                raise SourceError("the camera stream ended" if ready
+                                  else f"the camera sent nothing for {limit:g} s")
+            self.starting = False
             data += chunk
         return parse_uvc_frame(bytes(data), self.width, self.height, self.units_per_kelvin)
 
@@ -137,7 +156,10 @@ class UvcSource:
             process.wait(timeout=3)
         except (OSError, subprocess.TimeoutExpired):
             process.kill()
-            process.wait(timeout=3)
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.stuck = process
 
     def close(self):
         with self.lock:
@@ -151,5 +173,5 @@ def make_source(config):
                           config["fake_blob_c"], config["fake_hotspot"])
     if config["source"] == "uvc":
         return UvcSource(config["uvc_device"], config["uvc_width"], config["uvc_height"], config["fps"],
-                         config["uvc_ffmpeg"], config["uvc_units_per_kelvin"])
+                         config["uvc_ffmpeg"], config["uvc_units_per_kelvin"], stall_s=config["stale_s"])
     raise SourceError(f"unknown source {config['source']!r}")
