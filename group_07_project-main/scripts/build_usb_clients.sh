@@ -55,15 +55,17 @@ trap 'rm -rf -- "$work"' EXIT
 # IPv6 for hubs reached over it; V6ONLY so the IPv4 and IPv6 NBD listeners
 # can share port 10809 on Linux and Windows alike.
 ipv6=(-DMG_ENABLE_IPV6=1 -DMG_IPV6_V6ONLY=1)
-common=(-std=c11 -O2 -DMG_TLS=MG_TLS_BUILTIN "${ipv6[@]}" -Iclient/vendor)
+# Room for the largest NBD write (32 MiB) the hub may send.
+recv=(-DMG_MAX_RECV_SIZE=34603008)
+common=(-std=c11 -O2 -DMG_TLS=MG_TLS_BUILTIN "${ipv6[@]}" "${recv[@]}" -Iclient/vendor)
 gcc "${common[@]}" -D_GNU_SOURCE -include alloca.h -MMD -MP -MF "$work/mongoose.d" -c client/vendor/mongoose.c -o "$work/mongoose.o"
 gcc "${common[@]}" -c client/vendor/cJSON.c -MMD -MP -MF "$work/cJSON.d" -o "$work/cJSON.o"
-g++ -std=c++17 -O2 -static -DMG_TLS=MG_TLS_BUILTIN "${ipv6[@]}" -Iclient -Iclient/vendor \
+g++ -std=c++17 -O2 -static -DMG_TLS=MG_TLS_BUILTIN "${ipv6[@]}" "${recv[@]}" -Iclient -Iclient/vendor \
     -MMD -MP -MF "$work/clientside.d" client/clientside_usb.cpp "$work/mongoose.o" "$work/cJSON.o" -pthread -lm -o "$work/usb_client"
 
 "$cross_cc" "${common[@]}" -c client/vendor/mongoose.c -MMD -MP -MF "$work/mongoose-win.d" -o "$work/mongoose-win.o"
 "$cross_cc" "${common[@]}" -c client/vendor/cJSON.c -MMD -MP -MF "$work/cJSON-win.d" -o "$work/cJSON-win.o"
-"$cross_cxx" -std=c++17 -O2 -static -DMG_TLS=MG_TLS_BUILTIN "${ipv6[@]}" -Iclient -Iclient/vendor \
+"$cross_cxx" -std=c++17 -O2 -static -DMG_TLS=MG_TLS_BUILTIN "${ipv6[@]}" "${recv[@]}" -Iclient -Iclient/vendor \
     -MMD -MP -MF "$work/clientside-win.d" client/clientside_usb.cpp "$work/mongoose-win.o" "$work/cJSON-win.o" \
     -lws2_32 -liphlpapi -o "$work/usb_client.exe"
 

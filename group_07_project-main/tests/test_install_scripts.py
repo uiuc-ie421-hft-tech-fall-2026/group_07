@@ -566,6 +566,14 @@ class BuildUsbClientsTest(unittest.TestCase):
         for call in builds:
             self.assertIn(" -DMG_ENABLE_IPV6=1 -DMG_IPV6_V6ONLY=1 ", call + " ")
 
+    def test_clients_can_receive_the_largest_nbd_write(self):
+        result, calls, _ = self.run_build("x86_64-linux-gnu")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        compiles = [call for call in calls if "mongoose.c" in call or "clientside_usb.cpp" in call]
+        self.assertEqual(len(compiles), 4, calls)
+        for call in compiles:
+            self.assertIn("-DMG_MAX_RECV_SIZE=34603008", call)
+
     def test_build_on_another_architecture_stops_before_compiling(self):
         result, calls, outputs = self.run_build("aarch64-linux-gnu")
         self.assertNotEqual(result.returncode, 0)
