@@ -107,6 +107,13 @@ def percent(value):
     return int(match.group(1)) if match else None
 
 
+def fullness_unknown(log):
+    """Whether a get_event_log reply says nothing about how full the log is: no overflow and no percentage
+    at all (`sel info` failed, or Redfish answered). ipmitool's "unknown" percentage is an answer: it
+    prints that for a BMC with 64 KB or more free."""
+    return log.get("percent_used") is None and log.get("overflow") is not True
+
+
 def event_key(event):
     return [str(event.get("id", "")), str(event.get("date", "")), str(event.get("time", ""))]
 
@@ -332,7 +339,7 @@ class Sweep:
             # marked unconfirmed, so they neither clear today nor come back as new tomorrow.
             if entry.get("error"):
                 carried = ("power", "attention", "sel_full")
-            elif sel is None:
+            elif sel is None or sel["fullness_unknown"]:
                 carried = ("sel_full",)
             else:
                 carried = ()
@@ -470,7 +477,8 @@ class Sweep:
         entries = log.get("entries")
         entry["sel"] = {"entries": entries if isinstance(entries, int) and not isinstance(entries, bool) else None,
                         "percent": percent(log.get("percent_used")), "overflow": log.get("overflow") is True,
-                        "last_add_time": log.get("last_add_time"), "events": events}
+                        "last_add_time": log.get("last_add_time"), "events": events,
+                        "fullness_unknown": fullness_unknown(log)}
         return entry
 
     @staticmethod
@@ -902,12 +910,15 @@ class RoutineActions:
         sel = {"entries": log.get("entries") if isinstance(log.get("entries"), int) else None,
                "percent": percent(log.get("percent_used")), "overflow": log.get("overflow") is True,
                "events": [e for e in log.get("events") or [] if isinstance(e, dict)]}
+        if fullness_unknown(log):
+            return stop("not_run", f"Not cleared: the BMC did not say how full {name}'s event log is; nothing was "
+                                   "done. Run the check again, then ask again.")
         if not Sweep._full(sel, threshold):
+            how = f"only {sel['percent']}% full" if sel["percent"] is not None else "not overflowed"
             self._update(session_id, state="not_needed", outcome="not_needed", approval=approval,
                          recovered_at=self._after(now),
-                         detail=f"The log is only {sel['percent']}% full now; nothing was done.")
-            self.agents.note(conversation, f"{name}'s event log is only {sel['percent']}% full now, so I did not "
-                             "clear it.")
+                         detail=f"The log is {how} now; nothing was done.")
+            self.agents.note(conversation, f"{name}'s event log is {how} now, so I did not clear it.")
             return
         archive = self.sweep()._archive(name, sel, self.clock(), label="-pre-clear")
         if archive.get("error") or not archive["complete"]:
@@ -959,8 +970,12 @@ class RoutineActions:
                          detail=detail)
             self.agents.note(conversation, f"Done: {detail}")
         else:
-            detail = (f"The clear was sent, but the log reads {verify.get('percent_used')}% full afterwards"
-                      if "error" not in verify else f"The clear was sent, but the check failed ({verify['error']})")
+            if "error" in verify:
+                detail = f"The clear was sent, but the check failed ({verify['error']})"
+            elif verify["percent_used"] is None and not verify["overflow"]:
+                detail = "The clear was sent, but the BMC did not say how full the log is afterwards"
+            else:
+                detail = f"The clear was sent, but the log reads {verify.get('percent_used')}% full afterwards"
             self._update(session_id, state="not_cleared", outcome="not_cleared", verify=verify, detail=detail + ".")
             self.agents.note(conversation, detail + ". It needs a person.", kind="error")
             self.agents.record_alert(f"ALERT: {name}'s event log did not clear after the approved clear: {detail}",

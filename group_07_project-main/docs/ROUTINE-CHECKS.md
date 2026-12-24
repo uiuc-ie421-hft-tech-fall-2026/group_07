@@ -39,7 +39,9 @@ then:
    A server whose BMC does not answer keeps its earlier findings, marked
    unconfirmed, so they neither clear nor come back as new the next day. The
    same applies to a sensor or PCIe finding when the BMC answers but that part of
-   the reading fails; parts that are read still clear their own findings. The
+   the reading fails; parts that are read still clear their own findings. A
+   "log is nearly full" finding is also kept, unconfirmed, when the reply says
+   nothing about fullness (`sel info` failed, or Redfish answered for IPMI). The
    first sweep of a server takes its event log as the baseline: nothing in it
    counts as new.
 2. **Writes a dated report**: `/var/lib/kvm/agent/routine/reports/<UTC time>.json`
@@ -108,7 +110,8 @@ What happens after each decision:
   archive (the name may point at another machine now), or the sweep's archive
   is missing or its bytes no longer match the recorded digest, the outcome is
   `not_run` and nothing is cleared. Then the hub reads the log again. If it is
-  no longer full, the outcome is `not_needed`. If it cannot read the whole
+  no longer full, the outcome is `not_needed`. If the BMC does not say how full
+  it is, or the hub cannot read the whole
   log, or `ACCESS` or `SEL_CLEAR` changed, the outcome is `not_run`. Otherwise
   it saves the whole log once more (`<UTC time>-pre-clear.json`). If the log
   changed since the archive the approval was based on — an entry arrived,
