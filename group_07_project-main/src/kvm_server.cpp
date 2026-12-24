@@ -17,9 +17,11 @@
 #include <unistd.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <fstream>
 #include <mutex>
 #include <cerrno>
+#include <poll.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -346,11 +348,81 @@ static std::string local_address(const struct mg_connection *c) {
   return normalized_client_address(client_address_text(addr));
 }
 
+// The client of a session that ended before the kernel took it over. That client holds its
+// drive open and locked until told to stop, which only the event loop can do.
+static std::atomic<unsigned long> g_nbd_abandoned{0};
+
+// Event loop only. A client that has since been replaced is left alone: the stop was never
+// meant for the new one. A mount calls this before its "serve", so a stop cannot follow it.
+static void nbd_send_abandoned_stop() {
+  const unsigned long number = g_nbd_abandoned.exchange(0);
+  if (number && g_client_ws && number == g_client_number)
+    mg_ws_send(g_client_ws, "{\"cmd\": \"stop\"}", 15, WEBSOCKET_OP_TEXT);
+}
+
+// Connecting back to the disk client. On its own connect() waits about two minutes for a
+// peer that drops packets (a firewall on the NBD port), so each try and the whole dial are
+// bounded. Refused tries come back at once and are retried 100 ms apart.
+static constexpr int kNbdDialTries = 50;
+static constexpr auto kNbdDialTryLimit = std::chrono::seconds(2);
+static constexpr auto kNbdDialLimit = std::chrono::seconds(10);
+
+// One try on a socket of its own: the connected socket, blocking again, or -1 with errno set.
+// Gives up at the deadline or on an unmount.
+static int nbd_dial_once(const struct sockaddr_storage &addr, socklen_t addr_len,
+                         const std::string &source,
+                         std::chrono::steady_clock::time_point deadline, bool first) {
+  const int sock = ::socket(addr.ss_family, SOCK_STREAM, 0);
+  if (sock < 0) return -1;
+  if (!source.empty()) {
+    struct sockaddr_storage from{};
+    socklen_t from_len = 0;
+    if (parse_client_address(source, from, from_len) && from.ss_family == addr.ss_family) {
+      // Port 0: any local port, from this address only.
+      if (::bind(sock, reinterpret_cast<struct sockaddr *>(&from), from_len) == 0) {
+        if (first) MG_INFO(("NBD Thread: Dialling from %s, the address the disk client reached", source.c_str()));
+      } else if (first) {
+        MG_ERROR(("NBD Thread: Cannot dial from %s (%s); letting the kernel choose", source.c_str(), strerror(errno)));
+      }
+    }
+  }
+  const int flags = fcntl(sock, F_GETFL, 0);
+  int error = 0;
+  if (flags < 0 || fcntl(sock, F_SETFL, flags | O_NONBLOCK) < 0) {
+    error = errno;
+  } else if (::connect(sock, reinterpret_cast<const struct sockaddr *>(&addr), addr_len) != 0) {
+    error = errno;
+    if (error == EINPROGRESS) {
+      error = ETIMEDOUT;
+      while (std::chrono::steady_clock::now() < deadline && !nbd_unmounted_since_ready()) {
+        struct pollfd waiting{sock, POLLOUT, 0};
+        const int ready = ::poll(&waiting, 1, 100);
+        if (ready == 0 || (ready < 0 && errno == EINTR)) continue;
+        socklen_t size = sizeof(error);
+        if (ready < 0 || getsockopt(sock, SOL_SOCKET, SO_ERROR, &error, &size) != 0) error = errno;
+        break;
+      }
+    }
+  }
+  if (!error && fcntl(sock, F_SETFL, flags) < 0) error = errno;
+  if (error) {
+    close(sock);
+    errno = error;
+    return -1;
+  }
+  return sock;
+}
+
 // NBD thread
 static void *nbd_thread_func(void *arg) {
   // However it ends, the session is over once this thread is.
   struct SessionEnd {
-    ~SessionEnd() { g_nbd_session = kNbdIdle; }
+    bool served = false;
+    ~SessionEnd() {
+      // g_serving_client cannot change until the session is idle again.
+      if (!served) g_nbd_abandoned = g_serving_client;
+      g_nbd_session = kNbdIdle;
+    }
   } session_end;
   // "target" or "target\nsource": the disk client's address, and this server's address to dial from.
   char *ip = static_cast<char *>(arg);
@@ -373,38 +445,22 @@ static void *nbd_thread_func(void *arg) {
     reinterpret_cast<struct sockaddr_in6 *>(&addr)->sin6_port = htons(NBD_PORT);
   else
     reinterpret_cast<struct sockaddr_in *>(&addr)->sin_port = htons(NBD_PORT);
-  sock = ::socket(addr.ss_family, SOCK_STREAM, 0);
-  if (sock < 0) {
-      MG_ERROR(("NBD Thread: Failed to create socket: %s", strerror(errno)));
-      free(ip); return nullptr;
-  }
-
-  if (!source.empty()) {
-    struct sockaddr_storage from{};
-    socklen_t from_len = 0;
-    if (parse_client_address(source, from, from_len) && from.ss_family == addr.ss_family) {
-      // Port 0: any local port, from this address only.
-      if (::bind(sock, reinterpret_cast<struct sockaddr *>(&from), from_len) == 0) {
-        MG_INFO(("NBD Thread: Dialling from %s, the address the disk client reached", source.c_str()));
-      } else {
-        MG_ERROR(("NBD Thread: Cannot dial from %s (%s); letting the kernel choose", source.c_str(), strerror(errno)));
-      }
-    }
-  }
-
-  bool connected = false;
-  for (int i = 0; i < 50 && !nbd_unmounted_since_ready(); i++) {
-    if (::connect(sock, reinterpret_cast<struct sockaddr *>(&addr), addr_len) == 0) {
-        connected = true;
-        break;
-    }
-    if (i % 10 == 0) MG_INFO(("NBD Thread: Connect attempt %d failed: %s", i, strerror(errno)));
+  const auto dial_deadline = std::chrono::steady_clock::now() + kNbdDialLimit;
+  for (int i = 0; i < kNbdDialTries && !nbd_unmounted_since_ready(); i++) {
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= dial_deadline) break;
+    sock = nbd_dial_once(addr, addr_len, source,
+                         std::min(now + kNbdDialTryLimit, dial_deadline), i == 0);
+    if (sock >= 0) break;
+    // A try that timed out has waited long enough; say so each time.
+    if (i % 10 == 0 || errno == ETIMEDOUT)
+      MG_INFO(("NBD Thread: Connect attempt %d failed: %s", i, strerror(errno)));
     usleep(100000);
   }
 
-  if (!connected) {
+  if (sock < 0) {
       MG_ERROR(("NBD Thread: Failed to connect after retries. Aborting."));
-      close(sock); free(ip); return nullptr;
+      free(ip); return nullptr;
   }
 
   MG_INFO(("NBD Thread: TCP Connection established. Setting socket options..."));
@@ -463,6 +519,7 @@ static void *nbd_thread_func(void *arg) {
   if (!mount_started) MG_ERROR(("NBD Thread: Failed to create mount thread: %s", strerror(errno)));
 
   MG_INFO(("NBD Thread: Entering NBD_DO_IT (Blocking Kernel Loop)..."));
+  session_end.served = true;
 
   // Start processing requests (BLOCKING)
   int err = ioctl(nbd, NBD_DO_IT);
@@ -579,6 +636,7 @@ static void start_disk_eject() {
 }
 
 void kvm_recheck_disk(void *) {
+  nbd_send_abandoned_stop();
   if (!g_client_digest.empty() && !disk_authorized(g_client_digest)) {
     auto *client = g_client_ws;
     mg_ws_send(client, "{\"cmd\": \"stop\"}", 15, WEBSOCKET_OP_TEXT);
@@ -732,6 +790,7 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
       return true;
     }
     g_nbd_requested_at = mg_millis();
+    nbd_send_abandoned_stop();  // one that arrived since the check above goes first
     MG_INFO(("API Mount: Requesting mount for path: %s", target.c_str()));
     const std::string msg = "{\"cmd\": \"serve\", \"path\": " + json_quote(target) + "}";
     mg_ws_send(g_client_ws, msg.data(), msg.size(), WEBSOCKET_OP_TEXT);
@@ -800,6 +859,7 @@ bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data) {
       if (pthread_create(&tid, nullptr, nbd_thread_func, ip) != 0) {
           MG_ERROR(("WS: Failed to spawn NBD thread: %s", strerror(errno)));
           free(ip);
+          g_nbd_abandoned = g_serving_client;
           g_nbd_session = kNbdIdle;
       } else {
           pthread_detach(tid);
