@@ -40,6 +40,10 @@ then:
    unconfirmed, so they neither clear nor come back as new the next day. The
    same applies to a sensor or PCIe finding when the BMC answers but that part of
    the reading fails; parts that are read still clear their own findings. A
+   sensor's finding is also kept, unconfirmed, while that sensor gives no
+   reading (a stopped fan, a powered-off server) or is missing from the list, and
+   clears once it reads ok. A removed or renamed sensor therefore leaves its
+   finding behind, unconfirmed. A
    "log is nearly full" finding is also kept, unconfirmed, when the reply says
    nothing about fullness (`sel info` failed, or Redfish answered for IPMI). The
    first sweep of a server takes its event log as the baseline: nothing in it

@@ -30,6 +30,7 @@ import hub  # noqa: E402
 import ipmi  # noqa: E402
 import monitor  # noqa: E402
 import routine  # noqa: E402
+import server  # noqa: E402
 import targets  # noqa: E402
 from test_hub_gateway import GatewayCase  # noqa: E402
 
@@ -250,6 +251,50 @@ class SweepTest(RoutineCase):
         self.hub.attention, self.hub.sensors_down = [], True
         self.sweep()
         self.assertEqual(self.cleared(), ["x9:attention:cooling-fault"])
+
+    def real_sensors(self):
+        """server_overview as kvm-mcp builds it, from `sdr elist` rows a test can change."""
+        rows = {}
+
+        def runner(argv, env, timeout, stdin=None):
+            out = "".join(f"{name} | 41h | {row}\n" for name, row in rows.items()) if "sdr" in argv \
+                else "System Power         : on\n"
+            return subprocess.CompletedProcess(argv, 0, out, "")
+
+        fake = self.hub.call
+
+        def call(name, args, caller):
+            if name != "server_overview":
+                return fake(name, args, caller)
+            driver = ipmi.IpmiDriver(dict(self.hub.targets["x9"], interface="lanplus"), runner=runner)
+            driver.capabilities = lambda: {}
+            return server.Hub.tool_server_overview(None, driver, "x9", 0), []
+
+        self.hub.call = call
+        return rows
+
+    def test_a_sensor_with_no_reading_keeps_its_finding_until_it_reads_ok(self):
+        rows = self.real_sensors()
+        rows["FAN1"] = "cr  | 29.1 | 225 RPM"
+        self.sweep()
+        for row in ("ns  | 29.1 | No Reading", None):   # stopped or powered off, then gone from the list
+            rows.pop("FAN1")
+            if row:
+                rows["FAN1"] = row
+            self.sweep()
+            self.assertTrue(self.state()["findings"]["x9:attention:fan1"]["unconfirmed"], row)
+            self.assertEqual(self.cleared(), [])
+            rows["FAN1"] = row
+        rows["FAN1"] = "ok  | 29.1 | 1500 RPM"
+        self.sweep()
+        self.assertEqual(self.cleared(), ["x9:attention:fan1"])
+        self.assertEqual(len([text for text in self.alerts() if "FAN1" in text]), 1)
+
+    def test_a_sensor_with_no_reading_and_no_finding_raises_nothing(self):
+        self.real_sensors()["FAN2"] = "ns  | 29.2 | No Reading"
+        self.sweep()
+        self.sweep()
+        self.assertEqual(self.state()["findings"], {})
 
     def test_a_failed_pcie_read_keeps_pcie_findings(self):
         fault = {"attention": ["PCIe NIC is critical"], "notes": []}
