@@ -23,6 +23,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let previewSeenAt = null;
   let selectionNotice = "";
   let actionSerial = 0;
+  let cmosSerial = 0;  // the CMOS proposal is a read of its own: neither cancels the other
 
   function consoleTarget() {
     if (typeof location === "undefined") return null;
@@ -154,6 +155,8 @@ document.addEventListener("DOMContentLoaded", () => {
     previewRevision = null;
     selectionNotice = next ? `Server changed to ${next}; wait for its fresh preview.` :
       "Server selection changed; wait for a fresh preview.";
+    cmosSerial += 1;
+    if (cmosButton) cmosButton.disabled = false;
     clearCmosProposal();
     render(current);
   }
@@ -229,7 +232,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (cmosReviewLine) cmosReviewLine.hidden = true;
       return;
     }
-    const serial = ++actionSerial;
+    const serial = ++cmosSerial;
     const targetAtStart = selected;
     cmosButton.disabled = true;
     try {
@@ -239,7 +242,7 @@ document.addEventListener("DOMContentLoaded", () => {
         { credentials: "same-origin" });
       const answer = await response.json();
       if (!response.ok) throw new Error(answer.error || `HTTP ${response.status}`);
-      if (serial !== actionSerial || selected !== targetAtStart) return;
+      if (serial !== cmosSerial || selected !== targetAtStart) return;
       if (answer?.status === "proposal" && answer.proposal?.server === selected) {
         const proposal = answer.proposal;
         cmosNote.hidden = false;
@@ -265,13 +268,13 @@ document.addEventListener("DOMContentLoaded", () => {
         cmosReviewLine.hidden = true;
       }
     } catch (error) {
-      if (serial === actionSerial && selected === targetAtStart) {
+      if (serial === cmosSerial && selected === targetAtStart) {
         cmosNote.hidden = false;
         cmosNote.textContent = error.message;
         cmosReviewLine.hidden = true;
       }
     } finally {
-      if (serial === actionSerial) cmosButton.disabled = false;
+      if (serial === cmosSerial) cmosButton.disabled = false;
     }
   });
 
