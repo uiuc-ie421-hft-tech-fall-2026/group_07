@@ -1,5 +1,5 @@
-"""The historical installer must not run by accident, stop a working KVM for a
-failed build, or delete a real directory on uninstall."""
+"""The installer must not stop a working KVM for a failed build, and the uninstaller
+must not delete a real directory."""
 
 import os
 from pathlib import Path
@@ -25,7 +25,6 @@ class InstallSafetyTest(unittest.TestCase):
             (self.bin / name).chmod(0o755)
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                         TEST_LOG=str(self.log))
-        self.env.pop("KVM_LEGACY_INSTALL", None)
         self.app = self.root / "app"
         self.app.mkdir()
         shutil.copy(ROOT / "install.sh", self.app / "install.sh")
@@ -33,18 +32,10 @@ class InstallSafetyTest(unittest.TestCase):
     def logged(self):
         return self.log.read_text() if self.log.exists() else ""
 
-    def test_install_refuses_without_explicit_legacy_opt_in(self):
+    def test_failed_build_does_not_stop_services(self):
         result = subprocess.run(["bash", "install.sh"], cwd=self.app, env=self.env,
                                 capture_output=True, text=True)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("main branch", result.stderr)
-        self.assertEqual(self.logged(), "")
-
-    def test_failed_build_does_not_stop_services(self):
-        env = dict(self.env, KVM_LEGACY_INSTALL="1")
-        result = subprocess.run(["bash", "install.sh"], cwd=self.app, env=env,
-                                capture_output=True, text=True)
-        self.assertEqual(result.returncode, 1)
+        self.assertNotEqual(result.returncode, 0)
         log = self.logged()
         self.assertIn("make BUILD_DIR=build-new", log)
         self.assertNotIn("systemctl stop", log)

@@ -182,7 +182,7 @@ test-release-deploy:
 .PHONY: test-install-scripts
 test: test-install-scripts
 test-install-scripts:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_install_scripts test_system_units
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_install_scripts test_install_safety test_system_units
 
 test-bmc-proxy: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_proxy
