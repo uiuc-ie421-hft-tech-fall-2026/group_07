@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import queue
 import stat
 import sys
 import tempfile
@@ -1663,6 +1664,137 @@ class SidecarFanApiTest(unittest.TestCase):
         status, state = policy({"targets": None})
         self.assertEqual((status, [item["overridden"] for item in state["classes"]]),
                          (200, [False] * len(fans.CLASS_NAMES)))
+
+
+class StalledPollTest(unittest.TestCase):
+    """The fan step must not wait for the BMC: a poll that hangs still hands the fans back.
+
+    The BMC answers only when the test says so, and time is the fake clock."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.asked, self.answers, self.steps = queue.Queue(), queue.Queue(), queue.Queue()
+        self.looks = threading.Semaphore(0)
+        test = self
+
+        class Client:
+            def __init__(self, config):
+                pass
+
+            def snapshot(self):
+                test.asked.put(None)
+                answer = test.answers.get(timeout=30)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+        config = {"enabled": True, "fan_control": True, "fan_min_duty": 20, "poll_interval_s": 0.01,
+                  "fan_zones": fans.parse_zones(None)}
+        self.cache = sidecar.SnapshotCache(config, client_factory=Client, clock=self.clock)
+        self.backend = fans.DryRunBackend()
+        self.controller = fans.FanController(config, backend=self.backend, clock=self.clock, state_path="")
+        self.controller.configure(mode="auto")
+        tick, look = self.controller.tick, self.cache.snapshot
+
+        def recorded_tick(data):
+            tick(data)
+            self.steps.put((data["stale"], self.backend.mode, [zone.integral for zone in self.controller.zones]))
+
+        def recorded_look():
+            data = look()
+            self.looks.release()
+            return data
+
+        self.controller.tick, self.cache.snapshot = recorded_tick, recorded_look
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self.cache.run, args=(self.stop, self.controller), daemon=True)
+        self.thread.start()
+        self.addCleanup(self.thread.join, 5)
+        self.addCleanup(self.answers.put, sidecar.ProbeError("test over"))
+        self.addCleanup(self.stop.set)
+
+    def data(self, cpu=75.0):
+        return {**cool_server(cpu=cpu), "power": {"state": "on"}}
+
+    def poll(self, answer):
+        """Let the waiting poll finish and return the step it causes."""
+        self.answers.put(answer)
+        return self.steps.get(timeout=5)
+
+    def stuck(self):
+        """Wait until a poll is waiting on the BMC."""
+        self.asked.get(timeout=5)
+
+    def assert_no_step_while_waiting(self):
+        while self.looks.acquire(blocking=False):
+            pass
+        for _ in range(3):      # the loop looked at the sample three times and chose not to step
+            self.assertTrue(self.looks.acquire(timeout=5))
+        self.assertTrue(self.steps.empty())
+
+    def engage(self):
+        self.stuck()
+        self.assertEqual(self.poll(self.data())[:2], (False, "full"))
+        self.stuck()
+
+    def test_a_stuck_poll_hands_back_on_the_third_stale_step_and_resumes(self):
+        self.engage()
+        integral = [zone.integral for zone in self.controller.zones]
+        self.clock.now += 600
+        self.assertTrue(self.cache.client_lock.locked())    # the stuck poll holds it; hand-back does not need it
+        steps = [self.steps.get(timeout=5) for _ in range(fans.STALE_TICKS)]
+        self.assertEqual([step[:2] for step in steps], [(True, "full"), (True, "full"), (True, "standard")])
+        self.assertEqual(steps[-1][2], integral)
+        self.assertFalse(self.controller.engaged)
+        # The late reply is one ordinary step: nothing raced the hand-back, and control resumes.
+        stale = True
+        self.answers.put(self.data())
+        while stale:
+            stale, mode, _ = self.steps.get(timeout=5)
+        self.assertEqual(mode, "full")
+        self.assertIsNone(self.controller.fault)
+
+    def test_a_slow_poll_takes_no_step_while_the_sample_is_fresh(self):
+        self.engage()
+        self.clock.now += 5     # max(two poll intervals, 5 s): not yet stale by age
+        self.assert_no_step_while_waiting()
+        self.assertEqual(self.poll(self.data())[:2], (False, "full"))
+        self.assertEqual(self.backend.writes.count(("mode", "standard")), 0)
+
+    def test_one_failed_poll_or_a_power_action_does_not_hurry_the_hand_back(self):
+        self.engage()
+        self.assertTrue(self.poll(OSError("lost"))[0])
+        self.stuck()
+        self.assert_no_step_while_waiting()     # stale by the error flag, but the sample is recent
+        with self.cache.lock:
+            self.cache.updated_at = self.cache.error = None     # what power() does to a fresh sample
+        self.assert_no_step_while_waiting()
+        self.assertEqual(self.backend.mode, "full")
+
+    def test_stopping_during_a_stuck_poll_ends_the_loop_and_late_steps_cannot_take_the_fans(self):
+        self.engage()
+        self.stop.set()
+        self.thread.join(5)
+        self.assertFalse(self.thread.is_alive())
+        self.assertTrue(self.controller.shutdown("the BMC sidecar stopped"))
+        self.assertEqual(self.backend.mode, "standard")
+        writes = list(self.backend.writes)
+        self.clock.now += 1
+        self.controller.tick({"reachable": True, "stale": False, **self.data()})
+        self.assertEqual((self.controller.engaged, self.backend.writes), (False, writes))
+
+
+class SidecarExitTest(unittest.TestCase):
+    def test_exit_shuts_fan_control_down(self):
+        controller = mock.Mock()
+        with mock.patch.object(sidecar, "read_config", return_value={"enabled": True}), \
+                mock.patch.object(sidecar, "SnapshotCache"), \
+                mock.patch.object(sidecar, "FanController", return_value=controller), \
+                mock.patch.object(sidecar, "ThreadingHTTPServer", side_effect=SystemExit(0)), \
+                mock.patch.object(sidecar.signal, "signal"):
+            with self.assertRaises(SystemExit):
+                sidecar.main(["--port", "0"])
+        controller.shutdown.assert_called_once_with("the BMC sidecar stopped")
 
 
 if __name__ == "__main__":
