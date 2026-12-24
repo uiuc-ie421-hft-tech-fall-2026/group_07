@@ -2,6 +2,7 @@
 
 import http.server
 from pathlib import Path
+import subprocess
 import sys
 import threading
 import unittest
@@ -160,6 +161,29 @@ node_uname_info{release="6.8.0",sysname="Linux"} 1
         self.assertIsNone(sample["storage"])
         self.assertEqual(sample["os_name"], "Linux 6.8.0")
         self.assertIsNone(sample["uptime_s"])
+
+    def test_hostile_lines_parse_in_linear_time(self):
+        # In a subprocess: a backtracking match holds the GIL, so no in-process timeout can stop it.
+        code = """
+import sys; sys.path.insert(0, sys.argv[1]); import node_metrics
+b, n = chr(92), 200000
+for line in ('x{a="' + b * n, 'x{' + b * n, 'x{a="' + '}' * n, 'x{' + 'a' * n + '} 1',
+             'x{' + 'a="' * n + '} 1', 'x{' + 'a="' + (b + '"') * n + '} 1', 'x{' + '"' * n,
+             'x{a="b"' + ' ' * n, 'x' * n, 'x ' + ' ' * n + 'y z w', 'node_time_seconds{' + 'a ' * n + '} 1'):
+    node_metrics.parse_exposition(line)
+node_metrics.parse_exposition(('x{a="' + b * 40 + chr(10)) * 20000)
+"""
+        hub = str(Path(node_metrics.__file__).resolve().parent)
+        try:
+            done = subprocess.run([sys.executable, "-c", code, hub], capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            self.fail("parse_exposition did not finish in 30 s")
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_labels_holding_braces_quotes_and_escapes_parse(self):
+        line = r'node_os_info{pretty_name="Linux {LTS} \"x\" a\\b",name="}",version_id="1",} 1'
+        self.assertEqual(node_metrics.parse_exposition(line)["node_os_info"],
+                         [({"pretty_name": 'Linux {LTS} "x" a\\b', "name": "}", "version_id": "1"}, 1.0)])
 
 
 class FetchSecurityTest(unittest.TestCase):
