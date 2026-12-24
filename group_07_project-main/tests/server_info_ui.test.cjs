@@ -542,3 +542,88 @@ for (const kind of Object.keys(WRITES)) {
     assert.equal(page.button().disabled, false);
   });
 }
+
+function editPage({ postStatus = 200 } = {}) {
+  let fans;
+  const fanBody = { mode: "standard", modes: ["standard", "full"], zones: [{ zone: 0, percent: 30 }, { zone: 1, percent: 30 }],
+    writes: { mode: { eligible: true }, duty: { eligible: true } } };
+  const held = { fans: false };
+  const controller = createController({ fetchJson: async (route, options) => {
+    if (options && options.method === "POST") return { status: postStatus, body: {} };
+    if (route.endsWith("/fan-status") && held.fans) await new Promise((resolve) => { fans = resolve; });
+    return { status: 200, body: route.endsWith("/boot-device") ? { device: "disk" }
+      : route.endsWith("/fan-status") ? fanBody : {} };
+  } });
+  const mountPoint = element();
+  const server = { host: "h", endpoint: "e" };
+  const view = mount(documentDouble(), mountPoint, controller,
+    { root: { kvmCanControl: true, confirm: () => true, kvmFleetServers: { x9: server, x10: server } } });
+  const nodes = (node, match) => (match(node) ? [node] : []).concat(...(node.children || []).map((c) => nodes(c, match)));
+  const labelled = (label) => nodes(mountPoint, (n) => n.attributes?.["aria-label"] === label)[0];
+  const boot = () => ({ device: labelled("Boot device"),
+    boxes: nodes(mountPoint, (n) => n.type === "checkbox" || (n.tag === "input" && "checked" in n)) });
+  const button = (name) => nodes(mountPoint, (n) => n.tag === "button" && n.textContent === name)[0];
+  const change = (node, value, event = "change") => { node.value = value; node.listeners[event](); };
+  async function select(name) { controller.select(name); await settleDom(); await settleDom(); }
+  function redraw() { view.draw(controller.state); }
+  return { controller, held, releaseFans: () => fans(), labelled, boot, button, change, select, redraw };
+}
+
+test("a slow fan reading does not reset the boot override the operator chose", async () => {
+  const page = editPage();
+  page.held.fans = true;
+  await page.select("x9");
+  const { device, boxes } = page.boot();
+  const [persistent, efi] = boxes;
+  persistent.checked = true;
+  persistent.listeners.change();
+  efi.checked = false;
+  efi.listeners.change();
+  page.change(device, "pxe");
+  page.releaseFans();
+  await settleDom();
+  const after = page.boot();
+  assert.notEqual(after.device, device, "the form was redrawn");
+  assert.equal(after.device.value, "pxe");
+  assert.deepEqual(after.boxes.slice(0, 2).map((box) => box.checked), [true, false]);
+});
+
+test("chosen fan mode, zone and typed duty survive a redraw and a refresh", async () => {
+  const page = editPage();
+  await page.select("x9");
+  page.change(page.labelled("Fan mode"), "full");
+  page.change(page.labelled("Fan zone"), "1");
+  page.change(page.labelled("Duty percent"), "55", "input");
+  page.redraw();
+  await page.select("x9");  // the Refresh button
+  assert.deepEqual(["Fan mode", "Fan zone", "Duty percent"].map((label) => page.labelled(label).value), ["full", "1", "55"]);
+});
+
+test("switching server forgets the unsent boot and fan choices", async () => {
+  const page = editPage();
+  await page.select("x9");
+  page.change(page.boot().device, "pxe");
+  page.change(page.labelled("Duty percent"), "55", "input");
+  await page.select("x10");
+  assert.notEqual(page.boot().device.value, "pxe");
+  assert.equal(page.labelled("Duty percent").value, "");
+  await page.select("x9");
+  assert.notEqual(page.boot().device.value, "pxe");
+});
+
+test("a successful apply clears that form's choice; a failed one keeps it", async () => {
+  for (const [postStatus, kept] of [[200, false], [502, true]]) {
+    const page = editPage({ postStatus });
+    await page.select("x9");
+    page.change(page.boot().device, "pxe");
+    page.button("Review and apply").listeners.click();
+    await settleDom();
+    await settleDom();
+    assert.equal(page.boot().device.value === "pxe", kept, "boot " + postStatus);
+    page.change(page.labelled("Duty percent"), "55", "input");
+    page.button("Review and set duty").listeners.click();
+    await settleDom();
+    await settleDom();
+    assert.equal(page.labelled("Duty percent").value === "55", kept, "duty " + postStatus);
+  }
+});
