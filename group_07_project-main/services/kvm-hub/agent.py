@@ -1529,6 +1529,10 @@ class AgentHost:
                     if reply.stop == "refusal" or not reply.calls:
                         conversation.result_text = reply.text  # the final reply, not a preamble to tool calls
                 if reply.stop == "refusal" or not reply.calls:
+                    if reply.calls:  # never run a refused call, but answer it: the history needs a result
+                        conversation.pending = {"calls": [{"id": call_id} for call_id, _, _ in reply.calls],
+                                                "results": []}
+                        self._abandon_calls(conversation, "the model declined the request")
                     return
                 truncated = reply.stop in ("max_tokens", "length")
                 ids = [call_id for call_id, _, _ in reply.calls]
