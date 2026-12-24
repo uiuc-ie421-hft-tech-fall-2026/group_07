@@ -147,6 +147,10 @@ cJSON *parse_output(const HelperResult &result, std::string *message) {
     return parsed;
 }
 
+void reply_busy(struct mg_connection *c) {
+    reply_error(c, 503, "busy", "The hub is busy with other slow requests; try again shortly");
+}
+
 // Runs the helper off the event loop; done(conn, result) runs on the loop afterwards.
 void run_deferred(struct mg_connection *c, std::vector<std::string> args,
                   std::function<void(struct mg_connection *, const HelperResult &)> done) {
@@ -154,8 +158,7 @@ void run_deferred(struct mg_connection *c, std::vector<std::string> args,
     DeferredStart started = deferred_background(
         c, [result, args] { *result = run_helper(args); },
         [result, done](struct mg_connection *conn) { done(conn, *result); });
-    if (started != DeferredStart::Started)
-        reply_error(c, 503, "busy", "The hub is busy with other slow requests; try again shortly");
+    if (started != DeferredStart::Started) reply_busy(c);
 }
 
 bool route_list(struct mg_connection *c) {
@@ -259,11 +262,14 @@ bool route_delete(struct mg_connection *c, struct mg_http_message *hm, const std
         std::memset(token, 0, std::strlen(token));
         mg_free(token);
     }
-    if (!auth_consume_confirm_token(confirm, session.user, "iscsi_lun_delete")) {
+    // The token is used up only by a delete that starts, so it can be sent again after "busy".
+    const bool busy = deferred_background_full();
+    if (!(busy ? auth_confirm_token_valid : auth_consume_confirm_token)(confirm, session.user, "iscsi_lun_delete")) {
         audit_log(user, "iscsi_lun_delete", name, "api", "denied_token");
         reply_error(c, 403, "confirm_required", "valid confirm_token required");
         return true;
     }
+    if (busy) { reply_busy(c); return true; }
     run_deferred(c, {"delete", "--", name}, [name, user](struct mg_connection *conn, const HelperResult &result) {
         std::string message;
         cJSON *deleted = parse_output(result, &message);

@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 from server_fixture import PROJECT, ServerFixture
@@ -288,6 +290,59 @@ class IscsiApiTest(unittest.TestCase):
         self.assertEqual(image.read_bytes(), b"never change this")
         calls = (self.root / "tgtadm.log").read_text().splitlines()
         self.assertEqual(set(calls), {"--lld iscsi --mode target --op show", "--lld iscsi --mode portal --op show"})
+
+    def test_a_delete_refused_as_busy_keeps_its_confirm_token(self):
+        # A helper that waits while a hold file exists, so requests stay in the background slots.
+        holds = {verb: self.root / f"hold-{verb}" for verb in ("list", "delete")}
+        started = self.root / "started"
+        helper = self.root / "iscsi_luns"
+        helper.write_text(f"#!/bin/sh\necho \"$1\" >> '{started}'\n"
+                          f"while [ -e '{self.root}/hold-'\"$1\" ]; do sleep 0.05; done\n"
+                          "echo '{\"error\":\"no such LUN\"}'\nexit 4\n")
+        with ServerFixture(extra_env=self.env) as server:
+            def confirm():
+                return {"confirm_token": self.json_request(server, "/api/auth/confirm", "POST",
+                                                           {"action": "iscsi_lun_delete"})[1]["confirm_token"]}
+
+            def delete(token):
+                status, body = self.json_request(server, "/api/iscsi/luns/disk", "DELETE", token)
+                return status, body["error"]
+
+            def in_background(verb, count, call):
+                holds[verb].touch()
+                started.write_text("")
+                threads = [threading.Thread(target=call) for _ in range(count)]
+                for thread in threads:
+                    thread.start()
+                deadline = time.monotonic() + 10
+                while started.read_text().split().count(verb) < count:
+                    self.assertLess(time.monotonic(), deadline, "the helper did not start")
+                    time.sleep(0.02)
+                return threads
+
+            def release(verb, threads):
+                holds[verb].unlink()
+                for thread in threads:
+                    thread.join()
+
+            token = confirm()
+            slow = in_background("list", 2, lambda: server.request("/api/iscsi/luns"))
+            try:
+                self.assertEqual(delete(token), (503, "busy"))
+                self.assertEqual(delete(token), (503, "busy"))
+                self.assertEqual(delete({"confirm_token": "0" * 32}), (403, "confirm_required"))
+            finally:
+                release("list", slow)
+
+            # The retry runs, and while it does the same token starts no second delete.
+            results = []
+            first = in_background("delete", 1, lambda: results.append(delete(token)))
+            try:
+                self.assertEqual(delete(token), (403, "confirm_required"))
+            finally:
+                release("delete", first)
+            self.assertEqual(results, [(404, "not_found")])
+            self.assertEqual(delete(token), (403, "confirm_required"))
 
     def test_not_configured_lists_nothing_and_refuses_changes(self):
         with ServerFixture() as server:
