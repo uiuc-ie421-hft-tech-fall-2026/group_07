@@ -26,10 +26,16 @@ class Memory:
         self.path = Path(path)
         self.lock = threading.Lock()
 
-    def _load(self):
+    def _load(self, writing=False):
+        """The saved notes; none if the file cannot be read. A writer gets NoteError instead, so that it never
+        replaces what it could not read."""
         try:
             data = json.loads(self.path.read_text())
-        except (OSError, ValueError):
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError) as error:
+            if writing:
+                raise NoteError(f"could not read {self.path}, so nothing was changed: {error}") from error
             return []
         return [note for note in data.get("notes", []) if isinstance(note, dict) and note.get("id")]
 
@@ -55,7 +61,7 @@ class Memory:
         if len(note) > MAX_NOTE:
             raise NoteError(f"keep a note under {MAX_NOTE} characters")
         with self.lock:
-            notes = self._load()
+            notes = self._load(writing=True)
             for existing in notes:
                 if existing.get("server", "") == server and existing.get("note") == note:
                     return existing  # already remembered
@@ -69,7 +75,7 @@ class Memory:
 
     def forget(self, note_id):
         with self.lock:
-            notes = self._load()
+            notes = self._load(writing=True)
             kept = [note for note in notes if note.get("id") != note_id]
             if len(kept) == len(notes):
                 raise NoteError(f"no note {note_id!r}")
