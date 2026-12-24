@@ -359,12 +359,16 @@ class IscsiLunsTest(unittest.TestCase):
         self.assertEqual(self.run_helper("delete", "../x")[0], 2)
 
     def export_under_a_second_name(self):
-        """disk and other; then ISCSI_IQN_BASE changes and restore runs while tgtd keeps its targets."""
+        """disk and other, each served under the old base and, after ISCSI_IQN_BASE changes, the new
+        one too: what an earlier restore left behind."""
         self.assertEqual(self.run_helper("create", "disk", "16")[0], 0)
         self.assertEqual(self.run_helper("create", "other", "16")[0], 0)
         self.values["ISCSI_IQN_BASE"] = IQN + "-renamed"
-        code, restored = self.run_helper("restore")
-        self.assertEqual(code, 0, restored)
+        state = self.tgt()
+        for tid, target in list(state["targets"].items()):
+            renamed = target["iqn"].replace(IQN + ":", IQN + "-renamed:")
+            state["targets"][str(int(tid) + 2)] = {**target, "iqn": renamed}
+        self.state.write_text(json.dumps(state))
 
     def tids(self, name):
         return sorted(tid for tid, target in self.tgt()["targets"].items()
@@ -411,6 +415,93 @@ class IscsiLunsTest(unittest.TestCase):
         self.assertIn(f"already removed: {IQN}:disk", reply["error"])
         self.assertTrue(self.luns.joinpath("disk.img").exists())
         self.assertEqual(self.tids("disk"), [second])
+
+    def rename_base(self, busy=()):
+        """disk and other exported; then ISCSI_IQN_BASE changes while tgtd keeps its targets."""
+        self.assertEqual(self.run_helper("create", "disk", "16")[0], 0)
+        self.assertEqual(self.run_helper("create", "other", "16")[0], 0)
+        state = self.tgt()
+        for target in state["targets"].values():
+            target["sessions"] = 1 if target["iqn"].rpartition(":")[2] in busy else 0
+        self.state.write_text(json.dumps(state))
+        self.values["ISCSI_IQN_BASE"] = IQN + "-renamed"
+
+    def served(self):
+        """{iqn: disk file name}"""
+        return {target["iqn"]: Path(target["luns"]["1"]).name for target in self.tgt()["targets"].values()}
+
+    def test_restore_moves_an_idle_image_to_its_current_name(self):
+        self.rename_base()
+        code, reply = self.run_helper("restore")
+        self.assertEqual(code, 0, reply)
+        self.assertEqual(self.served(), {f"{IQN}-renamed:disk": "disk.img", f"{IQN}-renamed:other": "other.img"})
+        self.assertEqual(reply["dropped"], [f"{IQN}:disk", f"{IQN}:other"])
+        self.assertNotIn("held", reply)
+
+    def test_restore_leaves_a_busy_image_under_its_old_name_and_restores_the_rest(self):
+        self.rename_base(busy=["disk"])
+        self.values["ISCSI_ALLOWED_INITIATORS"] = "192.168.66.20"
+        code, reply = self.run_helper("restore")
+        self.assertEqual(code, 0, reply)  # the unit must not fail at hub start
+        self.assertEqual(self.served(), {f"{IQN}:disk": "disk.img", f"{IQN}-renamed:other": "other.img"})
+        self.assertEqual(reply["held"], [{"name": "disk", "servedAs": [f"{IQN}:disk"], "sessions": 1}])
+        self.assertEqual(reply["exported"], ["other"])
+        # The address taken off the list is unbound from the old target too.
+        acls = [target["acl"] for target in self.tgt()["targets"].values()]
+        self.assertEqual(acls, [["192.168.66.20"], ["192.168.66.20"]])
+
+        rows = {row["name"]: row for row in self.run_helper("list")[1]["luns"]}
+        self.assertEqual((rows["disk"]["exported"], rows["disk"]["sessions"], rows["disk"]["servedAs"]),
+                         (False, 1, [f"{IQN}:disk"]))
+        self.assertNotIn("servedAs", rows["other"])
+        self.assertEqual(self.run_helper("delete", "disk")[0], 3)
+        self.assertEqual(self.run_helper("create", "disk", "16")[0], 3)
+
+        state = self.tgt()
+        for target in state["targets"].values():
+            target["sessions"] = 0
+        self.state.write_text(json.dumps(state))
+        code, reply = self.run_helper("restore")
+        self.assertEqual(code, 0, reply)
+        self.assertEqual(self.served(), {f"{IQN}-renamed:disk": "disk.img", f"{IQN}-renamed:other": "other.img"})
+
+    def test_restore_takes_back_a_second_name_when_the_old_one_is_busy(self):
+        self.export_under_a_second_name()
+        state = self.tgt()
+        state["targets"][self.tids("disk")[0]]["sessions"] = 1
+        self.state.write_text(json.dumps(state))
+        code, reply = self.run_helper("restore")
+        self.assertEqual(code, 0, reply)
+        self.assertEqual(self.served(), {f"{IQN}:disk": "disk.img", f"{IQN}-renamed:other": "other.img"})
+
+    def test_restore_does_not_remove_a_target_it_did_not_make_or_export_its_image_again(self):
+        self.assertEqual(self.run_helper("create", "disk", "16")[0], 0)
+        state = self.tgt()
+        state["targets"]["1"]["iqn"] = "iqn.2000-01.com.example:by-hand"
+        self.state.write_text(json.dumps(state))
+        code, reply = self.run_helper("restore")
+        self.assertEqual(code, 0, reply)
+        self.assertEqual(self.served(), {"iqn.2000-01.com.example:by-hand": "disk.img"})
+        self.assertEqual(reply["held"][0]["servedAs"], ["iqn.2000-01.com.example:by-hand"])
+        self.assertEqual(self.tgt()["targets"]["1"]["acl"], state["targets"]["1"]["acl"])
+
+    def test_create_clears_an_idle_target_left_on_the_path_and_refuses_a_busy_one(self):
+        self.assertEqual(self.run_helper("create", "disk", "16")[0], 0)
+        self.luns.joinpath("disk.img").unlink()  # removed by hand; tgtd keeps the target
+        self.values["ISCSI_IQN_BASE"] = IQN + "-renamed"
+        state = self.tgt()
+        state["targets"]["1"]["sessions"] = 1
+        self.state.write_text(json.dumps(state))
+        code, reply = self.run_helper("create", "disk", "16")
+        self.assertEqual(code, 3, reply)
+        self.assertIn(f"{IQN}:disk", reply["error"])
+        self.assertFalse(self.luns.joinpath("disk.img").exists())
+
+        state["targets"]["1"]["sessions"] = 0
+        self.state.write_text(json.dumps(state))
+        code, reply = self.run_helper("create", "disk", "16")
+        self.assertEqual(code, 0, reply)
+        self.assertEqual(self.served(), {f"{IQN}-renamed:disk": "disk.img"})
 
     def test_restore_exports_every_file_again_and_follows_the_config(self):
         self.assertEqual(self.run_helper("create", "one", "16")[0], 0)
