@@ -16,6 +16,7 @@
 #include <array>
 #include <cerrno>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -92,7 +93,8 @@ struct UploadSession {
     std::string temp_name;
     uint64_t expected = 0;
     uint64_t received = 0;
-    int64_t created_at = 0;
+    // Start or latest accepted chunk; monotonic, so a clock step cannot age it.
+    std::chrono::steady_clock::time_point active_at;
 };
 
 // Keep each chunk below the secure server's 256 KiB receive cap.
@@ -833,14 +835,34 @@ static bool add_image(BootImage image, struct mg_connection *c) {
     return true;
 }
 
+static std::map<std::string, UploadSession>::iterator drop_upload_session(
+        std::map<std::string, UploadSession>::iterator it) {
+    if (it->second.fd >= 0) close(it->second.fd);
+    unlink((g_image_root + "/" + it->second.temp_name).c_str());
+    return g_uploads.erase(it);
+}
+
 static void expire_upload_sessions() {
-    int64_t now = static_cast<int64_t>(std::time(nullptr));
+    const auto now = std::chrono::steady_clock::now();
     for (auto it = g_uploads.begin(); it != g_uploads.end();) {
-        if (now - it->second.created_at < 7200) { ++it; continue; }
-        if (it->second.fd >= 0) close(it->second.fd);
-        unlink((g_image_root + "/" + it->second.temp_name).c_str());
-        it = g_uploads.erase(it);
+        if (now - it->second.active_at < std::chrono::hours(2)) ++it;
+        else it = drop_upload_session(it);
     }
+}
+
+// For when every slot is taken: give up the session idle longest, if it has sent
+// nothing for 10 minutes (a closed tab or a failed transfer, not a slow one).
+static void evict_idle_upload_session() {
+    uint64_t idle_s = 600;
+    // Test servers (KVM_AUTH_DISABLED=1) may shorten the wait.
+    const char *lab = std::getenv("KVM_AUTH_DISABLED");
+    if (lab && std::strcmp(lab, "1") == 0) parse_unsigned_env("KVM_NETBOOT_UPLOAD_EVICT_S", &idle_s);
+    auto oldest = std::min_element(g_uploads.begin(), g_uploads.end(), [](const auto &a, const auto &b) {
+        return a.second.active_at < b.second.active_at;
+    });
+    if (oldest != g_uploads.end() &&
+        std::chrono::steady_clock::now() - oldest->second.active_at >= std::chrono::seconds(idle_s))
+        drop_upload_session(oldest);
 }
 
 static bool read_query_value(struct mg_http_message *hm, const char *key, std::string *value) {
@@ -908,6 +930,7 @@ static bool upload_start(struct mg_connection *c, struct mg_http_message *hm) {
         return true;
     }
     expire_upload_sessions();
+    if (g_uploads.size() >= 4) evict_idle_upload_session();
     if (g_uploads.size() >= 4) { reply_error(c, 429, "Too many upload sessions are active"); return true; }
     std::string filename = unique_upload_filename(raw_filename);
     std::string display_name = name.empty() ? clean_filename(raw_filename) : name;
@@ -930,7 +953,7 @@ static bool upload_start(struct mg_connection *c, struct mg_http_message *hm) {
     session.filename = filename;
     session.temp_name = temp_name;
     session.expected = size;
-    session.created_at = static_cast<int64_t>(std::time(nullptr));
+    session.active_at = std::chrono::steady_clock::now();
     g_uploads.emplace(upload_id, session);
     cJSON *response = cJSON_CreateObject();
     add_string(response, "uploadId", upload_id);
@@ -968,7 +991,7 @@ static bool upload_chunk(struct mg_connection *c, struct mg_http_message *hm) {
         written += static_cast<size_t>(n);
     }
     session.received += hm->body.len;
-    session.created_at = static_cast<int64_t>(std::time(nullptr));
+    session.active_at = std::chrono::steady_clock::now();
     cJSON *response = cJSON_CreateObject();
     cJSON_AddNumberToObject(response, "received", static_cast<double>(session.received));
     cJSON_AddNumberToObject(response, "size", static_cast<double>(session.expected));
