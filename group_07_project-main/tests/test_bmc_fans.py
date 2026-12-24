@@ -1756,6 +1756,38 @@ class SensorBoundTest(unittest.TestCase):
         self.assertEqual(cache.snapshot()["sensors_dropped"], 2)
 
 
+class IpmiSensorIdTest(unittest.TestCase):
+    """`ipmitool sensor` lists records that `sdr elist full` leaves out, so rows move between them."""
+
+    SDR = ("CPU1 Temp        | 01h | ok  |  3.1 | 38 degrees C\n"
+           "Temp             | 11h | ok  |  7.1 | 30 degrees C\n"
+           "Temp             | 12h | ok  |  7.2 | 36 degrees C\n")
+    SENSOR = ("PS1 Status       | 0x1    | discrete   | 0x0100| na | na | na | na | na | na\n"
+              "CPU1 Temp        | 38.000 | degrees C  | ok | 0 | 0 | 0 | 80 | 85 | 90\n"
+              "Temp             | 30.000 | degrees C  | ok | 0 | 0 | 0 | 80 | 85 | 90\n"
+              "Temp             | 36.000 | degrees C  | ok | 0 | 0 | 0 | 80 | 85 | 90\n")
+
+    def client(self):
+        outputs = {"sdr": self.SDR, "sensor": self.SENSOR, "chassis": "Chassis Power is on"}
+
+        class Tool:
+            def run(self, *arguments, **kwargs):
+                return outputs.get(arguments[0], "")
+
+        target = ipmi_client.targets.make_target("ids", {
+            "host": "192.0.2.1", "user": "u", "password": "p", "driver": "ipmi", "access": "read", "redfish": "off"})
+        return ipmi_client.IpmiClient(target, driver=ipmi.IpmiDriver(target, ipmitool=Tool()))
+
+    def test_ids_name_the_sensor_whichever_listing_served_the_poll(self):
+        client, rig, seen, duties = self.client(), Harness(), [], []
+        for _ in range(6):      # the second poll reads thresholds with `sensor`, which the third then reuses
+            data = client.snapshot()
+            seen.append([item["id"] for item in data["sensors"] if item["unit"] == "degrees C"])
+            duties.append(rig.tick({"stale": False, **data})["zones"][0]["duty"])
+        self.assertEqual(seen, [["ipmi-CPU1 Temp", "ipmi-Temp", "ipmi-Temp#2"]] * 6)
+        self.assertLess(max(duties), 100, duties)
+
+
 class StalledPollTest(unittest.TestCase):
     """The fan step must not wait for the BMC: a poll that hangs still hands the fans back.
 

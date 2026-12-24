@@ -92,11 +92,14 @@ class IpmiClient:
             raise ProbeError("IPMI telemetry unavailable") from error
         critical = self.thresholds()
         sensors = []
-        for index, item in enumerate(raw_sensors):
+        seen = {}       # name -> how many sensors so far have it
+        for item in raw_sensors:
             if not isinstance(item, dict):
                 continue
-            name = item.get("name") or f"sensor{index}"
-            result = {"id": f"ipmi-{index}", "name": name, "value": item.get("value"),
+            name = item.get("name") or "sensor"
+            seen[name] = count = seen.get(name, 0) + 1
+            # Not the row number: `sensor` lists records that `sdr elist full` leaves out.
+            result = {"id": f"ipmi-{name}" if count == 1 else f"ipmi-{name}#{count}", "name": name, "value": item.get("value"),
                       "unit": item.get("unit"), "status": item.get("status", "unknown"),
                       "locator": None}
             threshold = item.get("thresholds")
