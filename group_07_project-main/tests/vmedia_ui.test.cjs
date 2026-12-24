@@ -357,3 +357,60 @@ test("media follows server focus even while the previous drive is still respondi
   assert.equal(nodes["vmedia-boot"].disabled, true);
   assert.ok(requests.every(([, method]) => method === "GET"));
 });
+
+function heldMedia(reply) {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const nodes = Object.fromEntries(["vmedia-card", "vmedia-server", "vmedia-read", "vmedia-status", "vmedia-evidence",
+    "vmedia-form", "vmedia-image", "vmedia-mount", "vmedia-eject", "vmedia-boot", "vmedia-efi", "vmedia-persistent",
+    "vmedia-intent", "vmedia-hint", "vmedia-error"].map((id) => [id, element()]));
+  const document = documentDouble(nodes);
+  const sandbox = { document, fetch: async (url, options) => {
+    if (url === "/hub/api/vmedia") return { ok: true, status: 200, json: async () =>
+      ({ can_mount: true, servers: [{ server: "x9", sources: [SOURCE] }, { server: "x10", sources: [SOURCE] }] }) };
+    if (options.method !== "POST") return { ok: true, status: 200, json: async () => ({ devices: [] }) };
+    await held;
+    return reply;
+  } };
+  for (const file of ["vmedia_boot_evidence.js", "vmedia.js"]) {
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web", file), "utf8"), sandbox, { filename: file });
+  }
+  return { nodes, document, release };
+}
+const refused = { ok: false, status: 502, json: async () => ({ error: "the BMC refused the image" }) };
+const done = { ok: true, status: 200, json: async () => ({ image: "a.iso" }) };
+
+test("insert and eject results are shown even if the form was edited while they ran", async () => {
+  for (const [button, reply, error, status] of [
+    ["vmedia-mount", refused, "the BMC refused the image", ""], ["vmedia-mount", done, "", "Inserted a.iso."],
+    ["vmedia-eject", refused, "the BMC refused the image", ""], ["vmedia-eject", done, "", "Ejected."],
+  ]) {
+    const { nodes, document, release } = heldMedia(reply);
+    await document.ready();
+    await settle();
+    const running = nodes[button].listeners.click();
+    nodes["vmedia-efi"].checked = true;
+    nodes["vmedia-efi"].listeners.change();
+    nodes["vmedia-image"].listeners.input();
+    release();
+    await running;
+    assert.equal(nodes["vmedia-error"].textContent, error);
+    assert.equal(nodes["vmedia-status"].textContent, status);
+    assert.equal(nodes[button].disabled, false);
+  }
+});
+
+test("an insert result is not shown on a server switched to while it ran", async () => {
+  for (const reply of [refused, done]) {
+    const { nodes, document, release } = heldMedia(reply);
+    await document.ready();
+    await settle();
+    const running = nodes["vmedia-mount"].listeners.click();
+    nodes["vmedia-server"].value = "x10";
+    nodes["vmedia-server"].listeners.change();
+    release();
+    await running;
+    assert.equal(nodes["vmedia-error"].textContent, "");
+    assert.doesNotMatch(nodes["vmedia-status"].textContent, /Inserted|refused/);
+  }
+});
