@@ -145,6 +145,14 @@ sending credentials and refuses a changed certificate, including redirects to
 another origin. This pins the bridge login only; `verify_tls` controls other
 BMC clients. Review and update the pin after an intentional certificate rotation.
 
+The bridge logs its web sessions out (`/cgi/logout.cgi`): a readiness check's as
+soon as it has the token, a failed login's at once, and a viewer's after its iKVM
+connection closes. A logout runs on its own thread; one that fails, or a BMC without
+the page, changes nothing for the viewer. A stopped or restarted service does not log
+out its open viewers. Not yet checked on hardware: that a readiness check's logout
+leaves another open viewer of the same BMC user running, and that the BMC frees the
+session slot.
+
 The readiness endpoint `/bmc-video-ready?server=<name>` (the default without a
 name) obtains an authenticated BMC web session for that server and checks its TCP
 port 5900; it returns 503 when either step fails. It does not prove that a target
