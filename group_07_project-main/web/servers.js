@@ -375,7 +375,7 @@
 
   // ---- Servers page ---------------------------------------------------------------------------
 
-  const page = { data: null, recovery: null, timer: null, role: null, focus: null };
+  const page = { data: null, recovery: null, timer: null, role: null, focus: null, generation: 0 };
   let routineScrollPending = false;
 
   function showError(error) {
@@ -833,12 +833,15 @@
   }
 
   async function load() {
+    // Only the newest load renders, reports an error or sets the next timer.
+    const generation = ++page.generation;
     clearTimeout(page.timer);
     try {
       const [fleet, recovery] = await Promise.all([
         api("fleet"),
         api("agent/recovery").catch(() => null),
       ]);
+      if (generation !== page.generation) return;
       if (recovery && typeof recovery === "object" && recovery.monitor && typeof recovery.monitor === "object") {
         page.recovery = recovery;
       }
@@ -849,6 +852,7 @@
         location.href = "/login.html?next=" + encodeURIComponent("/servers.html");
         return;
       }
+      if (generation !== page.generation) return;
       showError(error);
     }
     const busy = page.data && (page.data.summary_running || page.data.servers.some((s) => s.checking));

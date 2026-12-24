@@ -152,3 +152,68 @@ test("the selected card is first and appears only once, including after hash nav
     events.hashchange();
   }
 });
+
+// ---- overlapping loads of the Servers page ---------------------------------------------------
+
+// The page with every fleet request held until answer(index, status, body).
+async function overlappingLoads() {
+  const { element, documentDouble, CustomEventDouble, settle } = require("./dom_double.cjs");
+  const html = fs.readFileSync(path.join(__dirname, "../web/servers.html"), "utf8");
+  const nodes = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map((match) => [match[1], element()]));
+  const document = documentDouble(nodes, { body: { dataset: { page: "servers" } },
+    createTextNode: (value) => ({ textContent: value, children: [] }) });
+  const location = { hash: "", search: "", pathname: "/servers.html", href: "" };
+  const waiting = [];
+  const timers = new Set();
+  let nextTimer = 0;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/servers.js"), "utf8"), {
+    document, location, URLSearchParams, CustomEvent: CustomEventDouble,
+    setTimeout() { timers.add(++nextTimer); return nextTimer; }, clearTimeout(id) { timers.delete(id); },
+    fetch: async (url) => {
+      const [status, body] = url === "/hub/api/fleet"
+        ? await new Promise((resolve) => waiting.push(resolve)) : [200, {}];
+      return { ok: status === 200, status, json: async () => body };
+    },
+  });
+  await document.ready();
+  document.dispatchEvent(new CustomEventDouble("hardware:changed"));  // a second load while the first is open
+  await settle();
+  assert.equal(waiting.length, 2);
+  return { nodes, location, timers,
+    answer: async (index, status, body) => { waiting[index]([status, body]); await settle(); } };
+}
+
+const fleetWith = (state) => ({ total: 1, counts: { [state]: 1 }, poll_seconds: 120, agent: { provider: "off" },
+  servers: [{ name: "x10", state }] });
+
+test("an older fleet reply does not overwrite a newer one, and only one timer is left", async () => {
+  const h = await overlappingLoads();
+  await h.answer(1, 200, fleetWith("off"));
+  await h.answer(0, 200, fleetWith("ok"));
+  assert.equal(h.nodes["fleet-counts"].textContent, "1 server: 1 off");
+  assert.equal(h.timers.size, 1);
+});
+
+test("a superseded load that answers first sets nothing; the newest keeps the polling going", async () => {
+  const h = await overlappingLoads();
+  await h.answer(0, 200, fleetWith("ok"));
+  assert.equal(h.nodes["fleet-counts"].textContent, "");
+  assert.equal(h.timers.size, 0);
+  await h.answer(1, 200, fleetWith("off"));
+  assert.equal(h.nodes["fleet-counts"].textContent, "1 server: 1 off");
+  assert.equal(h.timers.size, 1);
+});
+
+test("a superseded load's error is not shown", async () => {
+  const h = await overlappingLoads();
+  await h.answer(1, 200, fleetWith("off"));
+  await h.answer(0, 502, {});
+  assert.equal(h.nodes["fleet-error"].textContent, "");
+  assert.equal(h.timers.size, 1);
+});
+
+test("a signed-out answer redirects even when a newer load is under way", async () => {
+  const h = await overlappingLoads();
+  await h.answer(0, 401, {});
+  assert.equal(h.location.href, "/login.html?next=%2Fservers.html");
+});
