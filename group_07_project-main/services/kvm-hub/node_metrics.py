@@ -71,14 +71,19 @@ PSEUDO_FSTYPES = frozenset({
     "tmpfs",
 })
 
+# Both patterns must stay linear on any input: the exporter is not trusted, and a match that backtracks
+# holds the GIL, which stops the whole hub. In the label block a quoted value (which may hold "}") and
+# the text between values start with different characters, so there is only one way to read a line.
 _SAMPLE_RE = re.compile(
     r"^([A-Za-z_:][A-Za-z0-9_:]*)"
-    r"(?:\{((?:\\.|[^}])*)\})?"
+    r'(?:\{([^}"]*(?:"[^"\\]*(?:\\.[^"\\]*)*"[^}"]*)*)\})?'
     r"[ \t]+"
     r"([^\s]+)"
     r"(?:[ \t]+[^\s]+)?$"
 )
-_LABEL_RE = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"((?:\\.|[^"\\])*)"')
+# A name is consumed whether or not a value follows, and an unterminated value still matches (with no
+# closing quote), so findall never rescans the same text from the next character.
+_LABEL_RE = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)(?:\s*=\s*"([^"\\]*(?:\\.[^"\\]*)*)("?))?')
 
 
 class MetricsError(Exception):
@@ -193,8 +198,9 @@ def parse_exposition(text):
             continue
         labels = {}
         if label_text:
-            for key, raw_val in _LABEL_RE.findall(label_text):
-                labels[key] = _unescape_label(raw_val)
+            for key, raw_val, closed in _LABEL_RE.findall(label_text):
+                if closed:
+                    labels[key] = _unescape_label(raw_val)
         series[name].append((labels, value))
     return series
 
