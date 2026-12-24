@@ -5,6 +5,7 @@ ATEN's short ClientInit deadline requires injecting it with credentials.
 One bridge serves every ATEN target in bmc-targets.ini: /bmc-vnc?server=<name> picks one.
 """
 import asyncio
+import functools
 from http import HTTPStatus
 import json
 import os
@@ -13,6 +14,7 @@ import re
 import struct
 import socket
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -137,6 +139,45 @@ def url_host(host):
     return host
 
 
+class WebLogin(tuple):
+    """An iKVM (user, password) token, with logout() for the web session that issued it."""
+
+    def __new__(cls, user, password, logout):
+        login = super().__new__(cls, (user, password))
+        login.logout = logout
+        return login
+
+
+def web_logout(opener, base):
+    """End a BMC web session, best effort: a BMC without the page, or one that does not answer,
+    changes nothing. Only the error type is printed, never anything that names the session."""
+    try:
+        opener.open(base + "/cgi/logout.cgi", timeout=5).close()
+    except Exception as error:
+        if isinstance(error, urllib.error.HTTPError):
+            error.close()
+        print("BMC web logout failed:", type(error).__name__, flush=True)
+
+
+def log_out(login):
+    """Log out a new_session() answer on its own thread, so a slow logout holds up nothing."""
+    logout = getattr(login, "logout", None)
+    if logout is not None:
+        threading.Thread(target=logout, daemon=True).start()
+
+
+async def web_login(target):
+    """new_session() on a worker thread. A caller that stops waiting leaves the thread running,
+    so whatever it logs in to is logged out when it returns."""
+    pending = asyncio.ensure_future(asyncio.to_thread(new_session, target))
+    try:
+        return await asyncio.shield(pending)
+    except asyncio.CancelledError:
+        pending.add_done_callback(
+            lambda done: done.cancelled() or done.exception() or log_out(done.result()))
+        raise
+
+
 def new_session(target):
     """Get a fresh short-lived iKVM token from the BMC, never log it."""
     host, user, password = target["host"], target["user"], target["password"]
@@ -178,27 +219,33 @@ def _new_session_at(base, host, user, password, verify_tls, cert_sha256=""):
         handlers.append(web.PinnedHTTPSHandler(context, cert_sha256) if cert_sha256 else
                         urllib.request.HTTPSHandler(context=context))
     opener = urllib.request.build_opener(*handlers)
-    data = urllib.parse.urlencode({"name": user, "pwd": password}).encode()
-    opener.open(base + "/cgi/login.cgi", data, timeout=8).read()
-    opener.open(base + "/cgi/url_redirect.cgi?url_name=man_ikvm", timeout=8).read()
-    request = urllib.request.Request(
-        base + "/cgi/url_redirect.cgi?url_name=ikvm&url_type=jwsk",
-        headers={"Referer": base + "/cgi/url_redirect.cgi?url_name=man_ikvm"})
-    for attempt in range(3):
-        try:
-            payload = opener.open(request, timeout=8).read()
-            args = [element.text or "" for element in ET.fromstring(payload).findall(".//argument")]
-            if len(args) < 5 or args[0] != host or int(args[4]) != 5900:
-                raise RuntimeError("Unexpected iKVM descriptor")
-            if len(args[1].encode()) > 24 or len(args[2].encode()) > 24:
-                raise RuntimeError("iKVM token too long")
-            return args[1], args[2]
-        except urllib.error.HTTPError as error:
-            if error.code != 500 or attempt == 2:
-                raise
-            import time
-            time.sleep(1)
-    raise RuntimeError("iKVM descriptor unavailable")
+    logout = functools.partial(web_logout, opener, base)
+    try:
+        data = urllib.parse.urlencode({"name": user, "pwd": password}).encode()
+        opener.open(base + "/cgi/login.cgi", data, timeout=8).read()
+        opener.open(base + "/cgi/url_redirect.cgi?url_name=man_ikvm", timeout=8).read()
+        request = urllib.request.Request(
+            base + "/cgi/url_redirect.cgi?url_name=ikvm&url_type=jwsk",
+            headers={"Referer": base + "/cgi/url_redirect.cgi?url_name=man_ikvm"})
+        for attempt in range(3):
+            try:
+                payload = opener.open(request, timeout=8).read()
+                args = [element.text or "" for element in ET.fromstring(payload).findall(".//argument")]
+                if len(args) < 5 or args[0] != host or int(args[4]) != 5900:
+                    raise RuntimeError("Unexpected iKVM descriptor")
+                if len(args[1].encode()) > 24 or len(args[2].encode()) > 24:
+                    raise RuntimeError("iKVM token too long")
+                return WebLogin(args[1], args[2], logout)
+            except urllib.error.HTTPError as error:
+                if error.code != 500 or attempt == 2:
+                    raise
+                import time
+                time.sleep(1)
+        raise RuntimeError("iKVM descriptor unavailable")
+    except BaseException:
+        if len(jar):  # logged in: give the session back
+            threading.Thread(target=logout, daemon=True).start()
+        raise
 
 
 def padded(value):
@@ -336,9 +383,19 @@ STAGE_CLOSE = {"login": (4011, "BMC web login failed"),
 async def bridge(websocket, target, view_only=False, progress=None, wake=None):
     """Relay one viewer. progress, a dict, gets the step reached as "stage" (see STAGE_CLOSE)."""
     progress = {} if progress is None else progress
-    host = target["host"]
     progress["stage"] = "login"
-    token_user, token_password = await asyncio.wait_for(asyncio.to_thread(new_session, target), 30)
+    login = await asyncio.wait_for(web_login(target), 30)
+    try:
+        await relay(websocket, target, login, view_only, progress, wake)
+    finally:
+        # Only once the iKVM connection is closed: the BMC may tie it to the web session.
+        log_out(login)
+
+
+async def relay(websocket, target, login, view_only, progress, wake):
+    """bridge() once logged in: the iKVM connection, from handshake to close."""
+    host = target["host"]
+    token_user, token_password = login
     progress["stage"] = "ikvm"
     reader, writer = await asyncio.wait_for(asyncio.open_connection(host, 5900), 8)
     tasks = []
@@ -451,7 +508,8 @@ async def bridge(websocket, target, view_only=False, progress=None, wake=None):
 
 async def check_ready(target):
     try:
-        await asyncio.wait_for(asyncio.to_thread(new_session, target), 30)
+        # The token is not used, so the session goes straight back.
+        log_out(await asyncio.wait_for(web_login(target), 30))
         _, writer = await asyncio.wait_for(asyncio.open_connection(target["host"], 5900), 8)
         writer.close()
         await asyncio.wait_for(writer.wait_closed(), 3)

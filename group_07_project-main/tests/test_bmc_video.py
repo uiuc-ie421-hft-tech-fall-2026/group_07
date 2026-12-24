@@ -488,21 +488,14 @@ class BridgeAsyncio:
         self.expired = []
         self.slept = []
         self.dialed = []
-        self.logins = []  # the web logins' to_thread calls, which wait_for may be given
         self.port = None  # the fake X9's
         self.ports = {}  # host: port, for tests with a fake X9 per server
 
     def __getattr__(self, name):
         return getattr(asyncio, name)
 
-    def to_thread(self, func, /, *args, **kwargs):
-        call = asyncio.to_thread(func, *args, **kwargs)
-        if func is video.new_session:
-            self.logins.append(call)
-        return call
-
     async def wait_for(self, awaitable, timeout):
-        name = "login" if any(awaitable is login for login in self.logins) else timeout
+        name = "login" if getattr(awaitable, "__name__", "") == "web_login" else timeout
         self.waits.append(name)
         scaled = timeout * self.scale
         try:
@@ -1132,6 +1125,146 @@ class RefusalTest(BridgeCase):
         bmc = await FakeBmc().start(self)
         await self.assert_refused(bmc, FakeBrowser(BROWSER_FRAMES + ["keys"]), "Unexpected text frame")
         self.assertEqual(bmc.sessions[0].input(), b"")
+
+
+class BmcWebSessions(http.server.BaseHTTPRequestHandler):
+    """A BMC web interface over HTTP with four session slots."""
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, body, status=200, cookie=None):
+        self.send_response(status)
+        if cookie:
+            self.send_header("Set-Cookie", f"SID={cookie}; path=/")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        bmc = self.server
+        if len(bmc.open) >= 4:
+            return self.reply(b"too many sessions", 403)
+        bmc.logins += 1
+        bmc.open.add(f"secret-sid-{bmc.logins}")
+        self.reply(b"ok", cookie=f"secret-sid-{bmc.logins}")
+
+    def do_GET(self):
+        bmc = self.server
+        if self.path == "/cgi/logout.cgi":
+            bmc.released.wait(GUARD)
+            if not bmc.has_logout:
+                return self.reply(b"no such page", 404)
+            bmc.open.discard(self.headers.get("Cookie", "").partition("SID=")[2])
+        if "url_name=ikvm&" in self.path:
+            return self.reply(bmc.descriptor)
+        self.reply(b"ok")
+
+
+class WebLogoutTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), BmcWebSessions)
+        server.open, server.logins, server.has_logout = set(), 0, True
+        server.descriptor, server.released = DESCRIPTOR, threading.Event()
+        server.released.set()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.released.set)
+        self.bmc = server
+        self.target = {"name": "x9", "host": "127.0.0.1", "user": "ADMIN", "password": "test",
+                       "web": f"http://127.0.0.1:{server.server_address[1]}", "verify_tls": False}
+
+        class Writer:
+            def close(self):
+                pass
+
+            async def wait_closed(self):
+                pass
+
+        async def open_connection(host, port):
+            return None, Writer()
+
+        patcher = patch.object(video.asyncio, "open_connection", open_connection)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def freed(self):
+        self.assertTrue(await until(lambda: not self.bmc.open), f"sessions left open: {len(self.bmc.open)}")
+
+    async def test_readiness_checks_give_their_sessions_back(self):
+        for _ in range(6):  # more than the BMC has slots
+            self.assertTrue(await video.check_ready(self.target))
+            await self.freed()
+
+    async def test_a_failure_after_the_login_gives_the_session_back(self):
+        self.bmc.descriptor = b"<jnlp/>"
+        with self.assertRaisesRegex(RuntimeError, "Unexpected iKVM descriptor"):
+            await asyncio.to_thread(video.new_session, self.target)
+        self.assertEqual(self.bmc.logins, 1)
+        await self.freed()
+
+    async def test_a_slow_or_missing_logout_delays_nothing_and_names_no_session(self):
+        self.bmc.has_logout = False
+        self.bmc.released.clear()  # the logout does not answer yet
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertTrue(await asyncio.wait_for(video.check_ready(self.target), 3))
+            self.bmc.released.set()
+            self.assertTrue(await until(lambda: "logout failed" in output.getvalue()))
+        self.assertNotIn("secret-sid", output.getvalue())
+
+
+class ViewerLogoutTest(BridgeCase):
+    """When a viewer's web login is given back."""
+
+    def setUp(self):
+        super().setUp()
+        self.logged_out = threading.Event()
+        logged_out = self.logged_out
+
+        class Login(tuple):
+            def logout(self):
+                logged_out.set()
+
+        self.login = Login(token(1))
+        self.patch("new_session", lambda target: self.login)
+
+    async def test_a_viewer_is_logged_out_only_after_it_ends(self):
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser()
+        task = self.spawn(browser)
+        self.assertTrue(await until(lambda: bmc.ready(0)))
+        self.assertFalse(self.logged_out.is_set(), "logged out while the token may be in use")
+        browser.outbox.put_nowait(None)
+        self.assertTrue(await finished(task))
+        self.assertTrue(await until(self.logged_out.is_set), "the web session was left open")
+
+    async def test_a_viewer_whose_ikvm_port_fails_is_logged_out(self):
+        async def refused(host, port):
+            raise ConnectionRefusedError
+
+        self.aio.open_connection = refused
+        with self.assertRaises(ConnectionRefusedError):
+            await video.bridge(FakeBrowser(), TARGET)
+        self.assertTrue(await until(self.logged_out.is_set), "the web session was left open")
+
+    async def test_a_login_nobody_waits_for_is_logged_out(self):
+        started, answer = threading.Event(), threading.Event()
+        self.addCleanup(answer.set)
+
+        def slow(target):
+            started.set()
+            answer.wait(GUARD)
+            return self.login
+
+        self.patch("new_session", slow)
+        task = self.spawn(FakeBrowser())
+        self.assertTrue(await until(started.is_set))
+        await stop(task)
+        answer.set()
+        self.assertTrue(await until(self.logged_out.is_set), "the web session was left open")
 
 
 class StallTest(BridgeCase):
