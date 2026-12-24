@@ -207,7 +207,8 @@
 
   // ---- the "Fill in server info" panel ---------------------------------------------------------
 
-  const panel = { dialog: null, body: null, server: null, view: null, ai: null, busy: false, message: "" };
+  const panel = { dialog: null, body: null, server: null, view: null, ai: null, busy: false, message: "",
+    typed: {} };  // entries not saved yet, by field name, for the server on show only
 
   function ensureDialog() {
     if (panel.dialog) return panel.dialog;
@@ -223,6 +224,7 @@
     dialog.appendChild(panel.body);
     dialog.addEventListener("close", () => {
       panel.request = null;
+      panel.typed = {};
       document.dispatchEvent(new CustomEvent("hardware:changed"));
     });
     document.body.appendChild(dialog);
@@ -237,6 +239,7 @@
     const request = panel.request = {};
     panel.view = null;
     panel.message = "";
+    panel.typed = {};
     panel.title.textContent = "Fill in server info · " + server;
     panel.body.textContent = "Loading…";
     if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal(); else dialog.setAttribute("open", "");
@@ -274,11 +277,13 @@
     panel.busy = true;
     panel.message = "";
     render();
+    let saved;
     try {
       const payload = Object.assign({ version: panel.view.version }, body || {});
       const data = await api("hardware/" + encodeURIComponent(panel.server) + path,
         { method: method || "POST", body: JSON.stringify(payload) });
       if (request !== panel.request) return;
+      saved = payload.values || payload.fields;
       if (data.observed?.error) panel.message = data.observed.error;
       panel.view = data.server ? data : panel.view;
       if (data.result && data.result.status) panel.message = lookupText({ last: "now", status: data.result.status,
@@ -294,7 +299,16 @@
       }
     }
     panel.busy = false;
-    render();
+    render(saved);
+  }
+
+  // Remember what has been typed but not saved, so a redraw does not lose it.
+  function keepTyped() {
+    panel.body.querySelectorAll("[data-field]").forEach((control) => {
+      const name = control.dataset.field;
+      if (control.value === control.dataset.initial) delete panel.typed[name];
+      else panel.typed[name] = control.value;
+    });
   }
 
   function input(field) {
@@ -315,6 +329,7 @@
     }
     control.dataset.field = field.field;
     control.dataset.initial = initial;
+    control.value = panel.typed[field.field] ?? initial;
     const label = el("label", { class: "hw-field", for: id });
     label.appendChild(el("span", {}, field.label));
     label.appendChild(control);
@@ -414,9 +429,15 @@
     return table;
   }
 
-  function render() {
+  // `saved`: the values the hub has just stored, which need not be remembered any longer.
+  function render(saved) {
     const body = panel.body;
     if (!body) return;
+    keepTyped();
+    Object.entries(saved || {}).forEach(([name, value]) => {
+      const typed = (panel.typed[name] || "").trim();
+      if (value === null || typed === String(value) || Number(typed) === value) delete panel.typed[name];
+    });
     body.textContent = "";
     const view = panel.view;
     if (panel.message) body.appendChild(el("p", { class: "hw-message", role: "status" }, panel.message));
