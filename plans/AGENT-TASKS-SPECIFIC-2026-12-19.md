@@ -4,7 +4,7 @@
 
 [Progress and first dispatch](PROJECT-PROGRESS-2026-12-19.md) · [Feature crosswalk](FEATURE-MAP-2026-12-19.md) · [Manual and apartment gates](MANUAL-CHECKLIST-2026-12-19.md) · [Fabrication only](HARDWARE-CHECKLIST-2026-12-19.md)
 
-**146 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
+**150 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
 
 - Claim one small result at a time through `gh` under [AGENTS.md](../AGENTS.md). Re-fetch first. Respect #4 and PR #20, claim #12 for target records and coordinate #18 via one active owner and separate scoped issues. A prerequisite means the named result must be available. It does not authorize work on a claimed file.
 - Paths and commands start in `group_07_project-main/` unless marked `../`. Run Python in Ubuntu 22.04 WSL. Register new test modules in the applicable Make target. Strip **all** `GIT_*` variables from fixture Git subprocesses. The staged full hook remains required. Use temporary fake services and non-sensitive fixtures by default.
@@ -33,7 +33,7 @@
 | [REL · Releases, build evidence and service continuity](#rel) | 9 | R01–R02, W03 |
 | [NET · Management isolation and remote reachability](#net) | 5 | W02–W05, R14 |
 | [UI · Authorization, dashboard and capability behavior](#ui) | 7 | R03, W04 |
-| [CON · BMC consoles, snapshots and per-server control](#con) | 6 | #4 reserved, R04–R05 |
+| [CON · BMC consoles, snapshots and per-server control](#con) | 7 | #4 reserved, R04–R05 |
 | [VID · Capture, video health and interpretation](#vid) | 6 | W08, R03, R10 |
 | [MED · Image boot and virtual media](#med) | 4 | R04, R07 |
 | [BOOT · Catalog, PXE and RAM rescue](#boot) | 5 | W05–W06, R06–R07 |
@@ -386,6 +386,15 @@
   - **Verify** — `make test-hub-gateway` and `node --test tests/servers_focus_ui.test.cjs`. Use swapped endpoints, target read-only, revoked actor, stale confirmation and a lost reply. Verify one dispatch at most and accurate audit.
   - **Write up** — Per-target versus sidecar results. No live actuation.
   - **Result · 2026-12-19** — [#103](https://github.com/ShadoHax/ie421fa26/issues/103) requires the Servers-page operator to type the exact target name before power dispatch, keeps `{server, host, action, endpoint}` bound to the current target and proves explicit per-target access independent of the legacy sidecar. Offline fixtures cover a wrong typed name, a stale role, read-only target A, a swapped endpoint, authorized target B and a lost reply: no negative case invokes the driver, while the success and lost reply are audited with actor, target and outcome and without credentials. `make test-hub-gateway` passed 169 tests and `node --test tests/servers_focus_ui.test.cjs` passed 16. No live actuation.
+
+<a id="con07"></a>
+
+- [ ] **CON07 · Expose bounded native VGA keyboard input through MCP** · P1 · After [CON04](#con04)
+  - **Open** - [ATEN bridge](../group_07_project-main/services/kvm-bmc-video/main.py), [MCP server](../group_07_project-main/services/kvm-mcp/server.py), [keyboard transport](../group_07_project-main/services/kvm-mcp/vga_input.py), [short card](AGENT-TASKS-2026-12-19.md#con07).
+  - **Baseline** - `PYTHONPATH=tests python3 -m unittest -v test_bmc_video.KeyboardInputTest test_bmc_mcp.VgaKeyboardMcpTest`.
+  - **Implement** - One root-only local socket in the existing bridge, shared per-target admission, current endpoint and access checks before every keystroke, no arbitrary wire frames and no takeover. Redact text; expose delivery, not host execution.
+  - **Verify** - `make test-bmc-video test-bmc-mcp test-hub-gateway` plus full staged hook. Mock the ATEN handshake, shifted characters, interrupted key release, read-only and busy denial, endpoint changes, and non-root peer. Keep R05 hardware verification open until a fresh screen shows the benign key effect.
+  - **Write up** - [#286](https://github.com/ShadoHax/ie421fa26/issues/286) candidate focused native Windows suite passed 21 tests. WSL and activation remain gated; do not claim Live.
 
 <a id="vid"></a>
 
@@ -1129,6 +1138,7 @@
   - **Check the result** — Run-to-run spread of identical arms measured and recorded; the noise floors in `experiment.py` revisited against it.
   - **Verify** — Dated acceptance record: no-op experiment, then one real change with per-metric verdicts.
   - **Write up** — The variance study and the dated acceptance record.
+  - **Offline support result · 2026-12-23** — [ShadoHax/ie421fa26#49](https://github.com/ShadoHax/ie421fa26/issues/49): `scripts/analyze_experiment_variance.py` is built as an offline, no-network wrapper that turns an exported product experiment object, API response, or selected state-file record into the canonical no-op variance JSON. It is fixture-tested only and does not satisfy or advance the live x9-lab validation itself.
 
 <a id="exp07"></a>
 

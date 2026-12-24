@@ -10,6 +10,7 @@
 #include <cstring>
 #include <ctime>
 #include <fcntl.h>
+#include <iostream>
 #include <mutex>
 #include <string>
 #include <sys/stat.h>
@@ -63,12 +64,22 @@ std::string now_utc() {
 
 bool append_record(const std::string &data) {
     std::string path = store_path();
-    int fd = open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    int fd = open(path.c_str(), O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return false;
     struct stat st{};
-    bool okay = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
-                write(fd, data.data(), data.size()) == static_cast<ssize_t>(data.size()) &&
-                write(fd, "\n", 1) == 1 && fsync(fd) == 0;
+    bool okay = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    // A line cut short earlier (crash, full disk) must not swallow this record.
+    char last = '\n';
+    if (okay && st.st_size > 0) okay = pread(fd, &last, 1, st.st_size - 1) == 1;
+    if (okay) {
+        const std::string line = (last == '\n' ? "" : "\n") + data + "\n";
+        okay = write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size()) &&
+               fsync(fd) == 0;
+        // Take back whatever part of a failed record reached the file. Should that
+        // fail too, the next append still starts on a new line.
+        if (!okay && ftruncate(fd, st.st_size) != 0)
+            std::cerr << "Memory findings: could not remove a partly written record" << std::endl;
+    }
     close(fd);
     return okay;
 }

@@ -25,6 +25,12 @@
   }
 
   function selected() { return servers.find((item) => item.server === $("bmc-vmedia-server").value); }
+  // The server the console has open (#console=x9-lab), so the CD controls start on the server being looked at.
+  function consoleServer() {
+    const match = /^#console=(.*)$/.exec(root.location && root.location.hash || "");
+    if (!match) return null;
+    try { return decodeURIComponent(match[1]); } catch { return null; }
+  }
   function freshStateRequired(server) { return !!(server && staleBoot[server.server]); }
 
   function renderEvidence(evidence) {
@@ -221,7 +227,16 @@
 
   root.document.addEventListener("DOMContentLoaded", async () => {
     if (!$("bmc-vmedia-server")) return;
-    $("bmc-vmedia-server").addEventListener("change", () => {
+    // Opening another server's console moves the CD controls to it, unless an action is still finishing.
+    root.addEventListener && root.addEventListener("hashchange", () => {
+      const select = $("bmc-vmedia-server");
+      const open = consoleServer();
+      if (busy || !open || open === select.value || !servers.some((item) => item.server === open)) return;
+      select.value = open;
+      serverChanged();
+    });
+    $("bmc-vmedia-server").addEventListener("change", () => serverChanged());
+    function serverChanged() {
       intentVersion += 1;
       clearBootEvidence();
       const server = selected();
@@ -232,7 +247,7 @@
         return;
       }
       refresh();
-    });
+    }
     $("bmc-vmedia-image").addEventListener("input", noteIntentChanged);
     $("bmc-vmedia-efi").addEventListener("change", noteIntentChanged);
     $("bmc-vmedia-persistent").addEventListener("change", noteIntentChanged);
@@ -251,8 +266,8 @@
         option.textContent = server.server;
         select.add(option);
       });
-      select.value = (servers.find((server) => (server.sources || []).length) ||
-        servers[0] || {}).server || "";
+      select.value = (servers.find((server) => server.server === consoleServer()) ||
+        servers.find((server) => (server.sources || []).length) || servers[0] || {}).server || "";
       $("bmc-vmedia-image").value = selected() && (selected().sources || [])[0] || "";
       controls();
       refresh();

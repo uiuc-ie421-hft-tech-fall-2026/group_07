@@ -529,6 +529,7 @@ class FanController:
         self.last_confirmed_owner = None
         self.sample_fresh = False       # the last tick ran on fresh telemetry
         self.fault = None
+        self.stale_fault = None         # the one fault a confirmed takeover clears again
         self.last_tick = None
         self.stale_ticks = 0
         self.decisions = deque(maxlen=self.DECISIONS)
@@ -981,6 +982,9 @@ class FanController:
             raise FanError(f"the fan takeover could not be confirmed (the BMC reads {confirmed}, not full)")
         self._confirm_mode("full", owner)
         self.restore_pending = False
+        if self.fault == self.stale_fault:
+            self.fault = None  # the hub has the fans again; the incident log keeps the outage
+        self.stale_fault = None
         # The first save protected recovery intent before the write. This second one records
         # the evidence that the write was confirmed, so an interrupted process does not restart
         # with only the older pre-takeover observation. The hand-back record remains the safe
@@ -1073,7 +1077,10 @@ class FanController:
                 self.stale_ticks += 1
                 if self.engaged and self.stale_ticks >= STALE_TICKS and \
                         self.release("BMC telemetry is stale"):
-                    self.fault = "Telemetry went stale, so the BMC has the fans again"
+                    message = "Telemetry went stale, so the BMC has the fans again"
+                    # Over another fault (a failed state save, say), this one must not clear it later.
+                    self.stale_fault = message if self.fault is None else None
+                    self.fault = message
                     self._incident("stale", self.fault)
                 return
             self.stale_ticks = 0

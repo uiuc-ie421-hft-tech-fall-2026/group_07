@@ -1005,6 +1005,11 @@ class X10OemVirtualMediaTest(unittest.TestCase):
         driver = detect.make_driver(target, {"driver": "supermicro", "redfish": {"version": "1.0.1"},
                                              "identity": {"board": "X10DRU-i+"}}, runner=lambda *args: None)
         self.assertEqual((driver.board, driver.redfish_version), ("X10DRU-i+", "1.0.1"))
+        # An empty FRU: the board comes from the BMC product name, so the driver need not read it over Redfish.
+        driver = detect.make_driver(target, {"driver": "supermicro", "redfish": {"version": "1.0.0"},
+                                             "identity": {"board": None, "bmc": {"product": "X10DRU-XLL"}}},
+                                    runner=lambda *args: None)
+        self.assertEqual(driver.board, "X10DRU-XLL")
         self.assertTrue(driver.capabilities()["virtual_media"])
         with self.assertRaisesRegex(targets.ConfigError, "vmedia_password"):
             targets.make_target("x10", {"host": "h", "user": "u", "password": "p", "vmedia_password": "a\nb"})

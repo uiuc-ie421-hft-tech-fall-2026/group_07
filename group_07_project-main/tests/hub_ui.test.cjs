@@ -109,7 +109,7 @@ async function hubPage(options = {}) {
   const sent = [];  // [url, method, parsed body] of every request but the conversation polls
   const reply = (body) => ({ ok: true, status: 200, json: async () => body });
   vm.runInNewContext(hubScript, {
-    document, URLSearchParams, location: { search: "", href: "" },
+    document, URLSearchParams, location: { search: "", href: "" }, confirm: () => true,
     localStorage: { getItem: () => null, setItem() {} },
     setTimeout(fn) { timers.set(nextTimer, fn); return nextTimer++; },
     clearTimeout(id) { timers.delete(id); },
@@ -389,4 +389,181 @@ test("grant summaries show review reasons without target identifiers", () => {
     decisions: { read_sensors: "target_revision_changed", collect_inventory: "paused" } });
   assert.match(text, /Paused.*Sensors — target revision changed.*Inventory — paused/);
   assert.doesNotMatch(text, /private/);
+});
+
+// ---- unsaved agent settings survive the page's own reloads --------------------------------------
+
+const SETTINGS = { PROVIDER: "off", MODEL: "", ACCESS: "full", CONFIRM: "never", WATCH_INTERVAL_MIN: "0",
+  KEY_ANTHROPIC: "", KEY_OPENAI: "", KEY_LOCAL: "", CHAT_KEY: "", WATCH_KEY: "", SCREEN_KEY: "",
+  SCREEN_PROVIDER: "", SCREEN_MODEL: "", keys: [], REVISION: "r1" };
+const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+
+// An admin's Hub page over a hub whose settings the test can change. `put` replaces the save's answer.
+async function adminPage(settings = {}) {
+  const hub = { role: "admin", efforts: [], alerts: [], memory: [], watch: {},
+    conversations: [{ id: "aaaaaaaaaaaa", title: "A" }], config: { ...SETTINGS, ...settings } };
+  const routes = {
+    "/hub/api/agent": () => (hub.method === "PUT" && hub.put ? hub.put() : ok(JSON.parse(JSON.stringify(hub)))),
+    "/hub/api/agent/memory": () => ok({ note: {} }),
+    "/hub/api/agent/memory/m1": () => ok({ forgot: "m1" }),
+    "/hub/api/agent/catalog": () => ok({ models: [], active: {}, errors: {} }),
+    "/hub/api/agent/keys": () => ok(hub.addKey()),
+    "/hub/api/agent/keys/k1": () => ok(hub.removeKey()),
+  };
+  const page = await hubPage({ routes, agent: hub });
+  const { nodes, sent } = page;
+  const push = sent.push.bind(sent);
+  sent.push = (call) => { hub.method = call[1]; return push(call); };
+  const saves = () => sent.filter(([url, verb]) => url === "/hub/api/agent" && verb === "PUT").map((call) => call[2]);
+  return Object.assign(page, {
+    hub, saves,
+    edit(id, value) {
+      nodes[id].id = id;
+      nodes[id].value = value;
+      nodes["agent-form"].listeners.input?.({ target: nodes[id] });
+    },
+    async save() {
+      await nodes["agent-form"].listeners.submit({ preventDefault() {} });
+      await settle();
+      return saves().at(-1);
+    },
+    // Any background reload: here the one after a memory note is added.
+    async reload() {
+      await nodes["memory-form"].listeners.submit({ preventDefault() {} });
+      await settle();
+    },
+  });
+}
+
+test("a finishing chat reply keeps unsaved settings and the revision they were made on", async () => {
+  const page = await adminPage();
+  const picked = page.pick("aaaaaaaaaaaa");
+  await page.answer(true);
+  await picked;
+  page.edit("agent-access", "read");
+  page.hub.config = { ...page.hub.config, CONFIRM: "control", REVISION: "r2" };  // another admin saves
+  await page.fireTimers();
+  await page.answer(false);
+  await settle();
+  assert.equal(page.nodes["agent-access"].value, "read");
+  const body = await page.save();
+  assert.equal(body.ACCESS, "read");
+  assert.equal(body.REVISION, "r1");  // so the hub refuses it instead of undoing the other change
+});
+
+test("an untouched form still follows changes made elsewhere", async () => {
+  const page = await adminPage();
+  page.hub.config = { ...page.hub.config, ACCESS: "control", REVISION: "r2" };
+  await page.reload();
+  assert.equal(page.nodes["agent-access"].value, "control");
+  assert.equal((await page.save()).REVISION, "r2");
+});
+
+test("adding and forgetting memory notes keeps unsaved settings", async () => {
+  const page = await adminPage();
+  page.hub.memory = [{ id: "m1", note: "n" }];
+  await page.reload();
+  page.edit("agent-access", "read");
+  await page.reload();
+  await findButton(page.nodes["agent-memory"], "Forget").listeners.click();
+  await settle();
+  assert.equal(page.nodes["agent-access"].value, "read");
+});
+
+test("the person's own key changes keep the edits and move to the new revision", async () => {
+  const key = { id: "k1", provider: "openai", label: "main" };
+  const page = await adminPage();
+  page.hub.addKey = () => {
+    page.hub.config = { ...page.hub.config, keys: [key], KEY_OPENAI: "k1", REVISION: "r2" };
+    return { key, models: 1 };
+  };
+  page.hub.removeKey = () => {
+    page.hub.config = { ...page.hub.config, keys: [], KEY_OPENAI: "", REVISION: "r3" };
+    return { removed: "k1" };
+  };
+  page.edit("agent-access", "read");
+  page.nodes["key-provider"].value = "openai";
+  await page.nodes["key-add"].listeners.click();
+  await settle();
+  assert.equal(page.nodes["agent-access"].value, "read");
+  assert.equal((await page.save()).REVISION, "r2");
+
+  page.edit("agent-access", "control");
+  findButton(page.nodes["agent-keys"], "Delete").listeners.click();
+  await settle();
+  await settle();
+  assert.equal(page.nodes["agent-access"].value, "control");
+  assert.equal((await page.save()).REVISION, "r3");
+});
+
+test("a key change does not hide another admin's change", async () => {
+  const page = await adminPage();
+  page.hub.addKey = () => {
+    page.hub.config = { ...page.hub.config, KEY_OPENAI: "k1", CONFIRM: "control", REVISION: "r3" };
+    return { key: { id: "k1", provider: "openai", label: "main" }, models: 1 };
+  };
+  page.edit("agent-access", "read");
+  page.nodes["key-provider"].value = "openai";
+  await page.nodes["key-add"].listeners.click();
+  await settle();
+  assert.equal((await page.save()).REVISION, "r1");
+});
+
+test("reloading the model lists keeps an unsaved model choice and a name being typed", async () => {
+  const keys = [{ id: "k1", provider: "openai", label: "main" }];
+  const page = await adminPage({ PROVIDER: "openai", MODEL: "old", keys });
+  page.edit("agent-model-select", "__other__");
+  page.edit("agent-model", "my-model");
+  page.nodes["agent-model-provider"].value = "openai";
+  await page.reload();
+  assert.equal(page.nodes["agent-model-select"].value, "__other__");
+  assert.equal(page.nodes["agent-model-other"].hidden, false);
+  assert.equal((await page.save()).MODEL, "my-model");
+});
+
+test("a change made while saving is neither lost nor called saved", async () => {
+  const page = await adminPage();
+  let release;
+  page.hub.put = () => new Promise((resolve) => { release = resolve; });
+  page.edit("agent-access", "read");
+  const first = page.save();
+  await settle();
+  page.edit("agent-confirm", "control");
+  await page.save();                        // ignored while the first is on its way
+  assert.equal(page.saves().length, 1);
+  page.hub.config = { ...page.hub.config, ACCESS: "read", REVISION: "r2" };
+  const saved = JSON.parse(JSON.stringify(page.hub.config));
+  page.hub.method = "GET";
+  release(ok({ config: saved }));
+  await first;
+  assert.match(page.nodes["agent-status"].textContent, /changed while saving: press Save again/);
+  assert.equal(page.nodes["agent-confirm"].value, "control");
+  page.hub.put = null;
+  const body = await page.save();
+  assert.deepEqual([body.CONFIRM, body.REVISION], ["control", "r2"]);
+  assert.equal(page.nodes["agent-status"].textContent, "Saved.");
+});
+
+test("a refused save shows the other change and follows the hub again", async () => {
+  const page = await adminPage();
+  page.hub.put = () => ({ ok: false, status: 409, json: async () => ({ error: "changed elsewhere" }) });
+  page.edit("agent-access", "read");
+  page.hub.config = { ...page.hub.config, ACCESS: "control", REVISION: "r2" };
+  await page.save();
+  await settle();
+  assert.equal(page.nodes["agent-access"].value, "control");
+  assert.match(page.nodes["agent-status"].textContent, /^Not saved/);
+  page.hub.config = { ...page.hub.config, ACCESS: "full", REVISION: "r3" };
+  await page.reload();
+  assert.equal(page.nodes["agent-access"].value, "full");
+});
+
+test("losing the admin role disables the form even with unsaved edits", async () => {
+  const page = await adminPage();
+  const field = hubNode();
+  page.nodes["agent-form"].querySelectorAll = () => [field];
+  page.edit("agent-access", "read");
+  page.hub.role = "operator";
+  await page.reload();
+  assert.equal(field.disabled, true);
 });
