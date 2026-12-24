@@ -1800,7 +1800,8 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 removed = service.agents.remove_key(match.group(1))
                 service.hub.audit({"tool": "hub_agent_key", "actor": name, "ok": True,
-                                   "arguments": {"remove": match.group(1)}})
+                                   "arguments": {"remove": match.group(1),
+                                                 **({"PROVIDER": "off"} if removed.get("turned_off") else {})}})
                 return self.send_json(200, removed)
             if path == "agent/memory" and method == "GET":
                 return self.send_json(200, {"notes": service.agents.memory.list()})

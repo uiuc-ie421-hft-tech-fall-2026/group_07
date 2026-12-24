@@ -2375,6 +2375,46 @@ class HubApiTest(GatewayCase):
         self.assertEqual(stat.S_IMODE(keys_file.stat().st_mode), 0o600)
         self.assertEqual([(r["actor"], r["arguments"]) for r in audited()][-1:], [("alice", {"remove": key_id})])
 
+    def test_removing_the_last_local_key_turns_the_agent_off(self):
+        config = self.service.agents.config
+        first, second = (config.keys.add("local", "", label, f"http://127.0.0.1:{port}/v1")["id"]
+                         for label, port in (("one", 1), ("two", 2)))
+        config.update({"PROVIDER": "local", "KEY_LOCAL": first})
+        remove = lambda key_id: self.json_request("DELETE", f"/hub/api/agent/keys/{key_id}", headers=self.ADMIN)
+        self.assertEqual(remove(first), (200, {"removed": first}))  # the other key still gives an address
+        self.assertEqual((config.load()["PROVIDER"], config.load()["KEY_LOCAL"]), ("local", ""))
+        config.update({"KEY_LOCAL": second})
+        self.assertEqual(remove(second), (200, {"removed": second, "turned_off": True}))
+        self.assertEqual((config.load()["PROVIDER"], config.load()["KEY_LOCAL"]), ("off", ""))
+        self.assertIsNone(config.keys.get(second))
+        records = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
+        self.assertEqual([r["arguments"] for r in records if r["tool"] == "hub_agent_key"],
+                         [{"remove": first}, {"remove": second, "PROVIDER": "off"}])
+
+    def test_a_refused_key_removal_deletes_nothing(self):
+        config = self.service.agents.config
+        key_id = config.keys.add("anthropic", "sk-ant-kept-1234", "lab")["id"]
+        config.update({"PROVIDER": "anthropic", "KEY_ANTHROPIC": key_id})
+        config.path.write_text(config.path.read_text().replace("MAX_STEPS=16", "MAX_STEPS=999"))
+        before = config.path.read_text()
+        status, reply = self.json_request("DELETE", f"/hub/api/agent/keys/{key_id}", headers=self.ADMIN)
+        self.assertEqual(status, 400, reply)
+        self.assertIn("MAX_STEPS", reply["error"])
+        self.assertIsNotNone(config.keys.get(key_id))
+        self.assertEqual(config.path.read_text(), before)
+
+    def test_a_setting_naming_a_missing_key_does_not_stop_the_agent_being_turned_off(self):
+        config = self.service.agents.config
+        key_id = config.keys.add("local", "", "lan", "http://127.0.0.1:1/v1")["id"]
+        config.update({"PROVIDER": "local", "KEY_LOCAL": key_id, "CHAT_KEY": key_id})
+        config.keys.remove(key_id)  # as an earlier half-finished removal left it
+        put = lambda body: self.json_request("PUT", "/hub/api/agent", body, self.ADMIN)
+        self.assertEqual(put({"PROVIDER": "off"})[0], 200)
+        self.assertEqual(config.load()["PROVIDER"], "off")
+        status, reply = put({"CHAT_KEY": "kdeadbeef"})  # a newly named missing key is still refused
+        self.assertEqual(status, 400)
+        self.assertIn("CHAT_KEY names no saved", reply["error"])
+
 
 class HostedAgentTest(GatewayCase):
     def test_clear_api_key_setting(self):
