@@ -711,6 +711,14 @@ def cmd_create(settings, name, size_mib):
         return result
 
 
+def same_file(one, other):
+    """Whether two paths name the same file, however each is spelled or linked."""
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return os.path.realpath(one) == os.path.realpath(other)
+
+
 def cmd_delete(settings, name):
     check_name(name)
     require_usable(settings)
@@ -718,18 +726,34 @@ def cmd_delete(settings, name):
         files = lun_files(settings)
         targets = live_targets()
         iqn = settings.iqn(name)
-        target = targets.get(iqn)
-        if name not in files and target is None:
+        if name not in files and iqn not in targets:
             raise LunError(f"no LUN named {name}", EXIT_NOT_FOUND)
-        if target and target["sessions"]:
-            raise LunError(f"{name} has {target['sessions']} open session(s); shut the target down "
+        # Every target serving this image goes, under whatever name: an earlier ISCSI_IQN_BASE leaves
+        # its target behind until tgt restarts. So does this name's own target when it has no disk
+        # (a half-made export) or there is no image left.
+        serving = {}
+        for other, target in targets.items():
+            if ((other == iqn and (name not in files or not target["backing"]))
+                    or (name in files and any(same_file(path, files[name][0]) for path in target["backing"]))):
+                serving[other] = target
+        busy = [f"{other} ({target['sessions']})" for other, target in serving.items() if target["sessions"]]
+        if busy:
+            raise LunError(f"{name} has open session(s) on {', '.join(busy)}; shut the target down "
                            "or log it out first", EXIT_CONFLICT)
         require_backing(settings)
-        if target:
-            # Without --force tgtd also refuses a target that gained a session meanwhile.
-            result = tgtadm("--mode", "target", "--op", "delete", "--tid", str(target["tid"]), check=False)
-            if result.returncode != 0:
-                raise LunError(f"tgt did not remove {iqn}; it may have just gained a session", EXIT_CONFLICT)
+        removed = []
+        for other, target in sorted(serving.items(), key=lambda item: item[1]["tid"]):
+            try:
+                # Without --force tgtd also refuses a target that gained a session meanwhile.
+                gone = tgtadm("--mode", "target", "--op", "delete", "--tid", str(target["tid"]),
+                              check=False).returncode == 0
+            except LunError:
+                gone = False
+            if not gone:
+                done = f"; already removed: {', '.join(removed)}" if removed else ""
+                raise LunError(f"tgt did not remove {other}; it may have just gained a session. "
+                               f"{name}.img is kept{done}", EXIT_CONFLICT)
+            removed.append(other)
         if name in files:
             files[name][0].unlink()
         return {"deleted": name, "iqn": iqn, "target": settings.uri(name)}

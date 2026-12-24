@@ -358,6 +358,60 @@ class IscsiLunsTest(unittest.TestCase):
         self.assertEqual(self.run_helper("delete", "disk")[0], 4)
         self.assertEqual(self.run_helper("delete", "../x")[0], 2)
 
+    def export_under_a_second_name(self):
+        """disk and other; then ISCSI_IQN_BASE changes and restore runs while tgtd keeps its targets."""
+        self.assertEqual(self.run_helper("create", "disk", "16")[0], 0)
+        self.assertEqual(self.run_helper("create", "other", "16")[0], 0)
+        self.values["ISCSI_IQN_BASE"] = IQN + "-renamed"
+        code, restored = self.run_helper("restore")
+        self.assertEqual(code, 0, restored)
+
+    def tids(self, name):
+        return sorted(tid for tid, target in self.tgt()["targets"].items()
+                      if target["iqn"].endswith(":" + name))
+
+    def test_delete_refuses_a_session_on_any_target_serving_the_image(self):
+        self.export_under_a_second_name()
+        state = self.tgt()
+        old = self.tids("disk")[0]
+        self.assertEqual(state["targets"][old]["iqn"], f"{IQN}:disk")
+        state["targets"][old]["sessions"] = 1
+        self.state.write_text(json.dumps(state))
+        code, reply = self.run_helper("delete", "disk")
+        self.assertEqual(code, 3, reply)
+        self.assertIn(f"{IQN}:disk (1)", reply["error"])
+        self.assertTrue(self.luns.joinpath("disk.img").exists())
+        self.assertEqual(self.tgt()["targets"], state["targets"])
+
+    def test_delete_removes_every_target_serving_the_image_and_no_other(self):
+        self.export_under_a_second_name()
+        others = self.tids("other")
+        # The old targets name their files by other spellings: through a link, and with "./".
+        link = self.root / "alias"
+        link.symlink_to(self.luns)
+        state = self.tgt()
+        first, second = self.tids("disk")
+        state["targets"][first]["luns"]["1"] = str(link / "disk.img")
+        state["targets"][second]["luns"]["1"] = f"{self.luns}/./disk.img"
+        self.state.write_text(json.dumps(state))
+        code, reply = self.run_helper("delete", "disk")
+        self.assertEqual(code, 0, reply)
+        self.assertEqual(self.tids("disk"), [])
+        self.assertEqual(self.tids("other"), others)
+        self.assertFalse(self.luns.joinpath("disk.img").exists())
+        self.assertTrue(self.luns.joinpath("other.img").exists())
+
+    def test_delete_keeps_the_image_when_one_of_its_targets_is_not_removed(self):
+        self.export_under_a_second_name()
+        first, second = self.tids("disk")
+        self.set_tgt(fail=f"--op delete --tid {second}")
+        code, reply = self.run_helper("delete", "disk")
+        self.assertEqual(code, 3, reply)
+        self.assertIn("disk.img is kept", reply["error"])
+        self.assertIn(f"already removed: {IQN}:disk", reply["error"])
+        self.assertTrue(self.luns.joinpath("disk.img").exists())
+        self.assertEqual(self.tids("disk"), [second])
+
     def test_restore_exports_every_file_again_and_follows_the_config(self):
         self.assertEqual(self.run_helper("create", "one", "16")[0], 0)
         self.assertEqual(self.run_helper("create", "two", "16")[0], 0)
