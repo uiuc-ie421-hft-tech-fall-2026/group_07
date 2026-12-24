@@ -97,6 +97,40 @@ if (typeof document !== "undefined") {
     let highestPublishedGeneration = 0;
     let latestIdentityRefresh = 0;
     let identityExpiredAtRefresh = 0;
+    let lastState = null;
+
+    // The server named in #console=<name>, read as app.js reads it; null on the plain console.
+    function consoleTarget() {
+      const match = typeof location === "undefined" ? null : /^#console=(.*)$/.exec(location.hash || "");
+      if (!match) return null;
+      let name = null;
+      try { name = decodeURIComponent(match[1]); } catch { name = null; }
+      return name && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(name) ? name : null;
+    }
+    // {machine, loaded} from rack.js; undefined until the layout has been asked for.
+    const rackMachine = () => typeof window === "undefined" ? undefined : window.rackConsoleMachine;
+
+    // Why nothing here may act on the server on screen, or "". The same rule as app.js: the hub's
+    // pins reach a named server only when the rack layout marks it as the console's machine.
+    function serverBlock(target = consoleTarget()) {
+      const rack = rackMachine();
+      if (!target || target === rack?.machine) return "";
+      const elsewhere = `Use the Servers page for ${target}.`;
+      if (rack === undefined) return `Power controls are off while the console checks which server the hub is cabled to.`;
+      if (!rack.loaded) return `Power controls are off: the rack layout did not load, so it is not known whether the hub is cabled to ${target}. ${elsewhere}`;
+      if (!rack.machine) return `Power controls are off: the rack layout does not mark ${target} as the machine the hub is cabled to. ${elsewhere}`;
+      return `Power controls are off: the hub is cabled to ${rack.machine === "@console" ? "another machine" : rack.machine}, not ${target}. ${elsewhere}`;
+    }
+
+    // The server a request would act on, when the page knows it. Only the pins' server can be
+    // known: nothing tells the page which server the hub's BMC sidecar watches.
+    function actionServer(request) {
+      if (request?.body?.via === "bmc") return null;
+      const machine = rackMachine()?.machine;
+      return consoleTarget() || (machine && machine !== "@console" ? machine : null);
+    }
+    const namedTitle = (title, name) => !name ? title :
+      title.includes("the target") ? title.replace("the target", name) : title.replace("?", ` on ${name}?`);
 
     // Resolves true only when the operator accepts (and types the phrase, if required).
     function confirmAction({ title, body, confirmLabel, danger = false, requireText = "" }) {
@@ -180,14 +214,15 @@ if (typeof document !== "undefined") {
 
     function render() {
       const available = powerActionAvailability(powerState, viaBmc);
+      const blocked = Boolean(serverBlock());
       for (const button of buttons) {
         button.disabled = busy || !available[button.dataset.powerAction] ||
           (!viaBmc && !gpioReady) || (button.dataset.powerAction === "pulse" && !gpioReady);
         if (button.dataset.powerAction === "force_off") button.hidden = !viaBmc;
       }
       // Only an operator or admin may press anything; the server refuses others either way.
-      if (role !== "operator" && role !== "admin") for (const button of buttons) button.disabled = true;
-      if (cmosButton) cmosButton.disabled = busy || role !== "admin" || !gpioReady;
+      if (blocked || (role !== "operator" && role !== "admin")) for (const button of buttons) button.disabled = true;
+      if (cmosButton) cmosButton.disabled = busy || blocked || role !== "admin" || !gpioReady;
       if (badge) {
         badge.textContent = powerState === "on" ? "On" : powerState === "off" ? "Off" : "Unknown";
         badge.dataset.tone = powerState === "on" ? "ok" : "unknown";
@@ -223,6 +258,9 @@ if (typeof document !== "undefined") {
     }
 
     async function run(label, work, done, generation = identityGeneration) {
+      const target = consoleTarget();
+      // A result that arrives after a server switch says which server it was for.
+      const outcome = (message) => consoleTarget() === target ? message : `${target || "Previous console"}: ${message}`;
       if (generation !== identityGeneration) return;
       busy = true;
       render();
@@ -230,9 +268,9 @@ if (typeof document !== "undefined") {
       try {
         await work();
         if (generation !== identityGeneration) return;  // late success belongs to the prior identity
-        report(done, "ok");
+        report(outcome(done), "ok");
       } catch (error) {
-        if (!error.identityStale && generation === identityGeneration) report(error.message, "fault");
+        if (!error.identityStale && generation === identityGeneration) report(outcome(error.message), "fault");
       } finally {
         busy = false;
         render();
@@ -244,37 +282,48 @@ if (typeof document !== "undefined") {
       button.addEventListener("click", async () => {
         const action = POWER_ACTIONS[button.dataset.powerAction];
         const request = powerRequest(button.dataset.powerAction, viaBmc);
-        if (!action || !request || busy) return;
+        if (!action || !request || busy || serverBlock()) return;
         const generation = identityGeneration;
-        const accepted = await confirmAction({ title: action.title, body: action.body,
+        const target = consoleTarget();
+        const server = actionServer(request);
+        const accepted = await confirmAction({ title: namedTitle(action.title, server), body: action.body,
                                                confirmLabel: action.label, danger: action.danger });
         if (!accepted || generation !== identityGeneration) return;
+        if (consoleTarget() !== target || actionServer(request) !== server || serverBlock()) return;
         await run(action.label, () => post(request.path, request.body), action.done, generation);
       });
     }
 
     if (cmosButton) {
       cmosButton.addEventListener("click", async () => {
-        if (busy) return;
+        if (busy || serverBlock()) return;
         const generation = identityGeneration;
+        const target = consoleTarget();
+        const server = actionServer();
+        const sameServer = () => consoleTarget() === target && actionServer() === server && !serverBlock();
         const accepted = await confirmAction({
-          title: "Clear CMOS on the target?",
+          title: namedTitle("Clear CMOS on the target?", server),
           body: "Firmware settings return to defaults, including boot order and any tuning. The server refuses unless the power LED shows the target is off.",
           confirmLabel: "Clear CMOS", danger: true, requireText: "CLEAR CMOS",
         });
-        if (!accepted || generation !== identityGeneration) return;
+        if (!accepted || generation !== identityGeneration || !sameServer()) return;
         await run("Clearing CMOS", async () => {
           const grant = await post("/api/auth/confirm", { action: "cmos_clear" });
           if (generation !== identityGeneration) throw staleIdentityError();
+          if (!sameServer()) throw new Error("CMOS clear not sent: the server on screen changed.");
           if (!grant || typeof grant.confirm_token !== "string") throw new Error("The server did not issue a confirmation.");
           await post("/api/cmos-clear", { confirm_token: grant.confirm_token });
         }, "CMOS clear pulse sent. Firmware settings are at defaults.", generation);
       });
     }
 
-    document.addEventListener("console:status", (event) => {
-      const state = event.detail;
-      viaBmc = powerViaBmc(state);
+    // What the controls show for the server on screen, from the last status.
+    function applyState(state) {
+      const target = consoleTarget();
+      const blocked = serverBlock(target);
+      // The BMC sidecar watches a server of its own that the page cannot name, so a named server's
+      // console never routes through it or shows its power state.
+      viaBmc = !target && powerViaBmc(state);
       // Until the hub has said what it can do, offer no power actions: routing them to the pins
       // would only fail on a BMC-only hub, and the console keeps asking until it gets an answer.
       const known = Boolean(state.capabilities);
@@ -282,22 +331,45 @@ if (typeof document !== "undefined") {
       const fleet = Array.isArray(state.fleet?.servers) && state.fleet.servers.length === 1
         ? state.fleet.servers[0] : null;
       const observed = state.observation?.power;
-      const power = viaBmc ? state.bmc.power
-        : observed?.state === "on" || observed?.state === "off" ? observed
+      const power = blocked ? null : viaBmc ? state.bmc.power
+        : target || observed?.state === "on" || observed?.state === "off" ? observed
         : fleet?.state !== "unreachable" && (fleet?.power === "on" || fleet?.power === "off")
           ? { state: fleet.power, source: "ipmi" } : observed;
       powerState = power?.state === "on" || power?.state === "off" ? power.state : "unknown";
-      noteIdentity(state.me, state.identityGeneration, state.identityRefresh);
       if (note) {
-        note.textContent = viaBmc
+        note.textContent = blocked ? blocked
+          : viaBmc
           ? `Power actions go through the BMC, which reports the target is ${powerState}. The power button press and CMOS clear still use the hub's pins.`
           : !known ? "Checking which power controls this hub has…"
+          : !gpioReady && target ? `No GPIO pin is configured, and this page cannot tell which server the hub's BMC sidecar controls. Use the Servers page for ${target}.`
           : !gpioReady ? "The BMC reports power state, but remote power controls are not enabled and no GPIO pin is configured."
           : !power ? "Power state is unavailable."
           : powerState === "unknown"
             ? "The power LED sense line is not configured or unreadable, so state-dependent actions are disabled."
             : `Read from the power LED sense line (${power.source}).`;
       }
+    }
+
+    // A change of the server on screen, or of the one the hub is cabled to, cancels an open dialog.
+    const serverKey = () => `${consoleTarget()}|${rackMachine()?.machine}|${rackMachine()?.loaded}`;
+    let shownServer = serverKey();
+    function serverChanged() {
+      const next = serverKey();
+      if (next === shownServer) return;
+      shownServer = next;
+      closePendingDialog();
+      if (!busy) report("", "unknown");
+      if (lastState) applyState(lastState);
+      render();
+    }
+    if (typeof window !== "undefined") window.addEventListener?.("hashchange", serverChanged);
+    document.addEventListener("rack:console-machine", serverChanged);
+
+    document.addEventListener("console:status", (event) => {
+      lastState = event.detail;
+      serverChanged();
+      noteIdentity(lastState.me, lastState.identityGeneration, lastState.identityRefresh);
+      applyState(lastState);
       render();
     });
 

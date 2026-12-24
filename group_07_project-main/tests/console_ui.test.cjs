@@ -509,7 +509,7 @@ test("power availability and API errors are explained to the operator", () => {
 });
 
 // Drive the Control tab with doubles: a dialog that the test accepts or cancels.
-function powerHarness({ role = "admin", respond }) {
+function powerHarness({ role = "admin", respond, hash, rack }) {
   const dialog = Object.assign(element("dialog"), {
     returnValue: "", open: false,
     showModal() { this.open = true; },
@@ -525,10 +525,12 @@ function powerHarness({ role = "admin", respond }) {
   };
   const document = documentDouble(nodes, { querySelectorAll: () => buttons });
   const calls = [];
-  const location = { replace(url) { this.next = url; } };
+  const location = { hash, replace(url) { this.next = url; } };
+  const windowListeners = {};
+  const window = { rackConsoleMachine: rack, addEventListener(name, handler) { windowListeners[name] = handler; } };
   vm.runInNewContext(web("power_controls.js"), {
     document, JSON, CustomEvent: CustomEventDouble, setTimeout: () => {}, Boolean,
-    location,
+    location, window,
     fetch: async (url, options) => {
       calls.push([url, options]);
       const reply = await respond(url, JSON.parse(options.body));
@@ -545,7 +547,12 @@ function powerHarness({ role = "admin", respond }) {
     dialog.close("accept");
     return true;
   };
-  return { document, dialog, nodes, calls, setPower, button, accept, location };
+  const show = (next) => { location.hash = next; windowListeners.hashchange?.(); };
+  const cable = (next) => {
+    window.rackConsoleMachine = next;
+    document.dispatchEvent(new CustomEventDouble("rack:console-machine", { detail: next }));
+  };
+  return { document, dialog, nodes, calls, setPower, button, accept, location, show, cable };
 }
 
 test("power actions require confirmation and only offer what the state allows", async () => {
@@ -1607,4 +1614,124 @@ test("playbook preview follows the displayed server and drops an older target re
   for (let i = 0; i < 5; i++) await settle();
   latest = document.events.filter((event) => event.type === "console:status").at(-1);
   assert.equal(latest.detail.triagePreview?.target?.server, "lab-a");
+});
+
+const POWER_NAMES = ["on", "off", "cycle", "reset", "pulse", "force_off"];
+const cabledTo = (machine) => ({ machine, loaded: true });
+const liveBmc = { capabilities: { bmc: true, gpio: true },
+  bmc: { reachable: true, stale: false, powerControl: true, power: { state: "on" } } };
+const okReply = () => ({ status: 200, body: { status: "ok" } });
+
+async function namedPower(options, state = "on", extra = {}) {
+  const h = powerHarness({ respond: okReply, ...options });
+  await h.document.ready();
+  h.setPower(state, extra);
+  return h;
+}
+const everyControlOff = (h) => POWER_NAMES.every((name) => h.button(name).disabled) && h.nodes["cmos-clear-btn"].disabled;
+
+test("another server's console offers no power or CMOS action and says why", async () => {
+  for (const [rack, why] of [
+    [cabledTo("x10"), /cabled to x10, not x9-lab/],
+    [cabledTo("@console"), /cabled to another machine, not x9-lab/],
+    [cabledTo(null), /does not mark x9-lab/],
+    [{ machine: null, loaded: false }, /did not load/],
+    [undefined, /checks which server/],
+  ]) {
+    for (const extra of [{}, liveBmc]) {
+      const h = await namedPower({ hash: "#console=x9-lab", rack }, "on", extra);
+      assert.equal(everyControlOff(h), true, String(why));
+      assert.match(h.nodes["power-state-note"].textContent, why);
+      assert.equal(h.nodes["power-state"].textContent, "Unknown", "another server's power state is not shown");
+      await h.button("reset").listeners.click();
+      await h.nodes["cmos-clear-btn"].listeners.click();
+      assert.equal(h.dialog.open, false);
+      assert.equal(h.calls.length, 0);
+    }
+  }
+});
+
+test("the cabled server's console uses the pins only and names the server", async () => {
+  const h = await namedPower({ hash: "#console=x10", rack: cabledTo("x10") }, "on", liveBmc);
+  assert.equal(h.button("force_off").hidden, true, "the BMC sidecar's server cannot be known");
+  const pressed = h.button("off").listeners.click();
+  await settle();
+  assert.equal(h.nodes["confirm-title"].textContent, "Shut down x10?");
+  h.accept();
+  await pressed;
+  assert.deepEqual(JSON.parse(h.calls[0][1].body), { action: "off" });
+  const press = h.button("pulse").listeners.click();
+  await settle();
+  assert.equal(h.nodes["confirm-title"].textContent, "Press the power button on x10?");
+  h.accept();
+  await press;
+
+  const bmcOnly = await namedPower({ hash: "#console=x10", rack: cabledTo("x10") }, "unknown",
+    { ...liveBmc, capabilities: { bmc: true } });
+  assert.equal(everyControlOff(bmcOnly), true);
+  assert.match(bmcOnly.nodes["power-state-note"].textContent, /cannot tell which server.*Servers page for x10/);
+});
+
+test("the plain console keeps BMC power and names the pins' server only when pins are used", async () => {
+  const h = await namedPower({ hash: "#console", rack: cabledTo("x10") }, "on", liveBmc);
+  const viaBmc = h.button("reset").listeners.click();
+  await settle();
+  assert.equal(h.nodes["confirm-title"].textContent, "Reset the target?");
+  h.accept();
+  await viaBmc;
+  assert.deepEqual(JSON.parse(h.calls[0][1].body), { action: "reset", via: "bmc" });
+  const pins = h.button("pulse").listeners.click();
+  await settle();
+  assert.equal(h.nodes["confirm-title"].textContent, "Press the power button on x10?");
+  h.nodes["confirm-cancel"].listeners.click();
+  await pins;
+});
+
+test("switching server or cabling closes an open power or CMOS confirmation", async () => {
+  for (const change of [(h) => h.show("#console=x9-lab"), (h) => h.cable(cabledTo("x9-lab"))]) {
+    for (const [name, state] of [["reset", "on"], ["cmos", "off"]]) {
+      const h = await namedPower({ hash: "#console=x10", rack: cabledTo("x10") }, state);
+      const pressed = (name === "cmos" ? h.nodes["cmos-clear-btn"] : h.button(name)).listeners.click();
+      await settle();
+      assert.equal(h.dialog.open, true);
+      change(h);
+      assert.equal(h.dialog.open, false);
+      await pressed;
+      assert.equal(h.calls.length, 0);
+      assert.equal(everyControlOff(h), true);
+    }
+  }
+  // A layout redraw that changes nothing leaves the dialog alone.
+  const h = await namedPower({ hash: "#console=x10", rack: cabledTo("x10") });
+  const pressed = h.button("reset").listeners.click();
+  await settle();
+  h.cable(cabledTo("x10"));
+  assert.equal(h.dialog.open, true);
+  h.accept();
+  await pressed;
+  assert.equal(h.calls.length, 1);
+});
+
+test("the server is checked again right before sending", async () => {
+  // Changed with no event yet to close the dialog.
+  const h = await namedPower({ hash: "#console=x10", rack: cabledTo("x10") });
+  const pressed = h.button("reset").listeners.click();
+  await settle();
+  h.location.hash = "#console=x9-lab";
+  h.accept();
+  await pressed;
+  assert.equal(h.calls.length, 0);
+
+  // Switched while the CMOS grant was being issued.
+  let cmos;
+  cmos = await namedPower({ hash: "#console=x10", rack: cabledTo("x10"), respond: () => {
+    cmos.show("#console=x9-lab");
+    return { status: 200, body: { confirm_token: "t" } };
+  } }, "off");
+  const clearing = cmos.nodes["cmos-clear-btn"].listeners.click();
+  await settle();
+  cmos.accept("CLEAR CMOS");
+  await clearing;
+  assert.deepEqual(cmos.calls.map(([url]) => url), ["/api/auth/confirm"]);
+  assert.equal(cmos.nodes["power-status"].textContent, "x10: CMOS clear not sent: the server on screen changed.");
 });
