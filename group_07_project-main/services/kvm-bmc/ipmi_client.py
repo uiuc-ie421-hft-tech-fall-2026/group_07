@@ -6,9 +6,11 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kvm-mcp"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import detect  # noqa: E402
 import ipmi  # noqa: E402
 import targets  # noqa: E402
+from fans import bounded_sensors  # noqa: E402
 
 
 POWER = {"on": "on", "off": "soft", "force_off": "off", "cycle": "cycle", "reset": "reset"}
@@ -90,11 +92,14 @@ class IpmiClient:
             raise ProbeError("IPMI telemetry unavailable") from error
         critical = self.thresholds()
         sensors = []
-        for index, item in enumerate(raw_sensors[:64]):
+        seen = {}       # name -> how many sensors so far have it
+        for item in raw_sensors:
             if not isinstance(item, dict):
                 continue
-            name = item.get("name") or f"sensor{index}"
-            result = {"id": f"ipmi-{index}", "name": name, "value": item.get("value"),
+            name = item.get("name") or "sensor"
+            seen[name] = count = seen.get(name, 0) + 1
+            # Not the row number: `sensor` lists records that `sdr elist full` leaves out.
+            result = {"id": f"ipmi-{name}" if count == 1 else f"ipmi-{name}#{count}", "name": name, "value": item.get("value"),
                       "unit": item.get("unit"), "status": item.get("status", "unknown"),
                       "locator": None}
             threshold = item.get("thresholds")
@@ -103,6 +108,7 @@ class IpmiClient:
             elif name in critical:
                 result["upper_critical"] = critical[name]
             sensors.append(result)
+        sensors, dropped = bounded_sensors(sensors)
         events = []
         for item in (event_log.get("events") or [])[:100]:
             if not isinstance(item, dict):
@@ -115,7 +121,8 @@ class IpmiClient:
             events.append(event)
         return {"reachable": True, "protocol": "ipmi",
                 "power": {"state": power if power in ("on", "off") else "unknown", "source": "bmc"},
-                "firmwareVersion": info.get("firmware"), "sensors": sensors, "events": events}
+                "firmwareVersion": info.get("firmware"), "sensors": sensors, "events": events,
+                **({"sensors_dropped": dropped} if dropped else {})}
 
     def probe(self):
         data = self.snapshot()

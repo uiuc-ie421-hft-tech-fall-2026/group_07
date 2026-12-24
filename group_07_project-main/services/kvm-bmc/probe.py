@@ -15,7 +15,8 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fans import FanError, fan_config  # noqa: E402  (fans.py sits beside this file)
+from fans import (MAX_CONTROL_SENSORS, MAX_OTHER_SENSORS, FanError, bounded_sensors,  # noqa: E402
+                  fan_config, steers_fans)  # (fans.py sits beside this file)
 
 
 class ProbeError(Exception):
@@ -125,6 +126,9 @@ class RedfishClient:
         # While a dump section runs this is the dump's shared read log; otherwise None,
         # so the poller's snapshot reads accumulate nothing.
         self.reads_log = None
+        # Chassis/Sensors members past the other-sensor allowance that turned out to be neither a
+        # temperature nor a fan: not fetched again, so a large board's polls stay short.
+        self.skipped_sensors = set()
 
     def _opener(self):
         context = ssl.create_default_context() if self.config["verify_tls"] else ssl._create_unverified_context()
@@ -240,6 +244,38 @@ class RedfishClient:
         except ProbeError:
             return []
 
+    def sensor_resources(self, chassis):
+        """(Chassis/Sensors members, how many were past the bound), degrading like try_members."""
+        link = chassis.get("Sensors") if isinstance(chassis, dict) else None
+        if not isinstance(link, dict) or not link.get("@odata.id"):
+            return [], 0
+        try:
+            entries = self.get(link["@odata.id"]).get("Members")
+        except ProbeError:
+            return [], 0
+        if not isinstance(entries, list):
+            return [], 0
+        bound = MAX_CONTROL_SENSORS + MAX_OTHER_SENSORS
+        resources, other = [], 0
+        for entry in entries[:bound]:
+            path = entry.get("@odata.id") if isinstance(entry, dict) else None
+            if not path or path in self.skipped_sensors:
+                continue
+            try:
+                resource = self.get(path)
+            except ProbeError:
+                continue
+            unit = self.short_string(resource.get("ReadingUnits"), 32)
+            kind = resource.get("ReadingType")
+            if kind not in ("Temperature", "Rotational") and \
+                    not steers_fans({"name": self.short_string(resource.get("Name")), "unit": unit}):
+                other += 1
+                if other > MAX_OTHER_SENSORS:
+                    self.skipped_sensors.add(path)
+                    continue
+            resources.append(resource)
+        return resources, max(0, len(entries) - bound)
+
     @staticmethod
     def health(value):
         value = value.get("Health") if isinstance(value, dict) else None
@@ -291,7 +327,7 @@ class RedfishClient:
         except ProbeError:
             return []  # a broken Thermal resource means no thermal sensors, not blind telemetry
         sensors = []
-        for index, item in enumerate((thermal.get("Temperatures") or [])[:48]):
+        for index, item in enumerate(thermal.get("Temperatures") or []):
             if not isinstance(item, dict):
                 continue
             entry = {
@@ -308,7 +344,7 @@ class RedfishClient:
             if self.sensor_state(item.get("Status")) == "absent":
                 entry["state"] = "absent"
             sensors.append(entry)
-        for index, item in enumerate((thermal.get("Fans") or [])[:32]):
+        for index, item in enumerate(thermal.get("Fans") or []):
             if not isinstance(item, dict):
                 continue
             entry = {
@@ -334,7 +370,8 @@ class RedfishClient:
         chassis = self.try_member(root, "Chassis")
         manager = self.try_member(root, "Managers")
         sensors = []
-        for item in self.try_members(chassis, "Sensors"):
+        resources, unread = self.sensor_resources(chassis)
+        for item in resources:
             entry = {
                 "id": self.short_string(item.get("Id")),
                 "name": self.short_string(item.get("Name")),
@@ -352,6 +389,8 @@ class RedfishClient:
             sensors.append(entry)
         if not sensors:
             sensors = self.thermal_sensors(chassis)
+        sensors, dropped = bounded_sensors(sensors)
+        dropped += unread
         events = []
         log_indexes = {}
         log_sequence = 0
@@ -385,6 +424,7 @@ class RedfishClient:
             "firmwareVersion": self.short_string(manager.get("FirmwareVersion")) if manager else None,
             "sensors": sensors,
             "events": events[:100],
+            **({"sensors_dropped": dropped} if dropped else {}),
         }
 
     def dump_sections(self):
