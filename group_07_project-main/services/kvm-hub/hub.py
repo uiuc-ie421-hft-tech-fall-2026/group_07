@@ -1633,8 +1633,10 @@ class Handler(BaseHTTPRequestHandler):
                 tool, minimum, fields = {
                     "boot-device": ("get_boot_device", None,
                                     ("server", "device", "device_label", "persistent", "efi", "valid")),
-                    "users": ("get_bmc_users", "admin", ("server", "channel", "count", "users")),
-                    "network": ("get_bmc_network", "operator", ("server", "lan", "interface_mode")),
+                    "users": ("get_bmc_users", hosted.TOOL_ROLES["get_bmc_users"],
+                              ("server", "channel", "count", "users")),
+                    "network": ("get_bmc_network", hosted.TOOL_ROLES["get_bmc_network"],
+                                ("server", "lan", "interface_mode")),
                     # Per-target fan visibility (PAR14). The driver read is augmented with sidecar
                     # ownership evidence and the gateway's write-eligibility verdict below, so the
                     # panel's read-only rows and its dead-control reasons come from one answer.
@@ -1761,7 +1763,7 @@ class Handler(BaseHTTPRequestHandler):
                                             "providers": hosted.PROVIDERS, "access_levels": ACCESS_LEVELS,
                                             "confirm_policies": hosted.CONFIRM_POLICIES, "efforts": hosted.EFFORTS,
                                             "sdk_available": hosted.sdk_available(),
-                                            "conversations": service.agents.list(),
+                                            "conversations": service.agents.list(user["role"]),
                                             "watch": service.agents.watch_state,
                                             "alerts": service.agents.alerts(), "role": user["role"],
                                             "scopes": hosted.effective_scopes(service.agents.config.load(),
@@ -1990,10 +1992,12 @@ class Handler(BaseHTTPRequestHandler):
                                                                  proposal=body["proposal"], digest=body["digest"]))
             match = re.fullmatch(r"agent/conversations/([0-9a-f]{12})", path)
             if match and method == "GET":
-                return self.send_json(200, service.agents.get(match.group(1)).public())
+                return self.send_json(200, service.agents.get(match.group(1)).public(user["role"]))
             return self.send_json(404, {"error": "not found"})
         except PlaybookError as error:
             return self.send_json(error.status, {"error": error.code, "detail": error.detail})
+        except hosted.AgentForbidden as error:
+            return self.send_json(403, {"error": str(error)})
         except hosted.AgentConflict as error:
             return self.send_json(409, {"error": str(error)})
         except (TokenError, hosted.AgentError, NoteError, KeyStoreError, ValueError) as error:
