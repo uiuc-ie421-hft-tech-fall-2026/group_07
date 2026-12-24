@@ -75,6 +75,12 @@ with 4010 `Viewer already open`. Viewers of different servers never wait for or
 displace each other, and each server has its own readiness check, since an X9
 allows few web sessions.
 
+When a viewer ends (the tab closes or drops, a takeover, an ended session, a
+narrowed access), the bridge releases the keys and mouse buttons it forwarded that
+are still down, the buttons at the last pointer position, before it closes the
+iKVM connection; a BMC that does not take them delays the close by at most 1 s. A
+stopped or restarted service releases nothing. Not yet checked on hardware.
+
 A viewer that fails before video starts is closed with the step it stopped at, so
 the page can say why: 4011 the BMC's web login failed, 4012 its iKVM port did not
 answer, 4013 the iKVM handshake failed. The journal line names the step too
