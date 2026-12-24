@@ -32,6 +32,10 @@ DeferredStart deferred_hardware(struct mg_connection *c, const std::string &labe
 DeferredStart deferred_background(struct mg_connection *c, DeferredWork work,
                                   DeferredFinish finish);
 
+// Whether deferred_background() would answer Full. Event-loop thread only: work starts only
+// there, so a slot found free stays free until the caller takes it.
+bool deferred_background_full();
+
 // The running hardware action's label, or "" when none. Safe from any thread.
 std::string deferred_hardware_label();
 
