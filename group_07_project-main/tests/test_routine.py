@@ -27,8 +27,10 @@ sys.path.insert(0, str(ROOT / "services/kvm-monitor"))
 
 import agent as hosted  # noqa: E402
 import hub  # noqa: E402
+import ipmi  # noqa: E402
 import monitor  # noqa: E402
 import routine  # noqa: E402
+import server  # noqa: E402
 import targets  # noqa: E402
 from test_hub_gateway import GatewayCase  # noqa: E402
 
@@ -249,6 +251,50 @@ class SweepTest(RoutineCase):
         self.hub.attention, self.hub.sensors_down = [], True
         self.sweep()
         self.assertEqual(self.cleared(), ["x9:attention:cooling-fault"])
+
+    def real_sensors(self):
+        """server_overview as kvm-mcp builds it, from `sdr elist` rows a test can change."""
+        rows = {}
+
+        def runner(argv, env, timeout, stdin=None):
+            out = "".join(f"{name} | 41h | {row}\n" for name, row in rows.items()) if "sdr" in argv \
+                else "System Power         : on\n"
+            return subprocess.CompletedProcess(argv, 0, out, "")
+
+        fake = self.hub.call
+
+        def call(name, args, caller):
+            if name != "server_overview":
+                return fake(name, args, caller)
+            driver = ipmi.IpmiDriver(dict(self.hub.targets["x9"], interface="lanplus"), runner=runner)
+            driver.capabilities = lambda: {}
+            return server.Hub.tool_server_overview(None, driver, "x9", 0), []
+
+        self.hub.call = call
+        return rows
+
+    def test_a_sensor_with_no_reading_keeps_its_finding_until_it_reads_ok(self):
+        rows = self.real_sensors()
+        rows["FAN1"] = "cr  | 29.1 | 225 RPM"
+        self.sweep()
+        for row in ("ns  | 29.1 | No Reading", None):   # stopped or powered off, then gone from the list
+            rows.pop("FAN1")
+            if row:
+                rows["FAN1"] = row
+            self.sweep()
+            self.assertTrue(self.state()["findings"]["x9:attention:fan1"]["unconfirmed"], row)
+            self.assertEqual(self.cleared(), [])
+            rows["FAN1"] = row
+        rows["FAN1"] = "ok  | 29.1 | 1500 RPM"
+        self.sweep()
+        self.assertEqual(self.cleared(), ["x9:attention:fan1"])
+        self.assertEqual(len([text for text in self.alerts() if "FAN1" in text]), 1)
+
+    def test_a_sensor_with_no_reading_and_no_finding_raises_nothing(self):
+        self.real_sensors()["FAN2"] = "ns  | 29.2 | No Reading"
+        self.sweep()
+        self.sweep()
+        self.assertEqual(self.state()["findings"], {})
 
     def test_a_failed_pcie_read_keeps_pcie_findings(self):
         fault = {"attention": ["PCIe NIC is critical"], "notes": []}
@@ -638,6 +684,86 @@ class ActionTest(RoutineCase):
         self.assertEqual(session["outcome"], "action_failed")
         self.assertIn("approved clear", self.alerts()[0])
         self.assertIn("not recovered (outcome action_failed)", self.actions.evaluation()["incomplete"][0]["reasons"])
+
+
+class SelFullnessTest(RoutineCase):
+    """The event log read through the real IPMI driver, when the BMC does not say how full it is."""
+
+    def setUp(self):
+        super().setUp()
+        self.info_busy = False
+        self.percent_text = None   # ipmitool's "Percent Used"; None: the fake log's own
+        self.overflow = False
+        fake = self.hub.call
+
+        def runner(argv, env, timeout, stdin=None):
+            if "info" in argv:
+                if self.info_busy:
+                    return subprocess.CompletedProcess(argv, 1, "", "Get SEL Info command failed: Node busy")
+                used = self.percent_text or f"{self.hub.percent()}%"
+                out = (f"Entries          : {len(self.hub.events)}\nPercent Used     : {used}\n"
+                       f"Overflow         : {str(self.overflow).lower()}\n")
+            else:
+                out = "".join(f"{e['id']} | {e['date']} | {e['time']} | {e['sensor']} | {e['event']} | Asserted\n"
+                              for e in self.hub.events[-int(argv[-1]):])
+            return subprocess.CompletedProcess(argv, 0, out, "")
+
+        driver = ipmi.IpmiDriver(dict(self.hub.targets["x9"], interface="lanplus"), runner=runner)
+
+        def call(name, args, caller):
+            if name == "get_event_log":
+                return driver.event_log(args["last"]), []
+            return fake(name, args, caller)
+
+        self.hub.call = call
+
+    def proposal(self):
+        self.sweep()
+        self.fill(430)
+        self.sweep()
+        self.assertEqual(self.actions.poll_once(), {"x9": "awaiting_approval"})
+        return self.agents.get(self.actions.status()["sessions"][0]["conversation"])
+
+    def decide(self, conversation, approve):
+        self.agents.decide(conversation.id, approve, user="alice", wait=True, role="admin")
+        return self.actions.status()["sessions"][0]
+
+    def test_a_busy_sel_info_keeps_the_full_log_finding_and_the_refusal(self):
+        self.decide(self.proposal(), False)
+        self.info_busy = True
+        self.sweep()
+        self.assertTrue(self.state()["findings"]["x9:sel-full"]["unconfirmed"])
+        self.info_busy = False
+        self.sweep()
+        self.assertNotIn("unconfirmed", self.state()["findings"]["x9:sel-full"])
+        self.assertEqual(self.actions.poll_once(), {"x9": "proposed_this_episode"})
+        self.assertEqual(len([text for text in self.alerts() if "x9: its BMC event log" in text]), 1)
+
+    def test_an_approved_clear_is_not_run_when_fullness_is_unreadable(self):
+        conversation = self.proposal()
+        self.info_busy = True
+        session = self.decide(conversation, True)
+        self.assertEqual((session["state"], session["outcome"], session["recovered_at"]), ("not_run", "not_run", None))
+        self.assertIn("did not say how full", session["detail"])
+        self.assertNotIn("clear_event_log", self.hub.tools())
+
+    def test_an_unknown_percentage_is_an_answer_and_does_not_hold_the_finding(self):
+        self.overflow, self.percent_text = True, "unknown"
+        self.sweep()
+        self.assertIn("x9:sel-full", self.state()["findings"])
+        self.overflow = False   # cleared by someone
+        self.sweep()
+        self.assertNotIn("x9:sel-full", self.state()["findings"])
+
+    def test_a_log_no_longer_overflowed_needs_no_clear(self):
+        self.overflow, self.percent_text = True, "unknown"
+        self.sweep()
+        self.assertEqual(self.actions.poll_once(), {"x9": "awaiting_approval"})
+        conversation = self.agents.get(self.actions.status()["sessions"][0]["conversation"])
+        self.overflow = False
+        session = self.decide(conversation, True)
+        self.assertEqual(session["outcome"], "not_needed")
+        self.assertEqual(session["detail"], "The log is not overflowed now; nothing was done.")
 
 
 class RoutineIntegrationTest(GatewayCase):
