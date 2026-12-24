@@ -2836,6 +2836,21 @@ class HostedAgentTest(GatewayCase):
         self.assertEqual(status, 200)
         self.assertEqual(self.json_request("GET", "/hub/api/agent/memory", headers=headers)[1], {"notes": []})
 
+    def test_a_refused_tool_call_is_answered_and_never_run(self):
+        self.configure()
+        self.anthropic.replies = [
+            message(block("tool_use", id="t1", name="list_servers", input={}), stop="refusal"),
+            message(block("text", text="Hello."))]
+        with mock.patch.object(self.service.agents.hub, "call") as call:
+            first = self.chat("something")
+            reply = self.chat("hello again", first["id"])
+        call.assert_not_called()
+        self.assertEqual(reply["events"][-1]["text"], "Hello.")
+        sent = self.anthropic.requests[-1]["messages"]
+        self.assertEqual([item["role"] for item in sent], ["user", "assistant", "user", "user"])
+        result = sent[2]["content"][0]
+        self.assertEqual((result["type"], result["tool_use_id"], result["is_error"]), ("tool_result", "t1", True))
+
     def test_refusals_and_provider_errors_reach_the_person(self):
         self.configure()
         refused = message(block("text", text=""), stop="refusal")
