@@ -341,9 +341,9 @@ class SettingsSaveTest(ApprovalCase):
         config = self.service.agents.config
         validate = hosted.AgentConfig.validate
 
-        def slow(self, values):
+        def slow(self, *args):
             time.sleep(0.3)  # both writers have read the file before either writes
-            return validate(self, values)
+            return validate(self, *args)
 
         errors = []
 

@@ -444,6 +444,7 @@ class AgentConfig:
         if the file has changed since; without, the changes are applied to whatever is saved now."""
         with self.lock:
             values = self.load()
+            saved = dict(values)
             if revision is not None and str(revision) != values["REVISION"]:
                 raise AgentConflict("the hub agent's settings were changed elsewhere since you loaded them; "
                                     "reload them and save again")
@@ -463,7 +464,7 @@ class AgentConfig:
                 values[key] = value
             if clear_api_key:
                 values["API_KEY"] = ""
-            self.validate(values)
+            self.validate(values, saved)
             self.path.parent.mkdir(parents=True, exist_ok=True)
             text = "# Hosted agent settings (kvm-hub). Edited from the console's Hub page.\n" + "".join(
                 f"{key}={values[key]}\n" for key in DEFAULTS)
@@ -483,7 +484,7 @@ class AgentConfig:
             values["REVISION"] = hashlib.sha256(text.encode()).hexdigest()[:16]
             return values
 
-    def validate(self, values):
+    def validate(self, values, saved=None):
         checks = {"PROVIDER": PROVIDERS, "WATCH_PROVIDER": ("",) + PROVIDERS[1:], "SCREEN_PROVIDER": ("",) + PROVIDERS,
                   "ACCESS": ACCESS_LEVELS, "CONFIRM": CONFIRM_POLICIES, "EFFORT": EFFORTS}
         for key, allowed in checks.items():
@@ -504,6 +505,10 @@ class AgentConfig:
         for setting in ("KEY_ANTHROPIC", "KEY_OPENAI", "KEY_LOCAL", "CHAT_KEY", "WATCH_KEY", "SCREEN_KEY"):
             if values[setting]:
                 entry = self.keys.get(values[setting])
+                # A saved setting whose key is gone is ignored at run time (key_values); it must not block
+                # other saves, such as turning the agent off.
+                if entry is None and saved and values[setting] == saved.get(setting):
+                    continue
                 wanted = setting[4:].lower() if setting.startswith("KEY_") else None
                 if entry is None or wanted and entry["provider"] != wanted:
                     raise AgentError(f"{setting} names no saved {wanted or ''} key".replace("  ", " "))
@@ -1383,14 +1388,24 @@ class AgentHost:
         return {"key": self.config.keys.public(entry), "models": count}
 
     def remove_key(self, key_id):
-        self.config.keys.remove(key_id)
-        values = self.config.load()
-        cleared = {setting: "" for setting in ("KEY_ANTHROPIC", "KEY_OPENAI", "KEY_LOCAL", "CHAT_KEY", "WATCH_KEY",
-                                               "SCREEN_KEY")
-                   if values[setting] == key_id}
-        if cleared:
-            self.config.update(cleared)
-        return {"removed": key_id}
+        """Delete a saved key, emptying the settings that name it. The settings are checked and saved first,
+        so a refusal deletes nothing. A local provider left with no address turns the agent off."""
+        with self.config.lock:
+            entry = self.config.keys.get(key_id)
+            turned_off = False
+            if entry:
+                values = self.config.load()
+                changes = {setting: "" for setting in ("KEY_ANTHROPIC", "KEY_OPENAI", "KEY_LOCAL", "CHAT_KEY",
+                                                       "WATCH_KEY", "SCREEN_KEY")
+                           if values[setting] == key_id}
+                turned_off = (entry["provider"] == "local" and values["PROVIDER"] == "local" and not values["BASE_URL"]
+                              and all(key["id"] == key_id for key in self.config.keys.for_provider("local")))
+                if turned_off:
+                    changes["PROVIDER"] = "off"
+                if changes:
+                    self.config.update(changes)
+            self.config.keys.remove(key_id)  # raises for an unknown id
+        return {"removed": key_id, **({"turned_off": True} if turned_off else {})}
 
     def alerts(self, last=20):
         try:
