@@ -7,8 +7,8 @@ cd "$project_dir"
 test_build_dir="$(mktemp -d "${TMPDIR:-/tmp}/pikvm-client-native.XXXXXX")"
 trap 'rm -rf -- "$test_build_dir"' EXIT
 
-# As scripts/build_usb_clients.sh builds the clients: with IPv6.
-ipv6=(-DMG_ENABLE_IPV6=1 -DMG_IPV6_V6ONLY=1)
+# As scripts/build_usb_clients.sh builds the clients: with IPv6, and room for the largest NBD write.
+ipv6=(-DMG_ENABLE_IPV6=1 -DMG_IPV6_V6ONLY=1 -DMG_MAX_RECV_SIZE=34603008)
 "${CC:-cc}" -std=c11 -D_GNU_SOURCE -include alloca.h -Wall -O0 "${ipv6[@]}" -Iclient/vendor \
   -c client/vendor/mongoose.c -o "$test_build_dir/mongoose.o"
 "${CC:-cc}" -std=c11 -Wall -O0 -Iclient/vendor \

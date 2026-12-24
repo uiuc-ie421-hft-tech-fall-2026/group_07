@@ -2,7 +2,7 @@
   "inputs": [
     {
       "path": "client/clientside_usb.cpp",
-      "sha256": "d7b6b936183037fa828d3b7a8f9ac05edc4781218940db1a72ac32244b4ef507"
+      "sha256": "7e5d738367b98fff03101a89afb26a9ad803af73557dd9791648c6cc613638c3"
     },
     {
       "path": "client/vendor/cJSON.c",
@@ -22,23 +22,23 @@
     },
     {
       "path": "scripts/build_usb_clients.sh",
-      "sha256": "8feb1a1d14a03a503e65d089212b44ded8dcdc2ba8b4474f06ea4ed9ff9992b8"
+      "sha256": "58428764883165a3f91a29d83051cc127a099fbc73b911f9125c66db6c3e3451"
     }
   ],
   "outputs": [
     {
       "path": "usb_client",
-      "sha256": "80a6ac0ff8d886474f3adb8afd14aeed328ba7745111a5fd8166795eb6ee8026"
+      "sha256": "3464f22ce699d4a98efc26950b05b8fd36920a96f961e7f8288451caddc85e47"
     },
     {
       "path": "usb_client.exe",
-      "sha256": "493054b72c5efc47c421550f4e8cee96a00773eb243eb9b6999864aacb689105"
+      "sha256": "f60fdf8a3667d2a5f00b653ddee146b10952805fe427f16589601af74335ca61"
     }
   ],
   "schema": 1,
   "tools": {
-    "g++": "g++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
-    "gcc": "gcc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+    "g++": "g++ (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0",
+    "gcc": "gcc (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0",
     "mingw-g++": "x86_64-w64-mingw32-g++-posix (GCC) 10-posix 20220113",
     "mingw-gcc": "x86_64-w64-mingw32-gcc-posix (GCC) 10-posix 20220113",
     "target": "x86_64-linux-gnu"

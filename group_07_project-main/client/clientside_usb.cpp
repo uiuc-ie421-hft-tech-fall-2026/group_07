@@ -239,6 +239,14 @@ static int mock_write(uint64_t off, const void *buf, uint32_t len) {
 // NBD replies carry Linux errno values, whatever this client runs on.
 static constexpr uint32_t kNbdEIO = 5;
 static constexpr uint32_t kNbdENOMEM = 12;
+static constexpr uint32_t kNbdEINVAL = 22;
+
+// The largest request the hub's kernel may send: its nbd driver allows 32 MiB
+// (max_hw_sectors 65536). A write is buffered whole, so the build must give
+// mongoose a receive limit (MG_MAX_RECV_SIZE, 3 MiB by default) that holds one.
+static constexpr uint32_t kNbdMaxRequest = 32u * 1024u * 1024u;
+static_assert(MG_MAX_RECV_SIZE >= kNbdMaxRequest + 65536u,
+              "build mongoose and this file with -DMG_MAX_RECV_SIZE=34603008");
 
 // Transfer all of len bytes at off, retrying partial transfers. False when the
 // drive fails or ends first: the hub must then see an error, not zeros.
@@ -599,7 +607,10 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
       const uint32_t len  = ntohl(req.len);
       const uint32_t type = ntohl(req.type);
 
-      if (type == 1 && io->len < sizeof(req) + len) {
+      if (type == 1 && len <= kNbdMaxRequest && io->len < sizeof(req) + len) {
+        // Room for the whole write at once: grown a read at a time, a large
+        // one would be copied over and over.
+        if (io->size < sizeof(req) + len) mg_iobuf_resize(io, sizeof(req) + len);
         return;
       }
 
@@ -609,6 +620,20 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
       std::memcpy(rep.h, req.h, 8);
 
       const uint64_t off = my_ntohll(req.from);
+
+      if ((type == 0 || type == 1) && len > kNbdMaxRequest) {
+        printf("[ERROR] Refusing an NBD request of %u bytes\n", (unsigned)len);
+        rep.err = htonl(kNbdEINVAL);
+        mg_send(c, &rep, sizeof(rep));
+        if (type == 0) {
+          mg_iobuf_del(io, 0, sizeof(req));
+          continue;
+        }
+        // A write's payload follows and is not taken, so the connection ends.
+        mg_iobuf_del(io, 0, io->len);
+        c->is_draining = 1;
+        return;
+      }
 
       if (type == 0) {  // READ
         mg_iobuf_del(io, 0, sizeof(req));
