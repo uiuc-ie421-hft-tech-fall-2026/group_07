@@ -777,6 +777,49 @@ class ActivateReleaseTest(unittest.TestCase):
         self.run_script("--rollback")
         self.assertEqual(self.running(), self.old)
 
+    def first_install(self):
+        """A hub with no /opt/pikvm yet."""
+        (self.tmp / "pikvm").unlink()
+        self.env["ACTIVE"] = ""
+
+    def assert_rollback_refused(self, name):
+        result = self.run_script("--rollback", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no previous release", result.stderr)
+        self.assertEqual(os.readlink(self.tmp / "pikvm"), str(self.tmp / "releases" / name))
+        self.assertEqual(self.restarted(), [])
+        self.assertNotIn("previous:", self.run_script("--list").stdout)
+
+    def test_rollback_after_a_first_install_refuses(self):
+        self.first_install()
+        self.assertIn("running: nothing", self.run_script("--list").stdout)
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.assertFalse((self.tmp / "releases" / "previous").exists())
+        self.assert_rollback_refused("aaa")
+
+    def test_rollback_refuses_the_link_path_an_earlier_version_recorded(self):
+        self.first_install()
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        (self.tmp / "releases" / "previous").write_text(f"{self.tmp / 'pikvm'}\n")
+        self.assert_rollback_refused("aaa")
+
+    def test_a_first_install_drops_a_stale_previous_release(self):
+        self.first_install()
+        (self.tmp / "releases").mkdir()
+        (self.tmp / "releases" / "previous").write_text(f"{self.tmp / 'pikvm'}\n")
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.assert_rollback_refused("aaa")
+
+    def test_a_failed_first_install_does_not_link_to_itself(self):
+        self.first_install()
+        self.env["CADDY_REFRESH"] = "1"
+        path = self.make_tree(self.tmp / "in-a")
+        (path / "scripts" / "hub_refresh.sh").write_text("exit 1\n")
+        result = self.run_script(str(path), "aaa", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no release to go back to", result.stderr)
+        self.assertEqual(os.readlink(self.tmp / "pikvm"), str(self.tmp / "releases" / "aaa"))
+
     def test_refuses_bad_input_and_running_release(self):
         self.assertNotEqual(self.run_script(str(self.tmp), "x", check=False).returncode, 0)
         src = self.make_tree(self.tmp / "in-a")
