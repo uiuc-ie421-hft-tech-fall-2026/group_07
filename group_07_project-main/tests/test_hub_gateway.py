@@ -29,16 +29,19 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services/kvm-mcp"))
 sys.path.insert(0, str(ROOT / "services/kvm-hub"))
+sys.path.insert(0, str(ROOT / "services/kvm-monitor"))
 
 import agent as hosted  # noqa: E402
 import fleet as fleet_module  # noqa: E402
 import hub  # noqa: E402
 import hub_network  # noqa: E402
+import monitor  # noqa: E402
 import recovery  # noqa: E402
 from inventory_merge import merge as merge_inventory, candidates as inventory_candidates  # noqa: E402
 import server as mcp  # noqa: E402
 import targets  # noqa: E402
 from test_bmc_mcp import Workspace  # noqa: E402
+from test_monitor import FakeClient, FakeNotifier  # noqa: E402
 import tokens  # noqa: E402
 
 IP_ADDR = [
@@ -2964,6 +2967,34 @@ class FleetTest(GatewayCase):
         self.assertEqual((status["counts"]["unreachable"], status["counts"]["attention"], status["total"]), (1, 1, 2))
         self.assertIsNone(status["summary"])
         self.assertFalse(self.work.audit.exists())  # read-only checks are not audited
+
+    def test_a_hub_restart_does_not_clear_alerts_for_servers_not_yet_checked(self):
+        path = self.fleet.state_dir / "fleet-servers.json"
+        watcher = monitor.Monitor({"state_path": str(self.temp / "alerts.json"), "fleet_path": str(path)},
+                                  FakeClient(), FakeNotifier(), clock=lambda: self.now[0])
+
+        def poll():
+            watcher.client.state = {"observation": {"power": {"state": "on"}}}
+            events = [(event["event"], event["id"]) for event in watcher.poll_once()]
+            self.now[0] += 15
+            return events
+
+        self.check_all()
+        raised = {alert_id for _, alert_id in poll() + poll()}
+        self.assertLessEqual({"fleet:x9-lab:fana", "fleet:x9-spare:unreachable"}, raised)
+
+        restarted = hub.Fleet(self.service.hub, self.service.agents, state_dir=self.fleet.state_dir,
+                              clock=lambda: self.now[0])
+        restarted.check("x9-spare")                    # x9-lab's first check is still to come
+        self.assertEqual(poll() + poll() + poll(), [])
+        published = {s["name"]: s for s in json.loads(path.read_text())["servers"]}
+        self.assertEqual((published["x9-lab"]["state"], published["x9-lab"]["checked"]), ("unknown", None))
+
+        del self.service.hub.targets["x9-lab"]         # removed from the configuration: it clears
+        restarted.publish()
+        events = poll() + poll()
+        self.assertIn(("cleared", "fleet:x9-lab:fana"), events)
+        self.assertEqual([i for _, i in events if not i.startswith("fleet:x9-lab:")], [])
 
     def test_publish_survives_odd_values_and_a_read_only_state_dir(self):
         self.check_all()

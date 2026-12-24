@@ -1131,6 +1131,21 @@ class UnreadableSourceTest(unittest.TestCase):
         self.fleet(("x9", "attention"))
         self.assertEqual(self.poll(3), [("cleared", "fleet:x9:unreachable")])
 
+    def test_server_not_checked_yet_keeps_its_alerts_and_raises_none(self):
+        def unchecked(*names):
+            self.fleet_path.write_text(json.dumps({"updated_epoch": self.now, "poll_seconds": 120, "servers": [
+                {"name": name, "state": "unknown", "attention": ["FAN3 is critical"], "checked": None}
+                for name in names]}))
+
+        self.fleet(("x9", "attention"), ("x9-lab", "unreachable"))
+        self.poll(2)
+        unchecked("x9", "x9-lab", "new")
+        self.assertEqual(self.poll(4), [])
+        self.assertEqual(sorted(self.service.tracker.active), ["fleet:x9-lab:unreachable", "fleet:x9:fan3"])
+        self.fleet(("x9", "ok"), ("x9-lab", "ok"))       # checked, and both are fine now
+        self.assertEqual(sorted(self.poll(2)),
+                         [("cleared", "fleet:x9-lab:unreachable"), ("cleared", "fleet:x9:fan3")])
+
     def test_removed_server_and_missing_fleet_file_clear(self):
         self.fleet(("x9", "attention"), ("x9-lab", "attention"))
         self.poll(2)
