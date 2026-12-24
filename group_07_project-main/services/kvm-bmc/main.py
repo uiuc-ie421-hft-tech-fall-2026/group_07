@@ -22,6 +22,7 @@ import tuning
 
 class SnapshotCache:
     HISTORY_POINTS = 120  # an hour at the default 30 s spacing
+    HISTORY_SENSORS = 128  # keeps /history under the 200 000 bytes kvm-web relays
 
     def __init__(self, config, client_factory=None, clock=time.monotonic, wall=time.time):
         self.config = config
@@ -38,6 +39,7 @@ class SnapshotCache:
         self.data = None
         self.observed_at = None
         self.updated_at = None
+        self.good_at = None      # when the last poll succeeded; power() does not reset it
         self.error = None
 
     def poll_once(self):
@@ -51,12 +53,12 @@ class SnapshotCache:
             with self.lock:
                 self.data = data
                 self.observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-                self.updated_at = self.clock()
+                self.updated_at = self.good_at = self.clock()
                 self.error = None
                 if self.history_at is None or self.updated_at - self.history_at >= self.history_interval:
                     self.history_at = self.updated_at
                     readings = {}
-                    for sensor in data.get("sensors", [])[:64]:
+                    for sensor in data.get("sensors", [])[:self.HISTORY_SENSORS]:
                         if not isinstance(sensor, dict) or not isinstance(sensor.get("id"), str):
                             continue
                         value = sensor.get("value")
@@ -68,26 +70,65 @@ class SnapshotCache:
             with self.lock:
                 self.error = "BMC telemetry unavailable"
 
+    def stale_after(self):
+        """How old in seconds the last good sample may be before it is stale."""
+        return max(2 * self.config.get("poll_interval_s", 3), 5)
+
+    def _poll(self, done):
+        try:
+            self.poll_once()
+        except Exception as error:
+            print(f"kvm-bmc: BMC poll failed ({type(error).__name__})", file=sys.stderr)
+            with self.lock:
+                self.error = "BMC telemetry unavailable"
+        finally:
+            done.set()
+
+    @staticmethod
+    def _fan_step(fans, snapshot):
+        try:
+            fans.tick(snapshot)
+        except Exception as error:
+            print(f"kvm-bmc: fan control step failed ({type(error).__name__})", file=sys.stderr)
+            try:
+                fans.release("a fan control step failed")
+            except Exception:
+                pass
+
     def run(self, stop, fans=None):
+        """Poll the BMC and step the fan controller until `stop` is set.
+
+        Each poll runs on its own thread, one at a time, and every fan step runs on this one:
+        one step for each finished poll and, while a poll is overdue, one per interval on the
+        stale sample, so a BMC that stops answering still gets the fans back.
+        """
         # Nothing may end this loop early: while the hub holds the fans, only fans.tick
         # seeing stale telemetry hands them back to the BMC.
+        interval = self.config.get("poll_interval_s", 3)
+        controlling = fans is not None and self.config["enabled"]
+        started = self.clock()
         while not stop.is_set():
+            done = threading.Event()
             try:
-                self.poll_once()
-            except Exception as error:
-                print(f"kvm-bmc: BMC poll failed ({type(error).__name__})", file=sys.stderr)
-                with self.lock:
-                    self.error = "BMC telemetry unavailable"
-            if fans is not None and self.config["enabled"]:
-                try:
-                    fans.tick(self.snapshot())
-                except Exception as error:
-                    print(f"kvm-bmc: fan control step failed ({type(error).__name__})", file=sys.stderr)
-                    try:
-                        fans.release("a fan control step failed")
-                    except Exception:
-                        pass
-            stop.wait(self.config.get("poll_interval_s", 3))
+                threading.Thread(target=self._poll, args=(done,), daemon=True).start()
+            except RuntimeError:    # no thread to spare: poll here rather than not at all
+                self._poll(done)
+            while not done.wait(interval):
+                if stop.is_set():
+                    return
+                if not controlling:
+                    continue
+                snapshot = self.snapshot()
+                # By the last good sample's age, not the stale flag alone: one failed poll or a
+                # power action marks data stale that is still recent.
+                since = started if self.good_at is None else self.good_at
+                if snapshot["stale"] and self.clock() - since > self.stale_after():
+                    self._fan_step(fans, snapshot)
+            if stop.is_set():
+                return
+            if controlling:
+                self._fan_step(fans, self.snapshot())
+            stop.wait(interval)
 
     def power(self, action):
         """Run one power action. Raises ProbeError (or a network error) if it could not be sent."""
@@ -125,7 +166,7 @@ class SnapshotCache:
             data = self.data
             rows = list(self.history)
         series = []
-        for sensor in (data.get("sensors", []) if data else [])[:64]:
+        for sensor in (data.get("sensors", []) if data else [])[:self.HISTORY_SENSORS]:
             if not isinstance(sensor, dict) or not isinstance(sensor.get("id"), str):
                 continue
             values = [readings.get(sensor["id"]) for _, readings in rows]
@@ -140,9 +181,8 @@ class SnapshotCache:
             observed_at = self.observed_at
             updated_at = self.updated_at
             error = self.error
-        interval = self.config.get("poll_interval_s", 3)
         age = None if updated_at is None else max(0.0, self.clock() - updated_at)
-        stale = updated_at is None or age > max(2 * interval, 5) or error is not None
+        stale = updated_at is None or age > self.stale_after() or error is not None
         return {"configured": self.config["enabled"], "reachable": bool(data) and not stale,
                 "stale": stale, "observed_at": observed_at, "last_good_sample_at": observed_at,
                 "sample_age_s": None if age is None else round(age, 3), "error": error,
@@ -150,6 +190,7 @@ class SnapshotCache:
                 "power": data.get("power") if data else None,
                 "firmwareVersion": data.get("firmwareVersion") if data else None,
                 "sensors": data.get("sensors", []) if data else [],
+                "sensors_dropped": data.get("sensors_dropped", 0) if data else 0,
                 "events": data.get("events", []) if data else []}
 
 
@@ -570,7 +611,7 @@ def main(argv=None):
         stop.set()
         thread.join(timeout=5)
         if fans is not None:
-            fans.release("the BMC sidecar stopped")
+            fans.shutdown("the BMC sidecar stopped")
 
 
 if __name__ == "__main__":

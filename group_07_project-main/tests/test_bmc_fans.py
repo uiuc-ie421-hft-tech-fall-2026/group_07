@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import queue
 import stat
 import sys
 import tempfile
@@ -1663,6 +1664,227 @@ class SidecarFanApiTest(unittest.TestCase):
         status, state = policy({"targets": None})
         self.assertEqual((status, [item["overridden"] for item in state["classes"]]),
                          (200, [False] * len(fans.CLASS_NAMES)))
+
+
+def redfish_chassis(sensors):
+    """(client, requested paths) for a Redfish BMC whose Chassis/Sensors holds these resources."""
+    root = "/redfish/v1/Chassis/1/Sensors"
+    tree = {"/redfish/v1/": {"Chassis": {"@odata.id": "/redfish/v1/Chassis"}},
+            "/redfish/v1/Chassis": {"Members": [{"@odata.id": "/redfish/v1/Chassis/1"}]},
+            "/redfish/v1/Chassis/1": {"Sensors": {"@odata.id": root}},
+            root: {"Members": [{"@odata.id": f"{root}/{n}"} for n in range(len(sensors))]}}
+    tree.update({f"{root}/{n}": {"Id": str(n), **item} for n, item in enumerate(sensors)})
+    asked = []
+
+    def transport(path):
+        asked.append(path)
+        return tree[path]
+
+    return probe.RedfishClient({}, transport=transport), asked
+
+
+def reading(name, value, unit="Cel", health="OK"):
+    return {"Name": name, "Reading": value, "ReadingUnits": unit, "Status": {"Health": health}}
+
+
+def volts(count):
+    return "".join(f"VCC{n:<12}| {n % 256:02x}h | ok  |  7.{n} | 1.20 Volts\n" for n in range(count))
+
+
+class SensorBoundTest(unittest.TestCase):
+    def test_a_hot_ipmi_sensor_far_down_the_listing_reaches_the_controller(self):
+        sdr = X9_SDR + volts(100) + "GPU1 Temp        | a0h | cr  | 11.1 | 96 degrees C\n"
+        data = ipmi_snapshot(sdr)
+        rig = Harness()
+        rig.controller.configure(mode="auto")
+        self.assertEqual([zone["duty"] for zone in rig.tick(data)["zones"]], [100, 100])
+        self.assertNotIn("sensors_dropped", data)
+        self.assertEqual(sum(item["unit"] == "Volts" for item in data["sensors"]), 64)
+
+    def test_a_hot_redfish_sensor_past_member_64_reaches_the_controller(self):
+        items = [reading(f"DIMM{n} Temp", 40) for n in range(69)] + [reading("CPU2 Temp", 99, health="Critical")]
+        client, _ = redfish_chassis(items)
+        self.assertIsNotNone(Harness().tick({"stale": False, **client.snapshot()})["override"])
+
+    def test_an_ordinary_board_asks_for_each_member_once_a_poll_and_a_large_one_skips_the_rest(self):
+        items = [reading("CPU1 Temp", 40)] + [reading(f"V{n}", 1.2, "V") for n in range(39)]
+        client, asked = redfish_chassis(items)
+        for _ in range(2):
+            del asked[:]
+            client.snapshot()
+            self.assertEqual(sum("/Sensors/" in path for path in asked), 40)
+        items = [reading(f"V{n}", 1.2, "V") for n in range(100)] + [reading("CPU1 Temp", 40),
+                                                                    reading("FAN1", 900, "RPM")]
+        client, asked = redfish_chassis(items)
+        client.snapshot()
+        del asked[:]
+        data = client.snapshot()
+        self.assertEqual(sum("/Sensors/" in path for path in asked), fans.MAX_OTHER_SENSORS + 2)
+        self.assertEqual([item["name"] for item in data["sensors"]][-2:], ["CPU1 Temp", "FAN1"])
+
+    def test_thermal_temperatures_and_fans_past_the_old_slices_are_read(self):
+        tree = {"/t": {"Temperatures": [{"Name": f"DIMM{n} Temp", "ReadingCelsius": 40} for n in range(60)],
+                       "Fans": [{"Name": f"FAN{n}", "Reading": 900} for n in range(40)]}}
+        client = probe.RedfishClient({}, transport=lambda path: tree["/t"])
+        self.assertEqual(len(client.thermal_sensors({"Thermal": {"@odata.id": "/redfish/v1/t"}})), 100)
+
+    def test_reaching_the_bound_is_shown_and_logged(self):
+        rows = "".join(f"DIMM{n:<11}| {n % 256:02x}h | ok  | 32.{n} | 40 degrees C\n"
+                       for n in range(fans.MAX_CONTROL_SENSORS + 3))
+        data = ipmi_snapshot(rows)
+        self.assertEqual((len(data["sensors"]), data["sensors_dropped"]), (fans.MAX_CONTROL_SENSORS, 3))
+        rig = Harness()
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            rig.tick(data)
+            state = rig.tick(data)
+        self.assertIn("3 BMC sensor(s) were not read", state["warnings"][-1]["text"])
+        self.assertEqual(log.getvalue().count("were not read"), 1)
+        self.assertEqual(sum("were not read" in item["text"] for item in state["decisions"]), 1)
+        client, _ = redfish_chassis([reading(f"DIMM{n} Temp", 40) for n in range(330)])
+        self.assertEqual(client.snapshot()["sensors_dropped"], 330 - fans.MAX_CONTROL_SENSORS)
+
+    def test_the_sidecar_passes_the_count_to_the_controller(self):
+        class Client:
+            def __init__(self, config):
+                pass
+
+            def snapshot(self):
+                return {"sensors": [], "sensors_dropped": 2}
+
+        cache = sidecar.SnapshotCache({"enabled": True}, client_factory=Client)
+        cache.poll_once()
+        self.assertEqual(cache.snapshot()["sensors_dropped"], 2)
+
+
+class StalledPollTest(unittest.TestCase):
+    """The fan step must not wait for the BMC: a poll that hangs still hands the fans back.
+
+    The BMC answers only when the test says so, and time is the fake clock."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.asked, self.answers, self.steps = queue.Queue(), queue.Queue(), queue.Queue()
+        self.looks = threading.Semaphore(0)
+        test = self
+
+        class Client:
+            def __init__(self, config):
+                pass
+
+            def snapshot(self):
+                test.asked.put(None)
+                answer = test.answers.get(timeout=30)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+        config = {"enabled": True, "fan_control": True, "fan_min_duty": 20, "poll_interval_s": 0.01,
+                  "fan_zones": fans.parse_zones(None)}
+        self.cache = sidecar.SnapshotCache(config, client_factory=Client, clock=self.clock)
+        self.backend = fans.DryRunBackend()
+        self.controller = fans.FanController(config, backend=self.backend, clock=self.clock, state_path="")
+        self.controller.configure(mode="auto")
+        tick, look = self.controller.tick, self.cache.snapshot
+
+        def recorded_tick(data):
+            tick(data)
+            self.steps.put((data["stale"], self.backend.mode, [zone.integral for zone in self.controller.zones]))
+
+        def recorded_look():
+            data = look()
+            self.looks.release()
+            return data
+
+        self.controller.tick, self.cache.snapshot = recorded_tick, recorded_look
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self.cache.run, args=(self.stop, self.controller), daemon=True)
+        self.thread.start()
+        self.addCleanup(self.thread.join, 5)
+        self.addCleanup(self.answers.put, sidecar.ProbeError("test over"))
+        self.addCleanup(self.stop.set)
+
+    def data(self, cpu=75.0):
+        return {**cool_server(cpu=cpu), "power": {"state": "on"}}
+
+    def poll(self, answer):
+        """Let the waiting poll finish and return the step it causes."""
+        self.answers.put(answer)
+        return self.steps.get(timeout=5)
+
+    def stuck(self):
+        """Wait until a poll is waiting on the BMC."""
+        self.asked.get(timeout=5)
+
+    def assert_no_step_while_waiting(self):
+        while self.looks.acquire(blocking=False):
+            pass
+        for _ in range(3):      # the loop looked at the sample three times and chose not to step
+            self.assertTrue(self.looks.acquire(timeout=5))
+        self.assertTrue(self.steps.empty())
+
+    def engage(self):
+        self.stuck()
+        self.assertEqual(self.poll(self.data())[:2], (False, "full"))
+        self.stuck()
+
+    def test_a_stuck_poll_hands_back_on_the_third_stale_step_and_resumes(self):
+        self.engage()
+        integral = [zone.integral for zone in self.controller.zones]
+        self.clock.now += 600
+        self.assertTrue(self.cache.client_lock.locked())    # the stuck poll holds it; hand-back does not need it
+        steps = [self.steps.get(timeout=5) for _ in range(fans.STALE_TICKS)]
+        self.assertEqual([step[:2] for step in steps], [(True, "full"), (True, "full"), (True, "standard")])
+        self.assertEqual(steps[-1][2], integral)
+        self.assertFalse(self.controller.engaged)
+        # The late reply is one ordinary step: nothing raced the hand-back, and control resumes.
+        stale = True
+        self.answers.put(self.data())
+        while stale:
+            stale, mode, _ = self.steps.get(timeout=5)
+        self.assertEqual(mode, "full")
+        self.assertIsNone(self.controller.fault)
+
+    def test_a_slow_poll_takes_no_step_while_the_sample_is_fresh(self):
+        self.engage()
+        self.clock.now += 5     # max(two poll intervals, 5 s): not yet stale by age
+        self.assert_no_step_while_waiting()
+        self.assertEqual(self.poll(self.data())[:2], (False, "full"))
+        self.assertEqual(self.backend.writes.count(("mode", "standard")), 0)
+
+    def test_one_failed_poll_or_a_power_action_does_not_hurry_the_hand_back(self):
+        self.engage()
+        self.assertTrue(self.poll(OSError("lost"))[0])
+        self.stuck()
+        self.assert_no_step_while_waiting()     # stale by the error flag, but the sample is recent
+        with self.cache.lock:
+            self.cache.updated_at = self.cache.error = None     # what power() does to a fresh sample
+        self.assert_no_step_while_waiting()
+        self.assertEqual(self.backend.mode, "full")
+
+    def test_stopping_during_a_stuck_poll_ends_the_loop_and_late_steps_cannot_take_the_fans(self):
+        self.engage()
+        self.stop.set()
+        self.thread.join(5)
+        self.assertFalse(self.thread.is_alive())
+        self.assertTrue(self.controller.shutdown("the BMC sidecar stopped"))
+        self.assertEqual(self.backend.mode, "standard")
+        writes = list(self.backend.writes)
+        self.clock.now += 1
+        self.controller.tick({"reachable": True, "stale": False, **self.data()})
+        self.assertEqual((self.controller.engaged, self.backend.writes), (False, writes))
+
+
+class SidecarExitTest(unittest.TestCase):
+    def test_exit_shuts_fan_control_down(self):
+        controller = mock.Mock()
+        with mock.patch.object(sidecar, "read_config", return_value={"enabled": True}), \
+                mock.patch.object(sidecar, "SnapshotCache"), \
+                mock.patch.object(sidecar, "FanController", return_value=controller), \
+                mock.patch.object(sidecar, "ThreadingHTTPServer", side_effect=SystemExit(0)), \
+                mock.patch.object(sidecar.signal, "signal"):
+            with self.assertRaises(SystemExit):
+                sidecar.main(["--port", "0"])
+        controller.shutdown.assert_called_once_with("the BMC sidecar stopped")
 
 
 if __name__ == "__main__":

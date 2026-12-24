@@ -78,7 +78,11 @@ MAX_STEP = 10       # most a zone's duty moves per tick, except overrides
 MIN_CHANGE = 3      # smaller moves are not written, to avoid hunting
 STALE_TICKS = 3     # consecutive stale polls before auto hands back to the BMC
 STATE_SAVE_FAILED = "the fan recovery state could not be saved"
-MAX_TRACKED = 256   # temperature sensors remembered as reading (the sidecar reports at most 64)
+MAX_TRACKED = 256   # temperature sensors remembered as reading
+# The most temperature and fan readings a telemetry client passes on, and the most rows of
+# other kinds (voltages, supply states) beside them.
+MAX_CONTROL_SENSORS = 256
+MAX_OTHER_SENSORS = 64
 
 TEMP_UNITS = {"cel", "c", "°c", "degrees c", "celsius"}
 # Redfish health "Critical" is normalised to "crit" by the probe; IPMI sensors (ipmi_client.py) keep
@@ -423,6 +427,29 @@ def is_fan(sensor):
     return unit.lower() == "rpm" or ("fan" in name and unit.lower() in ("%", "percent"))
 
 
+def steers_fans(sensor):
+    """Whether fan control may need this reading: a temperature, or a fan (with or without a reading)."""
+    return is_temperature(sensor) or is_fan(sensor) or \
+        (sensor.get("unit") in (None, "") and "fan" in (sensor.get("name") or "").lower())
+
+
+def bounded_sensors(sensors):
+    """(sensors to report, temperatures and fans left out), in the BMC's order. Temperatures and
+    fans are counted apart from the rest, so their row in the listing does not matter."""
+    kept, control, other = [], 0, 0
+    for sensor in sensors:
+        if steers_fans(sensor):
+            control += 1
+            if control > MAX_CONTROL_SENSORS:
+                continue
+        else:
+            other += 1
+            if other > MAX_OTHER_SENSORS:
+                continue
+        kept.append(sensor)
+    return kept, max(0, control - MAX_CONTROL_SENSORS)
+
+
 def is_critical(sensor):
     return sensor.get("status") in CRITICAL_STATUSES
 
@@ -528,6 +555,8 @@ class FanController:
         self.last_confirmed_at = None
         self.last_confirmed_owner = None
         self.sample_fresh = False       # the last tick ran on fresh telemetry
+        self.stopped = False            # shutdown() was called; no step may take the fans again
+        self.sensors_dropped = 0        # temperatures and fans the BMC listed past the bound
         self.fault = None
         self.stale_fault = None         # the one fault a confirmed takeover clears again
         self.last_tick = None
@@ -1059,6 +1088,12 @@ class FanController:
             self._record("release", f"Handed the fans back to the BMC ({target} mode): {reason}")
             return True
 
+    def shutdown(self, reason):
+        """Hand the fans back for good: a step that arrives later cannot take them again."""
+        with self.lock:
+            self.stopped = True
+            return self.release(reason)
+
     def _forget_writes(self):
         self.written = {}
         for zone in self.zones:
@@ -1087,6 +1122,7 @@ class FanController:
             self.sample_fresh = True
             self.observed_at = snapshot.get("observed_at")
             sensors = [item for item in snapshot.get("sensors") or [] if isinstance(item, dict)]
+            self._dropped(snapshot.get("sensors_dropped") or 0)
             self._watch_fans(sensors, now)
             override = self._override(sensors)
             if override and override != self.override:
@@ -1097,11 +1133,23 @@ class FanController:
             offset = PROFILES[self.profile]["offset"]
             for zone in self.zones:
                 self._step_zone(zone, sensors, dt, floor, offset, stopped)
-            if self.mode == "auto" and self.config.get("fan_control"):
+            if self.mode == "auto" and self.config.get("fan_control") and not self.stopped:
                 self._apply()
             elif self.engaged:
-                self.release("fan control is not in auto mode")
+                self.release("the BMC sidecar is stopping" if self.stopped else "fan control is not in auto mode")
             self._sample(sensors, floor, offset)
+
+    def _dropped(self, count):
+        if count and count != self.sensors_dropped:
+            text = self._dropped_text(count)
+            print(f"kvm-bmc: {text}", file=sys.stderr)
+            self._record("fault", text)
+        self.sensors_dropped = count
+
+    @staticmethod
+    def _dropped_text(count):
+        return (f"{count} BMC sensor(s) were not read, past the {MAX_CONTROL_SENSORS}-sensor bound: "
+                "fan control does not see them")
 
     def _sample(self, sensors, floor, offset):
         """Add one point to the tuning history, at most every history_interval seconds."""
@@ -1386,7 +1434,8 @@ class FanController:
                 "sample_fresh": self.sample_fresh,
                 "min_duty": max(self.config.get("fan_min_duty", 20), PROFILES[self.profile]["floor"]),
                 "zones": zones, "fan_power_pct": power,
-                "warnings": self.fan_warnings(),
+                "warnings": self.fan_warnings() + ([{"text": self._dropped_text(self.sensors_dropped)}]
+                                                   if self.sensors_dropped else []),
                 "decisions": list(self.decisions)[:20],
                 # Ownership and restoration evidence. A duty number in zones[].written is only
                 # the last command sent; these fields say whether mode readback supports the
