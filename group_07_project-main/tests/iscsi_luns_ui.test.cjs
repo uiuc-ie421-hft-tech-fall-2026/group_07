@@ -110,3 +110,17 @@ test("an operator sees the LUNs but cannot change them, and a missing setup says
   assert.match(text(off.nodes["iscsi-details"]), /ISCSI_ENABLE is not 1\. See docs\/ISCSI\.md/);
   assert.ok(off.inputs.every((input) => input.disabled));
 });
+
+test("a LUN still served under another name says so and cannot be deleted while connected", () => {
+  const { lunRows } = pure();
+  const old = "iqn.2026-12.lan.old:disk";
+  const base = { size: 16 * MiB, allocated: 0, target: "iscsi:x", servedAs: [old] };
+  const rows = lunRows({ luns: [
+    { ...base, name: "held", exported: false, sessions: 1 },
+    { ...base, name: "both", exported: true, sessions: 0 },
+  ] });
+  assert.deepEqual(rows.map((row) => [row.detail, row.tone, row.deletable]), [
+    [`16 MiB, 0 MiB written · still served as ${old} · 1 session open`, "warn", false],
+    [`16 MiB, 0 MiB written · also served as ${old}`, "warn", true],
+  ]);
+});
