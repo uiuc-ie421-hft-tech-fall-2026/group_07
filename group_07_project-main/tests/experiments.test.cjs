@@ -302,3 +302,86 @@ test("an operator's propose button is enabled", async () => {
   const { nodes } = await page(measuredExperiment("proposed"), "operator");
   assert.equal(nodes["exp-propose"].disabled, false);
 });
+
+// ---- replies that arrive after the person has moved on --------------------------------------
+
+// Two experiments; requests whose URL is in `held` wait for release(url, ok).
+async function twoExperiments() {
+  const nodes = { "experiments-list": element(), "experiments-error": element(), "experiment-detail": element() };
+  // As in a browser, assigning textContent removes the children.
+  for (const node of Object.values(nodes)) {
+    let own = "";
+    Object.defineProperty(node, "textContent", { get: () => own, set: (value) => { own = String(value); node.children = []; } });
+  }
+  const a = { ...measuredExperiment(), id: "xaaa" };
+  const b = { ...measuredExperiment(), id: "xbbb", server: "x10" };
+  const held = new Set();
+  const waiting = {};
+  const document = documentDouble(nodes);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/experiments.js"), "utf8"), {
+    document, setInterval() {},
+    fetch: async (url) => {
+      const name = url.replace("/hub/api/experiments", "");
+      const ok = held.has(name) ? await new Promise((resolve) => { waiting[name] = resolve; }) : true;
+      const body = !ok ? { error: "the hub refused" } : name.startsWith("/xaaa") ? { experiment: a }
+        : name.startsWith("/xbbb") ? { experiment: b } : { experiments: [a, b], role: "operator" };
+      return { ok, status: ok ? 200 : 502, json: async () => body };
+    },
+  });
+  await document.ready();
+  await settle();
+  const click = async (index) => {
+    nodes["experiments-list"].children[index].children[0].children[0].listeners.click();
+    await settle();
+  };
+  const press = async (label) => {
+    const search = (node) => node.tag === "button" && node.textContent === label ? node
+      : (node.children || []).map(search).find(Boolean);
+    search(nodes["experiment-detail"]).listeners.click();
+    await settle();
+  };
+  const release = async (name, ok) => { held.delete(name); waiting[name](ok); await settle(); };
+  return { held, click, press, release, detail: () => text(nodes["experiment-detail"]),
+    error: () => nodes["experiments-error"].textContent };
+}
+
+test("a late reply for the earlier experiment does not replace the one clicked last", async () => {
+  const h = await twoExperiments();
+  h.held.add("/xaaa");
+  await h.click(0);
+  await h.click(1);
+  await h.release("/xaaa", true);
+  assert.match(h.detail(), /xbbb — x10/);
+  assert.doesNotMatch(h.detail(), /xaaa/);
+});
+
+test("a late error for the earlier experiment is not shown over the one clicked last", async () => {
+  const h = await twoExperiments();
+  h.held.add("/xaaa");
+  await h.click(0);
+  await h.click(1);
+  await h.release("/xaaa", false);
+  assert.equal(h.error(), "");
+});
+
+test("a decision that finishes after another experiment was opened leaves that one on screen", async () => {
+  const h = await twoExperiments();
+  await h.click(0);
+  h.held.add("/xaaa/decide");
+  await h.press("Keep the change");
+  await h.click(1);
+  await h.release("/xaaa/decide", true);
+  assert.match(h.detail(), /xbbb — x10/);
+  assert.doesNotMatch(h.detail(), /xaaa/);
+});
+
+test("a failed action names its experiment once another one is open", async () => {
+  const h = await twoExperiments();
+  await h.click(0);
+  h.held.add("/xaaa/decide");
+  await h.press("Revert");
+  await h.click(1);
+  await h.release("/xaaa/decide", false);
+  assert.match(h.detail(), /xbbb — x10/);
+  assert.equal(h.error(), "xaaa: the hub refused");
+});
