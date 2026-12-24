@@ -5,6 +5,7 @@ the MCP tools, and the sign-in banner's /hub/api/ai-status.
 No hardware, network or key: the BMC is a stub or the fake X9 ipmitool, the model a fake.
 """
 
+import errno
 import json
 from pathlib import Path
 import sys
@@ -711,6 +712,74 @@ class LookupTest(ProfileCase):
         status = hw.ai_status(self.agents)
         self.assertTrue(status["usable"])
         self.assertNotIn(SECRET[-4:], json.dumps(status))
+
+
+class UnreadableStoreTest(ProfileCase):
+    """A profile file that cannot be read must never be replaced: it holds what a person entered."""
+
+    def setUp(self):
+        super().setUp()
+        self.profiles.edit("x9", {"psu_expected": 2, "chassis_model": "CSE-815TQ-R700"}, self.version(), "alice")
+        self.good = self.profiles.path.read_bytes()
+
+    def writers(self):
+        """Every path that saves, each tried against the store as it is now."""
+        profiles = self.profiles
+        yield "observe_value", lambda: profiles.observe_value("x9", "bmc_generation", "X9", "bmc")
+        yield "observe", lambda: profiles.observe("x9")
+        yield "after_check", lambda: profiles.after_check("x9", {})
+        yield "edit", lambda: profiles.edit("x9", {"psu_desired": 1}, 0, "bob")
+        yield "confirm", lambda: profiles.confirm("x9", ["fans"], 0, "bob")
+        yield "answer", lambda: profiles.answer("x9", "fans", "skip", None, 0, "bob")
+        yield "lookup", lambda: profiles.lookup("x9")
+        yield "auto lookup", lambda: profiles.maybe_auto_lookup("x9")
+        yield "apply", lambda: profiles._apply("x9", {}, {}, False)
+        yield "note", lambda: profiles._note_lookup("x9", {"status": "error"})
+
+    def check_nothing_saves(self, expected):
+        self.ai_on()
+        for name, write in self.writers():
+            with self.subTest(writer=name):
+                try:
+                    write()
+                except hw.HardwareError as error:
+                    self.assertEqual(error.status, 503)
+                self.assertEqual(self.profiles.path.read_bytes(), expected)
+
+    def test_a_damaged_file_is_kept_as_it_is(self):
+        for damaged in (self.good[:-20], b"[]", b'{"servers": []}', b"\xff\xfe", b"[" * 100000):
+            with self.subTest(damaged=damaged[:20]):
+                self.profiles.path.write_bytes(damaged)
+                self.check_nothing_saves(damaged)
+
+    def test_a_read_error_loses_nothing(self):
+        real = Path.read_text
+
+        def read_text(path, *args, **kwargs):
+            if path == self.profiles.path:
+                raise OSError(errno.EMFILE, "Too many open files")
+            return real(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", read_text):
+            self.check_nothing_saves(self.good)
+        self.assertEqual(self.profiles.view("x9")["fields"]["psu_expected"]["value"], 2)
+
+    def test_reads_show_the_problem_and_restoring_the_file_recovers(self):
+        self.profiles.path.write_bytes(self.good[:-20])
+        for read in (lambda: self.profiles.view("x9"), self.profiles.overview):
+            with self.assertRaisesRegex(hw.HardwareError, "cannot be read.*move it aside"):
+                read()
+        for path in ("hardware", "hardware/x9"):
+            status, payload = self.profiles.route("GET", path, None, None, "bob", "viewer")
+            self.assertEqual(status, 503)
+            self.assertIn(hw.FILE_NAME, payload["error"])
+        self.assertEqual(self.profiles.info_needed("x9")["open"], 0)
+        self.assertIsNone(self.profiles.expected_psus("x9"))
+        self.assertEqual(self.profiles.supply_inventory("x9"), ([], None))
+        self.profiles.path.write_bytes(self.good)
+        self.assertEqual(self.profiles.view("x9")["fields"]["psu_expected"]["value"], 2)
+        self.profiles.path.unlink()                          # moved aside: start empty
+        self.assertTrue(self.profiles.observe_value("x9", "bmc_generation", "X9", "bmc"))
 
 
 class HubRouteTest(gateway.GatewayCase):
