@@ -1727,7 +1727,10 @@ class Handler(BaseHTTPRequestHandler):
                 if server != fan_label_store.SIDECAR_ID and server not in service.hub.targets \
                         and not (clean == "" and service.fan_labels.has_label(server, fan_key)):
                     return self.send_json(404, {"error": "server not found"})
-                view, saved_fan, saved_label = service.fan_labels.set_label(server, fan_key, clean, name)
+                try:
+                    view, saved_fan, saved_label = service.fan_labels.set_label(server, fan_key, clean, name)
+                except fan_label_store.LabelStoreError as error:
+                    return self.send_json(503, {"error": str(error)})
                 service.hub.audit({"tool": "fan_labels", "actor": name, "ok": True,
                                    "arguments": {"server": server, "fan": saved_fan, "label": saved_label}})
                 return self.send_json(200, dict(view, can_edit=True))
