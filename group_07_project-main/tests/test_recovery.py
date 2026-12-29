@@ -465,6 +465,73 @@ class ApprovalTest(RecoveryCase):
         self.assertEqual(oct((self.dir / "agent" / "recovery.json").stat().st_mode & 0o777), "0o600")
         self.assertNotIn("power", self.hub.tools())
 
+    def restart(self, rounds=8):
+        self.recovery = self.make()
+        return [decision["x9"] for decision in self.poll(rounds)]
+
+    def saved(self):
+        return json.loads((self.dir / "agent" / "recovery.json").read_text())
+
+    def test_a_restart_does_not_propose_a_declined_outage_again(self):
+        _, conversation = self.hang()
+        self.agents.decide(conversation.id, False, user="bob", wait=True, role="operator")
+        self.assertEqual(self.restart()[-1], "proposed_this_outage")
+        self.assertEqual([s["state"] for s in self.recovery.status()["sessions"]], ["declined"])
+        self.assertEqual(len(self.agents.alerts()), 1)
+
+    def test_a_restart_keeps_the_outage_of_expired_and_unsuccessful_resets(self):
+        _, conversation = self.hang()
+        self.agents.decide(conversation.id, True, user="bob", wait=True, role="operator")
+        self.assertEqual(self.recovery.status()["sessions"][0]["state"], "not_recovered")
+        self.clock.sleep(recovery.GRACE_S + 1)
+        self.assertEqual(self.restart()[-1], "proposed_this_outage")
+        self.assertEqual([s["state"] for s in self.recovery.status()["sessions"]], ["not_recovered"])
+
+    def test_a_restart_proposes_again_when_nobody_had_decided(self):
+        self.hang()
+        self.assertEqual(self.restart().count("awaiting_approval"), 1)
+        self.assertEqual([s["state"] for s in self.recovery.status()["sessions"]], ["awaiting_approval", "expired"])
+        self.assertNotIn("power", self.hub.tools())
+
+    def test_the_outage_ends_when_the_check_passes_even_after_a_restart(self):
+        _, conversation = self.hang()
+        self.agents.decide(conversation.id, False, user="bob", wait=True, role="operator")
+        self.recovery = self.make()
+        self.healthy = True
+        self.recovery.poll_once()
+        self.assertEqual(self.saved()["outages"], {})
+        self.healthy = False
+        self.assertEqual(self.restart(4)[-1], "awaiting_approval")
+
+    def test_asking_again_after_a_restart_still_needs_the_full_rule(self):
+        _, conversation = self.hang()
+        self.agents.decide(conversation.id, False, user="bob", wait=True, role="operator")
+        self.recovery = self.make()
+        self.assertEqual(self.recovery.check_now("x9"), "waiting")
+        self.assertEqual(self.saved()["outages"], {})
+
+    def test_the_outage_outlives_its_trimmed_session(self):
+        _, conversation = self.hang()
+        self.agents.decide(conversation.id, False, user="bob", wait=True, role="operator")
+        state = self.saved()
+        state["sessions"] = []
+        (self.dir / "agent" / "recovery.json").write_text(json.dumps(state))
+        self.assertNotIn("awaiting_approval", self.restart())
+        self.assertEqual(self.recovery.status()["sessions"], [])
+
+    def test_a_removed_server_and_an_older_state_file_load(self):
+        _, conversation = self.hang()
+        self.agents.decide(conversation.id, False, user="bob", wait=True, role="operator")
+        target = self.hub.targets.pop("x9")
+        self.recovery = self.make()
+        self.assertEqual(self.saved()["outages"], {})
+        self.assertEqual(self.recovery.status()["monitor"], {})
+        self.hub.targets["x9"] = target
+        state = self.saved()
+        del state["outages"]
+        (self.dir / "agent" / "recovery.json").write_text(json.dumps(state))
+        self.assertEqual(self.restart(4)[-1], "awaiting_approval")
+
     def test_a_late_injection_time_goes_to_the_run_it_belongs_to(self):
         self.recovery.plan("x9", expected_first_tests=["check_power_state"])
         session, _ = self.hang()

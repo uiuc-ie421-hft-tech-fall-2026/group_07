@@ -5,6 +5,7 @@
 #include "upload_worker.hpp"
 #include "auth.hpp"
 #include "audit.hpp"
+#include "boot_report.hpp"
 #include "gpio.hpp"
 #include "netboot.hpp"
 #include "iscsi.hpp"
@@ -993,6 +994,21 @@ static void hid_keepalive_timer(void *) {
     hid_uart_poll();
 }
 
+// Whether a netboot mutation is worth an audit record. A large image arrives as
+// thousands of chunks, which would push every other event out of the log, so an
+// accepted chunk is not recorded (the upload's start and completion are). A
+// refused or failed chunk is, at most 10 times a minute for each user so that a
+// client retrying in a loop cannot flood the log either. `reply_at` is where the
+// handler's reply starts in the send buffer.
+static bool netboot_audit_wanted(const struct mg_connection *c, const struct mg_http_message *hm,
+                                 size_t reply_at, const std::string &user) {
+    if (mg_strcmp(hm->uri, mg_str("/api/boot-images/upload/chunk")) != 0 ||
+        mg_strcmp(hm->method, mg_str("POST")) != 0) return true;
+    const bool accepted = c->send.len >= reply_at + 10 &&
+                          std::memcmp(c->send.buf + reply_at, "HTTP/1.1 2", 10) == 0;
+    return !accepted && boot_report_rate_ok("upload-chunk-audit", user);
+}
+
 static void reply_unauthorized(struct mg_connection *c) {
     mg_http_reply(c, 401, "Content-Type: application/json\r\n",
                   "{\"error\":\"unauthorized\",\"message\":\"authentication required\"}\n");
@@ -1368,10 +1384,12 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         }
 
         if (kvm_try_handle_http(c, hm, audit_user.c_str(), nbd_client)) return;
+        const size_t reply_at = c->send.len;
         if (netboot_try_handle_http(c, hm)) {
-            if (mg_strcasecmp(hm->method, mg_str("POST")) == 0 ||
-                mg_strcasecmp(hm->method, mg_str("DELETE")) == 0 ||
-                mg_strcasecmp(hm->method, mg_str("PATCH")) == 0) {
+            if ((mg_strcasecmp(hm->method, mg_str("POST")) == 0 ||
+                 mg_strcasecmp(hm->method, mg_str("DELETE")) == 0 ||
+                 mg_strcasecmp(hm->method, mg_str("PATCH")) == 0) &&
+                netboot_audit_wanted(c, hm, reply_at, audit_user)) {
                 audit_log(audit_user, "netboot_request", std::string(hm->uri.buf, hm->uri.len),
                           "api", "submitted");
             }

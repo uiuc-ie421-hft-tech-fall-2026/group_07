@@ -2,6 +2,8 @@
 
 import json
 from pathlib import Path
+import resource
+import signal
 import tempfile
 import unittest
 
@@ -97,6 +99,33 @@ class MemoryFindingsTest(unittest.TestCase):
             self.assertEqual(get("/api/agent/observation")["memory_finding"]["slot_label"], "B1")
             history = get("/api/diagnostics/memory/history")["findings"]
             self.assertEqual([("resolved" in item) for item in history], [True, True, False])
+
+    def test_a_failed_or_interrupted_write_does_not_lose_the_next_finding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Path(directory) / "memory.jsonl"
+            store.write_text('{"machine_id": "cut sh')  # a crash left half a line
+            server = ServerFixture(extra_env={"KVM_MEMORY_FINDINGS_PATH": str(store)})
+            server.preexec_fn = lambda: signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            server.start()
+            self.addCleanup(server.stop)
+
+            def post(slot):
+                return server.request("/api/diagnostics/memory", "POST", {
+                    "machine_id": "target-01", "slot_label": slot, "evidence": ["e" * 500] * 8,
+                    "actionable": [], "confidence": 0.5})[0]
+
+            def limit_file_size(size):
+                resource.prlimit(server.proc.pid, resource.RLIMIT_FSIZE, (size, resource.RLIM_INFINITY))
+
+            self.assertEqual(post("A1"), 201)
+            before = store.read_bytes()
+            limit_file_size(len(before) + 100)  # the volume fills part way through the next record
+            self.assertEqual(post("B1"), 503)
+            self.assertEqual(store.read_bytes(), before)
+            limit_file_size(resource.RLIM_INFINITY)
+            self.assertEqual(post("C1"), 201)
+            findings = json.loads(server.request("/api/diagnostics/memory/history")[2])["findings"]
+            self.assertEqual([item["slot_label"] for item in findings], ["A1", "C1"])
 
     def test_observation_follows_the_store_when_it_changes_outside_the_api(self):
         # kvm-web keeps the latest open finding until the store file changes (size, time or inode),

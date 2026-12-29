@@ -191,6 +191,8 @@ class HungHostRecovery:
         self.monitor = {}   # server -> {"failures": [times], "last": check result, "episode": session id, ...}
         self._stop = threading.Event()
         self.state = self._load()
+        for name, session_id in self.state["outages"].items():   # still open across a restart
+            self.monitor[name] = {"failures": [], "episode": session_id}
 
     # State ------------------------------------------------------------------------------
 
@@ -200,18 +202,24 @@ class HungHostRecovery:
             if not isinstance(state, dict) or not isinstance(state.get("sessions"), list):
                 raise ValueError("not a recovery state file")
         except FileNotFoundError:
-            return {"sessions": [], "plans": {}}
+            return {"sessions": [], "plans": {}, "outages": {}}
         except (OSError, ValueError) as error:
             print(f"kvm-hub: ignoring unreadable {self.path}: {error}", file=sys.stderr, flush=True)
-            return {"sessions": [], "plans": {}}
+            return {"sessions": [], "plans": {}, "outages": {}}
         state.setdefault("plans", {})
-        changed = False
+        outages = state.get("outages") if isinstance(state.get("outages"), dict) else {}
+        # A server no longer checked has no outage to keep open.
+        state["outages"] = {name: outages[name] for name in outages if name in self.checked()}
+        changed = state["outages"] != outages
         for session in state["sessions"]:
             # Nothing of a run survives a restart: the approval is dropped (as agent.py drops its own),
             # and a recheck that was under way did not finish, so its result is unknown.
             if session.get("state") == "awaiting_approval":
                 session.update(state="expired", outcome="not_run",
                                detail="The hub restarted before anyone decided; nothing was done.")
+                # Nobody answered, so the outage may be proposed again (it still needs an approval).
+                state["outages"] = {name: session_id for name, session_id in state["outages"].items()
+                                    if session_id != session.get("id")}
                 changed = True
             elif session.get("state") == "recovering":
                 session.update(state="interrupted", outcome="unknown",
@@ -242,6 +250,11 @@ class HungHostRecovery:
 
     def _session(self, session_id):
         return next((s for s in self.state["sessions"] if s["id"] == session_id), None)
+
+    def _close_outage(self, name):
+        with self.lock:
+            if self.state["outages"].pop(name, None) is not None:
+                self._save()
 
     def _update(self, session_id, **fields):
         with self.lock:
@@ -300,6 +313,7 @@ class HungHostRecovery:
             elif result["ok"]:
                 entry.update(failures=[], failed=0, first_failure=None, episode=None, decision="healthy",
                              next_eval=0)
+                self._close_outage(name)
             else:
                 # The run of consecutive failures: its start and length, and the latest few times.
                 if not entry["failures"]:
@@ -467,6 +481,7 @@ class HungHostRecovery:
             if blocked:
                 session.update(state="blocked", outcome="not_run", detail=f"A reset would be proposed, but {blocked}.")
             self.state["sessions"].append(session)
+            self.state["outages"][name] = session["id"]
             self._save()
         span = int(failures[-1] - entry["first_failure"])
         text = (f"{name} looks hung: its power is on (BMC), but {check} failed {entry['failed']} times in a row "
@@ -517,6 +532,7 @@ class HungHostRecovery:
                 raise ValueError(f"a recovery for {name} is already waiting or running")
         entry = self.monitor.setdefault(name, {"failures": []})
         entry.update(episode=None, next_eval=0)
+        self._close_outage(name)
         return self.poll_once([name])[name]
 
     # After the decision -------------------------------------------------------------------

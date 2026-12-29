@@ -1036,6 +1036,152 @@ class RoutineAlertTest(unittest.TestCase):
         self.assertEqual(monitor.read_config("/nonexistent")["routine_path"], "/var/lib/kvm/agent/routine.json")
 
 
+class UnreadableSourceTest(unittest.TestCase):
+    """A source that cannot be read this poll says nothing about its open alerts."""
+
+    HEALTHY = {"capabilities": {"bmc": True, "thermal_camera": True},
+               "observation": {"power": {"state": "on"}}, "netboot": {"controlStatus": "idle"},
+               "bmc": {"reachable": True, "stale": False}, "bmcSensors": {"sensors": []},
+               "thermalCamera": {"stale": False, "alerts": []}}
+    DOWN = {"capabilities": None, "observation": None, "netboot": None}
+    FAN = {"sensors": [{"id": "fan1", "name": "FAN1", "status": "critical"}]}
+    HOT = {"stale": False, "alerts": [{"region": "psu", "severity": "critical"}]}
+    MEMORY = {"power": {"state": "on"}, "memory_finding": {"confidence": 0.9, "slot_label": "A1"}}
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.fleet_path = self.root / "fleet-servers.json"
+        self.routine_path = self.root / "routine.json"
+        self.now = 1000.0
+        self.client = FakeClient()
+        self.service = self.start()
+
+    def start(self, **extra):
+        config = {"state_path": str(self.root / "alerts.json"), "tracking_path": str(self.root / "tracking.json"),
+                  "fleet_path": str(self.fleet_path), "routine_path": str(self.routine_path), **extra}
+        return monitor.Monitor(config, self.client, FakeNotifier(), clock=lambda: self.now)
+
+    def poll(self, count=1, **changes):
+        events = []
+        for _ in range(count):
+            self.client.state = json.loads(json.dumps({**self.HEALTHY, **changes}))
+            events += [(event["event"], event["id"]) for event in self.service.poll_once()]
+            self.now += 15
+        return events
+
+    def fleet(self, *servers):
+        self.fleet_path.write_text(json.dumps({"updated_epoch": self.now, "poll_seconds": 120, "servers": [
+            {"name": name, "state": state, "attention": ["FAN3 is critical"] if state == "attention" else []}
+            for name, state in servers]}))
+
+    def assert_kept(self, alert_id, sick, blind, source_alert):
+        self.assertIn(("raised", alert_id), self.poll(2, **sick))
+        events = self.poll(5, **blind)
+        self.assertNotIn(("cleared", alert_id), events)
+        if source_alert:
+            self.assertIn(("raised", source_alert), events)
+        self.assertIn(alert_id, self.service.tracker.active)
+        events = self.poll(3, **sick)              # readable again, fault still there: same incident
+        self.assertNotIn(("raised", alert_id), events)
+        self.assertNotIn(("cleared", alert_id), events)
+        if source_alert:
+            self.assertIn(("cleared", source_alert), events)
+        self.assertEqual(self.poll(), [])          # fault gone: the usual two polls
+        self.assertEqual(self.poll(), [("cleared", alert_id)])
+
+    def test_hub_status_down(self):
+        self.assert_kept("memory_finding", {"observation": self.MEMORY}, self.DOWN, "hub_status")
+
+    def test_netboot_not_answering(self):
+        self.assert_kept("netboot_failed", {"netboot": {"controlStatus": "failed"}}, {"netboot": None}, None)
+
+    def test_bmc_unreachable_stale_or_without_sensors(self):
+        sick = {"bmcSensors": self.FAN}
+        self.assert_kept("sensor:fan1", sick, {"bmc": {"reachable": False}, "bmcSensors": None}, "bmc_unreachable")
+        self.assert_kept("sensor:fan1", sick, {"bmc": {"reachable": True, "stale": True}}, "bmc_stale")
+        self.assert_kept("sensor:fan1", sick, {"bmcSensors": None}, None)
+
+    def test_thermal_camera_stops(self):
+        self.assert_kept("thermal_camera:psu", {"thermalCamera": self.HOT},
+                         {"thermalCamera": {"stale": True, "error": "no frames"}}, "thermal_camera:stale")
+
+    def test_features_turned_off_still_clear(self):
+        sick = {"bmcSensors": self.FAN, "thermalCamera": self.HOT}
+        self.poll(2, **sick)
+        events = self.poll(2, capabilities={"bmc": False, "thermal_camera": False})
+        self.assertEqual(sorted(events), [("cleared", "sensor:fan1"), ("cleared", "thermal_camera:psu")])
+
+    def test_stale_fleet_file_keeps_server_alerts(self):
+        self.fleet(("x9", "attention"))
+        self.poll(2)
+        self.now += 700
+        self.assertEqual(self.poll(4), [("raised", "fleet:stale")])
+        self.fleet(("x9", "attention"))
+        self.assertEqual(self.poll(3), [("cleared", "fleet:stale")])
+
+    def test_unreachable_server_keeps_its_own_alerts_only(self):
+        self.fleet(("x9", "attention"), ("x9-lab", "attention"), ("x9:b", "attention"))
+        self.poll(2)
+        self.fleet(("x9", "unreachable"), ("x9-lab", "ok"), ("x9:b", "ok"))
+        self.assertEqual(sorted(self.poll(4)),
+                         [("cleared", "fleet:x9-lab:fan3"), ("cleared", "fleet:x9:b:fan3"),
+                          ("raised", "fleet:x9:unreachable")])
+        self.fleet(("x9", "attention"))
+        self.assertEqual(self.poll(3), [("cleared", "fleet:x9:unreachable")])
+
+    def test_removed_server_and_missing_fleet_file_clear(self):
+        self.fleet(("x9", "attention"), ("x9-lab", "attention"))
+        self.poll(2)
+        self.fleet(("x9-lab", "attention"))
+        self.assertEqual(self.poll(2), [("cleared", "fleet:x9:fan3")])
+        self.now += 700
+        self.poll(2)                                   # stale, holding x9-lab
+        self.fleet_path.unlink()
+        self.assertEqual(sorted(self.poll(2)), [("cleared", "fleet:stale"), ("cleared", "fleet:x9-lab:fan3")])
+
+    def test_damaged_fleet_file_after_a_restart_keeps_alerts_and_says_so(self):
+        self.fleet(("x9", "attention"))
+        self.poll(2)
+        for damaged in ("{not json", "[]"):
+            self.fleet_path.write_text(damaged)
+            self.service = self.start()
+            self.assertNotIn(("cleared", "fleet:x9:fan3"), self.poll(3))
+            self.assertIn("fleet:stale", self.service.tracker.active)
+
+    def test_damaged_routine_file_keeps_findings_and_a_missing_one_clears(self):
+        self.routine_path.write_text(json.dumps({"findings": {"a": {"kind": "sel_full", "server": "x9"}}}))
+        self.poll(2)
+        self.routine_path.write_text("{not json")
+        self.assertEqual(self.poll(4), [])
+        self.routine_path.unlink()
+        self.assertEqual(self.poll(2), [("cleared", "routine:x9:sel_full")])
+
+    def test_clear_count_does_not_advance_while_unreadable(self):
+        self.poll(2, observation=self.MEMORY)
+        self.assertEqual(self.poll(), [])                      # one readable poll without it
+        self.assertEqual(self.poll(5, **self.DOWN), [("raised", "hub_status")])
+        self.assertEqual(self.poll(), [("cleared", "memory_finding")])   # the second one
+
+    def test_pending_alert_needs_consecutive_polls(self):
+        self.assertEqual(self.poll(observation=self.MEMORY), [])
+        self.poll(**self.DOWN)
+        self.assertEqual(self.poll(observation=self.MEMORY), [])
+        self.assertEqual(self.poll(observation=self.MEMORY), [("raised", "memory_finding")])
+
+    def test_held_fault_reminds_as_last_known_across_a_restart(self):
+        self.poll(2, observation=self.MEMORY)
+        self.poll(2, **self.DOWN)
+        self.service = self.start()
+        self.now += 3600
+        events = self.poll(**self.DOWN)
+        self.assertIn(("reminder", "memory_finding"), events)
+        titles = {event["id"]: event["title"] for event in self.service.recent if event["event"] == "reminder"}
+        self.assertEqual(titles["memory_finding"], "Memory finding at A1 (last known)")
+        self.assertEqual(self.service.tracker.active["memory_finding"]["title"], "Memory finding at A1")
+
+
 class EndToEndTest(unittest.TestCase):
     def test_monitor_reads_the_real_server_and_publishes_alerts(self):
         server = ServerFixture().start()

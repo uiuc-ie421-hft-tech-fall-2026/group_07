@@ -46,8 +46,11 @@ function installBmcTab(options = {}) {
     bootResponder: options.bootResponder || null,
     statusResponder: options.statusResponder || null,
   };
+  const windowListeners = {};
   const sandbox = {
     document,
+    location: { hash: options.hash || "" },
+    addEventListener: (name, handler) => { windowListeners[name] = handler; },
     confirm: (text) => { confirmations.push(text); return controls.allowBoot; },
     fetch: async (url, fetchOptions) => {
       const method = (fetchOptions && fetchOptions.method) || "GET";
@@ -73,7 +76,7 @@ function installBmcTab(options = {}) {
   for (const file of ["vmedia_boot_evidence.js", "bmc_vmedia.js"]) {
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web", file), "utf8"), sandbox, { filename: file });
   }
-  return { nodes, document, requests, confirmations, controls };
+  return { nodes, document, requests, confirmations, controls, sandbox, windowListeners };
 }
 
 test("the BMC tab reports contradictory and uncertain virtual CD states without calling them empty", async () => {
@@ -269,4 +272,24 @@ test("a stale BMC-tab callback is discarded after server focus changes", async (
   assert.equal(nodes["bmc-vmedia-boot"].disabled, true);
   await nodes["bmc-vmedia-refresh"].listeners.click();
   assert.equal(nodes["bmc-vmedia-boot"].disabled, false);
+});
+
+test("the BMC tab starts on the server whose console is open and follows the console", async () => {
+  const { nodes, requests, sandbox, windowListeners } = await readyBmcTab({ hash: "#console=" + OTHER });
+  assert.equal(nodes["bmc-vmedia-server"].value, OTHER);
+  assert.ok(requests.some(([url]) => url === "/api/bmc/virtual-media?server=" + OTHER));
+  assert.match(nodes["bmc-vmedia-intent"].textContent, new RegExp("server " + OTHER));
+
+  sandbox.location.hash = "#console=" + SERVER;
+  windowListeners.hashchange();
+  await settle();
+  assert.equal(nodes["bmc-vmedia-server"].value, SERVER);
+  assert.ok(requests.some(([url]) => url === "/api/bmc/virtual-media?server=" + SERVER));
+
+  // A console for a server without BMC virtual media, or the plain IP-KVM console, leaves the choice alone.
+  for (const hash of ["#console=not-a-bmc", "#console"]) {
+    sandbox.location.hash = hash;
+    windowListeners.hashchange();
+    assert.equal(nodes["bmc-vmedia-server"].value, SERVER);
+  }
 });

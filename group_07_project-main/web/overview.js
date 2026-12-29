@@ -299,7 +299,6 @@ function overviewVitalsItems(state, options) {
 
 if (typeof document !== "undefined") {
   document.addEventListener("DOMContentLoaded", () => {
-    const vitalsSection = document.getElementById("overview-vitals-section");
     const vitalsList = document.getElementById("overview-vitals");
     const table = document.getElementById("overview-status");
     const updated = document.getElementById("overview-updated");
@@ -330,7 +329,11 @@ if (typeof document !== "undefined") {
     }
     if (rackScene) {
       readAssigned(rackScene.rackLayout);
-      rackScene.addEventListener("rack:layout", (event) => readAssigned(event.detail));
+      rackScene.addEventListener("rack:layout", (event) => {
+        const before = historyTarget();
+        readAssigned(event.detail);
+        if (historyTarget() !== before) refreshHistory();
+      });
     }
 
     function renderVitals(state, force = false) {
@@ -340,7 +343,6 @@ if (typeof document !== "undefined") {
       if (!force && !changed("vitals", items)) return;
       if (force) rendered.vitals = JSON.stringify(items) ?? "";
       kvmServerVitals.renderVitalsStrip(vitalsList, items);
-      if (vitalsSection) vitalsSection.hidden = items.length === 0;
     }
 
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
@@ -350,8 +352,8 @@ if (typeof document !== "undefined") {
 
     // Telemetry history graphs: fetched at a slow cadence for the console target,
     // drawn by telemetry_graphs.js. Never blocks or fakes anything: a failed fetch
-    // just leaves the section hidden.
-    const historySection = document.getElementById("overview-history-section");
+    // just leaves the content hidden. panel_tabs.js owns the section's own hidden flag.
+    const historyContent = document.getElementById("overview-history-content");
     const historyBody = document.getElementById("overview-history-body");
     const historyMeta = document.getElementById("overview-history-meta");
     function historyTarget() {
@@ -363,10 +365,17 @@ if (typeof document !== "undefined") {
       return assignedServer;
     }
     let historyFetchSeq = 0;
+    let historyName = null;
+    function clearHistory() {
+      historyContent.hidden = true;
+      historyBody.replaceChildren();
+    }
     async function refreshHistory() {
-      if (!historySection || !historyBody || typeof kvmTelemetryGraphs === "undefined") return;
+      if (!historyContent || !historyBody || typeof kvmTelemetryGraphs === "undefined") return;
       const name = historyTarget();
-      if (!name) { historySection.hidden = true; return; }
+      // Another target's graphs go before the new fetch, not when (or if) it answers.
+      if (name !== historyName) { historyName = name; clearHistory(); }
+      if (!name) return;
       const seq = ++historyFetchSeq;
       try {
         const response = await fetch(`/hub/api/telemetry/${encodeURIComponent(name)}`,
@@ -375,7 +384,7 @@ if (typeof document !== "undefined") {
         const payload = await response.json();
         if (seq !== historyFetchSeq || historyTarget() !== name) return;  // target changed mid-flight
         const renderedAny = kvmTelemetryGraphs.renderInto(historyBody, payload);
-        historySection.hidden = false;
+        historyContent.hidden = false;
         if (historyMeta) {
           const oldest = Object.values(payload.series || {}).flat().map((p) => p[0]).sort((a, b) => a - b)[0];
           historyMeta.textContent = renderedAny && oldest
@@ -383,10 +392,10 @@ if (typeof document !== "undefined") {
             : "no samples yet";
         }
       } catch {
-        if (seq === historyFetchSeq) historySection.hidden = true;
+        if (seq === historyFetchSeq) clearHistory();
       }
     }
-    if (historySection) {
+    if (historyContent) {
       refreshHistory();
       setInterval(refreshHistory, 60000);
       if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
