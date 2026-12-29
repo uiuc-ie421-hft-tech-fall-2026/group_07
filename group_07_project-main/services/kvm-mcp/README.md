@@ -103,6 +103,7 @@ configured. Without a network it uses the hub's management network from `docs/HU
 | `console_screenshot` | read | the host's VGA screen as an image (Supermicro X9 and X10) |
 | `virtual_media_status` | read | whether the BMC's virtual CD holds an image, and which (X9 web CGI, Redfish VirtualMedia, or the X10's web CGI) |
 | `serial_console` | read without input, control with input | open SOL briefly, send keys, return the rendered 80x25 screen |
+| `vga_console_input` | control | bounded ATEN keyboard text followed by explicit keys, no takeover; no implicit Enter |
 | `power` | control | on, soft (ACPI), off, cycle, reset, diag (NMI) |
 | `set_boot_device` | control | pxe, disk, cdrom, bios, ... once or persistent, legacy or UEFI |
 | `identify_led` | control | blink, force on, or off |
@@ -122,6 +123,14 @@ configured. Without a network it uses the hub's management network from `docs/HU
 | `propose_thermal_tuning` | read | put the suggestion up for an admin's approval on the Hub page (changes nothing); the plan records its server |
 | `apply_thermal_plan` | full | apply an approved fan tuning plan to the thermal policy, only while the sidecar reports the server it was made for |
 | `read_thermal_camera` | read | the hub's thermal camera: frame and per-region temperatures, regions over threshold; `grid`/`image` on request (no BMC involved; `docs/THERMAL-CAMERA.md`) |
+
+Native VGA keyboard input uses the bridge's private root-only Unix socket, not a public HTTP route.
+It refuses an active viewer, invalid configuration, read-only target, target drift, and unsupported keys.
+Inspect `console_screenshot` immediately before and after input. Text is printable US-ASCII only,
+at most 256 characters and named keys combined; `keys: ["enter"]` explicitly submits a line.
+A successful result reports delivery and event count, never host execution. Do not retry an
+unconfirmed delivery without inspecting the screen. Typed text is redacted from audit history.
+Use the existing BIOS, power and media approval rules, even when using the console.
 
 The BIOS tools (`bios.py`) keep their plans and records in kvm-hub; over stdio only `bios_profiles` and the
 Redfish read work. See `docs/BIOS-OPTIMIZE.md`.

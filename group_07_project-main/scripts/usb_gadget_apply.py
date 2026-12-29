@@ -87,6 +87,14 @@ def active_mass_media(root):
     return {index: state["file"] for index, state in mass_storage_luns(root).items() if state["file"]}
 
 
+def linked_config_functions(config):
+    """All active ConfigFS composition links, including functions this helper does not manage."""
+    config = Path(config)
+    if not config.is_dir():
+        return []
+    return sorted(child.name for child in config.iterdir() if child.is_symlink())
+
+
 def _normalize_lun_requests(luns, requests):
     if isinstance(requests, dict):
         normalized = {}
@@ -290,7 +298,10 @@ def plan(root, profile):
     config = root / "configs/c.1"
     if not config.is_dir() or not (root / "UDC").is_file():
         raise ValueError("PiKVM ConfigFS gadget is unavailable")
-    current = sorted(name for name in MANAGED if (config / name).is_symlink())
+    active = linked_config_functions(config)
+    managed_current = sorted(name for name in active if name in MANAGED)
+    unmanaged = sorted(name for name in active if name not in MANAGED)
+    current = list(active)
     wanted = FUNCTIONS[profile]
     for name in ("hid.usb0", "hid.usb1"):
         if not (root / "functions" / name).is_dir():
@@ -300,12 +311,19 @@ def plan(root, profile):
             continue  # created on demand before the gadget is unbound
         if not (root / "functions" / name).is_dir():
             raise ValueError(f"USB function {name} is unavailable")
-    no_op = sorted(wanted) == current
+    no_op = sorted(wanted) == active and not unmanaged
     active_media = active_mass_media(root) if "mass_storage.usb0" in current else {}
     if active_media and not no_op:
         raise ValueError("eject the mounted USB image before switching USB profiles")
     removes_ncm = "ncm.usb0" in current and "ncm.usb0" not in wanted
-    return {"profile": profile, "current_profile": profile_for(current), "current": current,
+    current_profile = "custom" if unmanaged else profile_for(managed_current)
+    block_reason = None
+    if unmanaged:
+        block_reason = "unmanaged USB function links are active: " + ", ".join(unmanaged)
+    return {"profile": profile, "current_profile": current_profile, "current": current,
+            "active_functions": active, "managed_functions": managed_current,
+            "unmanaged_functions": unmanaged,
+            "apply_blocked": bool(unmanaged), "apply_block_reason": block_reason,
             "wanted": list(wanted), "no_op": no_op, "active_media": bool(active_media),
             "active_media_luns": active_media,
             "bound_udc": (root / "UDC").read_text().strip(),
@@ -345,6 +363,8 @@ def _rollback(root, config, udc, old_links, bound_udc, made_ncm, restart):
 def apply(root, profile, *, modprobe=None, restart=None):
     root = Path(root)
     state = plan(root, profile)
+    if state["unmanaged_functions"]:
+        raise ValueError(state["apply_block_reason"] + "; refusing to mutate a custom composition")
     if state["no_op"]:
         return {**state, "changed": False, "previous_profile": state["current_profile"],
                 "transition": f"{state['current_profile']}->{profile}", "hid_descriptor_reopen": "not_needed"}

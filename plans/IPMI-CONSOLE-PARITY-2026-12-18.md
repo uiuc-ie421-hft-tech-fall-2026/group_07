@@ -72,8 +72,8 @@ The first slice therefore closes real representation and coverage gaps rather th
 | Per-zone fan duty read/write | **partial** | X10+ read/write exists through the Supermicro command surface; the X10 live record includes 100% writes to both zones with readback and restoration, but lower manual duty was not tested. X9 has no documented duty readback; the driver reports only what this hub last set. Some X9 firmware refuses the write (`rsp=0x82` on the test board); that refusal is cached and reported as unsupported rather than hidden. |
 | Web session timeout/settings | **missing** | No read or write. |
 | Syslog | **missing** | No read or write. |
-| KCS control | **missing** | No read or write. |
-| SSDP | **missing** | No read or write. |
+| KCS control | **partial** | [PAR20 #299](https://github.com/ShadoHax/ie421fa26/issues/299) adds an offline read-only adapter over standard IPMI Get Channel Info/Access on the system-interface channel, with volatile/non-volatile generations independent and Supermicro's disable state vendor-qualified. No write, panel, or live verification exists. |
+| SSDP | **partial** | [PAR20 #299](https://github.com/ShadoHax/ie421fa26/issues/299) adds an offline read-only adapter over the standard Redfish ManagerNetworkProtocol SSDP object (enable, port, TTL, multicast interval, IPv6 scope). No write, panel, or live verification exists. |
 | BMC firmware update | **missing** | No upload/update workflow. This must remain a separate high-risk slice with image validation, preservation choices, rollback expectations, and explicit live approval. |
 | SDR update | **missing** | No implementation. |
 | BMC unit reset | **have** | `reset_bmc` exists as audited full access. There is no general maintenance UI. |

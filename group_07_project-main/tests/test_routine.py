@@ -67,6 +67,8 @@ class FakeHub:
         self.attention = []
         self.down = False
         self.no_sel = False
+        self.sensors_down = False
+        self.pcie = None   # the overview's pcie section, when the BMC has one
         self.capacity = 512
         self.events = [event(1), event(2)]
         self.calls = []
@@ -81,9 +83,16 @@ class FakeHub:
             raise OSError("BMC did not answer")
         if name == "server_overview":
             problems = [{"name": item.split(" is ")[0], "status": item.split(" is ")[-1]} for item in self.attention]
-            return {"chassis": {"power": self.power}, "sensors": {"count": 18, "problems": problems,
-                                                                  "hottest": {"name": "CPU1 Temp", "value": 41}},
-                    "attention": list(self.attention)}, []
+            overview = {"chassis": {"power": self.power}, "sensors": {"count": 18, "problems": problems,
+                                                                      "hottest": {"name": "CPU1 Temp", "value": 41}},
+                        "attention": list(self.attention)}
+            if self.sensors_down:   # server.py's shape for a section that failed
+                overview.update(sensors={"error": "ipmitool timed out", "kind": "timeout"}, attention=[])
+            if self.pcie is not None:
+                overview["pcie"] = self.pcie
+                overview["attention"] += [item for item in self.pcie.get("attention", [])
+                                          if item not in overview["attention"]]
+            return overview, []
         if name == "get_event_log":
             if self.no_sel:
                 raise OSError("no event log")
@@ -194,6 +203,85 @@ class SweepTest(RoutineCase):
         self.assertEqual([text for text in self.alerts() if "powered off" in text], ["Routine check: x9 is powered off"])
         # The event log was not read while it was down, and nothing in it counts as new afterwards.
         self.assertEqual(self.state()["findings"].keys(), {"x9:power-off"})
+
+    def cleared(self):
+        return [finding["id"] for finding in self.state()["cleared"]]
+
+    def test_a_failed_sensor_read_keeps_sensor_findings(self):
+        self.hub.attention = ["FANA is critical"]
+        self.sweep()
+        self.hub.sensors_down = True
+        self.sweep()
+        self.assertTrue(self.state()["findings"]["x9:attention:fana"]["unconfirmed"])
+        self.assertEqual(self.cleared(), [])
+        self.hub.sensors_down = False
+        self.sweep()
+        self.assertEqual(self.cleared(), ["x9:attention:sensors-unreadable"])
+        self.assertNotIn("unconfirmed", self.state()["findings"]["x9:attention:fana"])
+        self.assertEqual(len([text for text in self.alerts() if "FANA" in text]), 1)
+        self.hub.attention = []   # a real recovery still clears
+        self.sweep()
+        self.assertEqual(self.cleared(), ["x9:attention:fana"])
+
+    def test_sensors_and_event_log_failing_together_carry_both_kinds(self):
+        self.hub.attention = ["FANA is critical"]
+        self.fill(430)
+        self.sweep()
+        self.hub.sensors_down = self.hub.no_sel = True
+        self.sweep()
+        findings = self.state()["findings"]
+        self.assertTrue(findings["x9:attention:fana"]["unconfirmed"])
+        self.assertTrue(findings["x9:sel-full"]["unconfirmed"])
+
+    def test_a_chassis_fault_still_clears_when_only_the_sensors_went_unread(self):
+        self.hub.attention = ["cooling fault"]
+        chassis_call = self.hub.call
+
+        def call(name, args, caller):
+            result, extra = chassis_call(name, args, caller)
+            if name == "server_overview":
+                result["chassis"]["cooling_fault"] = "cooling fault" in self.hub.attention
+                result["sensors"].pop("problems", None)
+            return result, extra
+
+        self.hub.call = call
+        self.sweep()
+        self.hub.attention, self.hub.sensors_down = [], True
+        self.sweep()
+        self.assertEqual(self.cleared(), ["x9:attention:cooling-fault"])
+
+    def test_a_failed_pcie_read_keeps_pcie_findings(self):
+        fault = {"attention": ["PCIe NIC is critical"], "notes": []}
+        for unread in ({"error": "timed out", "kind": "timeout"},
+                       {"attention": [], "notes": ["Redfish PCIe inventory unavailable: timed out"]}):
+            self.hub.pcie = fault
+            self.sweep()
+            self.hub.pcie = unread
+            self.sweep()
+            self.assertTrue(self.state()["findings"]["x9:attention:pcie-nic"]["unconfirmed"], unread)
+            self.assertEqual(self.cleared(), [])
+        self.hub.pcie = {"attention": [], "notes": ["NIC links at x8"]}
+        self.sweep()
+        self.assertEqual(self.cleared(), ["x9:attention:pcie-nic"])
+
+    def test_a_failed_pcie_read_does_not_hold_a_sensor_finding(self):
+        self.hub.attention = ["FANA is critical"]
+        self.sweep()
+        self.hub.attention = []
+        self.hub.pcie = {"attention": [], "notes": ["Redfish PCIe inventory unavailable: timed out"]}
+        self.sweep()
+        self.assertEqual(self.cleared(), ["x9:attention:fana"])
+
+    def test_findings_filed_before_sections_were_recorded_are_kept_too(self):
+        self.hub.attention = ["FANA is critical"]
+        self.sweep()
+        path = self.dir / "agent" / "routine.json"
+        state = json.loads(path.read_text())
+        del state["findings"]["x9:attention:fana"]["sections"]
+        path.write_text(json.dumps(state))
+        self.hub.sensors_down = True
+        self.sweep()
+        self.assertTrue(self.state()["findings"]["x9:attention:fana"]["unconfirmed"])
 
     def test_a_full_log_is_archived_whole_and_becomes_a_candidate(self):
         self.sweep()

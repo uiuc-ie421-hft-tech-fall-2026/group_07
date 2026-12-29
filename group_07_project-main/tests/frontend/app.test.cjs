@@ -1504,3 +1504,15 @@ test("boot API failures are rendered as actionable catalog and import messages",
   assert.match(h.byId("boot-source-status").textContent, /Could not add image: source rejected/);
   assert.equal(form.submitButton.disabled, false);
 });
+
+test("custom USB gadget composition names unmanaged functions instead of a managed profile", async () => {
+  const h = createHarness((url) => {
+    if (url === "/api/usb/profile") {
+      return response({ profile: "custom", actions_enabled: true, unmanaged_functions: ["acm.usb0"] });
+    }
+  }, { extraIds: ["usb-profile-status", "usb-profile-details"] });
+  await h.settle();
+  assert.equal(h.byId("usb-profile-status").textContent, "Custom composition");
+  assert.match(h.byId("usb-profile-details").textContent, /acm\.usb0/);
+  assert.match(h.byId("usb-profile-details").textContent, /refuses to mutate/);
+});
