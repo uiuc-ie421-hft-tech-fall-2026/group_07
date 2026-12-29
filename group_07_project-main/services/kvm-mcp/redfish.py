@@ -959,7 +959,7 @@ class RedfishDriver:
                 "lan_config": False, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True,
                 "virtual_media": True, "service_inventory": True, "clock_inventory": True,
                 "threshold_inventory": True, "storage_inventory": True, "power_inventory": True,
-                "identity_policy": True, "post_codes": True}
+                "identity_policy": True, "post_codes": True, "kcs_control": False, "ssdp_state": True}
 
     def sensors(self, kind=None, thresholds=True, max_age=0):
         sensors = read_sensors(self.redfish, max_age)
@@ -998,6 +998,10 @@ class RedfishDriver:
     def service_inventory(self):
         import service_inventory
         return service_inventory.collect_redfish(self.redfish)
+
+    def ssdp_state(self):
+        import kcs_ssdp_inventory
+        return kcs_ssdp_inventory.collect_ssdp_redfish(self.redfish)
 
     def clock_inventory(self, include_details=False):
         import clock_inventory

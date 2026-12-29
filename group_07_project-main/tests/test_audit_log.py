@@ -85,6 +85,38 @@ class AuditLogTest(unittest.TestCase):
 
 
 
+    def test_upload_chunks_do_not_bury_the_log(self):
+        """An image is thousands of chunks: only the refused ones are recorded, and only so many."""
+        with tempfile.TemporaryDirectory() as directory:
+            server, log = self.start(directory)
+
+            def start(size):
+                status, _, body = server.request("/api/boot-images/upload/start", "POST",
+                                                 {"filename": "big.img", "size": size})
+                self.assertEqual(status, 201, body)
+                return json.loads(body)["uploadId"]
+
+            def chunk(upload, offset):
+                return server.request(f"/api/boot-images/upload/chunk?uploadId={upload}&offset={offset}",
+                                      "POST", b"abc")[0]
+
+            def targets():
+                return [json.loads(line)["target"] for line in log.read_text().splitlines()]
+
+            upload = start(24)
+            for offset in range(0, 24, 3):
+                self.assertEqual(chunk(upload, offset), 200)
+            self.assertEqual(server.request("/api/boot-images/upload/complete", "POST",
+                                            {"uploadId": upload})[0], 201)
+            self.assertEqual(targets(), ["/api/boot-images/upload/start", "/api/boot-images/upload/complete"])
+
+            upload = start(6)
+            self.assertEqual(chunk(upload, 3), 409)
+            self.assertEqual(targets()[-1], "/api/boot-images/upload/chunk")
+            for _ in range(20):
+                self.assertEqual(chunk(upload, 3), 409)
+            self.assertEqual(targets().count("/api/boot-images/upload/chunk"), 10)
+
     def test_hub_and_bmc_tool_records_reach_the_console_log(self):
         """console_audit.py posts kvm-hub's and kvm-mcp's audit entries to POST /api/audit/internal."""
         with tempfile.TemporaryDirectory() as directory:

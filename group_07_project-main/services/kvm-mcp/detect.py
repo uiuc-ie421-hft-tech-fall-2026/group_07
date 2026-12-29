@@ -319,10 +319,9 @@ def classify(result):
         evidence.append("no Redfish service")
 
     family, confidence, generation = None, "low", None
-    board = ident.get("board")
+    board, source = identity_board(ident)
     if vendor == "supermicro":
         series, generation = board_generation(board)
-        source = "FRU"
         for key in ("model", "sku"):
             if generation is None and board_generation((system or {}).get(key))[1] is not None:
                 board, source = system[key], "Redfish system " + ("Model" if key == "model" else "SKU")
@@ -404,6 +403,19 @@ def detect(target, runner=None, probes=None):
     return result
 
 
+def identity_board(identity):
+    """(board, source): the FRU's board, else the board ipmitool names from the BMC's product ID when it is
+    a Supermicro board model. Some X10 FRUs are empty (the lab X10DRU-XLL), while `mc info` still says
+    "X10DRU-XLL"; without it the X10 driver has to read the board back over slow Redfish."""
+    identity = identity or {}
+    if identity.get("board"):
+        return identity["board"], "FRU"
+    product = (identity.get("bmc") or {}).get("product")
+    if isinstance(product, str) and board_generation(product)[1] is not None:
+        return product.strip(), "BMC product ID"
+    return None, None
+
+
 def make_driver(target, detection=None, runner=None):
     family = target.get("driver", "auto")
     if family == "auto":
@@ -426,6 +438,6 @@ def make_driver(target, detection=None, runner=None):
     driver = driver_class(target, **kwargs)
     if isinstance(driver, SupermicroDriver):
         # Picks the X10's OEM virtual media (VM1/CfgCD) over the standard VirtualMedia.
-        driver.board = identity.get("board")
+        driver.board = identity_board(identity)[0]
         driver.redfish_version = ((detection or {}).get("redfish") or {}).get("version")
     return driver

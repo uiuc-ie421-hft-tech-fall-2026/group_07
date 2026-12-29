@@ -54,6 +54,12 @@ re-boots on its own. You read what happened, then retry the step or abandon the 
 no automatic retry anywhere in the loop, because after something went wrong the honest question is
 whether trying again even makes sense.
 
+Abandoning while a boot step is running stops it before its next write and undoes what it had
+written. A power action already being sent cannot be recalled; the hub raises an alert if that
+happens. The one thing the hub does retry by itself is putting the netboot selection back, also for
+abandoned experiments and after a restart. It changes nothing if the menu no longer holds that
+experiment's bench image.
+
 ## The first experiment on a machine: no-op variance
 
 Before any real change batch, run the control experiment: choose **None — measure the variance**.
@@ -76,9 +82,20 @@ redacts the exact serial/GUID values. Missing fan or temperature telemetry makes
 the only outcome usable as comparison noise-floor evidence; `uncertain`, `insufficient_data` and
 `rejected` say exactly why not.
 
-The analyzer is intentionally offline in this slice: no UI panel or orchestration action consumes
-its output yet, and the analyzer itself never boots, powers or changes a machine. The full study
-design and result contract are in `plans/EXPERIMENT-LOOP-2026-12-19.md`.
+The analyzer remains offline: no UI panel or orchestration action consumes its output yet, and it
+never boots, powers or changes a machine. For the dated evidence record, export the experiment JSON
+(for example the `GET /hub/api/experiments/<id>` response body) onto a machine where the release
+tree is available, then run:
+
+```bash
+python3 scripts/analyze_experiment_variance.py experiment.json -o variance-analysis.json
+```
+
+The command also accepts a bare experiment object or the hub's `experiments.json` state file (with
+`--experiment <id>` when the file holds more than one experiment). Its output is the analyzer's
+canonical deterministic JSON; `measured`, `uncertain`, `insufficient_data` and `rejected` are
+analysis outcomes, not process failures. Input/usage errors exit nonzero. The full study design and
+result contract are in `plans/EXPERIMENT-LOOP-2026-12-19.md`.
 
 ## What is not built yet
 
