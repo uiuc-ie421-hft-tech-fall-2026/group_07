@@ -175,6 +175,10 @@ class HubNetworkTest(unittest.TestCase):
             names = hub_network.tailscale_names(
                 lambda argv: json.dumps(dict(status, CertDomains=["opi4.tail1234.ts.net"])))
             self.assertEqual(names, ["opi4.tail1234.ts.net", "100.94.42.24"])
+            # Logged-out tailscaled returns null TailscaleIPs (or null Self); must not crash.
+            logged_out = {"BackendState": "NeedsLogin", "Self": {"DNSName": "", "TailscaleIPs": None}, "CertDomains": None}
+            self.assertEqual(hub_network.tailscale_names(lambda argv: json.dumps(logged_out)), [])
+            self.assertEqual(hub_network.tailscale_names(lambda argv: json.dumps({"Self": None})), [])
 
 
 class TokenStoreTest(unittest.TestCase):
