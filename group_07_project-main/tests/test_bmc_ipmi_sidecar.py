@@ -35,7 +35,10 @@ class Driver:
 
     def event_log(self, last=100):
         self.event_reads += 1
-        return {"events": [{"id": "1", "sensor": "FAN1", "event": "lower critical"}]}
+        return {"events": [{"id": "1", "date": "11/02/2026", "time": "14:05:31", "sensor": "FAN1",
+                            "event": "lower critical"},
+                           {"id": "e", "date": "Pre-Init", "time": "0000000057", "sensor": "Voltage VBAT",
+                            "event": "Lower Non-critical going low"}]}
 
     def bmc_info(self):
         self.info_reads += 1
@@ -55,6 +58,11 @@ class IpmiSidecarTest(unittest.TestCase):
                          ("ipmi", {"state": "on", "source": "bmc"}, "3.48"))
         self.assertEqual([sensor["name"] for sensor in data["sensors"]], ["CPU Temp", "FAN1"])
         self.assertEqual(data["events"][0]["message"], "FAN1 lower critical")
+        # A dated SEL row keeps its time; a Pre-Init row (before the BMC clock was set) says why it has none.
+        self.assertEqual(data["events"][0]["ts"], "2026-11-02T14:05:31")
+        self.assertNotIn("time_note", data["events"][0])
+        self.assertEqual((data["events"][1]["ts"], data["events"][1]["time_note"]),
+                         (None, "logged before the BMC clock was set"))
         client.snapshot()
         self.assertEqual((driver.event_reads, driver.info_reads), (1, 1))
         self.assertEqual(client.power_action("off")["ipmi_action"], "soft")

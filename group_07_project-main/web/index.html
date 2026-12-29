@@ -18,7 +18,7 @@
     <script src="console_status.js?v=vitals1" defer></script>
     <script src="server_vitals.js?v=vitals2" defer></script>
     <script src="telemetry_graphs.js?v=telem1" defer></script>
-    <script src="overview.js?v=vitals1" defer></script>
+    <script src="overview.js?v=history1" defer></script>
     <script src="playbook.js" defer></script>
     <script src="diagnostic_run_ui.js" defer></script>
     <script src="power_controls.js" defer></script>
@@ -273,11 +273,13 @@
             </section>
 
             <section id="overview-history-section" class="panel-section" data-panel-tab="overview" hidden>
-              <div class="section-title">
-                <h3>Telemetry history</h3>
-                <span id="overview-history-meta" class="section-meta">last 24 hours</span>
+              <div id="overview-history-content" hidden>
+                <div class="section-title">
+                  <h3>Telemetry history</h3>
+                  <span id="overview-history-meta" class="section-meta">last 24 hours</span>
+                </div>
+                <div id="overview-history-body" class="telemetry-body"></div>
               </div>
-              <div id="overview-history-body" class="telemetry-body"></div>
             </section>
 
             <section class="panel-section" data-panel-tab="overview">

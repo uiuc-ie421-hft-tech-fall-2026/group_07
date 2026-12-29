@@ -1,6 +1,7 @@
 """Adapt the shared MCP IPMI driver to the sidecar's normalized telemetry."""
 
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -17,6 +18,20 @@ POWER = {"on": "on", "off": "soft", "force_off": "off", "cycle": "cycle", "reset
 # failed read is tried again sooner.
 THRESHOLDS_S = 3600
 THRESHOLDS_RETRY_S = 600
+
+
+def sel_time(item):
+    """(ts, time_note) for one `sel elist` row. A dated row becomes the BMC's clock time, written like the
+    Redfish events' Created but without a zone (IPMI does not say which). A Pre-Init row was logged before
+    the BMC's clock was set: it only counts seconds since the BMC started, so it has no date."""
+    date = re.fullmatch(r"(\d{2})/(\d{2})/(\d{4})", str(item.get("date") or "").strip())
+    clock = str(item.get("time") or "").strip()
+    if date and re.fullmatch(r"\d{2}:\d{2}:\d{2}", clock):
+        month, day, year = date.groups()
+        return f"{year}-{month}-{day}T{clock}", None
+    if str(item.get("date") or "").strip().lower() == "pre-init":
+        return None, "logged before the BMC clock was set"
+    return None, None
 
 
 class IpmiClient:
@@ -93,7 +108,11 @@ class IpmiClient:
             if not isinstance(item, dict):
                 continue
             message = " ".join(str(item.get(key) or "") for key in ("sensor", "event", "detail")).strip()
-            events.append({"id": item.get("id"), "ts": None, "severity": "unknown", "message": message[:512]})
+            ts, note = sel_time(item)
+            event = {"id": item.get("id"), "ts": ts, "severity": "unknown", "message": message[:512]}
+            if note:
+                event["time_note"] = note
+            events.append(event)
         return {"reachable": True, "protocol": "ipmi",
                 "power": {"state": power if power in ("on", "off") else "unknown", "source": "bmc"},
                 "firmwareVersion": info.get("firmware"), "sensors": sensors, "events": events}
