@@ -510,6 +510,16 @@ test("event pages deduplicate within a generation and retain late history across
   assert.equal(timeline("A", 5, pages).length, 0);
 });
 
+test("an untimed IPMI event keeps the reason it has no time", () => {
+  const rows = timeline("x9", 1, [{ target: "x9", generation: 1, events: [
+    { id: "e", ts: null, time_note: "logged before the BMC clock was set", message: "Voltage VBAT low" },
+    { id: "f", ts: "2026-11-02T14:05:31", message: "FAN1 lower critical" }] }]);
+  const untimed = rows.find(row => row.identity === "e");
+  assert.equal(untimed.time, null);
+  assert.equal(untimed.timeNote, "logged before the BMC clock was set");
+  assert.equal(rows.find(row => row.identity === "f").time, "2026-11-02T14:05:31");
+});
+
 test("firmware severity aliases and same-numbered entries from separate logs stay distinct", () => {
   const rows = timeline("lab", 1, [{ target: "lab", generation: 1, events: [
     { id: 1, log: "SEL", severity: "warn", message: "Fan low" },

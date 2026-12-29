@@ -74,7 +74,10 @@ screen text itself is not kept in the session.
 
 The hub makes **one proposal per outage**. If the reset is declined, expires
 or does not bring the server back, the hub does not propose again until the
-check passes once. To ask again sooner, an operator can
+check passes once. The hub keeps the open outage in `recovery.json`, so this
+holds across a restart. The exception is a proposal still waiting when the hub
+restarts: nobody decided it, so once the rule holds again the hub makes a new
+one. To ask again sooner, an operator can
 `POST /hub/api/agent/recovery/check {"server": "x9-lab"}`. This runs one fresh
 check and proposes again if the rule holds.
 

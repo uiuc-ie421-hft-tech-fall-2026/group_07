@@ -227,11 +227,14 @@ def parse_sdr_elist(text):
             sensors.append({"name": cells[0], "kind": UNIT_KIND.get(unit.lower(), "other"), "unit": unit,
                             "value": _number(match.group(1)), "status": status, **entity})
         elif reading.lower() in ("no reading", "disabled", ""):
-            # An absent fan or probe: guess its kind from the name so fan lists stay complete.
+            # An absent fan or probe: guess its kind from the name so fan lists stay complete. A blank
+            # reading the BMC calls "ok" is a sensor with a state but no number (the X9's CPU Temp), not an
+            # absent one, so it keeps the BMC's status.
             name = cells[0].lower()
             kind = "fan" if "fan" in name else "temperature" if "temp" in name else "other"
-            sensors.append({"name": cells[0], "kind": kind, "unit": None, "value": None, "status": "unavailable",
-                            **entity})
+            stateless_ok = reading == "" and status == "ok"
+            sensors.append({"name": cells[0], "kind": kind, "unit": None, "value": None,
+                            "status": "ok" if stateless_ok else "unavailable", **entity})
         else:
             sensors.append({"name": cells[0], "kind": "discrete", "unit": "discrete", "value": None,
                             "state": reading, "status": status, **entity})
@@ -589,7 +592,11 @@ class IpmiDriver:
                 "virtual_media": self.redfish is not None, "service_inventory": self.redfish is not None,
                 "clock_inventory": self.redfish is not None, "threshold_inventory": self.redfish is not None,
                 "storage_inventory": self.redfish is not None, "power_inventory": self.redfish is not None,
-                "identity_policy": self.redfish is not None, "post_codes": self.redfish is not None}
+                "identity_policy": self.redfish is not None, "post_codes": self.redfish is not None,
+                # KCS access is a standard IPMI channel read. SSDP is read over the standard
+                # Redfish NetworkProtocol surface only; no vendor web page is assumed.
+                "kcs_control": True,
+                "ssdp_state": self.redfish is not None}
 
     # IPMI failures after which the same read is worth trying over Redfish. A timeout is not in
     # FALLBACK_CONTROL: the command may still have reached the BMC.
@@ -776,6 +783,18 @@ class IpmiDriver:
             result["ipv6"] = parse_lan6_config(ipv6_text)
             result["sources"].append("ipmi-lan6-print")
         return result
+
+    def kcs_control(self):
+        """Read-only standard IPMI channel-access inventory for the KCS system interface."""
+        import kcs_ssdp_inventory
+        return kcs_ssdp_inventory.collect_kcs_ipmi(self.ipmi.raw)
+
+    def ssdp_state(self):
+        """Read-only SSDP inventory from the standard Redfish NetworkProtocol surface."""
+        import kcs_ssdp_inventory
+        if self.redfish is None:
+            raise IpmiError("IPMI has no standard SSDP inventory read", "unsupported")
+        return kcs_ssdp_inventory.collect_ssdp_redfish(self.redfish)
 
     def service_inventory(self):
         if self.redfish is None:

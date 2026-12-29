@@ -127,9 +127,16 @@ def append(store, records, transport, high_water=False):
             line = (json.dumps(row, separators=(",", ":")) + "\n").encode()
             if len(line) > 16384:
                 raise ValueError("normalized observation exceeds reader limit")
-            if os.write(fd, line) != len(line):
-                raise OSError("short snapshot store write")
-            os.fsync(fd)
+            size = os.fstat(fd).st_size
+            if size and os.pread(fd, 1, size - 1) != b"\n":
+                line = b"\n" + line  # leave a torn line on its own
+            try:
+                if os.write(fd, line) != len(line):
+                    raise OSError("short snapshot store write")
+                os.fsync(fd)
+            except OSError:
+                os.ftruncate(fd, size)  # the lock is held, so only our bytes are past size
+                raise
             receipts.setdefault(key, {})[transport] = dict(record)
             imported += 1
         return imported

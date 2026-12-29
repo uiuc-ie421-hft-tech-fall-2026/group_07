@@ -774,6 +774,172 @@ except ImportError:  # pragma: no cover - only when the gateway's test helpers a
 
 
 @unittest.skipIf(GatewayCase is None, "needs test_hub_gateway")
+class LostReplyTest(TunerCase):
+    """The POST that changes the policy gets no reply, over a real socket timeout."""
+
+    def lost_apply(self, delay_before=0.0, delay_after=0.0, unreadable=False, loosening=False):
+        self.feed.run(10, cpu=60)
+        self.feed.run(15, cpu=86)
+        self.tuner.set_mode(True, "root")
+        if loosening:       # from a CPU target of 60 back up to 70
+            self.feed.controller.set_policy(targets={"cpu": 60}, admin=True)
+            plan = self.tuner._propose(self.tuner._new_plan(
+                "tune", {"targets": {"cpu": 70}}, self.policy(), "alice", None, self.tuner.machine(),
+                reasons=[], warnings=[], loosens=True), "alice")
+        else:
+            plan = self.tuner.propose("alice")
+        controller = self.feed.controller
+        real = controller.set_policy
+        self.landed = threading.Event()
+        self.release = threading.Event()
+        self.addCleanup(self.release.set)
+
+        def slow(**kwargs):
+            if delay_before:
+                self.release.wait(10)
+            result = real(**kwargs)
+            self.landed.set()
+            if delay_after:
+                self.release.wait(10)
+            return result
+
+        controller.set_policy = slow
+        self.sidecar.timeout = 0.5
+        if unreadable:
+            request = self.sidecar.request
+
+            def broken(method, path, body=None):
+                if method == "GET" and path == "/thermal-policy" and self.landed.is_set():
+                    raise thermal_tuning.TuningError("the BMC sidecar (kvm-bmc) is not answering", 503)
+                return request(method, path, body)
+
+            self.sidecar.request = broken
+            self.restore_reads = lambda: setattr(self.sidecar, "request", request)
+        self.approve(plan)
+        self.sidecar.timeout = 15
+        return self.tuner.get(plan["id"])
+
+    def settle(self, cpu=60):
+        self.feed.run(25, cpu=cpu)
+        self.tuner.poll_once()
+
+    def alerts(self):
+        return (self.dir / "agent" / "alerts.jsonl").read_text()
+
+    def test_a_readback_that_matches_settles_as_usual(self):
+        plan = self.lost_apply(delay_after=1)
+        self.assertEqual(plan["state"], "settling")
+        self.assertNotIn("confirmed", plan["apply"])
+        self.assertEqual(plan["apply"]["targets"], {"cpu": 65})
+
+    def test_a_change_that_lands_late_is_still_checked(self):
+        plan = self.lost_apply(delay_before=1)
+        self.assertEqual((plan["state"], plan["apply"]["confirmed"]), ("settling", False))
+        self.assertIn("Outcome unknown", self.alerts())
+        with self.assertRaises(thermal_tuning.TuningError):     # an early Verify must not close it
+            self.tuner.verify(plan["id"], "alice")
+        self.release.set()
+        self.assertTrue(self.landed.wait(5))
+        self.settle()
+        got = self.tuner.get(plan["id"])
+        self.assertEqual((got["state"], got["apply"]["confirmed"]), ("verified", True))
+
+    def test_a_change_that_never_landed_ends_not_applied(self):
+        plan = self.lost_apply(delay_before=1)
+        self.settle()          # the sidecar still has not applied it
+        got = self.tuner.get(plan["id"])
+        self.assertEqual(got["state"], "apply_failed")
+        self.assertIn("never changed", got["detail"])
+
+    def test_a_loosening_change_with_an_unreadable_policy_keeps_its_revert(self):
+        got = self.lost_apply(delay_after=1, unreadable=True, loosening=True)
+        self.assertEqual((got["state"], got["apply"]["confirmed"]), ("settling", False))
+        self.restore_reads()
+        self.release.set()
+        self.settle(cpu=86)
+        self.assertEqual(self.tuner.get(got["id"])["state"], "reverted")
+        self.assertEqual(self.feed.controller.targets, {"cpu": 60})
+
+    def test_a_refusal_and_a_refused_connection_are_definite(self):
+        with self.assertRaises(thermal_tuning.TuningError) as caught:
+            thermal_tuning.Sidecar("http://127.0.0.1:1", timeout=2).request("POST", "/thermal-policy", {})
+        self.assertFalse(caught.exception.ambiguous)
+        with self.assertRaises(thermal_tuning.TuningError) as caught:
+            self.sidecar.request("POST", "/thermal-policy", {"targets": {"cpu": 999}, "admin": True})
+        self.assertFalse(caught.exception.ambiguous)
+
+
+class RestartWhileApplyingTest(TunerCase):
+    """The hub stops between sending the change and recording the reply."""
+
+    def interrupted(self, landed=True):
+        """A loosening plan (CPU target 60 back to 70), with the state file left as it was during the POST."""
+        self.feed.run(10, cpu=60)
+        self.tuner.set_mode(True, "root")
+        self.feed.controller.set_policy(targets={"cpu": 60}, admin=True)
+        plan = self.tuner._propose(self.tuner._new_plan(
+            "tune", {"targets": {"cpu": 70}}, self.policy(), "alice", None, self.tuner.machine(),
+            reasons=[], warnings=[], loosens=True), "alice")
+        request, saved = self.sidecar.request, {}
+
+        def dying(method, path, body=None):
+            if method != "POST":
+                return request(method, path, body)
+            saved["state"] = self.tuner.path.read_text()
+            if not landed:
+                raise thermal_tuning.TuningError("the BMC sidecar (kvm-bmc) is not answering", 503, ambiguous=True)
+            return request(method, path, body)
+
+        self.sidecar.request = dying
+        self.approve(plan)
+        self.tuner.path.write_text(saved["state"])
+        calls = []
+        self.sidecar.request = lambda *args, **kwargs: calls.append(args)
+        self.tuner = self.make()
+        self.assertEqual(calls, [], "loading the state reads and sends nothing")
+        self.sidecar.request = request
+        return plan["id"]
+
+    def settle(self, cpu):
+        self.feed.run(25, cpu=cpu)
+        self.tuner.poll_once()
+
+    def test_a_loosening_change_that_landed_is_checked_and_reverted(self):
+        plan_id = self.interrupted()
+        got = self.tuner.get(plan_id)
+        self.assertEqual(got["state"], "settling")
+        self.assertIs(got["apply"]["confirmed"], False)
+        self.assertEqual(self.policy()["targets"], {"cpu": 70})
+        self.settle(cpu=86)
+        self.assertEqual(self.tuner.get(plan_id)["state"], "reverted")
+        self.assertEqual(self.policy()["targets"], {"cpu": 60})
+
+    def test_a_change_that_landed_and_stayed_in_bounds_is_verified(self):
+        plan_id = self.interrupted()
+        self.settle(cpu=60)
+        got = self.tuner.get(plan_id)
+        self.assertEqual((got["state"], got["apply"]["confirmed"]), ("verified", True))
+
+    def test_a_change_that_never_landed_ends_not_applied_and_is_not_sent_again(self):
+        plan_id = self.interrupted(landed=False)
+        self.assertEqual(self.tuner.get(plan_id)["state"], "settling")
+        with self.assertRaises(thermal_tuning.TuningError):     # it could still land
+            self.tuner.verify(plan_id, "alice")
+        self.settle(cpu=86)
+        self.assertEqual(self.tuner.get(plan_id)["state"], "apply_failed")
+        self.assertEqual(self.policy()["targets"], {"cpu": 60})
+
+    def test_an_older_state_file_without_the_record_loads_as_not_applied(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        plan = self.tuner.propose("bob")
+        self.tuner._update(plan["id"], state="applying")
+        self.tuner = self.make()
+        self.assertEqual(self.tuner.get(plan["id"])["state"], "apply_failed")
+        self.assertEqual(self.tuner.poll_once(), [])
+
+
+@unittest.skipIf(GatewayCase is None, "needs test_hub_gateway")
 class ThermalApiTest(GatewayCase if GatewayCase else unittest.TestCase):
     """The /hub/api/thermal routes on a running kvm-hub, with a sidecar on loopback."""
 
