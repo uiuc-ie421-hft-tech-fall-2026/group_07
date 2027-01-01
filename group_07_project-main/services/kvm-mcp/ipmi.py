@@ -165,7 +165,17 @@ def _number(text):
     return int(value) if value.is_integer() and abs(value) < 1e9 else value
 
 
-SENSOR_STATUS = {"ok": "ok", "nc": "warning", "cr": "critical", "nr": "non-recoverable", "na": "unavailable"}
+# ipmitool's ns/na output means Get Sensor Reading produced no valid value; disabled and the
+# verbose unavailable spellings are vendor/tool variants of the same absence. Alarm states
+# (nc/cr/nr and their directional forms) describe valid readings and deliberately are not here:
+# an overheating sensor must never be dropped because it is in alarm.
+SENSOR_STATUS = {"ok": "ok",
+                 "nc": "warning", "lnc": "warning", "unc": "warning",
+                 "cr": "critical", "lcr": "critical", "ucr": "critical",
+                 "nr": "non-recoverable", "lnr": "non-recoverable", "unr": "non-recoverable",
+                 "ns": "unavailable", "na": "unavailable", "unavailable": "unavailable",
+                 "disabled": "unavailable", "no reading": "unavailable",
+                 "not available": "unavailable", "not readable": "unavailable"}
 UNIT_KIND = {"degrees c": "temperature", "rpm": "fan", "volts": "voltage", "watts": "power",
              "amps": "current", "percent": "percent", "discrete": "discrete"}
 
@@ -193,7 +203,8 @@ def parse_sensor_list(text):
                 sensor["status"] = "ok"
         else:
             sensor["value"] = _number(cells[1])
-            if sensor["value"] is None:
+            if sensor["status"] == "unavailable" or sensor["value"] is None:
+                sensor["value"] = None
                 sensor["status"] = "unavailable"
         if len(cells) >= 10 and unit.lower() != "discrete":
             names = ("lower_non_recoverable", "lower_critical", "lower_non_critical",
@@ -219,13 +230,12 @@ def parse_sdr_elist(text):
             # Entity ID.instance, e.g. 3.1 = processor 1, 11.2 = add-in card 2 (IPMI 2.0 table 43-13).
             entity = {"entity": cells[3], "entity_id": int(match_entity.group(1))}
         match = re.match(r"(-?\d+(?:\.\d+)?)\s+(.*)$", reading)
-        status = {"ok": "ok", "ns": "unavailable", "nc": "warning", "cr": "critical", "nr": "non-recoverable",
-                  "lnc": "warning", "unc": "warning", "lcr": "critical", "ucr": "critical",
-                  "lnr": "non-recoverable", "unr": "non-recoverable"}.get(cells[2].lower(), cells[2].lower())
+        status = SENSOR_STATUS.get(cells[2].lower(), cells[2].lower())
         if match:
             unit = match.group(2)
+            value = None if status == "unavailable" else _number(match.group(1))
             sensors.append({"name": cells[0], "kind": UNIT_KIND.get(unit.lower(), "other"), "unit": unit,
-                            "value": _number(match.group(1)), "status": status, **entity})
+                            "value": value, "status": status, **entity})
         elif reading.lower() in ("no reading", "disabled", ""):
             # An absent fan or probe: guess its kind from the name so fan lists stay complete. A blank
             # reading the BMC calls "ok" is a sensor with a state but no number (the X9's CPU Temp), not an

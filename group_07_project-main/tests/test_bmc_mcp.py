@@ -221,6 +221,38 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(sensors["FAN2"]["status"], "unavailable")
         self.assertEqual(sensors["PS1 Status"]["state"], "Presence detected")
 
+    def test_numeric_sensor_placeholders_with_no_reading_statuses_are_absent(self):
+        for status in ("ns", "na", "unavailable", "disabled"):
+            with self.subTest(status=status):
+                row = f"CPU Temp         | 39h | {status} |  3.1 | 0 degrees C\n"
+                sensor = ipmi.parse_sdr_elist(row)[0]
+                self.assertEqual(sensor["status"], "unavailable")
+                self.assertIsNone(sensor["value"])
+
+        for status in ("ns", "na", "unavailable", "disabled"):
+            with self.subTest(command="sensor", status=status):
+                row = (f"CPU Temp         | 0.000      | degrees C  | {status}    | "
+                       "na        | na        | na        | na        | na        | na\n")
+                sensor = ipmi.parse_sensor_list(row)[0]
+                self.assertEqual(sensor["status"], "unavailable")
+                self.assertIsNone(sensor["value"])
+
+    def test_numeric_sensor_values_with_alarm_statuses_are_real_readings(self):
+        for status, expected in (("cr", "critical"), ("nr", "non-recoverable"),
+                                 ("ucr", "critical"), ("unr", "non-recoverable"),
+                                 ("nc", "warning")):
+            with self.subTest(status=status):
+                row = f"CPU Temp         | 39h | {status} |  3.1 | 91 degrees C\n"
+                sensor = ipmi.parse_sdr_elist(row)[0]
+                self.assertEqual(sensor["status"], expected)
+                self.assertEqual(sensor["value"], 91)
+
+                row = (f"CPU Temp         | 91.000     | degrees C  | {status}    | "
+                       "0.000     | 0.000     | 0.000     | 83.000    | 88.000    | 88.000\n")
+                sensor = ipmi.parse_sensor_list(row)[0]
+                self.assertEqual(sensor["status"], expected)
+                self.assertEqual(sensor["value"], 91)
+
     def test_sdr_elist_blank_reading_keeps_the_bmc_status(self):
         # The X9 lists CPU Temp with status ok and no reading: it reports a state, not degrees.
         rows = ("CPU Temp         | 12h | ok  |  3.1 |\n"
