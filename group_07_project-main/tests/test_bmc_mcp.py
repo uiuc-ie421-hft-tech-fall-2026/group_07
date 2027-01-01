@@ -1472,6 +1472,21 @@ class ScreenTest(unittest.TestCase):
         with self.assertRaises(ipmi.IpmiError):
             sol.encode_input(["hyper"])
 
+    def test_line_start_tilde_escape_is_refused(self):
+        for keys, text in ((["enter"], "~."), (["enter"], "~B"), ([], "~."), ([], "~B")):
+            with self.subTest(keys=keys, text=text):
+                with self.assertRaises(ipmi.IpmiError) as caught:
+                    sol.encode_input(keys, text)
+                self.assertEqual(caught.exception.kind, "invalid")
+
+    def test_tilde_after_an_embedded_newline_is_refused(self):
+        with self.assertRaises(ipmi.IpmiError) as caught:
+            sol.encode_input(text="echo hi\n~.")
+        self.assertEqual(caught.exception.kind, "invalid")
+
+    def test_tilde_after_ordinary_text_is_allowed(self):
+        self.assertEqual(sol.encode_input(["enter"], "echo hi~."), [b"\r", b"echo hi~."])
+
 
 class SolSessionTest(unittest.TestCase):
     class Ipmitool:
@@ -1558,6 +1573,36 @@ class SolSessionTest(unittest.TestCase):
         self.assertTrue(result["truncated"])
         self.assertLessEqual(len(result["text"]), 64)
         kill.assert_called_once()
+        self.assertEqual(process.waits, 1)
+        self.assertEqual(tool.runs, [("sol", "deactivate")])
+
+    def test_partial_writes_are_resent_until_each_chunk_is_complete(self):
+        class Running:
+            pid = 44
+            waits = 0
+
+            def poll(self):
+                return None
+
+            def wait(self, timeout=None):
+                self.waits += 1
+                return 0
+
+        process = Running()
+        read_fd, write_fd = os.pipe()
+        os.write(write_fd, b"[SOL Session operational.]\n")
+        os.close(write_fd)
+        write_calls = []
+
+        def short_write(fd, data):
+            write_calls.append(bytes(data))
+            return 1 if data else 0
+
+        tool = self.Ipmitool()
+        with patch.object(sol.os, "write", side_effect=short_write), patch.object(sol.os, "killpg"):
+            sol.session(tool, keys=["enter"], text="abc", settle=0, seconds=0.01,
+                        spawn=lambda argv, env: (process, read_fd))
+        self.assertEqual(len(write_calls), len(b"\rabc"))
         self.assertEqual(process.waits, 1)
         self.assertEqual(tool.runs, [("sol", "deactivate")])
 
