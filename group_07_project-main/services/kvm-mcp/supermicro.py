@@ -335,7 +335,7 @@ class SupermicroDriver(IpmiDriver):
             if ipmi_error is not None:
                 raise ipmi_error
             kind = error.kind if isinstance(error, IpmiError) else "malformed_response"
-            result["source_errors"] = {"aten_web_config": kind}
+            result.setdefault("source_errors", {})["aten_web_config"] = kind
             return result
         import network_inventory
         return network_inventory.merge_network_inventory(result, web=web_config)
@@ -576,6 +576,8 @@ def bmp_to_png(data):
         raise ValueError("unreasonable BMP size")
     masks = None
     if compression == 3:  # BI_BITFIELDS
+        if len(data) < 66:
+            raise ValueError("incomplete BMP bitfields")
         masks = struct.unpack_from("<III", data, 54)  # right after a 40-byte header, or inside a V4/V5 one
     elif compression != 0:
         raise ValueError("compressed BMP is not supported")
@@ -583,6 +585,8 @@ def bmp_to_png(data):
     if bpp <= 8:
         colors = struct.unpack_from("<I", data, 46)[0] or (1 << bpp)
         start = 14 + header_size
+        if header_size < 40 or start + 4 * colors > len(data):
+            raise ValueError("incomplete BMP palette")
         palette = [(data[start + 4 * i + 2], data[start + 4 * i + 1], data[start + 4 * i])
                    for i in range(colors)]
     stride = ((width * bpp + 31) // 32) * 4
@@ -612,7 +616,10 @@ def bmp_to_png(data):
                 out += bytes((channel(value, masks[0]), channel(value, masks[1]), channel(value, masks[2])))
         elif bpp == 8:
             for x in range(width):
-                out += bytes(palette[data[base + x]])
+                index = data[base + x]
+                if index >= len(palette):
+                    raise ValueError("BMP pixel references missing palette entry")
+                out += bytes(palette[index])
         else:
             raise ValueError(f"{bpp}-bit BMP is not supported")
         rows.append(bytes(out))

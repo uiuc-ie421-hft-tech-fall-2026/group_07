@@ -15,6 +15,7 @@ import threading
 from urllib.parse import parse_qs, urlsplit
 import json
 import os
+import resource
 from pathlib import Path
 import select
 import subprocess
@@ -47,7 +48,9 @@ class AuthServer(UploadServer):
         self.log = tempfile.TemporaryFile(mode="w+b")
         self.process = subprocess.Popen(
             [str(SERVER_BINARY), str(root / "uploads")],
-            stdout=subprocess.PIPE, stderr=self.log, env=env, bufsize=0)
+            stdout=subprocess.PIPE, stderr=self.log, env=env, bufsize=0,
+            # Python ignores SIGXFSZ. Keep that, so a write past limit_file_size() fails like a full disk.
+            restore_signals=False)
         deadline = time.monotonic() + 5
         startup = []
         while time.monotonic() < deadline:
@@ -64,6 +67,11 @@ class AuthServer(UploadServer):
         errors = self.log.read().decode("utf-8", errors="replace")
         self.close()
         raise RuntimeError(f"Auth upload server failed: {startup!r} {errors}")
+
+    def limit_file_size(self, size):
+        """Fail the server's writes past `size` bytes of any file, or lift the limit with None."""
+        _, hard = resource.prlimit(self.process.pid, resource.RLIMIT_FSIZE)
+        resource.prlimit(self.process.pid, resource.RLIMIT_FSIZE, (hard if size is None else size, hard))
 
     def api(self, path, method="GET", body=None, cookie=None):
         headers = {}
@@ -243,6 +251,57 @@ class AuthUploadIntegrationTests(unittest.TestCase):
                 status_line = stream.readline()
             self.assertTrue(status_line.startswith(b"HTTP/1.1 401 "), status_line)
         self.assertTrue(wait_for(lambda: not list(self.directory.iterdir())))
+
+    def failed_login(self):
+        """An audited request that writes no other file."""
+        status, _, body = self.server.api(
+            "/api/auth/login", "POST", {"username": "operator", "password": "wrong"})
+        self.assertEqual(status, 401, body)
+
+    def activity(self, cookie, query=""):
+        status, _, body = self.server.api("/api/audit" + query, cookie=cookie)
+        self.assertEqual(status, 200, body)
+        return [event["result"] for event in json.loads(body)]
+
+    def test_failed_audit_write_leaves_the_log_as_it_was(self):
+        cookie = self.login()
+        log = self.root / "audit.jsonl"
+        before = log.read_bytes()
+        self.server.limit_file_size(len(before) + 60)
+        self.failed_login()
+        self.assertEqual(log.read_bytes(), before)
+        self.server.limit_file_size(None)
+        self.failed_login()
+        self.assertEqual(self.activity(cookie), ["denied", "ok"])
+        self.assertEqual([json.loads(line)["result"] for line in log.read_text().splitlines()],
+                         ["ok", "denied"])
+
+    def test_record_after_a_partial_line_starts_its_own_line(self):
+        cookie = self.login()
+        log = self.root / "audit.jsonl"
+        whole = log.read_bytes()
+        for name, left in (("cut short", b'{"ts":"2026-12-23T00:00:00Z","request_id":"91d8'),
+                           ("only the newline missing", whole.rstrip(b"\n")),
+                           ("zeros after a power cut", b"\0" * 64)):
+            with self.subTest(name):
+                log.write_bytes(whole + left)
+                self.failed_login()
+                kept, added = log.read_bytes().removeprefix(whole).split(b"\n", 1)
+                self.assertEqual(kept, left)
+                self.assertEqual(json.loads(added)["result"], "denied")
+                self.assertEqual(self.activity(cookie, "?limit=1"), ["denied"])
+
+    def test_activity_skips_damaged_lines(self):
+        cookie = self.login()
+        log = self.root / "audit.jsonl"
+        good = log.read_text().strip()
+        damaged = [good[:70], good[:70] + good, good + good, good + "x", "[1]", "null", "text",
+                   "\0" * 8 + good]
+        log.write_text("\n".join([good, *damaged, good, *damaged]) + "\n")
+        self.assertEqual(self.activity(cookie), ["ok", "ok"])
+        # Damaged lines do not use up the limit, and a filter that matches their text still skips them.
+        self.assertEqual(self.activity(cookie, "?limit=2"), ["ok", "ok"])
+        self.assertEqual(self.activity(cookie, "?action=login"), ["ok", "ok"])
 
     def test_argon2_login_rejects_wrong_password_without_session(self):
         status, _, body = self.server.api(

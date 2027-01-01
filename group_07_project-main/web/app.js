@@ -482,6 +482,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     window.__bmcVideoViewOnly = plan.viewOnly;
     document.dispatchEvent(new CustomEvent("bmc:source"));
     stopWhep();
+    stopCapture();
     document.body.classList.add("bmc-video-active");
     bmcFrame.hidden = false;
     if (connectionStatus) connectionStatus.innerText = bmcFrameServer ? `BMC console · ${bmcFrameServer}` : "BMC console";
@@ -550,6 +551,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
+  function captureAllowed() {
+    return !captureBlocked && !window.__bmcVideoSource && consoleVisible();
+  }
+
+  function stopCapture() {
+    // Stop at once: leaving pointer lock is reported later, and input would flow until then.
+    if (captureEnabled) disableCapture();
+    if (document.pointerLockElement === captureArea) document.exitPointerLock();
+  }
+
   // Capture video and the hub's keyboard and mouse stay off while they would reach a machine
   // other than the selected one.
   function applyCaptureAccess(plan = consolePlan()) {
@@ -557,11 +568,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     captureArea.classList.toggle("input-blocked", !!captureBlocked);
     if (captureBlocked) {
       stopWhep();
-      if (captureEnabled) {
-        // Stop at once: leaving pointer lock is reported later, and input would flow until then.
-        disableCapture();
-        if (document.pointerLockElement === captureArea) document.exitPointerLock();
-      }
+      stopCapture();
     }
     refreshCaptureStatus();
   }
@@ -715,6 +722,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     else {
       stopWhep();
       unloadBmcVideo();
+      stopCapture();
       renderStage();
     }
   });
@@ -1697,6 +1705,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   function renderCaptureStatus() {
     if (!captureStatus) return;
     captureStatus.classList.toggle("active", captureEnabled);
+    if (window.__bmcVideoSource) {
+      captureStatus.textContent = window.__bmcVideoViewOnly
+        ? `View only: keyboard and mouse do not reach ${bmcFrameServer || "this server"}`
+        : "Keyboard and mouse are handled by the BMC console";
+      return;
+    }
     if (captureBlocked) {
       // The reason names only a bmc-targets.ini name, which cannot hold markup.
       captureStatus.textContent = `Keyboard and mouse off: ${captureBlocked}`;
@@ -1711,8 +1725,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   function enableCapture() {
-    // A pointer lock asked for before the selection changed may still arrive: give it back.
-    if (captureBlocked) {
+    // A pointer lock asked for before the selection, video source, or view changed may still arrive: give it back.
+    if (!captureAllowed()) {
       if (document.pointerLockElement === captureArea) document.exitPointerLock();
       return;
     }
@@ -2002,8 +2016,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // === RESTORED OLD LOCKING MECHANISM (Mousedown instead of Click) ===
   captureArea.addEventListener("mousedown", (e) => {
-    // Not while the hub's keyboard and mouse would reach another machine than the one selected.
-    if (captureBlocked) { e.preventDefault(); return; }
+    // Not while input belongs to another machine, the BMC console, or a hidden view.
+    if (!captureAllowed()) { e.preventDefault(); return; }
     if (absolutePointer) {
       // No pointer lock: this click starts capture and is not passed to the target.
       if (!captureEnabled) {
