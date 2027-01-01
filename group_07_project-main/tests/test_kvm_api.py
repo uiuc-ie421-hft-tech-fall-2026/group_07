@@ -1813,11 +1813,23 @@ class StalledTargetTest(unittest.TestCase):
         for name in ("hidg0", "hidg1"):
             os.mkfifo(self.hid / name)
             reader = os.open(self.hid / name, os.O_RDONLY | os.O_NONBLOCK)
-            self.addCleanup(os.close, reader)
             fcntl.fcntl(reader, fcntl.F_SETPIPE_SZ, 4096)
             self.readers[name] = reader
+        self.addCleanup(self.close_readers)
         self.server = ServerFixture(extra_env={"KVM_TEST_HID_DIR": str(self.hid)}).start()
         self.addCleanup(self.server.stop)
+
+    def close_readers(self):
+        # Tests may close a reader (the host going away) and open another; the
+        # current value in the dict is what needs closing, and only once.
+        for name, fd in self.readers.items():
+            if fd < 0:
+                continue
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            self.readers[name] = -1
 
     def drain(self, name):
         data = b""
@@ -1894,6 +1906,68 @@ class StalledTargetTest(unittest.TestCase):
         self.drain("hidg0")
         typing.close()
         received("hidg0", bytes(8))
+
+    def keyboard_reaches(self, report):
+        data = b""
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and report not in data:
+            data += self.drain("hidg0")
+            time.sleep(0.02)
+        return data
+
+    def fill_keyboard_pipe(self):
+        filler = os.open(self.hid / "hidg0", os.O_WRONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, filler)
+        with self.assertRaises(BlockingIOError):
+            while True:
+                os.write(filler, b"\xff")
+
+    def test_report_dropped_in_a_stall_is_flushed_before_the_next_input(self):
+        # The release lost while the target is not polling is the newest complete
+        # state. Once the target reads again, the next input must not overtake it:
+        # it is written ahead of that input, or a key would stay held.
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        press_a = bytes([0, 0, 4, 0, 0, 0, 0, 0])
+        ws.send({"type": "keyboard", "modifiers": 0, "keys": [4]})
+        self.assertIn(press_a, self.keyboard_reaches(press_a))
+        self.fill_keyboard_pipe()
+        ws.send({"type": "keyboard", "modifiers": 0, "keys": []})  # the target does not take it
+        self.server.request("/api/files")  # the event loop has processed the release
+        time.sleep(0.1)
+        self.drain("hidg0")  # the target reads everything again
+        press_b = bytes([0, 0, 5, 0, 0, 0, 0, 0])
+        ws.send({"type": "keyboard", "modifiers": 0, "keys": [5]})
+        received = self.keyboard_reaches(press_b)
+        self.assertIn(bytes(8), received)  # the dropped release was not silently lost
+        self.assertLess(received.index(bytes(8)), received.index(press_b))
+
+    def test_hard_write_error_closes_the_endpoint_so_input_recovers(self):
+        # A gadget torn down under the endpoint (kvm-usb restarting) errors its
+        # writes; a FIFO whose reader is gone errors them the same way. The
+        # endpoint must be closed, or the reopen path never rebinds input.
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        press_a = bytes([0, 0, 4, 0, 0, 0, 0, 0])
+        ws.send({"type": "keyboard", "modifiers": 0, "keys": [4]})
+        self.assertIn(press_a, self.keyboard_reaches(press_a))
+
+        os.close(self.readers["hidg0"])  # the host goes away: writes now error hard
+        self.readers["hidg0"] = -1
+        ws.send({"type": "keyboard", "modifiers": 0, "keys": [5]})
+        self.server.request("/api/files")
+        time.sleep(0.1)
+
+        # The dead endpoint is closed, so the transport reports it lost rather
+        # than held open. Once the device node can serve again, input rebinds.
+        _, _, body = self.server.request("/api/agent/observation")
+        transport = json.loads(body)["input"]["evidence"]["local_transport"]
+        self.assertFalse(transport["keyboard_open"])
+
+        self.readers["hidg0"] = os.open(self.hid / "hidg0", os.O_RDONLY | os.O_NONBLOCK)
+        press_c = bytes([0, 0, 6, 0, 0, 0, 0, 0])
+        ws.send({"type": "keyboard", "modifiers": 0, "keys": [6]})
+        self.assertIn(press_c, self.keyboard_reaches(press_c))
 
 
 class InputEmulatorLinkTest(unittest.TestCase):
