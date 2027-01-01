@@ -18,6 +18,9 @@ object (the BMC applies it at the next reset). The hub's BIOS optimizer (service
 bios_optimize.py) calls it only for a plan a person approved.
 """
 
+import hashlib
+import hmac
+import json
 import re
 
 from ipmi import IpmiError
@@ -233,6 +236,108 @@ def validate_record(settings):
 
 # --- Redfish ---------------------------------------------------------------------------
 
+REDACTED = "<redacted>"
+# BIOS attribute naming is vendor-specific and inconsistent, so the boundary is deliberately
+# conservative: a harmless serial-like setting may be hidden, but a credential-like one must not leak.
+SENSITIVE_KEY_RE = re.compile(
+    r"password|passwd|pwd|secret|token|credential|private|api[-_.]?key|auth|community|license|"
+    r"certificate|ssh|encrypt|serial(?:[-_. ]?(?:number|num|no|id))?(?=$|[-_. ])|uuid|guid|"
+    r"mac[-_.]?address|asset|key", re.I)
+PRIVATE_MATERIAL_RE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\$2[aby]\$|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.|"
+    r"^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$|^[0-9A-Fa-f]{32,}$")
+BASE64ISH_RE = re.compile(r"^[A-Za-z0-9+/]{40,}={0,2}$")
+
+
+def sensitive_attribute(name, value):
+    """Whether a raw BIOS attribute looks secret or identifying enough to keep out of snapshots."""
+    if SENSITIVE_KEY_RE.search(str(name)):
+        return True
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    if PRIVATE_MATERIAL_RE.search(text):
+        return True
+    # Long mixed-alphabet opaque strings are often tokens or encoded keys. Ordinary enum values are
+    # far shorter, while erring toward hiding an opaque inventory string is the safe direction here.
+    return bool(BASE64ISH_RE.fullmatch(text) and any(c.islower() for c in text)
+                and any(c.isupper() for c in text) and any(c.isdigit() for c in text))
+
+
+def redact_attributes(attributes):
+    """A copy of a raw attribute map with sensitive-looking values replaced by REDACTED."""
+    return {key: REDACTED if sensitive_attribute(key, value) else value
+            for key, value in (attributes or {}).items()}
+
+
+def redact_resolutions(found):
+    """A presentation copy of redfish_current with sensitive-looking raw/canonical values hidden."""
+    presented = json.loads(json.dumps(found or {}, default=str))
+    for logical, resolution in presented.items():
+        attribute = resolution.get("attribute") or logical
+        fields = ("value", "raw", "pending", "pending_raw")
+        if any(sensitive_attribute(attribute, resolution.get(field)) for field in fields):
+            for field in fields:
+                if field in resolution:
+                    resolution[field] = REDACTED
+    return presented
+
+
+def redact_plan_item(item):
+    """Redact sensitive raw presentation fields of one compare_targets item in place.
+
+    Canonical catalog values remain useful and are not secret by construction; raw BMC values,
+    pending values and inferred write payloads are the fields that may carry opaque machine data.
+    """
+    fields = ("raw", "pending", "pending_raw", "raw_target")
+    attribute = item.get("attribute") or item.get("id")
+    if item.get("sensitive_write_refused") or any(sensitive_attribute(attribute, item.get(field))
+                                                  for field in fields):
+        for field in fields:
+            if field in item:
+                item[field] = REDACTED
+    return item
+
+
+def redact_plan_change(change):
+    """Redact sensitive raw endpoints of one stored plan change in place."""
+    fields = ("raw_from", "raw_to")
+    attribute = change.get("attribute") or change.get("id")
+    if any(sensitive_attribute(attribute, change.get(field)) for field in fields):
+        for field in fields:
+            if field in change:
+                change[field] = REDACTED
+    return change
+
+
+def sensitive_catalog_write(item, raw_target):
+    """Whether writing this catalog item would use or overwrite sensitive-looking BIOS data."""
+    attribute = item.get("attribute")
+    if not attribute:
+        return False
+    return any(sensitive_attribute(attribute, value)
+               for value in (item.get("raw"), item.get("pending_raw"), raw_target))
+
+
+def attribute_fingerprints(attributes, key):
+    """Keyed equality fingerprints for redacted values, without persisting the values themselves.
+
+    The key is local to the optimizer process. The fingerprint exists only to detect drift in a
+    redacted attribute; it is not a reversible representation and is never needed by the UI.
+    """
+    if not key:
+        return {}
+    if isinstance(key, str):
+        key = key.encode()
+    result = {}
+    for name, value in (attributes or {}).items():
+        if sensitive_attribute(name, value):
+            encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()
+            result[name] = hmac.new(key, b"bios-attribute\0" + str(name).encode() + b"\0" + encoded,
+                                    hashlib.sha256).hexdigest()[:32]
+    return result
+
+
 def _norm(value):
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -276,6 +381,8 @@ def read_redfish(client, registry=True):
     bios_path = _link(system.get("Bios"))
     if not bios_path:
         raise IpmiError("this BMC's Redfish system has no Bios resource", "unsupported")
+    # The base BIOS resource and its settings resource are separate Redfish GETs. A settings
+    # If-Match protects the write boundary for the latter; it cannot make the two reads atomic.
     bios = client.get(bios_path)
     attributes = bios.get("Attributes")
     if not isinstance(attributes, dict):
@@ -284,9 +391,16 @@ def read_redfish(client, registry=True):
     settings_path = _link(settings.get("SettingsObject"))
     apply_times = [t for t in settings.get("SupportedApplyTimes") or [] if isinstance(t, str)]
     pending = {}
+    settings_etag = None
     if settings_path:
         try:
-            future = client.get(settings_path).get("Attributes")
+            if hasattr(client, "get_with_headers"):
+                future_resource, response_headers = client.get_with_headers(settings_path)
+            else:  # small test doubles that model only the older client surface
+                future_resource, response_headers = client.get(settings_path), {}
+            future = future_resource.get("Attributes")
+            tag = response_headers.get("etag") or future_resource.get("@odata.etag")
+            settings_etag = tag if isinstance(tag, str) and tag else None
         except IpmiError as error:
             if error.kind != "unsupported":
                 raise
@@ -295,7 +409,7 @@ def read_redfish(client, registry=True):
             pending = {key: value for key, value in future.items() if attributes.get(key) != value}
     entries = attribute_registry(client, bios.get("AttributeRegistry")) if registry else None
     return {"system": _link(system), "bios_path": bios_path, "settings_path": settings_path,
-            "apply_times": apply_times, "bios_version": system.get("BiosVersion"),
+            "settings_etag": settings_etag, "apply_times": apply_times, "bios_version": system.get("BiosVersion"),
             "attribute_registry": bios.get("AttributeRegistry"), "registry_entries": entries,
             "attributes": attributes, "pending": pending}
 
@@ -413,18 +527,23 @@ def redfish_current(info):
     return found
 
 
-def apply_redfish(client, settings_path, changes, apply_times=()):
+def apply_redfish(client, settings_path, changes, apply_times=(), if_match=None):
     """PATCH the BIOS settings object with {attribute: raw value}; the BMC applies it at the next
-    reset. Returns what the BMC now holds as pending for those attributes."""
+    reset. The PATCH is anchored with the settings-resource ETag that was reviewed and re-read; without
+    one there is no safe compare-and-set boundary, so the write is refused. Returns what the BMC now
+    holds as pending for those attributes."""
     if not settings_path:
         raise IpmiError("this BMC's Bios resource names no settings object (@Redfish.Settings); it cannot take "
                         "BIOS changes over Redfish", "unsupported")
     if not isinstance(changes, dict) or not changes:
         raise IpmiError("nothing to change", "invalid")
+    if not isinstance(if_match, str) or not if_match:
+        raise IpmiError("the BMC's BIOS settings resource exposed no ETag to anchor the approved write; "
+                        "refusing an unconditional write", "conflict")
     body = {"Attributes": changes}
     if "OnReset" in apply_times:
         body["@Redfish.SettingsApplyTime"] = {"ApplyTime": "OnReset"}
-    client.patch(settings_path, body)
+    client.patch(settings_path, body, if_match=if_match)
     try:
         future = client.get(settings_path).get("Attributes")
     except IpmiError:
@@ -482,6 +601,12 @@ def redfish_changes(items, info):
     changes, notes = {}, []
     registry = info.get("registry_entries") or {}
     for item in items:
+        sensitive_resolution = bool(item.get("attribute")) and any(
+            sensitive_attribute(item["attribute"], item.get(field)) for field in ("raw", "pending_raw"))
+        if sensitive_resolution:
+            # Even when this item does not need a change, surface the unsafe catalog resolution;
+            # when it does need one, the write is omitted below.
+            item["sensitive_write_refused"] = True
         if item["status"] != "change":
             continue
         spec = SETTINGS[item["id"]]
@@ -489,6 +614,14 @@ def redfish_changes(items, info):
         if raw is None:
             item["status"] = "unknown"
             notes.append(f"{item['label']}: {how}; left out")
+            continue
+        if sensitive_catalog_write(item, raw):
+            # This optimizer is for performance/boot settings. A catalog match whose name, current
+            # value or pending value looks credential-like is treated as a dangerous resolution, not
+            # as a secret payload to persist or overwrite.
+            item["status"] = "unknown"
+            item["sensitive_write_refused"] = True
+            notes.append(f"{item['label']}: the resolved BIOS attribute looks sensitive; left out")
             continue
         item["raw_target"] = raw
         item["raw_source"] = how
@@ -620,9 +753,10 @@ def redfish_settings(driver, server, raw=False):
     info = read_redfish(client)
     result = {"server": server, "source": "redfish", "bios_version": info.get("bios_version"),
               "attribute_registry": info.get("attribute_registry"), "registry": info.get("registry_entries") is not None,
-              "pending": info.get("pending"), "settings": redfish_current(info)}
+              "pending": redact_attributes(info.get("pending")), "settings": redact_resolutions(redfish_current(info))}
     if raw:
-        result["attributes"] = dict(list(info["attributes"].items())[:400])
+        result["attributes"] = dict(list(redact_attributes(info["attributes"]).items())[:400])
+        result["redacted"] = any(value == REDACTED for value in result["attributes"].values())
     return result
 
 

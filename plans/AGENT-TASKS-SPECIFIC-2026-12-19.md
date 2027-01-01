@@ -619,6 +619,7 @@
   - **Write up** — Digests, package delta and untested kernel modules.
   - **Offline result / Blocker · 2026-12-19** — [Issue #55](https://github.com/ShadoHax/ie421fa26/issues/55) (`f094976`) merged the split workflow and builder isolation checks (`make test-rescue`: 108/108 + 13/13 on `1aeed44`). Left unchecked on that date: hosted GitHub Actions Alpine staging jobs are blocked by the repository billing/spending limit ([R01](REMOTE-ACCEPTANCE-2026-12-19.md#r01)).
   - **Result · 2026-12-20, recorded 2026-12-23** — [run 50658740521](https://github.com/uiuc-ie421-hft-tech-fall-2026/group_07/actions/runs/50658740521) at `6ff54be` (in `main`): both Alpine staging jobs passed, each with 112 tests and no skips. NFS: 65 manifest entries, `meta.json` sha256 `cd49e8aafb580093b0b25e5332e45ebbdc5720121120e243e8faa40b86a21973`, `packages.json` sha256 `352444d11c9c7d1c203bf46fdfbc307512e6e2cce544c98682788378376a35e5`. iSCSI: 71 entries, `meta.json` sha256 `edfd9c553e9c52ead87c6feb0e7558e8177aa068bf55841cee4d6c86ed63bf65`, `packages.json` sha256 `5d51462552b86b974c53a63d7afe07b72a9bb6704bad3bbe2b56e91ad26b3e6e`. The opt-in offline root includes `iscsistart` and the default excludes it; it adds `kmod-libs`, `open-iscsi`, `open-iscsi-libs`, `open-iscsi-openrc`, `open-isns-lib` and `zstd-libs` (64 to 70 installed packages). A missing initiator is covered by `test_another_package_cache_cannot_supply_the_missing_initiator`, which passed in both jobs. Untested: loading `iscsi_tcp` and its dependencies in the rescue kernel; no image was booted. `rescue-work` and its tests changed after `6ff54be` and hosted CI has not built those changes; `make test-rescue` passed locally on `1123329` (112 + 24). Kept unchecked until the current files pass a hosted run and the default image is confirmed to boot.
+  - **Hosted progress · 2027-01-01** — [run 53148386374](https://github.com/uiuc-ie421-hft-tech-fall-2026/group_07/actions/runs/53148386374) (workflow_dispatch) at `6202e7c3` in `main`: both Alpine staging jobs passed on the current files, 112/112 tests each, iscsi offline root at 70 packages. This clears the hosted-run part of the gate; the card stays unchecked only for the default-image boot confirmation.
 
 <a id="disk02"></a>
 
@@ -1622,7 +1623,7 @@
 
 <a id="adm01"></a>
 
-- [ ] **ADM01 · Define a common change-review contract** · P2 · After [PAR10](#par10), [AG06](#ag06)
+- [x] **ADM01 · Define a common change-review contract** · P2 · After [PAR10](#par10), [AG06](#ag06)
   - **Open** — [`../plans/API-CATALOG.md`](API-CATALOG.md) · [`services/kvm-hub/agent.py`](../group_07_project-main/services/kvm-hub/agent.py) → `call_digest` · [`tests/test_hosted_agent_approvals.py`](../group_07_project-main/tests/test_hosted_agent_approvals.py) → `DecisionApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#adm01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hosted_agent_approvals.DecisionApiTest`
   - **Implement** — Draft typed per-operation schemas in `../plans/API-CATALOG.md` with before/after, target identity, actor, capability, upstream revision, expiry, exact confirmation, audit and explicit recovery path. Add offline validators in a new hub module. No universal passthrough.
@@ -1630,10 +1631,11 @@
   - **Check the result** — Change one field after review and try the old confirmation, another actor and an expired approval. All must be non-executable. A lost acknowledgement leaves an unresolved record. A successful fixture produces a preview only.
   - **Verify** — Reject unspecified arguments, stale state, missing recovery, wrong principal, expired/replayed approval and ambiguous timeout. Do not dispatch on any failed check.
   - **Write up** — Review envelope, decision matrix and candidate driver boundaries.
+  - **Offline result · 2027-01-01** — [Issue #233](https://github.com/ShadoHax/ie421fa26/issues/233) / PR uiuc-ie421-hft-tech-fall-2026/group_07#28 adds `services/kvm-hub/change_review.py` and `tests/test_change_review.py`. Typed per-operation envelopes bind before/after state, target identity, actor capability, upstream revision, expiry and an explicit recovery path; confirmations bind the exact envelope digest, so post-review edits, actor switches, expiry, replay and ambiguous timeouts all fail validation, and the module supplies no execution transport. 26 focused tests pass in the merged tree (`test_change_review`); no dispatch path exists. Offline fixtures only; no live BMC write or hardware verification is claimed.
 
 <a id="adm02"></a>
 
-- [ ] **ADM02 · Plan BMC account lifecycle changes** · P2 · After [ADM01](#adm01), [PAR08](#par08)
+- [x] **ADM02 · Plan BMC account lifecycle changes** · P2 · After [ADM01](#adm01), [PAR08](#par08)
   - **Open** — [`services/kvm-mcp/ipmi.py`](../group_07_project-main/services/kvm-mcp/ipmi.py) → `parse_user_list` · [`services/kvm-mcp/server.py`](../group_07_project-main/services/kvm-mcp/server.py) → `tool_get_bmc_users` · [Short card](AGENT-TASKS-2026-12-19.md#adm02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_mcp.ParserTest`
   - **Implement** — Model create, privilege change, disable and delete separately under `services/kvm-mcp/`. Reconcile generation-specific privilege names and protected slots. Require verified alternate access, protect the last admin and keep values outside audit and history.
@@ -1641,10 +1643,11 @@
   - **Check the result** — Preview disabling the last administrator, a reserved slot and the current operator with no alternate access. Each must be refused. A readback disagreement after a simulated accepted step remains unresolved and must not remove another account.
   - **Verify** — Use fictional accounts. Test duplicate, reserved slot, self-lockout, temporary account disable, failed readback and partial rollback. No real account changes.
   - **Write up** — Lifecycle state table and missing firmware support.
+  - **Offline result · 2027-01-01** — [Issue #278](https://github.com/ShadoHax/ie421fa26/issues/278) / PR uiuc-ie421-hft-tech-fall-2026/group_07#38 adds `services/kvm-mcp/account_lifecycle.py` and `tests/test_account_lifecycle.py`. Create, privilege change, enable, disable and delete are separate typed transitions over fictional slots; access-losing transitions require a verified alternate path and can never remove the last enabled administrator, a protected slot or the actor’s own last path, and a disagreeing readback leaves the model unresolved and refusing further account removal. 20 focused tests pass in the merged tree (`test_account_lifecycle`). Offline fixtures only; no real account change or hardware verification is claimed.
 
 <a id="adm03"></a>
 
-- [ ] **ADM03 · Plan address and interface changes** · P2 · After [ADM01](#adm01), [PAR03](#par03)
+- [x] **ADM03 · Plan address and interface changes** · P2 · After [ADM01](#adm01), [PAR03](#par03)
   - **Open** — [`services/kvm-mcp/ipmi.py`](../group_07_project-main/services/kvm-mcp/ipmi.py) → `parse_lan_config` · [`services/kvm-mcp/targets.py`](../group_07_project-main/services/kvm-mcp/targets.py) → `control_endpoint` · [Short card](AGENT-TASKS-2026-12-19.md#adm03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_mcp.TargetsTest`
   - **Implement** — Build a dry-run diff for static/DHCP, VLAN, DNS, hostname, IPv6 and interface mode. One operation type per follow-up. Require recovery contact, alternative path and pre-change backup. No live routing changes.
@@ -1652,6 +1655,7 @@
   - **Check the result** — Simulate a new endpoint returning the wrong board, no endpoint at all and the intended board with unchanged settings. Require distinct unresolved outcomes. No simulated retry or rollback may act on an unconfirmed machine.
   - **Verify** — Simulate lost access after commit, unchanged reachability, unavailable rollback and an unexpected peer at the new endpoint. Stop rather than retry on uncertain identity.
   - **Write up** — Recovery worksheet and allowed transitions.
+  - **Offline result · 2027-01-01** — [Issue #281](https://github.com/ShadoHax/ie421fa26/issues/281) / PR uiuc-ie421-hft-tech-fall-2026/group_07#101 adds `services/kvm-mcp/network_change_plan.py` and `tests/test_network_change_plan.py`. One dry-run diff at a time models address source, VLAN, DNS, hostname, IPv6 and interface mode with a required recovery route and bounded observation window; after a simulated commit the readback separates no_endpoint, wrong_board and settings_diverged, and neither retry nor rollback may act while endpoint identity is unconfirmed. 12 focused tests pass in the merged tree (`test_network_change_plan`). Offline fixtures only; no live routing change or hardware verification is claimed.
 
 <a id="adm04"></a>
 
