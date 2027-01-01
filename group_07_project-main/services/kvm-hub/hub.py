@@ -1160,9 +1160,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def console_api(self, method, path):
         try:
-            # A revoked operator session must not outlive sign-out in the fleet cache.
-            fresh = path.endswith(("/serial", "/power", "/identify")) or path in ("agent/decide", "agent/grants") \
-                    or (method == "POST" and path.endswith(("/boot-device", "/fan-mode", "/fan-duty")))
+            # A revoked operator session must not outlive sign-out in the fleet cache. Reads may use
+            # the brief cache, but any mutation must ask the console now: an enumerated list cannot
+            # cover every dangerous path — one replayed POST to tokens inside the window mints a
+            # bearer token that outlives the session entirely. The fresh check is a loopback call
+            # to kvm-web, so the per-write cost is small next to the action itself.
+            fresh = method not in ("GET", "HEAD") or path.endswith(("/serial", "/power", "/identify")) \
+                    or path in ("agent/decide", "agent/grants")
             user = self.service.console_user(self.headers.get("Cookie", ""), fresh=fresh)
         except ConsoleUnavailable:
             return self.send_json(503, {"error": "the console's sign-in service is not answering; try again shortly"},

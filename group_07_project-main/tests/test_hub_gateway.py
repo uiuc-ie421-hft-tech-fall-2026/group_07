@@ -2319,6 +2319,33 @@ class HubApiTest(GatewayCase):
         status, _ = self.mcp(created["token"], {"jsonrpc": "2.0", "id": 2, "method": "ping"})
         self.assertEqual(status, 401)
 
+    def test_revoked_session_cannot_mint_a_token_inside_the_cache_window(self):
+        """Sign-out must end write access at once: the brief session cache exists for reads, and a
+        mutation replayed inside it — above all token minting, which outlives the session itself —
+        must ask the console again."""
+        status, _ = self.json_request("GET", "/hub/api/tokens", headers=self.ADMIN)
+        self.assertEqual(status, 200)
+        saved = dict(FakeConsole.USERS)
+        self.addCleanup(FakeConsole.USERS.update, saved)
+        del FakeConsole.USERS["session=admin"]  # the admin signed out; kvm-web no longer knows the cookie
+        status, body = self.json_request("POST", "/hub/api/tokens", {"name": "backdoor", "access": "full"},
+                                         self.ADMIN)
+        self.assertEqual((status, body), (401, {"error": "sign in to the console first"}))
+        self.assertEqual([t["name"] for t in self.service.tokens.list()], [])
+
+    def test_revoked_session_cannot_post_other_mutations_inside_the_cache_window(self):
+        """The freshness rule is method-wide, not a list of dangerous paths: any mutation replays the
+        revocation question, so an unenumerated endpoint added later cannot quietly reopen the gap."""
+        status, _ = self.json_request("GET", "/hub/api/network", headers=self.OPERATOR)
+        self.assertEqual(status, 200)
+        saved = dict(FakeConsole.USERS)
+        self.addCleanup(FakeConsole.USERS.update, saved)
+        del FakeConsole.USERS["session=op"]
+        status, _ = self.json_request("PUT", "/hub/api/racks", {"version": 0, "rows": []}, self.OPERATOR)
+        self.assertEqual(status, 401)
+        status, _ = self.json_request("GET", "/hub/api/network", headers=self.OPERATOR)
+        self.assertEqual(status, 401)
+
     def test_network_status(self):
         status, report = self.json_request("GET", "/hub/api/network", headers=self.OPERATOR)
         self.assertEqual(status, 200)
