@@ -159,13 +159,13 @@ test-thermal-tuning:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_thermal_tuning test_thermal_experiment
 
 test-bmc-mcp:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp test_bmc_fallbacks test_bmc_vmedia test_x10_aten_web
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp test_bmc_fallbacks test_bmc_vmedia test_x10_aten_web test_kcs_ssdp_inventory
 
 test-bmc-video:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_video
 
 test-hub-gateway:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_serial_api test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings test_fan_labels test_delegation_policy test_delegation_store test_delegation_queue test_delegation_reservations test_node_metrics
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_serial_api test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings test_fan_labels test_delegation_policy test_delegation_store test_delegation_queue test_delegation_reservations test_node_metrics test_telemetry_history
 
 # Role/route coverage: the static matrix diff and its negative controls are platform-independent;
 # the runtime probes reuse the hub gateway fixture and need the test binary for kvm-web.
@@ -323,7 +323,7 @@ test-bios-optimize:
 .PHONY: test-experiment
 test: test-experiment
 test-experiment: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment test_experiment_orchestrator test_experiment_report_api test_experiment_variance
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment test_experiment_orchestrator test_experiment_report_api test_experiment_variance test_analyze_experiment_variance
 
 # Uplink failover (S5) and NET02 role separation: rules with fake commands plus, as root,
 # real traffic between disposable network namespaces.

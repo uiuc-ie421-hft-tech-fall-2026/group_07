@@ -350,6 +350,39 @@ test("the boot editor applies once with the reviewed echo and readback compariso
   assert.match(text(page.mountPoint), /Readback matches/);
 });
 
+test("a sent but unconfirmed boot override is never reported as matching or failed", async () => {
+  const page = bootPage();
+  bootPage.reply = { status: 200, body: { unconfirmed: true, readback: { error: "the BMC timed out" } } };
+  page.controller.select("x9-lab");
+  await settleDom();
+  const form = (function find(node) {
+    if (node.className === "server-info-boot-edit") return node;
+    for (const child of node.children) { const hit = find(child); if (hit) return hit; }
+    return null;
+  })(page.mountPoint);
+  form.children[0].children[0].value = "cdrom";
+  form.children.find((child) => child.tag === "button").listeners.click();
+  await settleDom();
+  await settleDom();
+  assert.match(text(page.mountPoint), /Sent, but unconfirmed: the readback failed \(the BMC timed out\)/);
+  assert.doesNotMatch(text(page.mountPoint), /Readback matches|change failed/);
+});
+
+test("a sent but unconfirmed fan write says so instead of applied", async () => {
+  const page = fanPage();
+  fanPage.reply = { status: 200, body: { unconfirmed: true, readback: { error: "the BMC timed out" } } };
+  page.controller.select("x9-lab");
+  await settleDom();
+  const form = findForm(page.mountPoint, "server-info-fan-edit");
+  form.children[0].children[0].value = "full";
+  form.children.find((child) => child.tag === "button").listeners.click();
+  await settleDom();
+  await settleDom();
+  assert.equal(page.posts.length, 1);
+  assert.match(text(page.mountPoint), /Sent, but unconfirmed: the readback failed \(the BMC timed out\)/);
+  assert.doesNotMatch(text(page.mountPoint), /Applied;|change failed/);
+});
+
 test("a declined confirmation sends nothing; viewers never see the form", async () => {
   const page = bootPage();
   page.root.answer = false;
@@ -393,6 +426,119 @@ test("readback mismatches are displayed, never hidden", () => {
   assert.match(readbackNote({ device: "cdrom", persistent: false, efi: true }, { device: "pxe", persistent: false, efi: true }), /MISMATCH.*device/);
   assert.equal(readbackNote({ device: "cdrom", persistent: false, efi: true }, { device: "cdrom", persistent: false, efi: true }),
     "Readback matches the requested override.");
+  const requested = { device: "cdrom", persistent: false, efi: true };
+  for (const readback of [undefined, null, {}, { device: "cdrom" }]) {
+    assert.match(readbackNote(requested, readback), /^Sent, but unconfirmed/);
+  }
   assert.deepEqual(reviewedFrom({ device: "pxe", persistent: false, efi: true, valid: true, extra: "dropped" }),
     { device: "pxe", persistent: false, efi: true, valid: true });
 });
+
+// Writes are slow (IPMI): their replies and results must stay with the server written to.
+const WRITES = {
+  boot: {
+    form: "server-info-boot-edit",
+    ok: { status: 200, body: { readback: { device: "cdrom", persistent: false, efi: true } } },
+    okText: /Readback matches the requested override/,
+    button: (form) => form.children.find((child) => child.tag === "button"),
+    fill: (form) => { form.children[0].children[0].value = "cdrom"; },
+  },
+  fan: {
+    form: "server-info-fan-edit",
+    ok: { status: 200, body: { readback: { mode: "full" } } },
+    okText: /Applied; mode reads back as full/,
+    button: (form) => form.children.filter((child) => child.tag === "button")[0],
+    fill: (form) => { form.children[0].children[0].value = "full"; },
+  },
+};
+
+function writePage(kind) {
+  const write = WRITES[kind];
+  const mountPoint = element("div");
+  const document = documentDouble({ "server-info-panel": mountPoint });
+  const posts = [];
+  const reads = [];
+  const controller = createController({ fetchJson: async (path, options) => {
+    if (options && options.method === "POST") {
+      return new Promise((resolve) => posts.push({ path, resolve }));
+    }
+    reads.push(path);
+    if (path.includes("boot-device")) return { status: 200, body: { device: "pxe", persistent: false, efi: true } };
+    if (path.includes("fan-status")) {
+      return { status: 200, body: { mode: "standard", modes: ["standard", "full"], zones: [{ zone: 0, percent: 40 }],
+        writes: { mode: { eligible: true, reasons: [] }, duty: { eligible: true, reasons: [] } } } };
+    }
+    return { status: 200, body: {} };
+  } });
+  const target = { host: "192.0.2.10", endpoint: { ipmi_port: 623 } };
+  const root = { kvmCanControl: true, kvmFleetServers: { "server-a": target, "server-b": target }, confirm: () => true };
+  mount(document, mountPoint, controller, { root });
+  const form = () => findForm(mountPoint, write.form);
+  async function focus(server) { controller.select(server); await settleDom(); }
+  async function submit() {
+    write.fill(form());
+    write.button(form()).listeners.click();
+    await settleDom();
+  }
+  async function reply(index, value) { posts[index].resolve(value); await settleDom(); await settleDom(); }
+  return { write, mountPoint, controller, posts, reads, form, focus, submit, reply,
+    button: () => write.button(form()), shown: () => text(mountPoint) };
+}
+
+for (const kind of Object.keys(WRITES)) {
+  const replies = [
+    ["success", WRITES[kind].ok, WRITES[kind].okText],
+    ["failure", { status: 502, body: null }, /change failed \(502\)/],
+    ["409", { status: 409, body: { error: "state changed; review it again" } }, /state changed; review it again/],
+  ];
+  for (const [name, value, message] of replies) {
+    test(`a late ${kind} ${name} for server A neither moves the panel nor shows under B`, async () => {
+      const page = writePage(kind);
+      await page.focus("server-a");
+      await page.submit();
+      await page.focus("server-b");
+      const reads = page.reads.length;
+      await page.reply(0, value);
+      assert.equal(page.controller.state.server, "server-b");
+      assert.equal(page.reads.length, reads, "no re-read for a server that is no longer focused");
+      assert.doesNotMatch(page.shown(), message);
+      await page.focus("server-a");
+      assert.ok(page.reads.slice(reads).some((path) => path.includes("server-a")), "returning to A reads afresh");
+      assert.match(page.shown(), message);
+    });
+  }
+
+  test(`a finished ${kind} result for server A is not repeated under B`, async () => {
+    const page = writePage(kind);
+    await page.focus("server-a");
+    await page.submit();
+    await page.reply(0, page.write.ok);
+    assert.match(page.shown(), page.write.okText);
+    await page.focus("server-b");
+    assert.doesNotMatch(page.shown(), page.write.okText);
+  });
+
+  test(`a pending ${kind} write stays busy on A after A, B, A, without blocking B`, async () => {
+    const page = writePage(kind);
+    await page.focus("server-a");
+    await page.submit();
+    await page.focus("server-b");
+    assert.equal(page.button().disabled, false, "A's write does not disable B's form");
+    await page.submit();
+    assert.equal(page.posts.length, 2);
+    await page.focus("server-a");
+    assert.equal(page.button().disabled, true);
+    page.button().listeners.click();
+    await settleDom();
+    assert.equal(page.posts.length, 2, "no double submit on A");
+    await page.reply(1, { status: 502, body: null });  // B's reply, while A is focused
+    assert.equal(page.controller.state.server, "server-a");
+    assert.equal(page.button().disabled, true, "B's reply does not release A");
+    assert.doesNotMatch(page.shown(), /change failed/);
+    const reads = page.reads.length;
+    await page.reply(0, page.write.ok);
+    assert.ok(page.reads.length > reads, "A is focused again, so its reply re-reads");
+    assert.match(page.shown(), page.write.okText);
+    assert.equal(page.button().disabled, false);
+  });
+}

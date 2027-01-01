@@ -82,3 +82,17 @@ sudo systemctl restart kvm-hub
 
 `metrics_url` is separate from `os_check` (`docs/HUNG-HOST-RECOVERY.md`):
 `os_check` drives reachability/latency and hung-host recovery proposals.
+
+## 4. Telemetry history
+
+The hub keeps what it already polls as time series (`services/kvm-hub/telemetry_history.py`):
+
+- `cpu.percent`, `mem.percent`, `disk.percent` from each node_exporter scrape
+- `temp.<sensor>` (°C) and `fan.<sensor>` (RPM) from the fleet BMC sensor poll
+
+Retention is a bounded 24-hour in-memory ring per series (points at the native
+poll cadence, never interpolated), snapshotted to `state_dir/telemetry/<server>.json`
+at most every 10 minutes so a hub restart loses at most that much history. The
+console Overview tab graphs the series (OS vitals, temperatures, fans) from
+`GET /hub/api/telemetry/<server>`. There is no alerting and no long-term archive:
+this is an operational window, not a TSDB.

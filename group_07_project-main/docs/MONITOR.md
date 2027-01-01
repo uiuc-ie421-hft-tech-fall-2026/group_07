@@ -25,7 +25,7 @@ It also reads `/var/lib/kvm/agent/fleet-servers.json`, which the hub's fleet pol
 | Each line of a server's attention list (sensor faults, PCIe device health, logged PCIe bus errors, chassis faults) | fault when it says critical, fatal, fault, failed or bus error; warn otherwise |
 | The file not updated for five poll intervals (at least 10 minutes) | warn |
 
-An attention line keeps one alert id as its count or status changes, so "GPU 0 is warning" becoming "GPU 0 is critical" escalates the same alert, and more bus errors do not raise a new one. A missing file means no servers are watched, and their alerts clear. A damaged or oversized file (over 2 MB) keeps the last good alerts; if it stays that way, "Server checks have stopped" follows. Set `FLEET_PATH=` (empty) to ignore the fleet.
+An attention line keeps one alert id as its count or status changes, so "GPU 0 is warning" becoming "GPU 0 is critical" escalates the same alert, and more bus errors do not raise a new one. A missing file means no servers are watched, and their alerts clear. A damaged, unreadable or oversized file (over 2 MB) keeps the last good alerts; if it stays that way, "Server checks have stopped" follows (at once when the monitor has no good copy, as after a restart). Set `FLEET_PATH=` (empty) to ignore the fleet.
 
 It also reads `/var/lib/kvm/agent/routine.json`, which the hub agent's daily routine check (`services/kvm-hub/routine.py`, [ROUTINE-CHECKS.md](ROUTINE-CHECKS.md)) writes, and adds what the fleet alerts above do not cover. All are warnings: the sweep runs once a day, so its findings last until the next one and must not repeat every hour.
 
@@ -49,6 +49,23 @@ The Python rules and `consoleAlerts()` in `web/console_status.js` are both teste
 - **Cleared:** after `CLEAR_AFTER` checks without it (default 2), unless `NOTIFY_CLEARED=0`.
 
 Events from one check go out as one message on each configured channel. A channel that has not accepted it is retried on later checks, up to five attempts; a channel that already accepted it is not sent a copy again.
+
+## When a source cannot be read
+
+An open alert clears only after its source was read and no longer reports it. While the source cannot be read, the alert stays open, the clear count does not advance, and it is the same incident when the source returns:
+
+| Cannot be read | Alerts kept open |
+|---|---|
+| `/api/agent/observation` | video or capture node, keyboard and mouse, memory finding |
+| `/api/netboot` | netboot change and boot catalog |
+| `/api/capabilities` | BMC, BMC sensor and thermal camera alerts |
+| BMC unreachable or stale, or `/api/bmc/sensors` failed | BMC sensors (and "readings stale" while unreachable) |
+| Thermal camera not sending frames | its region alerts |
+| Fleet file stale or damaged | every server's alerts |
+| One server's BMC unreachable | that server's attention lines |
+| Routine file damaged | routine alerts |
+
+The alert for the unreadable source itself ("BMC unreachable", "Server checks have stopped" and so on) is raised and cleared as usual. A kept fault still sends its reminders, with "(last known)" after the title. Warnings, which have no reminders, just stay open. An alert not yet raised starts counting again after such a poll. Alerts still clear when what they watch is gone on purpose: a feature reported off, a missing fleet or routine file, or a server no longer in the fleet file.
 
 ## Channels
 
