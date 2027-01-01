@@ -27,6 +27,10 @@ def _has_control_chars(text):
     return any(ord(ch) < 32 or ord(ch) == 127 for ch in text)
 
 
+class LabelStoreError(Exception):
+    """The label file is there but cannot be read, so it must not be replaced."""
+
+
 def normalize_server(value):
     """Validate a server scope: a bmc-targets.ini name or '@bmc' for the sidecar."""
     if not isinstance(value, str):
@@ -74,11 +78,29 @@ class FanLabelStore:
     def load(self):
         """Return sanitized stored labels. A missing or unreadable file yields an empty map."""
         try:
+            record = self._read()
+        except LabelStoreError:
+            record = {}
+        return self._clean(record)
+
+    def _read(self):
+        """The stored record; {} only when there is no file. Raises LabelStoreError otherwise."""
+        try:
             record = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            record = {}
-        if not isinstance(record, dict):
-            record = {}
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, RecursionError) as error:
+            raise self._unusable(type(error).__name__) from error
+        if not isinstance(record, dict) or not isinstance(record.get("servers", {}), dict):
+            raise self._unusable("not a label file")
+        return record
+
+    def _unusable(self, why):
+        return LabelStoreError(f"Label not saved: {self.path} cannot be read ({why}). It was left as it is. "
+                               "Repair or restore it, or move it aside to start with no labels.")
+
+    @staticmethod
+    def _clean(record):
         raw_servers = record.get("servers")
         servers = {}
         if isinstance(raw_servers, dict):
@@ -145,7 +167,7 @@ class FanLabelStore:
         fan_key = normalize_fan_key(fan)
         clean = normalize_label(label)
         with self.lock:
-            record = self.load()
+            record = self._clean(self._read())  # never save over labels that could not be read
             servers = record["servers"]
             labels = dict(servers.get(scope, {}))
             if clean:
