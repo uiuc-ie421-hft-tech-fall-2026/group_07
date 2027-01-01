@@ -820,6 +820,74 @@ class ActivateReleaseTest(unittest.TestCase):
         self.assertIn("no release to go back to", result.stderr)
         self.assertEqual(os.readlink(self.tmp / "pikvm"), str(self.tmp / "releases" / "aaa"))
 
+    def hook_systemctl(self, body):
+        """Run BODY (bash) on every systemctl call, then the usual fake."""
+        hook = self.tmp / "systemctl-hook"
+        hook.write_text(f"#!/bin/bash\n{body}\nexec {self.env['SYSTEMCTL']} \"$@\"\n")
+        hook.chmod(0o755)
+        return str(hook)
+
+    def test_a_second_activation_or_rollback_is_refused_while_one_runs(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        other = self.make_tree(self.tmp / "in-c", hub="v3")
+        seen = self.tmp / "second"
+        # While bbb restarts kvm-hub: an activation, a rollback, --list and --help. bbb then fails.
+        plain = self.env["SYSTEMCTL"]
+        run = f"SYSTEMCTL={plain} timeout 30 bash {SCRIPT}"
+        self.env["SYSTEMCTL"] = self.hook_systemctl(f"""
+if [[ "$1 $2" == "restart kvm-hub" && $(readlink -f "$PIKVM_LINK") == */bbb && ! -e {seen}.done ]]; then
+    touch {seen}.done
+    previous=$(cat "$RELEASES_DIR/previous")
+    {run} {other} ccc >{seen}.activate 2>&1; echo "exit $?" >>{seen}.activate
+    {run} --rollback >{seen}.rollback 2>&1; echo "exit $?" >>{seen}.rollback
+    {run} --list >{seen}.list 2>&1; echo "exit $?" >>{seen}.list
+    {run} --help >{seen}.help 2>&1; echo "exit $?" >>{seen}.help
+    [[ $(cat "$RELEASES_DIR/previous") == "$previous" && $(readlink -f "$PIKVM_LINK") == */bbb ]] && touch {seen}.untouched
+    exit 1
+fi""")
+        first = self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb", check=False)
+        self.assertNotEqual(first.returncode, 0)
+        for attempt in ("activate", "rollback"):
+            output = Path(f"{seen}.{attempt}").read_text()
+            self.assertIn("another activation or rollback is running", output)
+            self.assertIn("exit 1", output)
+        for harmless in ("list", "help"):
+            self.assertIn("exit 0", Path(f"{seen}.{harmless}").read_text())
+        self.assertTrue(Path(f"{seen}.untouched").exists())
+        self.assertFalse((self.tmp / "releases" / "ccc").exists())
+        self.assertFalse((self.tmp / "releases" / ".ccc.partial").exists())
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+
+    def test_nothing_the_script_starts_inherits_the_lock(self):
+        leaks = self.tmp / "leaks"
+        # Also leaves a process running behind, as a build or a refresh script might.
+        pids = self.tmp / "pids"
+        plain = self.env["SYSTEMCTL"]
+        self.env["SYSTEMCTL"] = self.hook_systemctl(f"""
+ls -l /proc/$$/fd | grep -q '/releases/\\.lock$' && echo "$*" >>{leaks}
+if [[ "$1" == restart ]]; then sleep 60 >/dev/null 2>&1 </dev/null & echo $! >>{pids}; fi""")
+        self.addCleanup(lambda: [subprocess.run(["kill", pid], capture_output=True)
+                                 for pid in (pids.read_text().split() if pids.exists() else [])])
+        self.env["CADDY_REFRESH"] = "1"
+        for name, hub, status in (("aaa", "v1", 0), ("bbb", "v2", 0), ("ccc", "v3", 1)):
+            path = self.make_tree(self.tmp / f"in-{name}", hub=hub)
+            (path / "scripts" / "hub_refresh.sh").write_text(
+                f"ls -l /proc/$$/fd | grep -q '/releases/\\.lock$' && echo refresh >>{leaks}\nexit {status}\n")
+            self.assertEqual(self.run_script(str(path), name, check=False).returncode, status)
+        self.run_script("--rollback")
+        self.assertTrue(pids.read_text().split())
+        self.assertFalse(leaks.exists(), leaks.exists() and leaks.read_text())
+
+    def test_the_lock_goes_when_the_script_is_killed(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        plain = self.env["SYSTEMCTL"]
+        self.env["SYSTEMCTL"] = self.hook_systemctl('[[ "$1" == restart ]] && { kill -9 $PPID; exit 1; }')
+        killed = self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb", check=False)
+        self.assertEqual(killed.returncode, -9)
+        self.env["SYSTEMCTL"] = plain
+        self.run_script("--rollback")
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+
     def test_refuses_bad_input_and_running_release(self):
         self.assertNotEqual(self.run_script(str(self.tmp), "x", check=False).returncode, 0)
         src = self.make_tree(self.tmp / "in-a")

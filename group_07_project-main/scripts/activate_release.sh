@@ -384,6 +384,15 @@ list() {
     done
 }
 
+# One activation or rollback at a time, or one's switch-back undoes what the other reported done. The
+# lock is on fd 9 and goes when this process does, however it ends. What runs under it is wrapped in
+# 9>&-, so that nothing it starts inherits the lock and keeps it: bash sets fd 9 aside, close-on-exec,
+# for as long as the wrapped commands run.
+lock_releases() {
+    exec 9>>"$RELEASES/.lock" || die "cannot open $RELEASES/.lock"
+    flock -n 9 || die "another activation or rollback is running (lock $RELEASES/.lock); nothing was changed, retry when it has finished"
+}
+
 # Release names, newest install first: by the seq= each install records, not the folder's time, which
 # moves when the clock is stepped (NTP on a hub without a battery-backed clock). Releases installed
 # before seq= was recorded count as older, by folder time.
@@ -582,6 +591,9 @@ link_state() {
 case "${1:-}" in
     --list) list; exit 0 ;;
     --rollback)
+        [[ -d "$RELEASES" ]] || die "no previous release recorded"
+        lock_releases
+        {
         [[ -f "$RELEASES/previous" ]] || die "no previous release recorded"
         target=$(previous_release)
         [[ -n "$target" ]] || die "no previous release to roll back to ($RELEASES/previous names none); $LINK is unchanged"
@@ -600,7 +612,8 @@ case "${1:-}" in
         verify_running || failed=1
         refresh_caddy || failed=1
         [[ $failed == 0 ]] || die "now on $target, but not everything came up (above)"
-        exit 0 ;;
+        exit 0
+        } 9>&- ;;
     -h|--help|"") sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 
@@ -611,6 +624,8 @@ NAME=${2:-}
 [[ $(id -u) == 0 || -n "${ALLOW_NON_ROOT:-}" ]] || die "run as root (sudo)"
 
 install -d -m 0755 "$RELEASES"
+lock_releases
+{ # to the end of the script: see lock_releases
 DEST="$RELEASES/$NAME"
 OLD=$(current)
 [[ "$DEST" != "$OLD" ]] || die "$NAME is already running"
@@ -675,7 +690,7 @@ note_active
 # preparation itself fails, activation has not started and there is nothing to roll back.
 snapshot_unit_state "$DEST"
 PREVIOUS=$(cat "$RELEASES/previous" 2>/dev/null || true)
-trap switch_back EXIT
+trap 'switch_back 9>&-' EXIT
 # With nothing running there is nothing to roll back to, whatever an earlier run recorded.
 if [[ -n "$OLD" ]]; then printf '%s\n' "$OLD" > "$RELEASES/previous"; else rm -f "$RELEASES/previous"; fi
 switch_to "$DEST"
@@ -687,3 +702,4 @@ trap - EXIT
 rm -rf -- "$UNIT_STATE_BEFORE"
 prune
 echo "Running $NAME. Undo with: sudo $DEST/scripts/activate_release.sh --rollback"
+} 9>&-
