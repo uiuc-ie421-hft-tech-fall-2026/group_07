@@ -14,6 +14,8 @@
 
 **December 22 UTC · CON07 [#286](https://github.com/ShadoHax/ie421fa26/issues/286).** Owner-requested native VGA keyboard MCP capability candidate. The private bridge IPC and 21 focused native Windows tests cover keyboard framing, busy/access/identity refusal and audit redaction. Authoritative staged regression, activation and separate live key-effect acceptance remain open.
 
+**December 23 UTC · CON08 [#322](https://github.com/ShadoHax/ie421fa26/issues/322).** Offline `/bmc-vnc` loopback candidate: a real `websockets` client completes the server upgrade and RFB/ATEN exchange through binary frames against a fake BMC, including credential substitution, input/screen relay and clean connection teardown. WSL `websockets` 13.1 focused evidence passed; hosted Actions execution remains blocked with R01. No hardware or live status is claimed.
+
 [Start with the 12-hour apartment checklist](MANUAL-CHECKLIST-2026-12-19.md) · [Assign software work](AGENT-TASKS-2026-12-19.md) · [Trace the feature targets](FEATURE-MAP-2026-12-19.md) · [Review CAD and fabrication separately](HARDWARE-CHECKLIST-2026-12-19.md)
 
 **Before leaving, prove that you can recover one server from outside the apartment.** The hub responds, both BMCs are configured, and the product has already booted a RAM image on X10. I could not verify that either host in its current configuration would return to a remotely accessible OS after a restart. Neither target has a configured OS health check. You can continue a great deal of software work over break even if those gaps stay open. You cannot safely assume that a reset, a lost uplink or a failed boot is recoverable remotely.
