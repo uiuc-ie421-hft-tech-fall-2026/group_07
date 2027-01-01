@@ -346,7 +346,8 @@ class Sweep:
             for fid, finding in previous_findings.items():
                 if finding.get("server") != name or fid in findings:
                     continue
-                if finding.get("kind") in carried or self._unread(finding, entry.get("unread")):
+                if (finding.get("kind") in carried or self._unread(finding, entry.get("unread"))
+                        or self._no_reading(finding, entry.get("read_sensors"))):
                     findings[fid] = dict(finding, unconfirmed=True)
             if sel is not None and self._full(sel, threshold):
                 archive = self._archive(name, sel, started)
@@ -466,6 +467,11 @@ class Sweep:
         # pcie.py reports a source it could not read as a note, not as an error.
         if pcie.get("error") or any("unavailable:" in str(note) for note in pcie.get("notes") or []):
             entry["unread"].add("pcie")
+        # The sensors that gave a reading, by finding key: one with "no reading" (or gone from the list) was
+        # not looked at. None when the overview lists no readings at all, as when the section failed.
+        readings = sensors.get("readings")
+        entry["read_sensors"] = None if not isinstance(readings, list) else {
+            attention_key(f"{s.get('name')} is {s.get('status')}") for s in readings if s.get("status") != "unavailable"}
         entry["sensor_count"] = sensors.get("count")
         entry["hottest"] = sensors.get("hottest")
         try:
@@ -490,6 +496,13 @@ class Sweep:
         if sections is None:   # filed before sections were recorded: tell by the wording
             sections = ["pcie" if ": PCIe " in finding.get("text", "") else "sensors"]
         return bool(sections) and set(sections) <= unread
+
+    @staticmethod
+    def _no_reading(finding, read_sensors):
+        """Whether this is a sensor's finding and that sensor gave no reading this time."""
+        if read_sensors is None or "sensors" not in (finding.get("sections") or ()):
+            return False
+        return finding["id"].rsplit(":attention:", 1)[-1] not in read_sensors
 
     @staticmethod
     def _full(sel, threshold):
