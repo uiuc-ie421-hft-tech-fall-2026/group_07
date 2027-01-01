@@ -26,6 +26,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 DEFAULTS = {"ENABLE": "0", "PRIMARY_IFACE": "end0", "BACKUP_IFACE": "wwan0", "TARGET": "", "PROBE": "",
@@ -161,13 +162,22 @@ class Uplinks:
         match = re.search(r"\bvia (\d+\.\d+\.\d+\.\d+)", result.stdout or "")
         return match.group(1) if match else None
 
-    def route_device(self):
-        """Which interface the endpoint's traffic leaves by now."""
+    def route_observation(self):
+        """(interface, error) for the endpoint route lookup; (None, error) means unknown."""
         if self.injected_route_device is not None:
-            return self.injected_route_device()
+            device = self.injected_route_device()
+            return device, None if device else "route probe returned no interface"
         result = self.command("ip", "-4", "route", "get", self.config["TARGET"])
+        if result.returncode != 0:
+            return None, "ip route get failed"
         match = re.search(r"\bdev (\S+)", result.stdout or "")
-        return match.group(1) if match else None
+        if not match:
+            return None, "ip route get returned no interface"
+        return match.group(1), None
+
+    def route_device(self):
+        """Which interface the endpoint's traffic leaves by now, or None when unknown."""
+        return self.route_observation()[0]
 
     def handshake_age(self):
         if not self.config["WG_IFACE"]:
@@ -204,11 +214,15 @@ class Uplinks:
               file=sys.stderr, flush=True)
         return entry["ok"]
 
-    def _finish_status(self, now):
+    def _finish_status(self, now, route_evidence=None):
         config = self.config
         active = self.state["active"]
         interfaces = self.state["interfaces"]
         age = self.handshake_age()
+        if age is not None and age < 0:
+            # A backward clock step puts the latest handshake in the future. That cannot prove
+            # freshness on a Pi without a battery-backed RTC, so report it as unknown evidence.
+            age = None
         handshake_at = (self.clock() - age) if age is not None else None
         # A handshake is evidence for this path only when it is newer than the last actual interface
         # change. WireGuard does not say which uplink a handshake used and reports whole seconds, so a
@@ -223,7 +237,7 @@ class Uplinks:
         # service health also needs a fresh WireGuard handshake; otherwise a carrier or an answering
         # endpoint host can make a dead peer look recovered.
         reachable = bool(path_ok and (tunnel_up or not config["WG_IFACE"]))
-        self.state.update(
+        update = dict(
             checked=iso(now), target=config["TARGET"], probe=config["PROBE"],
             active_iface=config["PRIMARY_IFACE" if active == "primary" else "BACKUP_IFACE"] if active else None,
             rtt_ms=active_entry.get("rtt_ms") if active_entry else None,
@@ -232,6 +246,12 @@ class Uplinks:
                 "up": tunnel_up} if config["WG_IFACE"] else None,
             rule={"interval_s": config["INTERVAL_S"], "fail_after": config["FAIL_AFTER"],
                   "recover_after": config["RECOVER_AFTER"]})
+        if route_evidence is not None:
+            route_device, route_error = route_evidence
+            update["route_probe"] = {"checked": iso(now), "device": route_device,
+                                     "ok": route_device is not None and route_error is None,
+                                     "error": route_error}
+        self.state.update(update)
         self.save()
         return self.state
 
@@ -249,9 +269,12 @@ class Uplinks:
             self.state["interfaces"][role] = seen[role] = entry
         primary, backup, active = seen["primary"], seen["backup"], self.state["active"]
         selected_iface = config["PRIMARY_IFACE" if active == "primary" else "BACKUP_IFACE"] if active else None
-        route_before = self.route_device()
-        if active not in ("primary", "backup") or route_before != selected_iface:
+        route_before, route_error = self.route_observation()
+        route_known = route_before is not None
+        if active not in ("primary", "backup") or (route_known and route_before != selected_iface):
             # Starting, or the route no longer matches the saved state: take the best one now.
+            # When the route lookup fails the route is unknown, so there is no mismatch to reconcile;
+            # rewriting it every tick would only create spurious route changes and path boundaries.
             if primary["ok"]:
                 self.use("primary", "start: the LAN answers", route_before)
             elif backup["ok"]:
@@ -260,12 +283,12 @@ class Uplinks:
             self.use("backup", f"the LAN missed {primary['failures']} probes in a row", route_before)
         elif active == "backup" and primary["successes"] >= config["RECOVER_AFTER"]:
             self.use("primary", f"the LAN answered {primary['successes']} probes in a row", route_before)
-        return self._finish_status(now)
+        return self._finish_status(now, (route_before, route_error))
 
     def stop(self):
         """On clean stop while on the modem, move the route back to the LAN only if the LAN answers."""
         config, now = self.config, self.clock()
-        route_before = self.route_device()
+        route_before, route_error = self.route_observation()
         if self.state.get("active") != "backup" and route_before != config["BACKUP_IFACE"]:
             return self.state
         primary_iface = config["PRIMARY_IFACE"]
@@ -277,7 +300,7 @@ class Uplinks:
         self.state["interfaces"]["primary"] = entry
         if ok:
             self.use("primary", "stop: the LAN answers", route_before)
-        return self._finish_status(now)
+        return self._finish_status(now, (route_before, route_error))
 
     def save(self):
         self.status_path.parent.mkdir(parents=True, exist_ok=True)
@@ -291,11 +314,7 @@ def config_path():
     return os.environ.get("KVM_UPLINK_CONF", "/etc/kvm/uplink.conf")
 
 
-class _StopSignal(BaseException):
-    pass
-
-
-def main(argv=None, run=subprocess.run, sleep=time.sleep, clock=time.time):
+def main(argv=None, run=subprocess.run, sleep=None, clock=time.time):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("run", "once", "status"))
     args = parser.parse_args(argv)
@@ -315,29 +334,30 @@ def main(argv=None, run=subprocess.run, sleep=time.sleep, clock=time.time):
     if args.command == "once":
         print(json.dumps(uplinks.once(), indent=2, sort_keys=True))
         return 0
-    stopping = []
+    stopping = threading.Event()
     in_sleep = [False]
+    if sleep is None:
+        # Event.wait is level-triggered: a stop requested just before the wait is entered is
+        # still observed, and a signal during the wait wakes it without depending on PEP 475
+        # exception delivery or on restarting an interruptible time.sleep().
+        sleep = stopping.wait
 
     def _request_stop(*_):
-        stopping.append(True)
-        if in_sleep[0]:
-            in_sleep[0] = False
-            raise _StopSignal()
+        stopping.set()
 
     previous = {}
     for sig in (signal.SIGTERM, signal.SIGINT):
         previous[sig] = signal.signal(sig, _request_stop)
     try:
-        try:
-            while not stopping:
-                uplinks.once()
-                if stopping:
-                    break
-                in_sleep[0] = True
+        while not stopping.is_set():
+            uplinks.once()
+            if stopping.is_set():
+                break
+            in_sleep[0] = True
+            try:
                 sleep(config["INTERVAL_S"])
+            finally:
                 in_sleep[0] = False
-        except _StopSignal:
-            pass
         uplinks.stop()
     finally:
         for sig, handler in previous.items():

@@ -955,7 +955,8 @@ class Conversation:
     def public(self, role=None):
         """The conversation as a browser gets it. Below needs_role() nothing said in it is sent: the replies,
         the approval card and the person's own words can all repeat what was read."""
-        title = next((e["text"] for e in self.events if e["type"] == "user"), "")[:80]
+        title = next((e.get("text") for e in self.events
+                      if e.get("type") == "user" and isinstance(e.get("text"), str)), "")[:80]
         events, awaiting = self.events, self.awaiting
         needed = self.needs_role()
         if not role_allows(role, needed):
@@ -992,7 +993,10 @@ class Conversation:
             conversation.access = "read"
         conversation.id = record["id"]
         conversation.started_as = str(record.get("started_as") or conversation.kind)
-        conversation.events = [event for event in record.get("events") or [] if isinstance(event, dict)]
+        conversation.events = [
+            event for event in record.get("events") or []
+            if isinstance(event, dict) and isinstance(event.get("type"), str)
+            and (event["type"] not in ("user", "assistant", "error") or isinstance(event.get("text"), str))]
         conversation.log = [str(line) for line in record.get("log") or []]
         conversation.result_text = str(record.get("result_text") or "")
         conversation.role = record.get("role") if isinstance(record.get("role"), str) else None
