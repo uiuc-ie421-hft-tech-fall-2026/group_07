@@ -528,6 +528,7 @@ class FanController:
         self.last_confirmed_at = None
         self.last_confirmed_owner = None
         self.sample_fresh = False       # the last tick ran on fresh telemetry
+        self.stopped = False            # shutdown() was called; no step may take the fans again
         self.fault = None
         self.stale_fault = None         # the one fault a confirmed takeover clears again
         self.last_tick = None
@@ -1059,6 +1060,12 @@ class FanController:
             self._record("release", f"Handed the fans back to the BMC ({target} mode): {reason}")
             return True
 
+    def shutdown(self, reason):
+        """Hand the fans back for good: a step that arrives later cannot take them again."""
+        with self.lock:
+            self.stopped = True
+            return self.release(reason)
+
     def _forget_writes(self):
         self.written = {}
         for zone in self.zones:
@@ -1097,10 +1104,10 @@ class FanController:
             offset = PROFILES[self.profile]["offset"]
             for zone in self.zones:
                 self._step_zone(zone, sensors, dt, floor, offset, stopped)
-            if self.mode == "auto" and self.config.get("fan_control"):
+            if self.mode == "auto" and self.config.get("fan_control") and not self.stopped:
                 self._apply()
             elif self.engaged:
-                self.release("fan control is not in auto mode")
+                self.release("the BMC sidecar is stopping" if self.stopped else "fan control is not in auto mode")
             self._sample(sensors, floor, offset)
 
     def _sample(self, sensors, floor, offset):
