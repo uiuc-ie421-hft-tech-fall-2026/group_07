@@ -2886,6 +2886,18 @@ class HostedAgentTest(GatewayCase):
         agents.chat("hi", user="bob", wait=True)
         self.assertEqual(len(json.loads(path.read_text())["conversations"]), 2)
 
+    def test_a_restored_user_event_without_text_does_not_break_the_hub_page(self):
+        self.configure()
+        path = self.temp / "agent" / "conversations.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"conversations": [{
+            "id": "abc123abc123", "kind": "chat", "events": [{"type": "user", "time": 1}]}]}))
+        agents = self.restarted()
+        listed = agents.list()
+        self.assertEqual(listed[0]["title"], "")
+        shown = agents.get("abc123abc123").public()
+        self.assertEqual(shown["events"], [], "a text event without text is malformed and is filtered")
+
     def test_the_conversations_file_is_private_and_holds_no_key(self):
         self.configure(ACCESS="full", CONFIRM="never")
         self.anthropic.replies = [

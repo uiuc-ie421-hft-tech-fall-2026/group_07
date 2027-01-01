@@ -457,7 +457,7 @@ def target_probe(usb_dir=Path("/sys/bus/usb/devices")):
         parent = usb_dir / device
         if (attribute(parent / "idVendor"), attribute(parent / "idProduct"),
                 attribute(parent / "manufacturer"), attribute(parent / "product"),
-                attribute(parent / "serialnumber")) != (
+                attribute(parent / "serial")) != (
                 "1d6b", "0104", "PiKVM", "Composite KVM Device", "fedcba98765432-v3"):
             continue
         try:

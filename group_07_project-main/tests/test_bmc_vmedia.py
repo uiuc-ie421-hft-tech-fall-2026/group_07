@@ -51,7 +51,8 @@ class ImageUrlTest(unittest.TestCase):
                     "smb://h/vmedia/a.iso?x", "smb:///vmedia/a.iso", "", "smb://h/a\nb.iso", "x" * 600,
                     "smb://h/vmedia\\a.iso", "http://10.0.0.1:99999/vmedia/a.iso",
                     "http://10.0.0.1:notaport/vmedia/a.iso", "http://10.0.0.1/vmedia/a%00b.iso",
-                    "http://10.0.0.1/vmedia/a%0ab.iso"):
+                    "http://10.0.0.1/vmedia/a%0ab.iso", "smb://[bad/x.iso", "smb://h:abc/x.iso",
+                    "nfs://[::1/x.img"):
             with self.subTest(url=url), self.assertRaises(vmedia.ImageError):
                 vmedia.parse_image(url)
         with self.assertRaises(vmedia.ImageError):
