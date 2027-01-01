@@ -40,7 +40,12 @@ def parse_image(url):
     if url.startswith("\\\\"):
         # A Windows UNC path, \\host\share\file.iso, is the same as smb://host/share/file.iso.
         url = "smb://" + url[2:].replace("\\", "/")
-    parts = urllib.parse.urlsplit(url)
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        # A malformed bracketed host (smb://[bad/x.iso) makes urlsplit itself raise a bare
+        # ValueError; callers only except ImageError, so the contract requires wrapping it here.
+        raise ImageError("image URL is malformed") from None
     scheme = parts.scheme.lower()
     if scheme not in SCHEMES:
         raise ImageError("image must be an smb://, http://, https:// or nfs:// URL")
