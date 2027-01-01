@@ -161,7 +161,7 @@ def make_target(name, values, base_dir=None, read_file=None):
             raise ConfigError(f"[{name}] {error}") from error
     if any(ord(ch) < 0x20 for ch in user + password) or user.startswith("-"):
         raise ConfigError(f"[{name}] user or password contains control characters")
-    if (len(user) > 16 or len(password.encode()) > 20) and values.get("driver") != "redfish":
+    if (len(user.encode()) > 16 or len(password.encode()) > 20) and values.get("driver") != "redfish":
         # IPMI 2.0 limits: 16-byte user names, 20-byte passwords (16 for IPMI 1.5). Redfish has none.
         raise ConfigError(f"[{name}] IPMI user names are at most 16 bytes and passwords 20 "
                           "(set driver = redfish for a longer Redfish-only login)")

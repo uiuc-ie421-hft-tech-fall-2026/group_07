@@ -44,16 +44,23 @@ def preview_change(state, change):
     """
     if not isinstance(state, dict) or not isinstance(state.get("interface"), dict):
         return _refused("state_not_model")
+    interface = state["interface"]
+    if any(not isinstance(key, str) for key in interface) or \
+            ("sessions" in state and not isinstance(state.get("sessions"), list)):
+        return _refused("state_not_model")
     if not isinstance(change, dict):
         return _refused("change_not_object")
 
-    interface = state["interface"]
     reasons = []
     field = change.get("field")
     if field not in FIELDS:
         reasons.append("unknown_field")
-    extra = [key for key in change.get("changes", {}) if key != field]
-    if extra or (isinstance(change.get("changes"), dict) and len(change["changes"]) > 1):
+    changes = change.get("changes", {})
+    if not isinstance(changes, dict):
+        reasons.append("changes_not_object")
+        changes = {}
+    extra = [key for key in changes if key != field]
+    if extra or len(changes) > 1:
         reasons.append("multiple_fields")
     if not _non_empty(change.get("owner")):
         reasons.append("missing_owner")
@@ -145,10 +152,14 @@ def confirm_commit(state, pending, observed):
 def preview_rollback(state, pending, observed):
     """A rollback may only act on a confirmed machine: refuse outright when
     the endpoint's identity was never verified."""
+    if not isinstance(state, dict) or not isinstance(state.get("interface"), dict):
+        return _refused("unconfirmed_machine")
     if not isinstance(observed, dict) or observed.get("reachable") is not True or \
             not isinstance(observed.get("identity"), dict):
         return _refused("unconfirmed_machine")
     identity = state.get("identity", {}) if isinstance(state, dict) else {}
+    if not isinstance(identity, dict) or not _non_empty(identity.get("board")):
+        return _refused("unconfirmed_machine")
     if observed["identity"].get("board") != identity.get("board"):
         return _refused("unconfirmed_machine")
     if identity.get("guid") is not None and \
