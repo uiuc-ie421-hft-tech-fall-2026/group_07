@@ -1,0 +1,4 @@
+Dynamic Update State : Enable
+Dynamic DNS Server IP : 192.0.2.53
+BMC Host Name : bmc-example
+TSIG Authentication : Disable

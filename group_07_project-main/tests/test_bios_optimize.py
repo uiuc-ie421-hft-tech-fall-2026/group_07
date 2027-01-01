@@ -618,6 +618,54 @@ class ChecklistPlanTest(OptimizerCase):
                      "bios_verify", "record_bios_settings"):
             self.assertIn(tool, tools)
 
+    def test_boot_failure_rollback_reverses_an_unverifiable_checklist_batch(self):
+        """After a first-boot POST failure there is no post-change checklist record. The ordinary
+        comparison still refuses a no-op-looking rollback, while the explicit boot-failure mode uses
+        the approved batch itself as the applied-state evidence and reverses all of it for review."""
+        self.optimizer.set_mode(True, "alice")
+        self.optimizer.record("x9", {"vt_x": "disabled", "vt_d": "disabled", "hyperthreading": "enabled",
+                                     "execute_disable": "enabled", "turbo": "enabled", "sriov": "enabled",
+                                     "power_profile": "balanced"}, "bob", bios_version="2.3a")
+        plan = self.optimizer.propose("x9", "virtualization", "bob")
+        self.approve(plan)
+        self.assertEqual(self.plan(plan["id"])["state"], "approved")
+        with self.assertRaisesRegex(bios_optimize.BiosError, "nothing to change"):
+            self.optimizer.rollback(plan["id"], "bob")
+
+        rollback = self.optimizer.rollback(plan["id"], "experiments", assume_applied=True)
+        self.assertEqual((rollback["kind"], rollback["method"], rollback["state"], rollback["rollback_of"]),
+                         ("rollback", "checklist", "awaiting_approval", plan["id"]))
+        self.assertEqual({change["id"]: (change["from"], change["to"]) for change in rollback["changes"]},
+                         {"power_profile": ("performance", "balanced"),
+                          "vt_x": ("enabled", "disabled"), "vt_d": ("enabled", "disabled")})
+        self.assertTrue(rollback["source"].get("assumed_applied"))
+        self.assertIn("assumed_current", {warning["kind"] for warning in rollback["warnings"]})
+        self.assertTrue(any(step["kind"] == "change" and step.get("setting") == "vt_x"
+                            for step in rollback["steps"]))
+
+    def test_boot_failure_mode_keeps_a_verified_checklist_rollback_evidence_based(self):
+        """The assumption is only a fallback for the unverifiable boot failure. When the post-change
+        record exists and already covers the whole batch, the same call keeps the measured current
+        values rather than overwriting that evidence with the assumption."""
+        self.optimizer.set_mode(True, "alice")
+        before = {"vt_x": "disabled", "vt_d": "disabled", "hyperthreading": "enabled",
+                  "execute_disable": "enabled", "turbo": "enabled", "sriov": "enabled",
+                  "power_profile": "balanced"}
+        after = dict(before, vt_x="enabled", vt_d="enabled", power_profile="performance")
+        self.optimizer.record("x9", before, "bob", bios_version="2.3a")
+        plan = self.optimizer.propose("x9", "virtualization", "bob")
+        self.approve(plan)
+        self.clock.now += 60
+        self.optimizer.record("x9", after, "bob", bios_version="2.3a")
+        self.assertEqual(self.optimizer.verify(plan["id"], "bob")["state"], "verified")
+
+        rollback = self.optimizer.rollback(plan["id"], "experiments", assume_applied=True)
+        self.assertFalse((rollback.get("source") or {}).get("assumed_applied"))
+        self.assertNotIn("assumed_current", {warning["kind"] for warning in rollback["warnings"]})
+        self.assertEqual({change["id"]: (change["from"], change["to"]) for change in rollback["changes"]},
+                         {"power_profile": ("performance", "balanced"),
+                          "vt_x": ("enabled", "disabled"), "vt_d": ("enabled", "disabled")})
+
     def test_a_checklist_is_closed_when_cooling_drifts_before_approval(self):
         tuner = self.thermal()
         self.optimizer.set_mode(True, "alice")

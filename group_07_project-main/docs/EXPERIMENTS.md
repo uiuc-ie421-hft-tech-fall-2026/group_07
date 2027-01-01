@@ -60,6 +60,38 @@ happens. The one thing the hub does retry by itself is putting the netboot selec
 abandoned experiments and after a restart. It changes nothing if the menu no longer holds that
 experiment's bench image.
 
+### POST failure after a BIOS change batch
+
+The batch boot of an experiment whose change is a BIOS plan is the one boot the hub watches for a
+firmware failure. Starting ninety seconds after that approved boot, and then at two-minute
+intervals while the run waits for its bench report, it reads the server's screen through the
+ordinary screen-reading path. The failure-injection matrix is deliberately one-sided:
+
+| Screen/detection evidence | Product result |
+|---|---|
+| Fresh model reading of `error_screen`, confidence at least 0.85, not stale or rate-limited, with POST/firmware/memory evidence in the visible text or error codes | The batch attempt is recorded as `post_failure`; the measurement experiment is abandoned as a boot-failure incident; the BIOS plan's rollback is proposed automatically. |
+| `unknown`, `blank_or_asleep`, ordinary `bios_post`, kernel/bootloader/login states, `kernel_panic`, or a boot-media error such as “no bootable device” | Uncertainty only: no rollback, no revert, the ordinary report/deadline path continues. |
+| Confidence below 0.85, non-finite or malformed confidence, a stale or rate-limited substituted reading, a non-model answer, a generic error without POST/firmware evidence, or a screen read failure | Uncertainty only: no rollback, no revert. |
+| The same explicit error before the change (baseline), or after a manual/thermal change with no BIOS plan | No BIOS rollback is proposed; there is no reviewed BIOS batch for the hub to reverse. |
+
+Only the rollback **proposal** is automatic, because opening a proposal mutates nothing. A person
+still performs every machine-touching moment: approve the rollback BIOS plan, reset the server so
+pending values take effect, and verify the result in the BIOS machinery. The experiment record says
+`proposed, not yet applied`; it never calls that proof of recovery. Detection uncertainty never
+triggers even the proposal. If the rollback proposal itself cannot be built, the incident and its
+error are recorded and alerted instead of retrying in a loop.
+
+On the X9 checklist path the first failed boot can also be the reason no post-change BIOS record
+exists. In that boot-failure mode the rollback plan treats the experiment's approved change
+confirmation plus the original reviewed batch as the applied-state evidence and reverses every
+recorded batch value instead of trusting the stale pre-change record as a no-op. The proposal is
+explicitly warned as an assumption: the approver must account for any BIOS edits made outside the
+plan, and post-cycle verification is still required.
+
+The rest of the failure rules still apply. In particular a missing bench report aborts the run at
+its deadline whether or not screen reading is configured, and telemetry staleness remains a
+measurement-abort condition rather than POST-failure evidence.
+
 ## The first experiment on a machine: no-op variance
 
 Before any real change batch, run the control experiment: choose **None — measure the variance**.

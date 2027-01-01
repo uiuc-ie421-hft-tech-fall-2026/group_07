@@ -36,7 +36,9 @@ class Fixture:
         self.names = () if empty else TARGETS
         self.signed_in = False
         self.hold_media = False
+        self.hold_events = False
         self.held_media = []
+        self.held_events = []
         self.held_snapshot = []
         self.received = []
         self.last_snapshot = None
@@ -49,6 +51,27 @@ class Fixture:
                 {"name": name, "state": "ok", "events": [{"event": EVENTS[name]}]}
                 for name in self.names
             ],
+        }
+
+    @staticmethod
+    def events(name):
+        sensor = "PCI" if name == TARGETS[1] else "Fan"
+        severity = "warning" if name == TARGETS[1] else "info"
+        return {
+            "server": name,
+            "entries": 1,
+            "percent_used": "1%",
+            "overflow": None,
+            "last_add_time": "2026-12-19",
+            "events": [{
+                "id": "0001",
+                "date": "2026-12-19",
+                "time": "18:00:00",
+                "ts": "2026-12-19T18:00:00Z",
+                "sensor": sensor,
+                "event": EVENTS[name],
+                "severity": severity,
+            }],
         }
 
     def snapshot(self, route):
@@ -82,6 +105,15 @@ class Fixture:
                 self.drive(route, TARGETS[0])
         elif path == "/hub/api/vmedia/" + TARGETS[1] and method == "GET":
             self.drive(route, TARGETS[1])
+        elif method == "GET" and re.fullmatch(r"/hub/api/bmc/[A-Za-z0-9_.-]{1,64}/events", path):
+            name = path.rsplit("/", 2)[-2]
+            if name in self.names:
+                if name == TARGETS[0] and self.hold_events:
+                    self.held_events.append(route)
+                else:
+                    route.fulfill(json=self.events(name))
+            else:
+                route.fulfill(status=404, json={"error": "server not found"})
         elif path == "/hub/api/diagnostic-run" and method == "GET":
             route.fulfill(json={"run": self.last_snapshot})
         elif path == "/hub/api/diagnostic-run" and method == "POST":
@@ -159,6 +191,10 @@ def walkthrough(context, origin, keyboard):
     media_status = page.locator("#vmedia-status")
     expect(media_target).to_have_value(a)
     expect(media_status).to_contain_text(IMAGES[a])
+    events_panel = page.locator("#selected-events")
+    fixture.hold_events = True
+    activate(page, events_panel.locator("summary").filter(has_text="Review BMC events"), keyboard)
+    expect(page.locator("#event-notice")).to_contain_text("Reading events")
     fixture.hold_media = True
     activate(page, read, keyboard)
     expect(media_status).to_contain_text(a)
@@ -172,9 +208,17 @@ def walkthrough(context, origin, keyboard):
     expect(read).to_be_enabled()
     expect(media_status).not_to_contain_text(IMAGES[a])
     expect(media_status).to_contain_text(IMAGES[b])
-    activate(page, selected.locator("summary").filter(has_text="Latest BMC events"), keyboard)
-    expect(selected.get_by_text(EVENTS[b], exact=True)).to_be_visible()
-    expect(selected.get_by_text(EVENTS[a], exact=True)).to_have_count(0)
+    expect(page.locator("#event-notice")).to_contain_text(f"Recent events · {b}")
+    event_rows = page.locator("#event-rows li")
+    b_event = event_rows.filter(has_text=EVENTS[b])
+    expect(b_event).to_have_count(1)
+    expect(b_event).to_be_visible()
+    assert len(fixture.held_events) == 1, "the first server's events response was not held"
+    fixture.held_events.pop().fulfill(json=Fixture.events(a))
+    page.evaluate("() => new Promise(requestAnimationFrame)")
+    expect(page.locator("#event-notice")).to_contain_text(f"Recent events · {b}")
+    expect(b_event).to_have_count(1)
+    expect(event_rows.filter(has_text=EVENTS[a])).to_have_count(0)
     # The native confirmation reveals the target and intent. Always dismiss it.
     confirmation = []
 

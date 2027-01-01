@@ -1,0 +1,1 @@
+<IPMI><DDNS enable="true" dns_server="192.0.2.53" hostname="bmc-example" enable_auth="false" keyfile="PAR19_TSIG_KEY_SENTINEL" private_key="PAR19_TSIG_PRIVATE_SENTINEL"/></IPMI>

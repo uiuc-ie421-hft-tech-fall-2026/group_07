@@ -267,7 +267,7 @@ says nothing about any optimization change.
 | EXP04 | Experiment UI: propose, watch runs, per-metric verdicts, keep/revert decision. | EXP03 |
 | EXP05 | Thermal tuning integration: tuning suggestions validated by measurement instead of rules alone. | EXP04 |
 | EXP06 | x9-lab live validation, coordinated in the issues: no-op batches first (measurement variance study), then real ones. Dated acceptance record. | EXP03+ |
-| EXP07 | POST-failure detection → auto-revert; SOL checklist automation for X9-side changes. | EXP06, much later |
+| EXP07 | POST-failure detection → auto-revert; SOL checklist automation for X9-side changes. EXP07a (#321) builds the offline detection and rollback-proposal failure-injection slice; SOL automation and live proof remain. | EXP06, much later |
 
 EXP01 is deliberately first: it defines the contracts every later slice implements against, and it
 is the piece most prone to subtle statistical dishonesty, so it gets the heaviest testing.

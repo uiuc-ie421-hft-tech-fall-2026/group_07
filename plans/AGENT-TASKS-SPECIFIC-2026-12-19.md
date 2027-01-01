@@ -1,10 +1,10 @@
 # Specific agent instructions · 19 December 2026 UTC
 
-[Choose a task in the short list](AGENT-TASKS-2026-12-19.md). This guide expands the same 146 cards. Each card is one assignment, including when it appears in several rows of the feature map.
+[Choose a task in the short list](AGENT-TASKS-2026-12-19.md). This guide expands the same 151 cards. Each card is one assignment, including when it appears in several rows of the feature map.
 
 [Progress and first dispatch](PROJECT-PROGRESS-2026-12-19.md) · [Feature crosswalk](FEATURE-MAP-2026-12-19.md) · [Manual and apartment gates](MANUAL-CHECKLIST-2026-12-19.md) · [Fabrication only](HARDWARE-CHECKLIST-2026-12-19.md)
 
-**150 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
+**151 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
 
 - Claim one small result at a time through `gh` under [AGENTS.md](../AGENTS.md). Re-fetch first. Respect #4 and PR #20, claim #12 for target records and coordinate #18 via one active owner and separate scoped issues. A prerequisite means the named result must be available. It does not authorize work on a claimed file.
 - Paths and commands start in `group_07_project-main/` unless marked `../`. Run Python in Ubuntu 22.04 WSL. Register new test modules in the applicable Make target. Strip **all** `GIT_*` variables from fixture Git subprocesses. The staged full hook remains required. Use temporary fake services and non-sensitive fixtures by default.
@@ -33,7 +33,7 @@
 | [REL · Releases, build evidence and service continuity](#rel) | 9 | R01–R02, W03 |
 | [NET · Management isolation and remote reachability](#net) | 5 | W02–W05, R14 |
 | [UI · Authorization, dashboard and capability behavior](#ui) | 7 | R03, W04 |
-| [CON · BMC consoles, snapshots and per-server control](#con) | 7 | #4 reserved, R04–R05 |
+| [CON · BMC consoles, snapshots and per-server control](#con) | 8 | #4 reserved, R04–R05 |
 | [VID · Capture, video health and interpretation](#vid) | 6 | W08, R03, R10 |
 | [MED · Image boot and virtual media](#med) | 4 | R04, R07 |
 | [BOOT · Catalog, PXE and RAM rescue](#boot) | 5 | W05–W06, R06–R07 |
@@ -47,7 +47,7 @@
 | [AG · Supervised diagnosis and recovery](#ag) | 8 | R10, R13 |
 | [EV · M8 evaluation and reproducible evidence](#ev) | 6 | W10, R13 |
 | [DEL · Optional delegation beyond supervised workflows](#del) | 4 | Owner opt-in only, R14 |
-| [PAR · Supermicro parity · read models and per-server UI](#par) | 15 | #18, R05, R14 |
+| [PAR · Supermicro parity · read models and per-server UI](#par) | 19 | #18, R05, R14 |
 | [ADM · Supermicro parity · proposed administration and maintenance](#adm) | 12 | #18, owner design decision before writes |
 | [OPT · Parked imaging and research](#opt) | 5 | No departure time allocated |
 | [RUN · Evidence collection and integration handoffs](#run) | 8 | Each row needs its own owner and the referenced manual gate |
@@ -78,6 +78,7 @@
   - **First step** — Place the import probe immediately before the matrix test command. Use the same Python executable for installing the dependency, importing `serve` and running the loopback class. Capture only its version and test count.
   - **Check the result** — In a fresh environment the missing import must stop the job before unittest. With the dependency present require one completed handshake test, zero skips and a response within the test's timeout.
   - **Verify** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_video.ServedReadinessTest` must run a test. Remove the dependency in an isolated environment and confirm CI's preflight fails instead of turning green on a skip.
+  - **Update · 2026-12-23** — [CON08](#con08) adds the missing successful `/bmc-vnc` client-upgrade fixture offline and names it in the same CI preflight. Hosted execution remains the REL02 gate.
   - **Write up** — Interpreter, dependency version and non-skipped result.
   - **Offline result / Blocker · 2026-12-19** — [Issue #30](https://github.com/ShadoHax/ie421fa26/issues/30) / PR #31 (`de0ec16`) merged the workflow install/preflight and passed local `websockets` 13.1 `ServedReadinessTest` (1/1, 0 skips). Left unchecked on that date: hosted GitHub Actions execution is blocked by the repository billing/spending limit ([R01](REMOTE-ACCEPTANCE-2026-12-19.md#r01)).
   - **Result · 2026-12-23** — [run 51441990024](https://github.com/uiuc-ie421-hft-tech-fall-2026/group_07/actions/runs/51441990024) at `1123329` on `main` (hosted, Python 3.12.16, `websockets` 13.1): the GCC and Clang jobs each imported `websockets.asyncio.server` and ran `ServedReadinessTest`, 1/1 with no skip (the logged HTTP 503 traceback is expected output). The step runs under `bash -e` before the full suite, so a failed install or import fails the job; an import with site packages disabled exited 1 locally. Both jobs then failed in `make test` at `test-bmc-mcp` (6 failures, 1 error in `CertificateMetadataTest`; [ShadoHax/ie421fa26#305](https://github.com/ShadoHax/ie421fa26/issues/305)), so this checks off REL02 only, not a passing workflow.
@@ -195,10 +196,10 @@
 - [x] **NET03 · Make the isolation policy reproducible** · P1 · After [NET02](#net02)
   - **Open** — [`services/kvm-mcp/hub_network.py`](../group_07_project-main/services/kvm-mcp/hub_network.py) → `preview_isolation_policy` · [`services/kvm-mcp/hub_network.py`](../group_07_project-main/services/kvm-mcp/hub_network.py) → `apply_isolation_policy` · [`services/kvm-mcp/hub_network.py`](../group_07_project-main/services/kvm-mcp/hub_network.py) → `rollback_isolation_policy` · [Short card](AGENT-TASKS-2026-12-19.md#net03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hub_lan_guard.LanGuardTest` passed 11/11 before the change; the root NET02 fixture ran its eight then-existing tests with seven passes and the DHCP case initially skipped only because dnsmasq was absent.
-  - **Implement** — Done: `hub_network.py isolation-policy` renders every ordered pair of distinct lab role interfaces as identifiable `kvm-hub-isolation` DROP rules in IPv4 and IPv6. The subcommand has read-only preview, idempotent apply and state-driven rollback. Apply writes the pre-existing owned-rule snapshot before its first mutation. The lab requires `--lab` plus a roles JSON file containing `"lab": true`; production services do not invoke it.
+  - **Implement** — Done: `hub_network.py isolation-policy` renders every ordered pair of distinct lab role interfaces as identifiable `kvm-hub-isolation` DROP rules in IPv4 and IPv6. The subcommand has read-only preview, idempotent apply and state-driven rollback. Apply writes the pre-existing owned-rule snapshot before its first mutation. The #210 repair records the complete exact unrelated-rule sequence in versioned v2 state, writes a rollback journal before mutation and refuses before mutation when the live unrelated sequence has changed or the journal cannot be written. The lab requires `--lab` plus a roles JSON file containing `"lab": true`; production services do not invoke it.
   - **First step** — Done: the preview uses NET02's uplink/management/boot/capture role table. Missing interfaces, two roles on one interface, overlapping role networks, unreadable firewall state and owned rules with unsupported extra matches are errors before mutation. Unit fixtures use in-memory netfilter state and never touch the host; packet fixtures run only inside the disposable namespaces.
   - **Check the result** — Done: apply twice produces identical normalized chains and reports no second change. An injected failure after the first replacement insertion leaves a partial policy whose rollback restores the exact previous chain, including the unrelated sentinel, overlay-shaped sentinel and obsolete owned rule. Mediated uplink-client→hub and hub→management-client traffic continues while forwarding stays enabled and cross-zone traffic is denied.
-  - **Verify** — Done offline on Ubuntu 22.04 Linux as root for namespaces: `sudo make test-uplink` passed 24/24, including NET02's now 10/10 network-separation tests with no fixture skip and both NET03 IPv4/IPv6 apply/idempotency/rollback cases. Baseline hub routes were byte-identical before apply and after rollback, no isolation ACCEPT or wildcard interface rule appeared, and rollback restored cross-zone positive control. `PYTHONPATH=tests python3 -m unittest -v test_hub_lan_guard` passed 28/28; `make test-repo` passed 8/8.
+  - **Verify** — Done offline on Ubuntu 22.04 Linux as root for namespaces: `sudo make test-uplink` passed 24/24, including NET02's now 10/10 network-separation tests with no fixture skip and both NET03 IPv4/IPv6 apply/idempotency/rollback cases. Baseline hub routes were byte-identical before apply and after rollback, no isolation ACCEPT or wildcard interface rule appeared, and rollback restored cross-zone positive control. `PYTHONPATH=tests python3 -m unittest -v test_hub_lan_guard` passed 28/28; `make test-repo` passed 8/8. 2026-12-20 #210 repair validation: the lan-guard suite now passes 41/41; a root Ubuntu-22.04 `make test-uplink` rerun completed 24 tests with 23 passes plus one environmental dnsmasq-dependent DHCP fixture skip, while both NET03 IPv4/IPv6 cases passed.
   - **Write up** — [`docs/HUB-NETWORK.md`](../group_07_project-main/docs/HUB-NETWORK.md) records the policy diff model, JSON shape, commands and recovery procedure. Tested topology: one hub namespace with distinct uplink, management, boot and capture veth roles, plus injected unit fixtures for missing interface, overlap and partial install. Remaining gates: production policy approval/installation, physical adapters and wiring (W05), real DHCP/PXE/nfsd behavior, renumbering/product recovery and operator acceptance. No production network, host firewall, hub/Tailscale/SSH or hardware action is claimed.
 
 <a id="net04"></a>
@@ -396,6 +397,17 @@
   - **Implement** - One root-only local socket in the existing bridge, shared per-target admission, current endpoint and access checks before every keystroke, no arbitrary wire frames and no takeover. Redact text; expose delivery, not host execution.
   - **Verify** - `make test-bmc-video test-bmc-mcp test-hub-gateway` plus full staged hook. Mock the ATEN handshake, shifted characters, interrupted key release, read-only and busy denial, endpoint changes, and non-root peer. Keep R05 hardware verification open until a fresh screen shows the benign key effect.
   - **Write up** - [#286](https://github.com/ShadoHax/ie421fa26/issues/286) candidate focused native Windows suite passed 21 tests. WSL and activation remain gated; do not claim Live.
+
+<a id="con08"></a>
+
+- [x] **CON08 · Exercise /bmc-vnc through a real loopback WebSocket client** · P0 · After [CON04](#con04)
+  - **Open** — [`tests/test_bmc_video.py`](../group_07_project-main/tests/test_bmc_video.py) → `ServedConsoleClientTest` · [`services/kvm-bmc-video/main.py`](../group_07_project-main/services/kvm-bmc-video/main.py) → `main` and `bridge` · [`../.github/workflows/tests.yml`](../.github/workflows/tests.yml) · [Short card](AGENT-TASKS-2026-12-19.md#con08)
+  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_video.ServedConsoleClientTest`
+  - **Implement** — Start the bridge's `main()` through the real `websockets.asyncio.server` on port zero. Apart from port-zero/capture wiring around the real server constructor, patch only configuration, session status, the web login and the BMC iKVM dial; redirect that dial to a loopback fake BMC without touching the WebSocket client's own TCP stack. Connect `websockets.asyncio.client` to `/bmc-vnc?server=x9-lab` with the binary subprotocol, matching Origin/Host and a test session cookie, then complete the RFB/ATEN exchange through real frames. In `../.github/workflows/tests.yml` require both asyncio client/server imports and name the test class explicitly.
+  - **First step** — Capture the real server object while substituting only port zero. Use a non-loopback configured BMC host and a module-local asyncio proxy whose single behavioral change is to redirect `(that host, 5900)` to the fake BMC's ephemeral loopback listener.
+  - **Check the result** — The client must receive `RFB 003.008\n`, security type 0x10, the 24-byte challenge, the accepted result plus ServerInit and screen bytes as binary frames. The fake BMC must receive the client version, 0x10, substituted padded token credentials rather than the 48-byte placeholder, absolute-mouse setup and browser input. Close code 1000, an empty server connection set, an ended fake BMC session and no new unfinished tasks are the cleanliness control.
+  - **Verify** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_video.ServedConsoleClientTest` with a reviewed websockets release. Assert the version, security-type and challenge exchange, credential substitution, accepted result plus ServerInit, binary browser-visible frames, input relay, clean close and no connection or task leak. Confirm a missing dependency fails the CI preflight rather than green-skipping.
+  - **Write up** — [#322](https://github.com/ShadoHax/ie421fa26/issues/322) · Offline only. Under WSL with `websockets` 13.1 the new client test passed 1/1 in five consecutive runs on Python 3.10.12 and Python 3.12.16 and passed with `ServedReadinessTest` plus the CON07 keyboard fixtures (9/9 combined) on both interpreters; the dependency-free `python3 -S` import probe failed with `ModuleNotFoundError` as required. No hardware, deployment or live action.
 
 <a id="vid"></a>
 
@@ -1152,6 +1164,7 @@
   - **Check the result** — Detection uncertainty never triggers a revert on its own; live only with explicit per-action owner approval.
   - **Verify** — Offline simulation first.
   - **Write up** — Failure-injection matrix and the exact moments a person is still required.
+  - **Offline support result · 2026-12-23** — [ShadoHax/ie421fa26#321](https://github.com/ShadoHax/ie421fa26/issues/321): the EXP07a offline slice is built. The orchestrator probes only BIOS-plan batch boots, treats every low-confidence, stale, substituted, non-model, ordinary-POST, kernel/boot or boot-media reading as uncertainty, and on explicit high-confidence POST/firmware error evidence records a `post_failure` incident, abandons the dead measurement and calls the BIOS optimizer's rollback proposal path. The X9 checklist boot-failure mode reverses the reviewed batch when the failed first boot means no post-change record can exist, clearly warning that applied state is assumed. Fixture coverage includes that real checklist composition and proves no power action or rollback execution is automatic. `docs/EXPERIMENTS.md` carries the failure-injection matrix and person-required moments. SOL checklist automation and any hardware validation remain open.
 
 <a id="ag"></a>
 
@@ -1588,6 +1601,18 @@
   - **Write up** — Result table for the POST domain.
   - [Specific instructions for PAR18](AGENT-TASKS-SPECIFIC-2026-12-19.md#par18)
   - **Result · 2026-12-19** — [Issue #160](https://github.com/ShadoHax/ie421fa26/issues/160): `services/kvm-mcp/post_codes.py` preserves published entry order and original timestamps; repeated codes stay distinct, out-of-order sequences are reported as published, absent POST surface is unsupported. Offline `test_bmc_fallbacks` + `ReadAdapterTest` passed; fixture-only evidence.
+
+<a id="par19"></a>
+
+- [x] **PAR19 · Model Dynamic DNS inventory** · P2 · After [PAR02](#par02)
+  - **Open** — [`services/kvm-mcp/read_adapter.py`](../group_07_project-main/services/kvm-mcp/read_adapter.py) → `adapt_read` · [`services/kvm-mcp/network_inventory.py`](../group_07_project-main/services/kvm-mcp/network_inventory.py) → `parse_aten_network_config` · [`../plans/IPMI-CONSOLE-PARITY-2026-12-18.md`](IPMI-CONSOLE-PARITY-2026-12-18.md) → Dynamic DNS · [Short card](AGENT-TASKS-2026-12-19.md#par19)
+  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_ddns_inventory` initially fails because no dedicated Dynamic DNS module exists.
+  - **Implement** — Add `services/kvm-mcp/ddns_inventory.py` and a dedicated fixture module. Parse only the four public values exposed by the ATEN `DDNS_INFO.XML` form (`enable`, `dns_server`, `hostname`, `enable_auth`) and the matching Supermicro OEM `ipmi oem x10cfg ddns list` rows. Keep generic IPMI separate: ordinary `lan print` does not publish this DDNS state. Never copy TSIG files, key material or unknown XML attributes.
+  - **First step** — Parse one synthetic ATEN reply and one synthetic OEM text reply into the same four-field report, then merge matching reports with per-field source lists. Treat empty/`null` as unpublished, preserve a reported `0.0.0.0`, and do not expand the firmware's `#host.#domain` template.
+  - **Check the result** — Matching sources reinforce one value; conflicting non-null sources produce `state: "conflict"` plus bounded observations rather than source-order arbitration. Disabled or empty server/hostname values stay null. Malformed XML and unrelated command output are rejected; truncated command output leaves only the missing lines unknown.
+  - **Verify** — `PYTHONPATH=tests python3 -m unittest -v test_ddns_inventory`; `make test-bmc-mcp test-hub-gateway`. Assert exact PAR02 keys, policy/capability refusal before invocation, missing enablement as partial, sentinel/key-material redaction and absence of write or key-upload entry points.
+  - **Write up** — [`BMC-DDNS-INVENTORY.md`](../group_07_project-main/docs/BMC-DDNS-INVENTORY.md) with surfaces, conflict/null semantics, key-material boundary and the remaining driver/gateway integration work.
+  - **Result · 2026-12-23** — [Issue #300](https://github.com/ShadoHax/ie421fa26/issues/300) adds the parser/normalizer/PAR02 adapter, synthetic ATEN/OEM/read-adapter fixtures and documentation. Focused `test_ddns_inventory` passed 12/12 and `make test-bmc-mcp` passed 294/294. Offline fixture evidence only; no integrated driver read, gateway, UI, write, deployment or Live status is claimed.
 
 <a id="adm"></a>
 

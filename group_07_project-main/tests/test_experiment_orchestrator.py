@@ -28,6 +28,7 @@ import agent as hosted  # noqa: E402
 import server as mcp  # noqa: E402
 import experiment as domain  # noqa: E402
 import experiment_orchestrator as orchestration  # noqa: E402
+import bios_optimize  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("bmc_sidecar_for_experiments", ROOT / "services/kvm-bmc/main.py")
 sidecar_main = importlib.util.module_from_spec(spec)
@@ -106,6 +107,39 @@ class FakeDriver:
     def set_boot_device(self, device, persistent=False, efi=False):
         self.boot_devices.append((device, persistent, efi))
         return {"device": device, "persistent": persistent}
+
+
+class FakeScreen:
+    """A screen-reading oracle for failure injection: one caller-controlled reading, no frame or model."""
+
+    def __init__(self):
+        self.reading = None
+        self.error = None
+        self.calls = []
+
+    def read(self, server, source="auto", driver=None):
+        self.calls.append((server, source, driver))
+        if self.error is not None:
+            raise self.error
+        if self.reading is None:
+            raise RuntimeError("the screen could not be read")
+        return json.loads(json.dumps(self.reading))
+
+
+class FakeBiosRollback:
+    """The BIOS optimizer's rollback boundary: a proposal, never an automatic write."""
+
+    def __init__(self):
+        self.calls = []
+        self.assume_applied = []
+        self.error = None
+
+    def rollback(self, plan_id, actor, assume_applied=False):
+        self.calls.append((plan_id, actor))
+        self.assume_applied.append(assume_applied)
+        if self.error is not None:
+            raise self.error
+        return {"id": "brollback1", "state": "awaiting_approval", "rollback_of": plan_id}
 
 
 class FakeNetboot:
@@ -194,6 +228,10 @@ class OrchestratorCase(unittest.TestCase):
         self.config = hosted.AgentConfig(self.dir / "agent.conf", keys_path=self.dir / "keys.json")
         self.agents = hosted.AgentHost(self.hub, self.config, state_dir=self.dir / "agent")
         self.netboot = FakeNetboot()
+        self.screen = FakeScreen()
+        self.hub.screen_reader = self.screen
+        self.bios = FakeBiosRollback()
+        self.hub.bios = self.bios
         self.reports_path = self.dir / "reports.jsonl"
         self.orchestrator = self.make()
 
@@ -537,6 +575,188 @@ class LifecycleTest(OrchestratorCase):
             self.orchestrator.create(server="x10", workload="cpu-burn/1", image="alpine-bench",
                                      change={"kind": "manual", "description": "x"}, actor="alice")
         self.assertIn("fan controller watches", str(caught.exception))
+
+
+
+class PostFailureProtectionTest(OrchestratorCase):
+    """EXP07a's offline failure injection: confirmed POST failure rolls back through the BIOS
+    plan machinery's own proposal path, while every uncertain screen reading is only uncertainty."""
+
+    def error_screen(self, confidence=0.96, **extra):
+        reading = {"state": "error_screen", "text_lines": ["POST ERROR: memory training failed"],
+                   "fields": {"error_codes": ["POST-MEM"]}, "confidence": confidence,
+                   "summary": "A firmware POST error is visible.", "method": "model",
+                   "read_at": iso(self.clock.now)}
+        reading.update(extra)
+        return reading
+
+    def reach_batch_boot(self, change=None):
+        change = change or {"kind": "bios-plan", "plan": "bchange1",
+                            "description": "memory settings batch"}
+        experiment = self.create(change=change)
+        experiment_id = experiment["id"]
+        self.boot_and_report(experiment_id)
+        self.assertEqual(self.experiment(experiment_id)["state"], "awaiting-change")
+        self.approve_pending(experiment_id)       # confirms the BIOS batch is in effect
+        self.assertEqual((self.experiment(experiment_id)["pending"] or {}).get("arm"), "batch")
+        self.approve_pending(experiment_id)       # boots the batch run
+        experiment = self.experiment(experiment_id)
+        self.assertEqual((experiment["pending"] or {}).get("stage"), "in-flight")
+        return experiment_id
+
+    def test_confirmed_post_failure_after_a_bios_batch_proposes_rollback(self):
+        experiment_id = self.reach_batch_boot()
+        power_before = len(self.driver.power_calls)
+        self.screen.reading = self.error_screen()
+        self.advance(90)
+        experiment = self.experiment(experiment_id)
+        self.assertEqual(experiment["state"], "abandoned")
+        self.assertEqual(self.bios.calls, [("bchange1", "experiments")])
+        self.assertEqual(self.bios.assume_applied, [True])
+        rollback = experiment.get("rollback") or {}
+        self.assertEqual((rollback.get("plan"), rollback.get("state"), rollback.get("plan_state"),
+                          rollback.get("rollback_of")),
+                         ("brollback1", "proposed", "awaiting_approval", "bchange1"))
+        self.assertTrue(rollback.get("approval_required"))
+        self.assertIn("not yet applied", rollback.get("detail", ""))
+        attempt = experiment["attempts"][-1]
+        self.assertEqual(attempt["outcome"], "post_failure")
+        self.assertEqual((attempt.get("evidence") or {}).get("state"), "error_screen")
+        self.assertIn("rollback", experiment["detail"])
+        self.assertIn("brollback1", experiment["detail"])
+        # Detection stopped the dead run early; it neither powered the machine again nor executed the plan.
+        self.assertEqual(len(self.driver.power_calls), power_before)
+        self.assertEqual(self.netboot.selected, "debian-installer")
+        # Terminal: polling does not resurrect the experiment or duplicate the rollback proposal.
+        self.advance(240)
+        self.assertEqual(self.bios.calls, [("bchange1", "experiments")])
+        self.assertEqual(self.experiment(experiment_id)["state"], "abandoned")
+
+    def test_confirmed_post_failure_composes_with_real_checklist_rollback_machinery(self):
+        """The X9 path is a checklist, not Redfish. Its dangerous case is the first boot after the
+        person followed the batch: no post-change record can exist when POST fails, so the rollback
+        must reverse the approved batch from the plan evidence rather than trust the pre-change
+        record. This is the real optimizer at the orchestrator boundary; approval still means a
+        person, never an automatic write."""
+        optimizer = bios_optimize.BiosOptimizer(self.hub, self.agents, self.dir / "agent", clock=self.clock)
+        optimizer.set_mode(True, "alice")
+        optimizer.record("x9", {"vt_x": "disabled", "vt_d": "disabled", "hyperthreading": "enabled",
+                                "execute_disable": "enabled", "turbo": "enabled", "sriov": "enabled",
+                                "power_profile": "balanced"}, "alice", bios_version="2.3a")
+        plan = optimizer.propose("x9", "virtualization", "alice")
+        self.assertEqual(plan["method"], "checklist")
+        self.agents.decide(plan["conversation"], True, user="alice", wait=True, role="admin")
+        # No post-change record or verification: the injected POST failure happens on the boot that
+        # would have made either possible. The experiment change gate below is the person's
+        # confirmation that the checklist batch was in effect.
+
+        experiment_id = self.reach_batch_boot(change={"kind": "bios-plan", "plan": plan["id"],
+                                                      "description": "virtualization batch"})
+        self.screen.reading = self.error_screen()
+        self.advance(90)
+
+        experiment = self.experiment(experiment_id)
+        rollback_id = (experiment.get("rollback") or {}).get("plan")
+        self.assertIsNotNone(rollback_id)
+        rollback = optimizer.get(rollback_id)
+        self.assertEqual((rollback["kind"], rollback["method"], rollback["state"], rollback["rollback_of"]),
+                         ("rollback", "checklist", "awaiting_approval", plan["id"]))
+        self.assertEqual({change["id"]: change["to"] for change in rollback["changes"]},
+                         {"power_profile": "balanced", "vt_x": "disabled", "vt_d": "disabled"})
+        self.assertTrue((rollback.get("source") or {}).get("assumed_applied"))
+        self.assertIn("assumed_current", {warning.get("kind") for warning in rollback["warnings"]})
+        self.assertTrue(any(step["kind"] == "change" and step.get("setting") == "vt_x"
+                            for step in rollback["steps"]))
+        self.assertIsNotNone(rollback.get("conversation"))  # approval is still a separate human decision
+
+    def test_a_failed_rollback_proposal_is_recorded_not_retried_in_a_loop(self):
+        experiment_id = self.reach_batch_boot()
+        self.bios.error = RuntimeError("current settings unreadable")
+        self.screen.reading = self.error_screen()
+        self.advance(90)
+        experiment = self.experiment(experiment_id)
+        self.assertEqual(experiment["state"], "abandoned")
+        self.assertEqual(self.bios.calls, [("bchange1", "experiments")])
+        rollback = experiment.get("rollback") or {}
+        self.assertEqual(rollback.get("state"), "proposal_failed")
+        self.assertIn("current settings unreadable", rollback.get("error", ""))
+        self.assertIn("rollback proposal failed", experiment["detail"])
+        self.advance(240)
+        self.assertEqual(self.bios.calls, [("bchange1", "experiments")])
+
+    def test_detection_uncertainty_never_proposes_rollback(self):
+        experiment_id = self.reach_batch_boot()
+        uncertain = [
+            self.error_screen(confidence=0.84),                       # below the conservative gate
+            self.error_screen(confidence=float("nan")),                # malformed confidence is uncertainty too
+            self.error_screen(confidence="0.99"),                      # wrong type, however high it looks
+            self.error_screen(stale=True),                            # an old answer is not evidence
+            self.error_screen(rate_limited=True),                     # a substituted answer is not fresh evidence
+            self.error_screen(method="none"),                         # not actually read by the model
+            self.error_screen(state="unknown", confidence=0.99),
+            self.error_screen(state="blank_or_asleep", confidence=0.99),
+            self.error_screen(state="bios_post", confidence=0.99),    # ordinary POST is not failure
+            self.error_screen(text_lines=["No bootable device found"], fields={},
+                              summary="The screen says no bootable device was found."),
+        ]
+        for reading in uncertain:
+            with self.subTest(state=reading["state"], confidence=reading["confidence"]):
+                self.screen.reading = reading
+                self.advance(120)
+                experiment = self.experiment(experiment_id)
+                self.assertEqual(experiment["state"], "collecting-batch")
+                self.assertEqual((experiment["pending"] or {}).get("stage"), "in-flight")
+                self.assertEqual(self.bios.calls, [])
+                self.assertIsNone(experiment.get("rollback"))
+        # A read failure is uncertainty too: it is recorded as no evidence, never as a revert trigger.
+        self.screen.error = RuntimeError("capture unavailable")
+        self.advance(120)
+        experiment = self.experiment(experiment_id)
+        self.assertEqual(experiment["state"], "collecting-batch")
+        self.assertEqual(self.bios.calls, [])
+        self.assertIsNone(experiment.get("rollback"))
+
+    def test_confirmed_post_failure_before_the_bios_batch_never_rolls_back(self):
+        experiment = self.create(change={"kind": "bios-plan", "plan": "bchange1",
+                                         "description": "memory settings batch"})
+        experiment_id = experiment["id"]
+        self.approve_pending(experiment_id)       # baseline boot only; no change has been applied
+        self.screen.reading = self.error_screen()
+        self.advance(90)
+        self.assertEqual(self.bios.calls, [])
+        self.assertIsNone(self.experiment(experiment_id).get("rollback"))
+
+    def test_confirmed_post_failure_without_a_bios_plan_has_no_structured_rollback(self):
+        experiment_id = self.reach_batch_boot(change={"kind": "manual", "description": "manual BIOS edit"})
+        self.screen.reading = self.error_screen()
+        self.advance(90)
+        self.assertEqual(self.bios.calls, [])
+        self.assertIsNone(self.experiment(experiment_id).get("rollback"))
+
+    def test_post_failure_classifier_accepts_only_fresh_confident_error_evidence(self):
+        good = self.error_screen()
+        self.assertTrue(orchestration.post_failure_evidence(good))
+        for mutate in (
+            {"confidence": 0.84}, {"confidence": float("nan")}, {"confidence": float("inf")},
+            {"confidence": "0.99"}, {"confidence": True}, {"stale": True}, {"rate_limited": True},
+            {"method": "none"}, {"state": "unknown"}, {"state": "bios_post"}, {"state": "kernel_panic"},
+        ):
+            with self.subTest(mutate=mutate):
+                reading = dict(good, **mutate)
+                self.assertIsNone(orchestration.post_failure_evidence(reading))
+        for label, reading in {
+            "boot_media_error": self.error_screen(text_lines=["No bootable device found"], fields={},
+                                                  summary="The screen says no bootable device was found."),
+            "mixed_boot_media_error": self.error_screen(
+                text_lines=["POST completed", "No bootable device found"], fields={},
+                summary="POST finished and the screen says no bootable device was found."),
+            "generic_error": self.error_screen(text_lines=["System error"], fields={},
+                                               summary="An error is visible."),
+            "summary_alone_is_not_visible_evidence": self.error_screen(
+                text_lines=[], fields={}, summary="A firmware POST error is visible."),
+        }.items():
+            with self.subTest(label=label):
+                self.assertIsNone(orchestration.post_failure_evidence(reading))
 
 
 class PersistenceTest(OrchestratorCase):
