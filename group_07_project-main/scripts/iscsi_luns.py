@@ -208,12 +208,19 @@ def mounted_source_uuid(source):
 
 
 def effective_mount(entries, path):
-    """The deepest mount covering path; when mounts are stacked, the last one wins."""
+    """The mount a lookup of path actually resolves on: the last covering entry in table order.
+
+    A mount is attached to a dentry of the filesystem visible at its mountpoint when it was
+    mounted. A later mount on the same or an ancestor mountpoint therefore hides every earlier
+    mount beneath it: path resolution crosses into the covering filesystem and never reaches
+    the hidden entries. Anything that would shadow an entry necessarily covers the path too,
+    so the last covering entry in /proc/self/mounts order is the one resolution ends on —
+    mountpoint depth is irrelevant once stacking order is accounted for.
+    """
     best = None
     for entry in entries:
         if path_within(path, entry.mountpoint):
-            if best is None or len(entry.mountpoint) >= len(best.mountpoint):
-                best = entry
+            best = entry
     return best
 
 
@@ -280,7 +287,10 @@ def wait_for_published_address(values, seconds=None, sleep=time.sleep):
     if values.get("ADDR", "").split("/", 1)[0].strip() != "auto" or not enabled:
         return
     if seconds is None:
-        seconds = float(os.environ.get("ISCSI_LUNS_ADDRESS_WAIT", "30"))
+        try:
+            seconds = float(os.environ.get("ISCSI_LUNS_ADDRESS_WAIT", "30"))
+        except ValueError as error:
+            raise LunError("ISCSI_LUNS_ADDRESS_WAIT must be a number of seconds", EXIT_INVALID) from error
     deadline = time.monotonic() + seconds
     while not published_boot_address() and time.monotonic() < deadline:
         sleep(0.5)
@@ -547,7 +557,10 @@ def lun_files(settings):
     for entry in entries:
         if not entry.name.endswith(".img") or not NAME_RE.match(entry.name[:-4]):
             continue
-        metadata = entry.stat(follow_symlinks=False)
+        try:
+            metadata = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue  # the entry vanished or changed between the scan and the stat
         if stat.S_ISREG(metadata.st_mode):
             found[entry.name[:-4]] = (Path(entry.path), metadata)
     return found
@@ -819,6 +832,10 @@ def cmd_restore(settings):
     with locked(settings):
         files = lun_files(settings)
         targets = live_targets()
+        # Verify the backing again inside the lock, immediately before tgt is touched: when no
+        # LUN files are visible nothing else re-checks it, and restore must never bind portals
+        # or drop session-less in-memory exports of files it cannot actually see.
+        require_backing(settings)
         portal = bind_portal(settings)
         exported, updated, removed, failed = [], [], [], []
         dropped, held = [], []
