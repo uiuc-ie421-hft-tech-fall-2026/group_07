@@ -400,33 +400,98 @@ static void hid_reopen_lost_locked() {
 // at all costs that wait once; its reports are then dropped at once until one
 // is taken again. Hold s_hid_fd_mutex.
 static const int HID_WRITE_WAIT_MS = 20;
-static bool s_hid_kybd_stalled = false;
-static bool s_hid_mouse_stalled = false;
 
-// Returns false if the report did not reach the endpoint.
-static bool hid_write_report_locked(int fd, bool &stalled, const uint8_t *report, size_t size,
+// One endpoint's delivery state, under s_hid_fd_mutex. `stalled` marks a target
+// that is not taking reports. `pending` holds the newest report that never
+// reached the endpoint; it is written ahead of the next report so that input —
+// above all a key or button release — is not silently lost in the gap, which
+// would leave the key held on the target. Both reports are at most 8 bytes.
+struct HidDelivery {
+    bool stalled = false;
+    uint8_t pending[8] = {0};
+    size_t pending_size = 0;
+};
+static HidDelivery s_hid_kybd;
+static HidDelivery s_hid_mouse;
+
+// A deliberate gadget rebind re-enumerates the device on the host: its input
+// state starts fresh, so reports held from before the loss are never replayed.
+static void hid_clear_held_locked() {
+    s_hid_kybd.stalled = false;
+    s_hid_kybd.pending_size = 0;
+    s_hid_mouse.stalled = false;
+    s_hid_mouse.pending_size = 0;
+}
+
+static void hid_hold_report(HidDelivery &delivery, const uint8_t *report, size_t size) {
+    if (size > sizeof(delivery.pending)) return;  // impossible for the reports sent here
+    memcpy(delivery.pending, report, size);
+    delivery.pending_size = size;
+}
+
+// A hard write error — the gadget torn down under the endpoint, as when kvm-usb
+// restarts — or a short write means the report did not reach the target whole,
+// and the endpoint cannot complete or retry it. Close the endpoint so that
+// hid_reopen_lost_locked rebinds input when the device node returns; a zeroed
+// descriptor would otherwise keep the reopen path from ever acting. The report
+// is held for the flush in case the target kept its state across the loss.
+static bool hid_fail_locked(int &fd, HidDelivery &delivery, const uint8_t *report, size_t size) {
+    close(fd);
+    fd = -1;
+    delivery.stalled = false;  // a rebound endpoint is given the wait again
+    hid_hold_report(delivery, report, size);
+    return false;
+}
+
+// Returns false if the report did not reach the endpoint. fd is the endpoint
+// itself: a hard error closes and clears it so input can be rebound.
+static bool hid_write_report_locked(int &fd, HidDelivery &delivery, const uint8_t *report, size_t size,
                                     const char *what) {
+    // Input may not overtake a report still waiting from before the gap: it is
+    // written first, and only its own success clears it. A target still not
+    // polling holds the newer report instead — the newest state is the one
+    // worth keeping once delivery resumes.
+    if (delivery.pending_size != 0) {
+        const ssize_t sent = write(fd, delivery.pending, delivery.pending_size);
+        if (sent == static_cast<ssize_t>(delivery.pending_size)) {
+            delivery.pending_size = 0;
+        } else if (sent >= 0) {
+            std::cerr << "Warning: Short write to " << what << " HID" << std::endl;
+            return hid_fail_locked(fd, delivery, report, size);
+        } else if (errno != EAGAIN && errno != EWOULDBLOCK) {
+            std::cerr << "Error writing to " << what << " HID: " << std::strerror(errno) << std::endl;
+            return hid_fail_locked(fd, delivery, report, size);
+        } else {
+            hid_hold_report(delivery, report, size);
+            delivery.stalled = true;
+            return false;
+        }
+    }
     for (int attempt = 0; attempt < 2; ++attempt) {
         const ssize_t sent = write(fd, report, size);
-        if (sent >= 0) {
-            if (sent != static_cast<ssize_t>(size))
-                std::cerr << "Warning: Short write to " << what << " HID" << std::endl;
-            stalled = false;
+        if (sent == static_cast<ssize_t>(size)) {
+            delivery.stalled = false;
             return true;
+        }
+        if (sent >= 0) {
+            // A partial report on the wire is corrupt input; count it as lost.
+            std::cerr << "Warning: Short write to " << what << " HID" << std::endl;
+            return hid_fail_locked(fd, delivery, report, size);
         }
         if (errno != EAGAIN && errno != EWOULDBLOCK) {
             std::cerr << "Error writing to " << what << " HID: " << std::strerror(errno) << std::endl;
-            return false;
+            return hid_fail_locked(fd, delivery, report, size);
         }
-        if (stalled || attempt > 0) break;
+        if (delivery.stalled || attempt > 0) break;
         struct pollfd ready{};
         ready.fd = fd;
         ready.events = POLLOUT;
         if (poll(&ready, 1, HID_WRITE_WAIT_MS) <= 0) break;
     }
-    if (!stalled) std::cerr << "Warning: the target is not taking " << what
-                            << " reports; dropping them until it does" << std::endl;
-    stalled = true;
+    if (!delivery.stalled) std::cerr << "Warning: the target is not taking " << what
+                                     << " reports; dropping them until it does" << std::endl;
+    delivery.stalled = true;
+    hid_hold_report(delivery, report, size);
     return false;
 }
 
@@ -481,6 +546,7 @@ static UsbSwitch usb_switch_image(const std::string& filename,
         s_hid_switching = true;  // no reopening while the gadget is down
         if (g_kybd_fd >= 0) { close(g_kybd_fd); g_kybd_fd = -1; }
         if (g_mouse_fd >= 0) { close(g_mouse_fd); g_mouse_fd = -1; }
+        hid_clear_held_locked();
     }
 
     // 2. Unbind UDC. This also fails when an earlier switch left the gadget
@@ -582,7 +648,7 @@ bool send_mouse_report(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
     hid_reopen_lost_locked();
     if (g_mouse_fd < 0) return false;
     uint8_t report[4] = {buttons, (uint8_t)dx, (uint8_t)dy, (uint8_t)wheel};
-    return hid_write_report_locked(g_mouse_fd, s_hid_mouse_stalled, report, sizeof(report), "mouse");
+    return hid_write_report_locked(g_mouse_fd, s_hid_mouse, report, sizeof(report), "mouse");
 }
 
 bool send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
@@ -593,7 +659,7 @@ bool send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
     uint8_t report[8] = {0};
     report[0] = modifiers;
     memcpy(&report[2], keys, 6);
-    return hid_write_report_locked(g_kybd_fd, s_hid_kybd_stalled, report, sizeof(report), "keyboard");
+    return hid_write_report_locked(g_kybd_fd, s_hid_kybd, report, sizeof(report), "keyboard");
 }
 
 // A number from a control message as an integer in [lo, hi]. It is clamped
@@ -1192,6 +1258,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                     s_hid_switching = true;
                     if (g_kybd_fd >= 0) { close(g_kybd_fd); g_kybd_fd = -1; }
                     if (g_mouse_fd >= 0) { close(g_mouse_fd); g_mouse_fd = -1; }
+                    hid_clear_held_locked();
                 }
                 const std::string command = "python3 /opt/pikvm/scripts/usb_gadget_apply.py " + profile +
                     " --apply --no-web-restart >/dev/null 2>&1";
