@@ -32,5 +32,11 @@ cd "$snapshot/group_07_project-main"
 unset KVM_TEST_BINARY
 # A test that skips for want of a tool or file this machine should have fails instead (tests/required.py).
 export KVM_TEST_REQUIRE=1
+# Everything below tests Linux services, so give the suite a Linux PATH. In WSL the inherited
+# PATH carries dozens of Windows /mnt/c directories; every PATH walk a service or fixture does
+# (pinctrl detection, shutil.which) then stats each of them through the 9P bridge, and a stall
+# there hangs the process in D-state — intermittent "did not become ready" and response timeouts
+# (ShadoHax/ie421fa26#399). node is already resolved to an absolute path above.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 echo 'Running the full regression suite against staged files...'
 make test NODE="$node_bin"
