@@ -12,6 +12,9 @@ Honesty and resource rules:
 - In-memory ring, pruned by age (default 24h) and by count per series.
 - Samples closer together than MIN_SAMPLE_GAP_S for the same series are
   dropped: recording follows the observation cadence, never inventing points.
+- When the clock is set back by more than CLOCK_JITTER_S, the points now in the
+  future are never shown, and are deleted by the next sample of a series that
+  holds any. Loading alone deletes none: a hub can boot with its clock behind.
 - Disk state is a compact JSON snapshot per server, rewritten atomically at
   most every flush interval and loaded on startup. A restart loses at most
   one flush interval of history; the files are not an archive and must never
@@ -31,6 +34,7 @@ from pathlib import Path
 DEFAULT_RETENTION_S = 24 * 3600
 MAX_POINTS_PER_SERIES = 2880
 MIN_SAMPLE_GAP_S = 10
+CLOCK_JITTER_S = 120          # a point further ahead of the clock than this means the clock was set back
 FLUSH_INTERVAL_S = 600
 MAX_SERIES_PER_SERVER = 128
 MAX_SENSOR_NAME = 64
@@ -72,6 +76,11 @@ class TelemetryHistory:
         value = round(float(value), 2)
         cutoff = at - self.retention_s
         with self._lock:
+            # Judged against the clock, not this sample's time: a slow scrape arrives with an old one.
+            limit = self.clock() + CLOCK_JITTER_S
+            held = self._series.get(server, {}).get(series)
+            if held and held[-1][0] > limit:
+                self._drop_after(limit)
             server_series = self._series.setdefault(server, {})
             if len(server_series) >= MAX_SERIES_PER_SERVER and series not in server_series:
                 return
@@ -84,6 +93,14 @@ class TelemetryHistory:
             if len(points) > MAX_POINTS_PER_SERIES:
                 del points[:len(points) - MAX_POINTS_PER_SERIES]
             self._dirty.add(server)
+
+    def _drop_after(self, limit):
+        """Delete every point later than limit. Caller must hold the lock."""
+        for server, series in self._series.items():
+            for points in series.values():
+                while points and points[-1][0] > limit:
+                    points.pop()
+                    self._dirty.add(server)
 
     def record_usage(self, server, usage, at=None):
         """Record node_exporter vitals as percentages. Missing pieces are skipped."""
@@ -119,12 +136,14 @@ class TelemetryHistory:
 
     def snapshot(self, server):
         """API payload for one server: series with ascending [epoch, value] points."""
-        cutoff = self.clock() - self.retention_s
+        now = self.clock()
+        cutoff = now - self.retention_s
+        limit = now + CLOCK_JITTER_S
         with self._lock:
             server_series = self._series.get(server) or {}
             series = {}
             for name in sorted(server_series):
-                points = [point for point in server_series[name] if point[0] >= cutoff]
+                points = [point for point in server_series[name] if cutoff <= point[0] <= limit]
                 if points:
                     series[name] = points
         return {"server": server, "series": series, "retention_s": self.retention_s,

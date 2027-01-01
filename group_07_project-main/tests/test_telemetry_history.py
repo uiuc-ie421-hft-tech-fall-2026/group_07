@@ -49,7 +49,8 @@ class RecordTest(unittest.TestCase):
         self.assertEqual([v for _, v in series], [2.0])
 
     def test_points_per_series_are_capped(self):
-        history = make()
+        end = 1000 + (th.MAX_POINTS_PER_SERIES + 50) * 15
+        history = make(clock=lambda: end)
         for index in range(th.MAX_POINTS_PER_SERIES + 50):
             history.record("x9", "cpu.percent", 1.0, at=1000 + index * 15)
         series = history.snapshot("x9")["series"]["cpu.percent"]
@@ -124,6 +125,79 @@ class PersistenceTest(unittest.TestCase):
             {"server": "x9", "series": {"cpu.percent": [[100.0, 5.0]]}}))
         history = th.TelemetryHistory(tmp.name, clock=lambda: 100000.0, autosave=False)
         self.assertEqual(history.snapshot("x9")["series"], {})
+
+
+class ClockStepTest(unittest.TestCase):
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.now = [100000.0]
+
+    def history(self):
+        return th.TelemetryHistory(self.dir, clock=lambda: self.now[0], autosave=False)
+
+    def times(self, history, series="cpu.percent", server="x9"):
+        return [t for t, _ in history.snapshot(server)["series"].get(series, [])]
+
+    def fast_hour(self, history):
+        """One good point, then points stamped while the clock was an hour fast; then it is corrected."""
+        history.record("x9", "cpu.percent", 1.0)
+        self.now[0] += 3600
+        for server, series in (("x9", "cpu.percent"), ("x9", "gone"), ("x10", "cpu.percent")):
+            history.record(server, series, 2.0)
+        self.now[0] -= 3540
+
+    def test_recording_continues_after_the_clock_is_set_back(self):
+        history = self.history()
+        self.fast_hour(history)
+        self.assertEqual(self.times(history), [100000.0])   # hidden before anything new arrives
+        history.record("x9", "cpu.percent", 3.0)
+        self.now[0] += 30
+        history.record("x9", "cpu.percent", 4.0)
+        self.assertEqual(self.times(history), [100000.0, 100060.0, 100090.0])
+        self.now[0] += 7200                                 # the deleted points do not come back
+        self.assertEqual(self.times(history), [100000.0, 100060.0, 100090.0])
+        self.assertEqual(self.times(history, "gone"), [])
+        self.assertEqual(self.times(history, server="x10"), [])
+
+    def test_no_future_points_after_a_restart(self):
+        history = self.history()
+        self.fast_hour(history)
+        history.flush()
+        history = self.history()
+        self.assertEqual(self.times(history), [100000.0])
+        history.record("x9", "cpu.percent", 3.0)
+        history.flush()
+        self.now[0] += 7200
+        reloaded = self.history()
+        self.assertEqual(self.times(reloaded), [100000.0, 100060.0])
+        self.assertEqual(self.times(reloaded, "gone"), [])
+
+    def test_a_boot_with_the_clock_behind_deletes_nothing(self):
+        history = self.history()
+        history.record("x9", "cpu.percent", 1.0)
+        history.flush()
+        self.now[0] -= 3600
+        history = self.history()                            # not yet synchronised
+        history.flush()
+        self.now[0] += 3600
+        self.assertEqual(self.times(history), [100000.0])
+        self.assertEqual(self.times(self.history()), [100000.0])
+
+    def test_jitter_and_late_samples_delete_nothing(self):
+        history = self.history()
+        for step in range(3):
+            self.now[0] = 100000.0 + 30 * step
+            history.record("x9", "cpu.percent", 1.0)
+        self.now[0] -= 45                                   # small step back
+        history.record("x9", "cpu.percent", 2.0)
+        self.assertEqual(self.times(history), [100000.0, 100030.0, 100060.0])
+        self.now[0] = 100600.0
+        history.record("x9", "cpu.percent", 3.0, at=99000)  # a scrape that took very long
+        history.record("x9", "cpu.percent", 4.0)
+        self.assertEqual(self.times(history), [100000.0, 100030.0, 100060.0, 100600.0])
 
 
 if __name__ == "__main__":
