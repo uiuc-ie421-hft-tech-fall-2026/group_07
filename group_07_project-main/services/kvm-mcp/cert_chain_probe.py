@@ -50,10 +50,16 @@ def _chain_der(ssl_socket):
     get_chain = getattr(ssl_socket, "get_unverified_chain", None)
     if get_chain is not None:
         try:
-            chain = [certificate.public_bytes() for certificate in get_chain()]
+            chain = []
+            for certificate in get_chain():
+                # 3.13 exposes DER bytes directly; backports may wrap them.
+                if isinstance(certificate, (bytes, bytearray)):
+                    chain.append(bytes(certificate))
+                elif hasattr(certificate, "public_bytes"):
+                    chain.append(bytes(certificate.public_bytes()))
             if chain:
                 return chain
-        except (ssl.SSLError, ValueError, AttributeError):
+        except (ssl.SSLError, ValueError, TypeError, AttributeError):
             pass
     leaf = ssl_socket.getpeercert(binary_form=True)
     return [leaf] if leaf else []
