@@ -72,7 +72,7 @@ KVM_AUTH_CONF=config/auth.conf KVM_SESSION_DIR=data/sessions \
 
 Open `http://127.0.0.1:8000/login.html` locally, or use an SSH tunnel. Browser video requires Caddy's `/whep` proxy. An explicit `LISTEN_ADDR=0.0.0.0` permits a trusted lab network to reach the HTTP backend; credentials and sessions then travel over HTTP. `KVM_AUTH_DISABLED=1` remains an explicit bring-up option and is not enabled by the installed service.
 
-Five failed sign-ins from one client address within a minute lock that address out for `KVM_LOGIN_LOCKOUT_S` seconds (default 60); further attempts get `429` with `Retry-After` and are refused before the password is checked. The failure window and lockout use a monotonic clock, so wall-clock adjustments do not change their duration. Behind Caddy the client address is taken from `X-Forwarded-For`; requests that do not arrive over loopback are identified by their peer address. Every sign-in is written to the audit log as `login` with result `ok`, `denied` or `throttled` and the client address; the attempted username and password are never logged for failures.
+Five failed sign-ins from one client address within a minute lock that address out for `KVM_LOGIN_LOCKOUT_S` seconds (default 60); further attempts get `429` with `Retry-After` and are refused before the password is checked. The failure window and lockout use a monotonic clock, so wall-clock adjustments do not change their duration. Behind Caddy the client address is taken from `X-Forwarded-For`; requests that do not arrive over loopback are identified by their peer address. Every sign-in is written to the audit log as `login` with result `ok`, `denied`, `throttled` or `error` (the session could not be saved) and the client address; the attempted username and password are never logged for failures.
 
 The native `usb_client` connects through the hub over `wss://` with a hub token and a trusted CA certificate (`--token-file` and `--ca-file`). Browser HID uses same-origin WebSockets and selects `wss://` under HTTPS. Download integrity and regeneration are documented in [USB client downloads](USB-CLIENTS.md).
 
@@ -99,7 +99,7 @@ Cookie: `kvm_session`; HttpOnly, SameSite=Strict, and Secure for the installed s
 | `KVM_AUTH_CONF` | `/etc/kvm/auth.conf` or `config/auth.conf` | password file |
 | `KVM_SESSION_DIR` | `/var/lib/kvm/sessions` or `data/sessions` | session files |
 | `KVM_AUDIT_PATH` | `/var/lib/kvm/audit/actions.jsonl` or `data/audit/actions.jsonl` | JSONL log |
-| `KVM_AUDIT_MAX_BYTES` | `16777216` (16 MiB) | rotate the log to `<path>.1` before it passes this size, replacing the previous `.1`; `0` never rotates. `/api/audit` reads from the end of the current file only |
+| `KVM_AUDIT_MAX_BYTES` | `16777216` (16 MiB) | rotate the log to `<path>.1` before it passes this size, replacing the previous `.1`; `0` never rotates. `/api/audit` reads from the end of the current file only and skips a line that is not a whole record, such as one cut short by a power cut |
 | `KVM_SESSION_TTL_S` | `86400` | session lifetime |
 | `KVM_LOGIN_LOCKOUT_S` | `60` | how long five failed sign-ins lock a client address out (1 to 3600) |
 | `KVM_SESSION_RECHECK_S` | `30` | how often open keyboard/mouse and BMC console sockets recheck their session |

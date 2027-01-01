@@ -779,7 +779,7 @@ def tailscale_names(runner=default_runner):
     # address always works with the hub's own CA.
     dns_name = (me.get("DNSName") or "").rstrip(".")
     names = [dns_name] if dns_name in (data.get("CertDomains") or []) else []
-    names += [ip for ip in me.get("TailscaleIPs", []) if ":" not in ip]
+    names += [ip for ip in (me.get("TailscaleIPs") or []) if ":" not in ip]
     return [name for name in names if name]
 
 

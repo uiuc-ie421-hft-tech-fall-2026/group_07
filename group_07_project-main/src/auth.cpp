@@ -297,7 +297,10 @@ bool write_session_file(const std::string &token, const AuthUser &user, time_t e
   out << "role=" << user.role << "\n";
   out << "expires=" << expires << "\n";
   out.close();
-  return rename(tmp.c_str(), path.c_str()) == 0;
+  // close() also reports what could not be written, on a full disk for example.
+  if (out && rename(tmp.c_str(), path.c_str()) == 0) return true;
+  unlink(tmp.c_str());
+  return false;
 }
 
 void delete_session_file(const std::string &token) {
@@ -809,13 +812,15 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
             return;
           }
           g_login_failures.erase(bucket);
-          audit_log(u.user, "login", client, "api", "ok");
           std::string token = random_token_hex(32);
           time_t exp = std::time(nullptr) + g_session_ttl;
           if (!write_session_file(token, u, exp)) {
-            if (conn) json_error(conn, 500, "session_error", "failed to create session");
+            audit_log(u.user, "login", client, "api", "error");
+            if (conn) json_error(conn, 500, "session_error",
+                                 "could not save the session; the hub's disk may be full");
             return;
           }
+          audit_log(u.user, "login", client, "api", "ok");
           if (!conn) return;  // The session expires unused.
           std::string hdr = "Content-Type: application/json\r\n" + auth_set_cookie_header(token, secure);
           mg_http_reply(conn, 200, hdr.c_str(),

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,9 +49,13 @@ class ImageUrlTest(unittest.TestCase):
         for url in ("smb://user:pw@192.168.50.2/vmedia/a.iso", "\\\\u:p@h\\s\\a.iso", "ftp://h/a.iso",
                     "smb://h/vmedia/../etc/a.iso", "smb://h/vmedia/%2e%2e/a.iso", "smb://h/vmedia/a.txt",
                     "smb://h/vmedia/a.iso?x", "smb:///vmedia/a.iso", "", "smb://h/a\nb.iso", "x" * 600,
-                    "smb://h/vmedia\\a.iso"):
+                    "smb://h/vmedia\\a.iso", "http://10.0.0.1:99999/vmedia/a.iso",
+                    "http://10.0.0.1:notaport/vmedia/a.iso", "http://10.0.0.1/vmedia/a%00b.iso",
+                    "http://10.0.0.1/vmedia/a%0ab.iso"):
             with self.subTest(url=url), self.assertRaises(vmedia.ImageError):
                 vmedia.parse_image(url)
+        with self.assertRaises(vmedia.ImageError):
+            vmedia.parse_sources("http://10.0.0.1:99999/vmedia/")
 
     def test_sources_match_folders_on_segment_boundaries(self):
         sources = vmedia.parse_sources(SHARE + " http://10.0.0.5:8001/boot-images/one.iso")
@@ -96,9 +101,18 @@ class ImageUrlTest(unittest.TestCase):
         self.assertEqual(vmedia.aten_share(vmedia.parse_image("smb://10.1.2.3/isos/deb ian/x_1$.ISO"))[1],
                          "\\isos\\deb ian\\x_1$.ISO")
         for url in ("http://10.1.2.3/isos/a.iso", "smb://hub.local/isos/a.iso", "smb://10.1.2.3/a.iso",
-                    "smb://10.1.2.3/isos/a+b.iso", "smb://10.1.2.3/isos/a.img", "smb://10.1.2.3:139/isos/a.iso"):
+                    "smb://10.1.2.3/isos/a+b.iso", "smb://10.1.2.3/isos/a.img", "smb://10.1.2.3:139/isos/a.iso",
+                    "smb://10.1.2.3/isos/sub//a.iso", "smb://10.1.2.3/isos/.iso"):
             with self.subTest(url=url), self.assertRaises(vmedia.ImageError):
                 vmedia.aten_share(vmedia.parse_image(url))
+        # Long non-.iso paths must fail immediately without catastrophic regex backtracking.
+        long_img = vmedia.parse_image("smb://10.1.2.3/isos/" + "a" * 80 + ".img")
+        started = time.monotonic()
+        with self.assertRaises(vmedia.ImageError):
+            vmedia.aten_share(long_img)
+        with self.assertRaises(vmedia.ImageError):
+            vmedia.x10_share(long_img)
+        self.assertLess(time.monotonic() - started, 0.2)
 
     def test_inserted_state_normalization(self):
         self.assertEqual(vmedia.insertion_state(True, IMAGE), (True, None, None))

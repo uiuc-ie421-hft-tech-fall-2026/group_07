@@ -563,5 +563,45 @@ class SlowRedfishRoot(http.server.ThreadingHTTPServer):
                 pass
 
 
+class SupermicroErrorHandlingTest(unittest.TestCase):
+    """Truncated BMP previews raise ValueError (so screenshot polling retries) and lan_config keeps
+    pre-existing source_errors when the ATEN web read fails."""
+
+    def test_bmp_to_png_raises_value_error_on_truncated_bitfields_and_palette(self):
+        import struct
+        bitfields_truncated = (
+            b"BM" + struct.pack("<IHHI", 60, 0, 0, 54)
+            + struct.pack("<IiiHHIIiiII", 40, 1, 1, 1, 16, 3, 0, 0, 0, 0, 0)
+        )
+        with self.assertRaises(ValueError):
+            supermicro.bmp_to_png(bitfields_truncated)
+
+        palette_truncated = (
+            b"BM" + struct.pack("<IHHI", 60, 0, 0, 54)
+            + struct.pack("<IiiHHIIiiII", 40, 1, 1, 1, 8, 0, 0, 0, 0, 256, 0)
+        )
+        with self.assertRaises(ValueError):
+            supermicro.bmp_to_png(palette_truncated)
+
+        # 8-bit BMP with a 1-entry palette (4 bytes) and a pixel referencing index 5.
+        palette_oob = (
+            b"BM" + struct.pack("<IHHI", 62, 0, 0, 58)
+            + struct.pack("<IiiHHIIiiII", 40, 1, 1, 1, 8, 0, 4, 0, 0, 1, 0)
+            + b"\x00\x00\x00\x00" + b"\x05\x00\x00\x00"
+        )
+        with self.assertRaises(ValueError):
+            supermicro.bmp_to_png(palette_oob)
+
+    def test_lan_config_preserves_existing_source_errors_when_web_fails(self):
+        target = targets.make_target("x10", {"host": "10.0.0.10", "user": "ADMIN", "password": "pw",
+                                             "web": "http://127.0.0.1:1"})
+        driver = supermicro.SupermicroDriver(target, runner=lambda *args: None)
+        base = {"channel": 1, "sources": ["ipmi-lan-print"], "source_errors": {"ipmi_lan6_print": "unsupported"}}
+        with mock.patch("ipmi.IpmiDriver.lan_config", return_value=dict(base)), \
+                mock.patch("aten_web.network_config", side_effect=IpmiError("down", "unreachable")):
+            result = driver.lan_config(1)
+        self.assertEqual(result["source_errors"], {"ipmi_lan6_print": "unsupported", "aten_web_config": "unreachable"})
+
+
 if __name__ == "__main__":
     unittest.main()
