@@ -122,7 +122,8 @@ def preview_console_mode_change(state, change, now):
     warnings = []
 
     mouse_disruptive = "mouse_mode" in fields and target_mouse != current_mouse and bool(active)
-    eject_risk = "attach_mode" in fields and target_attach == "detach" and bool(active)
+    eject_risk = "attach_mode" in fields and target_attach == "detach" \
+        and target_attach != current_attach and bool(active)
     if mouse_disruptive and change.get("acknowledge_disruption") is not True:
         return _refused("console_in_use_not_acknowledged")
     if eject_risk and change.get("acknowledge_eject") is not True:

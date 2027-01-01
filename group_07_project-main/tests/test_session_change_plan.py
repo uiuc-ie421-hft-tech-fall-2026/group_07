@@ -128,3 +128,9 @@ class ConfirmTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConfirmCommitHardeningTest(unittest.TestCase):
+    def test_malformed_pending_is_unresolved_never_crashes(self):
+        result = plan.confirm_commit({}, {"web_timeout_seconds": 300}, 1_000_000.0)
+        self.assertEqual(result["outcome"], "unresolved")

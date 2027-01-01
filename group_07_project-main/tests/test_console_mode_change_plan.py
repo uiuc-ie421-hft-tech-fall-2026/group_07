@@ -96,6 +96,15 @@ class PreviewRejectionTest(unittest.TestCase):
         result = preview_console_mode_change(state(sessions=[ACTIVE]), c, NOW)
         self.assertIn("unintended_eject_not_acknowledged", result["reasons"])
 
+    def test_detach_noop_does_not_require_eject_acknowledgement(self):
+        # Regression: when the attach mode is already detach, re-requesting it
+        # introduces no new eject risk — only the mouse change matters here.
+        c = change(fields={"mouse_mode": "relative", "attach_mode": "detach"},
+                   acknowledge_disruption=True)
+        result = preview_console_mode_change(state(sessions=[ACTIVE], attach="detach"), c, NOW)
+        self.assertEqual(result["decision"], "accepted", result)
+        self.assertNotIn("active_sessions_risk_media_or_input_eject", result["preview"]["warnings"])
+
     def test_detach_warns_when_eject_acknowledged(self):
         c = change(fields={"attach_mode": "detach"}, acknowledge_disruption=True, acknowledge_eject=True)
         preview = accepted(preview_console_mode_change(state(sessions=[ACTIVE]), c, NOW))

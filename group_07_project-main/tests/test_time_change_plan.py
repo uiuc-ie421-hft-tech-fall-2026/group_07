@@ -17,8 +17,10 @@ CLOCK_ISO = "2023-11-14T22:13:20+00:00"  # exactly NOW
 
 def state(**overrides):
     base = {
-        "clock": {"present": True, "utc": CLOCK_ISO, "datetime": "Manager.DateTime"},
-        "ntp": {"present": True, "enabled": True, "servers": ["0.pool.ntp.org"]},
+        "clock": {"present": True, "utc_instant": CLOCK_ISO,
+                  "provenance": {"datetime": "Manager.DateTime"}},
+        "ntp": {"present": True, "enabled": True, "server_count": 1},
+        "restricted": {"ntp": {"servers": ["0.pool.ntp.org"]}},
         "observed_at": NOW - 60,
     }
     base.update(overrides)
@@ -110,6 +112,24 @@ class PreviewRejectionTest(unittest.TestCase):
     def test_unparseable_datetime_refuses(self):
         c = change(fields={"datetime": "not-a-date"})
         self.assertIn("datetime_unparseable", preview_time_change(state(), c, NOW)["reasons"])
+
+    def test_naive_datetime_refuses(self):
+        c = change(fields={"datetime": "2023-11-14T22:30:00"})
+        self.assertIn("datetime_lacks_offset", preview_time_change(state(), c, NOW)["reasons"])
+
+    def test_backward_jump_gate_fires_with_real_inventory_schema(self):
+        # Regression: the adapter must read utc_instant (the key clock_inventory
+        # actually emits), or the backward-jump refusal is dead code.
+        c = change(fields={"datetime": "2023-11-14T21:00:00+00:00", "ntp_enabled": False},
+                   acknowledge_ntp_override=True)
+        result = preview_time_change(state(), c, NOW)
+        self.assertIn("backward_jump_not_acknowledged", result["reasons"])
+
+    def test_unknown_current_servers_warn_and_count_as_change(self):
+        no_detail = state(restricted=None)
+        c = change(fields={"ntp_servers": ["0.pool.ntp.org"]})
+        preview = accepted(preview_time_change(no_detail, c, NOW))
+        self.assertIn("current_ntp_servers_unknown", preview["warnings"])
 
     def test_missing_inventory_refuses(self):
         result = preview_time_change({"observed_at": NOW - 10}, change(), NOW)

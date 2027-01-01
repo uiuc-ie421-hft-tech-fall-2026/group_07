@@ -49,9 +49,12 @@ def _epoch(text):
         return None
     from datetime import datetime
     try:
-        return datetime.fromisoformat(text.strip().replace("Z", "+00:00")).timestamp()
+        parsed = datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
     except ValueError:
         return None
+    if parsed.tzinfo is None:
+        return "naive"
+    return parsed.timestamp()
 
 
 def _valid_server(value):
@@ -112,7 +115,10 @@ def preview_time_change(state, change, now):
     requested_dt = None
     if "datetime" in fields:
         requested_dt = _epoch(fields.get("datetime"))
-        if requested_dt is None:
+        if requested_dt == "naive":
+            reasons.append("datetime_lacks_offset")
+            requested_dt = None
+        elif requested_dt is None:
             reasons.append("datetime_unparseable")
     if "ntp_enabled" in fields and not isinstance(fields.get("ntp_enabled"), bool):
         reasons.append("ntp_enabled_not_boolean")
@@ -127,7 +133,9 @@ def preview_time_change(state, change, now):
         return _refused(*reasons)
 
     ntp_enabled_now = ntp.get("enabled") is True
-    current_dt = _epoch(clock.get("utc")) if clock.get("utc") else None
+    current_dt = _epoch(clock.get("utc_instant")) if clock.get("utc_instant") else None
+    if not isinstance(current_dt, float):
+        current_dt = None
     warnings = []
 
     if "datetime" in fields and ntp_enabled_now and fields.get("ntp_enabled") is not False:
@@ -149,16 +157,23 @@ def preview_time_change(state, change, now):
         warnings.append("current_clock_unknown_jump_unmeasured")
 
     disabling_ntp = fields.get("ntp_enabled") is False
-    clock_source_is_ntp = ntp_enabled_now and clock.get("datetime") not in (None, "absent")
-    if disabling_ntp and clock_source_is_ntp:
+    if disabling_ntp and ntp_enabled_now:
         warnings.append("clock_left_free_running")
+
+    restricted = state.get("restricted")
+    ntp_detail = restricted.get("ntp") if isinstance(restricted, dict) else None
+    current_servers_raw = ntp_detail.get("servers") if isinstance(ntp_detail, dict) else None
+    current_servers = sorted(s for s in current_servers_raw if isinstance(s, str)) \
+        if isinstance(current_servers_raw, list) else None
 
     changes_something = "datetime" in fields
     if "ntp_enabled" in fields and fields["ntp_enabled"] != ntp_enabled_now:
         changes_something = True
     if servers is not None:
-        current_servers = sorted(s for s in (ntp.get("servers") or []) if isinstance(s, str))
-        if sorted(servers) != current_servers:
+        if current_servers is None:
+            changes_something = True
+            warnings.append("current_ntp_servers_unknown")
+        elif sorted(servers) != current_servers:
             changes_something = True
     if not changes_something:
         return _refused("no_change")
@@ -195,7 +210,11 @@ def confirm_commit(pending, observed, now):
         if readback is None:
             unanswered.append(key)
         elif key == "ntp_servers":
-            if not isinstance(readback, list) or sorted(readback) != sorted(fields[key]):
+            expected = fields[key]
+            comparable = isinstance(readback, list) and isinstance(expected, list) \
+                and all(isinstance(d, str) for d in readback) \
+                and all(isinstance(d, str) for d in expected)
+            if not comparable or sorted(readback) != sorted(expected):
                 diverged.append(key)
         elif readback != fields[key]:
             diverged.append(key)

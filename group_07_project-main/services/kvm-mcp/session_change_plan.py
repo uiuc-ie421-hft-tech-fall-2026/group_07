@@ -149,6 +149,8 @@ def confirm_commit(pending, observed, now):
     if not isinstance(pending, dict) or now is None:
         return {"outcome": "unresolved", "reason": "input_not_model"}
     requested = pending.get("timeout_seconds")
+    if _seconds(requested) is None:
+        return {"outcome": "unresolved", "reason": "input_not_model"}
     readback = observed.get("web_timeout_seconds") if isinstance(observed, dict) else None
     if readback is None:
         return {"outcome": "unanswered", "requested_seconds": requested,

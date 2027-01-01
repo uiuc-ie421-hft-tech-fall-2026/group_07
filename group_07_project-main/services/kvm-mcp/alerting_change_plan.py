@@ -160,7 +160,10 @@ def preview_alerting_change(state, change, now):
                "review_age_seconds": now - reviewed_at,
                "owner": change["owner"],
                "warnings": warnings}
-    return {"decision": "accepted", "reasons": [], "preview": preview, "pending": change}
+    pending = dict(change)
+    pending["expected"] = {channel: list(data["resulting"])
+                           for channel, data in preview_channels.items()}
+    return {"decision": "accepted", "reasons": [], "preview": preview, "pending": pending}
 
 
 def confirm_commit(pending, observed, now):
@@ -178,6 +181,7 @@ def confirm_commit(pending, observed, now):
     edits = pending.get("edits")
     if not isinstance(edits, dict) or not isinstance(observed, dict):
         return {"outcome": "unresolved", "reason": "input_not_model"}
+    expected = pending.get("expected")
     unanswered, diverged = [], []
     for channel in sorted(k for k in edits if k in _VALID_CHANNELS):
         edit = edits[channel]
@@ -187,9 +191,14 @@ def confirm_commit(pending, observed, now):
         if not isinstance(readback, dict) or not isinstance(readback.get("destinations"), list):
             unanswered.append(channel)
             continue
+        actual = set(d for d in readback["destinations"] if isinstance(d, str))
+        wanted = expected.get(channel) if isinstance(expected, dict) else None
+        if isinstance(wanted, list) and all(isinstance(d, str) for d in wanted):
+            if actual != set(wanted):
+                diverged.append(channel)
+            continue
         expected_add = set(edit.get("add") or [])
         expected_remove = set(edit.get("remove") or [])
-        actual = set(d for d in readback["destinations"] if isinstance(d, str))
         if not expected_add <= actual or expected_remove & actual:
             diverged.append(channel)
     if unanswered:

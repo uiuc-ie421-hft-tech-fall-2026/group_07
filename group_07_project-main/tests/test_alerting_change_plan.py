@@ -135,7 +135,9 @@ class PreviewRejectionTest(unittest.TestCase):
 class CommitReadbackTest(unittest.TestCase):
     def pending(self):
         return {"edits": {"syslog": {"add": ["syslog2.lab.example"], "remove": []},
-                          "smtp": {"add": [], "remove": ["alerts@lab.example"]}}}
+                          "smtp": {"add": [], "remove": ["alerts@lab.example"]}},
+                "expected": {"syslog": ["syslog.lab.example", "syslog2.lab.example"],
+                             "smtp": []}}
 
     def test_applied(self):
         observed = {"syslog": {"destinations": ["syslog.lab.example", "syslog2.lab.example"]},
@@ -167,6 +169,22 @@ class CommitReadbackTest(unittest.TestCase):
 
     def test_malformed_input_unresolved(self):
         self.assertEqual(confirm_commit(None, {}, NOW)["outcome"], "unresolved")
+
+    def test_untouched_destination_loss_is_diverged_never_applied(self):
+        # Regression: the readback must compare the full expected set — a BMC
+        # that drops a destination the edit never named has diverged.
+        pending = {"edits": {"syslog": {"add": [], "remove": ["a.lab.example"]}},
+                   "expected": {"syslog": ["b.lab.example"]}}
+        result = confirm_commit(pending, {"syslog": {"destinations": []}}, NOW)
+        self.assertEqual(result["outcome"], "diverged")
+        self.assertEqual(result["channels"], ["syslog"])
+
+    def test_preview_pending_carries_expected_sets(self):
+        c = change(edits={"syslog": {"add": ["syslog2.lab.example"], "remove": []}})
+        result = preview_alerting_change(state(), c, NOW)
+        self.assertEqual(result["decision"], "accepted", result)
+        self.assertEqual(result["pending"]["expected"]["syslog"],
+                         ["syslog.lab.example", "syslog2.lab.example"])
 
 
 if __name__ == "__main__":
