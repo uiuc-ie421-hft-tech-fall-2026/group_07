@@ -23,12 +23,16 @@ function lunRows(state) {
   return state.luns.map((lun) => {
     const sessions = Number(lun.sessions) || 0;
     const parts = [`${formatLunBytes(lun.size)}, ${formatLunBytes(lun.allocated)} written`];
-    parts.push(!lun.exported ? "not exported" : sessions ? `${sessions} session${sessions === 1 ? "" : "s"} open` : "idle");
+    const open = sessions ? `${sessions} session${sessions === 1 ? "" : "s"} open` : "";
+    // A target under another name (an earlier ISCSI_IQN_BASE) still serves this LUN's file.
+    const others = Array.isArray(lun.servedAs) ? lun.servedAs.join(", ") : "";
+    if (others) parts.push(`${lun.exported ? "also" : "still"} served as ${others}`, ...(open ? [open] : []));
+    else parts.push(!lun.exported ? "not exported" : open || "idle");
     return {
       name: String(lun.name || ""),
       detail: parts.join(" · "),
       target: String(lun.target || ""),
-      tone: !lun.exported ? "warn" : sessions ? "ok" : "unknown",
+      tone: !lun.exported || others ? "warn" : sessions ? "ok" : "unknown",
       deletable: sessions === 0,
     };
   });
