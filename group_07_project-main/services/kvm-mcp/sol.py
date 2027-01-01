@@ -148,6 +148,10 @@ def encode_input(keys=None, text=None):
         chunks.append(KEYS[name])
     if text:
         chunks.append(text.encode("latin-1", "replace"))
+    encoded = b"".join(chunks)
+    if encoded.startswith(b"~") or re.search(rb"[\r\n]~", encoded):
+        raise IpmiError("refusing serial input with a tilde at the start of a line: "
+                        "ipmitool would treat it as a SOL escape", "invalid")
     return chunks
 
 
@@ -212,8 +216,13 @@ def session(ipmitool, keys=None, text=None, seconds=5.0, settle=1.5, takeover=Fa
         activated = True
         sent = 0
         for chunk in chunks:
-            os.write(fd, chunk)
-            sent += len(chunk)
+            remaining = chunk
+            while remaining:
+                written = os.write(fd, remaining)
+                if written <= 0:
+                    raise IpmiError("serial console input was not accepted by the pseudo-terminal", "failed")
+                sent += written
+                remaining = remaining[written:]
             pump(0.4)
         pump(seconds)
     finally:
