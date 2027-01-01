@@ -4,18 +4,23 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { element, text, documentDouble, settle } = require("./dom_double.cjs");
-const { planStateLabel, planTone, itemStatusLabel, valueLabel, sourceLine, recordPayload, changeLine, summaryLine,
-  planActions } = require("../web/bios_optimize.js");
+const { planStateLabel, planTone, itemStatusLabel, valueLabel, pendingLabel, sourceLine, recordPayload, changeLine,
+  summaryLine, planActions } = require("../web/bios_optimize.js");
 
 test("plan and item states read naturally", () => {
   assert.equal(planStateLabel("pending_reboot"), "Pending reset");
   assert.equal(planStateLabel("odd"), "odd");
   assert.equal(planTone("verified"), "ok");
+  assert.equal(planStateLabel("apply_failed"), "Stopped");
   assert.equal(planTone("apply_failed"), "fault");
   assert.equal(planTone("awaiting_approval"), "warn");
   assert.equal(itemStatusLabel("unsupported"), "Not on this board");
   assert.equal(valueLabel("power_saving"), "power saving");
   assert.equal(valueLabel(null), "—");
+  assert.equal(pendingLabel({ pending: "enabled", pending_raw: "Enabled" }), "enabled");
+  assert.equal(pendingLabel({ pending: null, pending_raw: "FirmwareFutureValue" }),
+    'unknown ("FirmwareFutureValue")');
+  assert.equal(pendingLabel({}), "—");
 });
 
 test("the record form sends only the values a person picked", () => {
@@ -104,8 +109,9 @@ function links(node, found = []) {
 test("the page loads, previews a plan, and proposes it only while the mode is on", async () => {
   let enabled = false;
   const preview = () => ({ plan: { server: "x9-lab", method: "checklist", mode_enabled: enabled, source: { kind: "record" },
-    changes: [{ id: "vt_x" }], items: [{ label: "Intel VT-x", current: "disabled", target: "enabled", status: "change",
-      importance: "required", why: "Hypervisors need it." }], warnings: [{ severity: "high", text: "VBAT is low" }],
+    changes: [{ id: "vt_x" }], items: [{ label: "Intel VT-x", current: "disabled", pending: "enabled",
+      pending_raw: "Enabled", target: "enabled", status: "change", importance: "required",
+      why: "Hypervisors need it." }], warnings: [{ severity: "high", text: "VBAT is low" }],
     notes: [], steps: [{ n: 1, text: "Open the console", how: ["Delete"], check: "Setup opens", done: false }] } });
   const { nodes, document, calls } = page({
     "GET /hub/api/bios": () => ({ ...STATE, mode: { enabled, changed_by: "alice" } }),
@@ -135,7 +141,7 @@ test("the page loads, previews a plan, and proposes it only while the mode is on
   await nodes["bios-preview"].listeners.click();
   assert.deepEqual(calls.find((c) => c.url.endsWith("/preview")).body, { profile: "virtualization" });
   assert.match(nodes["bios-plan-summary"].textContent, /1 change\(s\) for x9-lab/);
-  assert.match(text(nodes["bios-plan-body"]), /Intel VT-x \| disabled \| enabled \| Change/);
+  assert.match(text(nodes["bios-plan-body"]), /Intel VT-x \| disabled \| enabled \| enabled \| Change/);
   assert.equal(nodes["bios-plan-warnings"].children[0].dataset.severity, "high");
   assert.equal(nodes["bios-plan-steps"].hidden, false);
   assert.equal(nodes["bios-propose"].disabled, true);
@@ -164,7 +170,7 @@ test("reading settings fills the table and the record form, and a record posts o
   await settle();
   await nodes["bios-read"].listeners.click();
   assert.match(nodes["bios-source"].textContent, /From a record by bob .* BIOS 2\.3a\./);
-  assert.match(text(nodes["bios-settings-body"]), /Intel VT-x \| disabled \| recorded/);
+  assert.match(text(nodes["bios-settings-body"]), /Intel VT-x \| disabled \| — \| recorded/);
   const select = nodes["bios-record-body"].children[0].children[1].children[0];
   assert.equal(select.value, "disabled");
   select.value = "enabled";
@@ -173,6 +179,22 @@ test("reading settings fills the table and the record form, and a record posts o
   const posted = calls.find((c) => c.method === "POST" && c.url.endsWith("/record"));
   assert.deepEqual(posted.body, { settings: { vt_x: "enabled" }, bios_version: "2.3a" });
   assert.match(nodes["bios-record-status"].textContent, /Saved record r2 \(1 settings\)/);
+});
+
+test("Redfish settings render current and pending side by side without calling pending applied", async () => {
+  const { nodes, document } = page({
+    "GET /hub/api/bios": STATE,
+    "GET /hub/api/bios/servers/x9-lab/settings": { server: "x9-lab", source: "redfish", attribute_count: 1,
+      registry: true, pending: { ProcVirtualization: "Enabled" },
+      settings: { vt_x: { status: "found", value: "disabled", attribute: "ProcVirtualization", raw: "Disabled",
+        pending: "enabled", pending_raw: "Enabled" } } },
+  });
+  await document.ready();
+  await settle();
+  await nodes["bios-read"].listeners.click();
+  const rendered = text(nodes["bios-settings-body"]);
+  assert.match(rendered, /Intel VT-x \| disabled \| enabled \| ProcVirtualization = "Disabled"; pending "Enabled"/);
+  assert.doesNotMatch(rendered, /applied/i);
 });
 
 test("an API error is shown, not thrown", async () => {
