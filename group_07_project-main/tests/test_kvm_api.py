@@ -1675,7 +1675,9 @@ class InputEmulatorLinkTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.link = Path(directory.name) / "uart"
         self.link.write_bytes(b"")
-        self.server = ServerFixture(extra_env={"KVM_HID_UART": str(self.link)}).start()
+        self.tokens = self.link.with_name("hub-tokens")
+        self.server = ServerFixture(extra_env={"KVM_HID_UART": str(self.link),
+                                               "KVM_HUB_TOKENS": str(self.tokens)}).start()
         self.addCleanup(self.server.stop)
 
     def frames(self, wanted, timeout=5):
@@ -1774,6 +1776,40 @@ class InputEmulatorLinkTest(unittest.TestCase):
         self.assertEqual(reports, [(0x01, bytes([255, 0, 255, 0, 4, 0, 0, 0])),
                                    (0x02, bytes([255, 127, 0x81, 127])),
                                    (0x02, bytes([0, 0x81, 12, 0x81]))])
+
+    def test_disk_sockets_cannot_send_input(self):
+        # An nbd token grants a disk, not the target's keyboard and mouse.
+        token = "khub_" + "a" * 43
+        self.tokens.write_text(f"disk:{hashlib.sha256(token.encode()).hexdigest()}:nbd:0\n")
+        # What Caddy forwards once the hub's /hub/nbd-auth has accepted the token.
+        proxied = ["X-KVM-NBD-Authorized: yes", f"Authorization: Bearer {token}"]
+
+        def connect(path, headers=()):
+            ws = WebSocket(self.server.port, path, headers)
+            self.addCleanup(ws.close)
+            if path == "/ws/client":
+                self.assertEqual(ws.receive(), {"cmd": "list"})
+            return ws
+
+        def try_input(ws):
+            ws.send({"type": "keyboard", "modifiers": 5, "keys": [76]})  # Ctrl+Alt+Delete
+            ws.send({"type": "mouse", "buttons": 1, "movementX": 10})
+            ws.send({"type": "mouse_abs", "x": 100, "y": 100, "buttons": 1})
+            # The pong shows that the server has read everything sent before the ping.
+            ws.sock.sendall(b"\x89\x80\0\0\0\0")
+            self.assertEqual(ws.read(2), b"\x8a\x00")
+
+        first = connect("/ws/client", proxied)
+        try_input(first)
+        try_input(connect("/ws/client"))  # reached directly, without Caddy
+        try_input(first)  # no longer the current disk client, but still connected
+
+        control = connect("/control")
+        control.send({"type": "keyboard", "modifiers": 0, "keys": [30]})
+        control.send({"type": "mouse", "buttons": 0, "movementX": 2})
+        frames = self.frames(lambda items: (0x02, bytes([0, 2, 0, 0])) in items)
+        self.assertEqual([frame for frame in frames if frame[0] in (0x01, 0x02, 0x05)],
+                         [(0x01, bytes([0, 0, 30, 0, 0, 0, 0, 0])), (0x02, bytes([0, 2, 0, 0]))])
 
 
 class InputEmulatorSlowActionTest(unittest.TestCase):
