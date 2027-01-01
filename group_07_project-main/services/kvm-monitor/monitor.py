@@ -186,6 +186,36 @@ def evaluate(state):
     return sorted(alerts, key=lambda alert: alert["severity"] != "fault")
 
 
+def unreadable_in_status(state):
+    """A test for the alert ids this status snapshot cannot decide: their source did not answer, so
+    their absence from evaluate() and evaluate_thermal_camera() does not mean they are over. A
+    feature reported off is not unreadable, so its alerts still clear."""
+    ids, prefixes = set(), []
+    if "observation" in state and not isinstance(state["observation"], dict):
+        ids |= {"input_unavailable", "memory_finding",
+                "capture_node_stale" if state.get("capture_node_expected") else "video_stale"}
+    if "netboot" in state and not isinstance(state["netboot"], dict):
+        ids |= {"netboot_failed", "netboot_catalog"}
+    capabilities = state.get("capabilities")
+    if "capabilities" in state and not isinstance(capabilities, dict):
+        ids |= {"bmc_unreachable", "bmc_stale", "sensors_more"}
+        prefixes = ["sensor:", "thermal_camera:"]
+    elif isinstance(capabilities, dict):
+        if capabilities.get("bmc") is True:
+            bmc, readings = state.get("bmc"), state.get("bmcSensors")
+            current = isinstance(bmc, dict) and bmc.get("reachable") is True and bmc.get("stale") is False
+            if not current:
+                ids.add("bmc_stale")
+            if not current or not (isinstance(readings, dict) and isinstance(readings.get("sensors"), list)):
+                ids.add("sensors_more")
+                prefixes.append("sensor:")
+        if capabilities.get("thermal_camera") is True:
+            reading = state.get("thermalCamera")
+            if not isinstance(reading, dict) or reading.get("stale") is not False:
+                prefixes.append("thermal_camera:")
+    return lambda alert_id: alert_id in ids or alert_id.startswith(tuple(prefixes))
+
+
 # ---------------------------------------------------------------- the fleet
 
 FAULT_WORDS = re.compile(r"critical|non-recoverable|fatal|fault|unreachable|bus error|failed", re.IGNORECASE)
@@ -201,9 +231,12 @@ def alert_key(item):
     return re.sub(r"[^a-z0-9]+", "-", re.sub(r"\bnewest .*$", "", head)).strip("-")[:80]
 
 
-def evaluate_fleet(fleet, now, stale_after=None):
+def evaluate_fleet(fleet, now, stale_after=None, unread=None):
     """Alerts for every server the hub's fleet poller watches (kvm-hub/fleet.py), from
-    fleet-servers.json: unreachable BMCs, and each line of a server's attention list."""
+    fleet-servers.json: unreachable BMCs, and each line of a server's attention list.
+
+    `unread`, when given, collects what could not be checked: the names of unreachable servers,
+    or None when the whole snapshot is stale."""
     if not isinstance(fleet, dict) or not isinstance(fleet.get("servers"), list):
         return []
     alerts = []
@@ -219,6 +252,8 @@ def evaluate_fleet(fleet, now, stale_after=None):
     if not is_number(updated) or not math.isfinite(updated) or not -stale_after <= now - updated <= stale_after:
         add("fleet:stale", "warn", "Server checks have stopped",
             "The hub has not checked its BMC servers recently; is kvm-hub running?")
+        if unread is not None:
+            unread.add(None)
         return alerts
     names = set()
     for server in fleet["servers"][:256]:
@@ -229,6 +264,8 @@ def evaluate_fleet(fleet, now, stale_after=None):
             continue
         names.add(name)
         if server.get("state") == "unreachable":
+            if unread is not None:
+                unread.add(name)
             add(f"fleet:{name}:unreachable", "fault", f"{name}: BMC unreachable",
                 str(server.get("error") or "No answer from its BMC.")[:300])
             continue
@@ -315,15 +352,17 @@ UNREADABLE = "unreadable"
 
 def read_fleet(path):
     """The fleet poller's latest snapshot; None when there is none (no kvm-hub, or no servers),
-    UNREADABLE when the file is there but too large or not JSON."""
+    UNREADABLE when the file is there but cannot be read, is too large or is not JSON."""
     if not path:
         return None
     limit = 2 * 1024 * 1024
     try:
         with open(path, "rb") as handle:
             data = handle.read(limit + 1)     # never read more than the limit into memory
-    except OSError:
+    except FileNotFoundError:
         return None
+    except OSError:
+        return UNREADABLE
     if len(data) > limit:
         return UNREADABLE
     try:
@@ -340,6 +379,9 @@ class Tracker:
     An alert is raised only after it has been seen on `raise_after` consecutive
     polls and cleared after `clear_after` polls without it, so one bad sample
     does not page anyone. Unresolved faults are repeated every `remind_s`.
+    A poll that could not read an alert's source (`unreadable`) is not a poll
+    without it: the alert stays open, and its reminder says "last known".
+    A pending alert still has to be seen on consecutive polls.
     """
 
     def __init__(self, raise_after=2, clear_after=2, remind_s=3600):
@@ -351,7 +393,7 @@ class Tracker:
         self.missing = {}   # id -> consecutive polls absent (raised)
         self.active = {}    # id -> alert with since / raised_at / notified_at
 
-    def update(self, alerts, now):
+    def update(self, alerts, now, unreadable=lambda alert_id: False):
         events = []
         current = {alert["id"]: alert for alert in alerts}
         for alert_id, alert in current.items():
@@ -363,8 +405,7 @@ class Tracker:
                 if escalated:
                     record["notified_at"] = now
                     events.append(self._event("escalated", record, now))
-                elif (record["severity"] == "fault" and self.remind_s > 0 and
-                      now - record["notified_at"] >= self.remind_s):
+                elif self._reminder_due(record, now):
                     record["notified_at"] = now
                     events.append(self._event("reminder", record, now))
                 continue
@@ -382,12 +423,23 @@ class Tracker:
         for alert_id in list(self.active):
             if alert_id in current:
                 continue
+            if unreadable(alert_id):
+                record = self.active[alert_id]
+                if self._reminder_due(record, now):
+                    record["notified_at"] = now
+                    event = self._event("reminder", record, now)
+                    event["title"] += " (last known)"
+                    events.append(event)
+                continue
             self.missing[alert_id] = self.missing.get(alert_id, 0) + 1
             if self.missing[alert_id] >= self.clear_after:
                 record = self.active.pop(alert_id)
                 self.missing.pop(alert_id)
                 events.append(self._event("cleared", record, now))
         return events
+
+    def _reminder_due(self, record, now):
+        return record["severity"] == "fault" and self.remind_s > 0 and now - record["notified_at"] >= self.remind_s
 
     @staticmethod
     def _event(kind, record, now):
@@ -906,17 +958,33 @@ class Monitor:
             if self.last_check_ok:
                 self.last_successful_poll = self.last_poll
             alerts = evaluate(state) + evaluate_thermal_camera(state)
+            status_unreadable = unreadable_in_status(state)
+            fleet_unread, routine = set(), None
             if self.config.get("fleet_path"):
                 fleet = read_fleet(self.config["fleet_path"])
+                if fleet is not None and not (isinstance(fleet, dict) and isinstance(fleet.get("servers"), list)):
+                    fleet = UNREADABLE
                 # A damaged file keeps the last good alerts instead of clearing them all; if it stays
-                # damaged, that snapshot ages and raises fleet:stale.
+                # damaged, that snapshot ages and raises fleet:stale. With no good snapshot to age
+                # (after a restart), it is stale at once.
                 if fleet is UNREADABLE:
-                    fleet = self.last_fleet
-                self.last_fleet = fleet
-                alerts += evaluate_fleet(fleet, now)
+                    fleet = self.last_fleet or {"servers": []}
+                else:
+                    self.last_fleet = fleet
+                alerts += evaluate_fleet(fleet, now, unread=fleet_unread)
             if self.config.get("routine_path"):
-                alerts += evaluate_routine(read_fleet(self.config["routine_path"]), now)
-            events = self.tracker.update(alerts, now)
+                routine = read_fleet(self.config["routine_path"])
+                alerts += evaluate_routine(routine, now)
+
+            def unreadable(alert_id):
+                if alert_id.startswith("routine:"):
+                    return routine is not None and not isinstance(routine, dict)
+                if alert_id.startswith("fleet:") and alert_id != "fleet:stale":
+                    # fleet:<server>:<key>; only the server name may hold a colon.
+                    return None in fleet_unread or alert_id[len("fleet:"):].rsplit(":", 1)[0] in fleet_unread
+                return status_unreadable(alert_id)
+
+            events = self.tracker.update(alerts, now, unreadable)
             if not self.config.get("notify_cleared", True):
                 notify = [event for event in events if event["event"] != "cleared"]
             else:

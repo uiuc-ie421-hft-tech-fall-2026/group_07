@@ -4,9 +4,11 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/import_rescue_edac.py"
@@ -47,6 +49,29 @@ class RescueEdacImportTest(unittest.TestCase):
         self.write()
         self.assertEqual(module.import_snapshots(self.export, self.store), 1)
         self.assertEqual(len(self.records()), 2)
+
+    def test_failed_append_leaves_store_as_it_was(self):
+        module.import_snapshots(self.export, self.store)
+        before = self.store.read_bytes()
+        self.data["observed_at"] = "2026-12-11T12:01:00Z"
+        self.write()
+        real = os.write
+        for name, fault in (("write", lambda fd, line: real(fd, line[:20])),
+                            ("fsync", mock.Mock(side_effect=OSError("full")))):
+            with mock.patch.object(os, name, fault), self.assertRaises(OSError):
+                module.import_snapshots(self.export, self.store)
+            self.assertEqual(self.store.read_bytes(), before)
+        self.assertEqual(module.import_snapshots(self.export, self.store), 1)
+        self.assertEqual(len(self.records()), 2)
+
+    def test_appends_on_a_new_line_after_a_torn_one(self):
+        torn = b'{"machine_id":"target-01","obs'
+        self.store.write_bytes(torn)
+        self.assertEqual(module.import_snapshots(self.export, self.store), 1)
+        old, new = self.store.read_bytes().split(b"\n", 1)
+        self.assertEqual(old, torn)
+        self.assertEqual(json.loads(new)["machine_id"], "target-01")
+        self.assertEqual(module.import_snapshots(self.export, self.store), 0)
 
     def test_keeps_intel_edac_default_labels_and_rejects_others(self):
         self.data["controllers"][0]["dimms"][0]["label"] = "CPU_SrcID#0_Ha#0_Chan#0_DIMM#0"

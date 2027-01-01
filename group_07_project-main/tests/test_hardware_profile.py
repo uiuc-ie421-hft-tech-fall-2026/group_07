@@ -288,6 +288,20 @@ class InventoryTest(ProfileCase):
         self.assertEqual(provenance["bmc"]["source"], "bmc_fru")
         self.assertEqual(provenance["bmc"]["observed_at"], "2026-12-01T10:03:00Z")
 
+    def test_merge_counts_a_vendor_placeholder_as_missing(self):
+        placeholder = "To be filled by O.E.M."
+        for host, board, value, source, resolution in (
+                (placeholder, "FRU-2", "FRU-2", "bmc_fru", "bmc_fru_only"),
+                ("DMI-1", "Not Specified", "DMI-1", "linux_dmi", "linux_dmi_only"),
+                (placeholder, "Unknown", None, None, "missing")):
+            merged = inventory_merge.merge("x9", "target-a", {"system": {"serial": host}},
+                                           {"fru": {"Product Serial": board}})
+            self.assertEqual(merged["fields"]["serial"],
+                             {"value": value, "source": source, "dmi": host, "bmc": board, "conflict": False})
+            provenance = merged["field_provenance"]["serial"]
+            self.assertEqual((provenance["resolution"], provenance["dmi"]["value"], provenance["bmc"]["value"]),
+                             (resolution, host, board))
+
     def test_two_linked_timestamped_inventories_keep_their_own_identity_and_age(self):
         self.hub.targets["x9"]["inventory_id"] = "target-a"
         self.hub.targets["twin"]["inventory_id"] = "target-b"

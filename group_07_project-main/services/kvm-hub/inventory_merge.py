@@ -75,7 +75,8 @@ def merge(server, machine_id, dmi, bmc):
     The legacy ``value``/``source`` pair prefers the reviewed host DMI value when
     both sides offer one.  On a conflict that is only a display preference: both
     original values and their timestamps remain in ``field_provenance`` and its
-    ``resolution`` says exactly what happened.
+    ``resolution`` says exactly what happened.  A vendor placeholder is kept as
+    observed but counts as missing for the value, source and conflict.
     """
     fru = bmc.get("fru") or {}
     fields = {}
@@ -84,19 +85,21 @@ def merge(server, machine_id, dmi, bmc):
         left = (dmi.get(group) or {}).get(key) if dmi else None
         right = _fru_value(fru, fru_key)
         left = left if isinstance(left, str) and left else None
-        conflict = bool(left and right and left.strip().casefold() != right.strip().casefold())
+        host = left if _meaningful(left) else None
+        board = right if _meaningful(right) else None
+        conflict = bool(host and board and _normal(host) != _normal(board))
         if conflict:
             resolution = "conflict_linux_dmi_preferred"
-        elif left and right:
+        elif host and board:
             resolution = "agree"
-        elif left:
+        elif host:
             resolution = "linux_dmi_only"
-        elif right:
+        elif board:
             resolution = "bmc_fru_only"
         else:
             resolution = "missing"
-        fields[name] = {"value": left or right or None,
-                        "source": "linux_dmi" if left else "bmc_fru" if right else None,
+        fields[name] = {"value": host or board,
+                        "source": "linux_dmi" if host else "bmc_fru" if board else None,
                         "dmi": left, "bmc": right,
                         "conflict": conflict}
         provenance[name] = {
