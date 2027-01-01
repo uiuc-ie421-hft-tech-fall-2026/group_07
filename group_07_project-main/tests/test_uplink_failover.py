@@ -286,6 +286,58 @@ class RuleTest(unittest.TestCase):
         self.assertEqual((saved["active"], saved["active_iface"]), ("backup", "wwan0"))
 
 
+    def test_sigterm_as_sleep_ends_still_restores_the_lan_route(self):
+        import inspect
+        import signal
+        conf = Path(self.temp.name) / "uplink.conf"
+        conf.write_text(
+            f"ENABLE=1\nPRIMARY_IFACE=end0\nBACKUP_IFACE=wwan0\nTARGET=203.0.113.7\n"
+            f"INTERVAL_S=5\nFAIL_AFTER=2\nRECOVER_AFTER=5\nPING_TIMEOUT_S=1\n"
+            f"STATUS_PATH={self.status}\n"
+        )
+        rounds = [0]
+
+        def fake_sleep(_seconds):
+            rounds[0] += 1
+            self.now[0] += 5
+            if rounds[0] == 1:
+                self.host.up["end0"] = False
+            elif rounds[0] == 3:
+                self.assertEqual(self.host.route, "wwan0")
+                self.host.up["end0"] = True
+
+        lines, start = inspect.getsourcelines(uplink.main)
+        target = [start + i for i, line in enumerate(lines)
+                  if line.strip() == "in_sleep[0] = False"][-1]
+        fired = []
+
+        def tracer(frame, event, _arg):
+            if frame.f_code is not uplink.main.__code__:
+                return None
+            if event == "line" and frame.f_lineno == target and rounds[0] == 3 and not fired:
+                fired.append(1)
+                os.kill(os.getpid(), signal.SIGTERM)
+            return tracer
+
+        old_env = os.environ.get("KVM_UPLINK_CONF")
+        old_trace = sys.gettrace()
+        os.environ["KVM_UPLINK_CONF"] = str(conf)
+        try:
+            sys.settrace(tracer)
+            rc = uplink.main(["run"], run=self.host, sleep=fake_sleep, clock=lambda: self.now[0])
+        finally:
+            sys.settrace(old_trace)
+            if old_env is None:
+                os.environ.pop("KVM_UPLINK_CONF", None)
+            else:
+                os.environ["KVM_UPLINK_CONF"] = old_env
+        self.assertTrue(fired)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.host.route, "end0")
+        saved = json.loads(self.status.read_text())
+        self.assertEqual((saved["active"], saved["active_iface"]), ("primary", "end0"))
+
+
 class InjectedEvidenceTest(unittest.TestCase):
     """The same rule replayed one tick at a time with independently controlled evidence."""
 

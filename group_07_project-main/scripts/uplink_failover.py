@@ -321,23 +321,23 @@ def main(argv=None, run=subprocess.run, sleep=time.sleep, clock=time.time):
     def _request_stop(*_):
         stopping.append(True)
         if in_sleep[0]:
+            in_sleep[0] = False
             raise _StopSignal()
 
     previous = {}
     for sig in (signal.SIGTERM, signal.SIGINT):
         previous[sig] = signal.signal(sig, _request_stop)
     try:
-        while not stopping:
-            uplinks.once()
-            if stopping:
-                break
-            in_sleep[0] = True
-            try:
+        try:
+            while not stopping:
+                uplinks.once()
+                if stopping:
+                    break
+                in_sleep[0] = True
                 sleep(config["INTERVAL_S"])
-            except _StopSignal:
-                break
-            finally:
                 in_sleep[0] = False
+        except _StopSignal:
+            pass
         uplinks.stop()
     finally:
         for sig, handler in previous.items():
