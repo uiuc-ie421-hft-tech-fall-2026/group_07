@@ -2319,10 +2319,71 @@ class HubApiTest(GatewayCase):
         status, _ = self.mcp(created["token"], {"jsonrpc": "2.0", "id": 2, "method": "ping"})
         self.assertEqual(status, 401)
 
+    def test_revoked_session_cannot_mint_a_token_inside_the_cache_window(self):
+        """Sign-out must end write access at once: the brief session cache exists for reads, and a
+        mutation replayed inside it — above all token minting, which outlives the session itself —
+        must ask the console again."""
+        status, _ = self.json_request("GET", "/hub/api/tokens", headers=self.ADMIN)
+        self.assertEqual(status, 200)
+        saved = dict(FakeConsole.USERS)
+        self.addCleanup(FakeConsole.USERS.update, saved)
+        del FakeConsole.USERS["session=admin"]  # the admin signed out; kvm-web no longer knows the cookie
+        status, body = self.json_request("POST", "/hub/api/tokens", {"name": "backdoor", "access": "full"},
+                                         self.ADMIN)
+        self.assertEqual((status, body), (401, {"error": "sign in to the console first"}))
+        self.assertEqual([t["name"] for t in self.service.tokens.list()], [])
+
+    def test_revoked_session_cannot_post_other_mutations_inside_the_cache_window(self):
+        """The freshness rule is method-wide, not a list of dangerous paths: any mutation replays the
+        revocation question, so an unenumerated endpoint added later cannot quietly reopen the gap."""
+        status, _ = self.json_request("GET", "/hub/api/network", headers=self.OPERATOR)
+        self.assertEqual(status, 200)
+        saved = dict(FakeConsole.USERS)
+        self.addCleanup(FakeConsole.USERS.update, saved)
+        del FakeConsole.USERS["session=op"]
+        status, _ = self.json_request("PUT", "/hub/api/racks", {"version": 0, "rows": []}, self.OPERATOR)
+        self.assertEqual(status, 401)
+        status, _ = self.json_request("GET", "/hub/api/network", headers=self.OPERATOR)
+        self.assertEqual(status, 401)
+
     def test_network_status(self):
         status, report = self.json_request("GET", "/hub/api/network", headers=self.OPERATOR)
         self.assertEqual(status, 200)
         self.assertEqual(report.get("mode"), "single", report)
+
+    def raw_post(self, path, content_length, body=b""):
+        """A POST with full control over the Content-Length header, valid or not."""
+        import http.client
+        connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=10)
+        connection.putrequest("POST", path)
+        connection.putheader("Cookie", "session=admin")
+        connection.putheader("Content-Type", "application/json")
+        connection.putheader("Content-Length", content_length)
+        connection.endheaders(body if str(content_length) != "0" else None)
+        response = connection.getresponse()
+        answer = response.status, response.read()
+        connection.close()
+        return answer
+
+    def test_a_negative_content_length_is_rejected_instead_of_reading_forever(self):
+        """read(-1) would consume until the client closes, parking a handler thread for as long as
+        the sender cares to wait; the length is a client error and the connection is done."""
+        status, raw = self.raw_post("/hub/api/tokens", "-1")
+        self.assertEqual(status, 400)
+        self.assertIn("negative", json.loads(raw)["error"])
+
+    def test_a_non_numeric_content_length_is_a_400_not_a_500(self):
+        status, raw = self.raw_post("/hub/api/tokens", "abc")
+        self.assertEqual(status, 400)
+        self.assertIn("Content-Length", json.loads(raw)["error"])
+
+    def test_an_internal_error_answer_does_not_echo_the_exception(self):
+        """A 500 is the service's own failure; its text carries paths, driver state and target
+        internals. The operator gets a generic answer and the traceback stays in the log."""
+        with mock.patch.object(self.service.racks, "view", side_effect=RuntimeError("secret internals")):
+            status, body = self.json_request("GET", "/hub/api/racks", headers=self.ADMIN)
+        self.assertEqual(status, 500)
+        self.assertNotIn("secret internals", json.dumps(body))
 
     def test_uplink_status_from_the_failover_service(self):
         status_file = self.temp / "uplink-status.json"
