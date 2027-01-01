@@ -32,10 +32,16 @@ class KeyStore:
         self.path = Path(path)
         self.lock = threading.Lock()
 
-    def _load(self):
+    def _load(self, writing=False):
+        """The saved keys; none if the file cannot be read. A writer gets KeyStoreError instead, so that it never
+        replaces what it could not read."""
         try:
             data = json.loads(self.path.read_text())
-        except (OSError, ValueError):
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError) as error:
+            if writing:
+                raise KeyStoreError(f"could not read {self.path}, so nothing was changed: {error}") from error
             return []
         return [key for key in data.get("keys", []) if isinstance(key, dict) and key.get("id")]
 
@@ -76,7 +82,7 @@ class KeyStore:
         if any(ch in secret + label + base_url for ch in "\r\n"):
             raise KeyStoreError("keys, names and addresses must be one line")
         with self.lock:
-            keys = self._load()
+            keys = self._load(writing=True)
             for key in keys:
                 if key["provider"] == provider and key.get("secret", "") == secret and \
                         key.get("base_url", "") == base_url:
@@ -93,7 +99,7 @@ class KeyStore:
 
     def remove(self, key_id):
         with self.lock:
-            keys = self._load()
+            keys = self._load(writing=True)
             kept = [key for key in keys if key["id"] != key_id]
             if len(kept) == len(keys):
                 raise KeyStoreError(f"no key {key_id!r}")
