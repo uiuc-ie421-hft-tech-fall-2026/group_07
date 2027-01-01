@@ -59,6 +59,8 @@ Power actions use the BMC when it is verified, answering, fresh and reports `pow
 
 Every action opens a confirmation dialog before any request is sent. Power on, shut down and cycle are enabled only for the power state that makes sense, and all three are disabled while the power LED sense line is unknown; "Press power button" and reset stay available. Server refusals such as `already_on`, `state_unknown` or `not_configured` are shown in plain language.
 
+On a named server's console (`#console=<name>`) these controls follow the capture rule: they are off unless the rack layout marks that server as the machine the hub is cabled to, and they use only the hub's pins, because the page cannot tell which server the BMC sidecar watches. Switching server cancels an open confirmation. Per-server BMC power is on the Servers page.
+
 CMOS clear is offered to administrators only. The operator types `CLEAR CMOS`, the console requests a one-time token from `POST /api/auth/confirm`, and sends it to `POST /api/cmos-clear`. The server remains the authority: it checks the role, the token and that the power LED reads off.
 
 ### Role changes while the page is open
