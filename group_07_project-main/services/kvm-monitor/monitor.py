@@ -467,7 +467,9 @@ class Tracker:
                     all(isinstance(record.get(key), str) for key in ("title", "detail")) and
                     (record.get("tab") is None or isinstance(record.get("tab"), str)) and
                     all(is_finite(record.get(key)) for key in ("since", "raised_at", "notified_at"))):
-                self.active[alert_id] = {key: record[key] for key in
+                # "tab" is optional, and legacy state may omit it entirely; validation
+                # above deliberately treats that absence as no tab.
+                self.active[alert_id] = {key: record.get(key) for key in
                                          ("id", "severity", "title", "detail", "tab", "since", "raised_at", "notified_at")}
 
         def table(name, check):
@@ -881,7 +883,9 @@ class Monitor:
             return
         self.tracker.load(data)
         outbox = data.get("outbox") if isinstance(data.get("outbox"), list) else []
-        batches = [[batch[0], batch[1]] for batch in outbox[-20:]
+        # Every saved batch is alert mail the operator has not received yet. They are
+        # individually retry-capped, so restore them all rather than silently losing the oldest.
+        batches = [[batch[0], batch[1]] for batch in outbox
                    if isinstance(batch, list) and len(batch) == 2 and isinstance(batch[0], list) and batch[0]
                    and all(is_event(event) for event in batch[0])
                    and isinstance(batch[1], int) and not isinstance(batch[1], bool)
@@ -1055,7 +1059,9 @@ class Monitor:
     def _deliver(self, now, mono_now):
         remaining = []
         expected = expected_result_channels(self.notifier.channels())
-        for batch in self.outbox[-20:]:
+        # Deliver every queued batch: slicing here would discard the unsent oldest batches
+        # without delivery, retry-exhaustion accounting, or any operator-visible record.
+        for batch in self.outbox:
             if isinstance(batch, dict):
                 self._deliver_selective(batch, now, mono_now)
                 if batch["channels"]:

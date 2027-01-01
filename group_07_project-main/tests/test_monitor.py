@@ -161,6 +161,14 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual([item["id"] for item in snapshot], ["b", "a"])  # faults first
         self.assertEqual(snapshot[0]["since"], "1970-01-01T00:00:00Z")
 
+    def test_a_legacy_active_record_without_a_tab_loads_as_no_tab(self):
+        tracker = monitor.Tracker(raise_after=1, clear_after=1, remind_s=60)
+        record = {"id": "fan", "severity": "fault", "title": "fan failed", "detail": "detail",
+                  "since": 10.0, "raised_at": 20.0, "notified_at": 20.0}
+        tracker.load({"active": {"fan": record}})
+        self.assertEqual(tracker.active["fan"]["tab"], None)
+        self.assertEqual(tracker.snapshot()[0]["id"], "fan")
+
 
 EVENT = {"event": "raised", "id": "sensor:fan4", "severity": "fault", "title": "FAN4 critical",
          "detail": "BMC reports 0 RPM.", "at": "2026-11-17T09:00:00Z", "since": "2026-11-17T08:59:30Z"}
@@ -722,6 +730,24 @@ class MonitorServiceTest(unittest.TestCase):
         self.assertEqual(state["delivery"]["last_attempt"]["results"], expected)
         tracking = json.loads(tracking_text)
         self.assertEqual(tracking["outbox_channels"][0]["results"], expected)
+
+    def test_every_saved_outbox_batch_survives_restart_and_is_retried(self):
+        tracking = self.root / "lib/tracking.json"
+        tracking.parent.mkdir(parents=True)
+        batches = [[[EVENT], 0] for _ in range(21)]
+        tracking.write_text(json.dumps({"version": 2, "outbox": batches, "recent": []}))
+        config = {**self.config, "tracking_path": str(tracking)}
+        client = FakeClient()
+        client.state = self.healthy_state()
+        notifier = FakeNotifier(ok=False)
+        service = monitor.Monitor(config, client, notifier, clock=lambda: 1000.0,
+                                  monotonic_clock=lambda: 50.0)
+        self.assertEqual(len(service.outbox), 21)
+        service.poll_once()
+        self.assertEqual(len(notifier.batches), 21)
+        self.assertEqual(len(service.outbox), 21)
+        state = json.loads((self.root / "alerts.json").read_text())
+        self.assertEqual(state["undelivered_batches"], 21)
 
     def test_version_two_outbox_entries_remain_deliverable_and_become_channel_aware(self):
         tracking = self.root / "lib/tracking.json"

@@ -1589,6 +1589,15 @@ class ViewOnlyInputTest(unittest.TestCase):
         self.assertEqual(view.filter(extended + UPDATE), UPDATE)
         self.assertEqual((view.pending, view.skip), (b"", 0))
 
+    def test_an_oversized_clipboard_length_does_not_wedge_later_frames(self):
+        for length in (-1 << 31, (1 << 20) + 1):
+            with self.subTest(length=length):
+                view = video.ViewOnlyInput()
+                crafted = b"\x06\x00\x00\x00" + struct.pack(">i", length)
+                self.assertEqual(view.filter(crafted), b"")
+                self.assertEqual(view.filter(UPDATE), UPDATE)
+                self.assertEqual((view.pending, view.skip), (b"", 0))
+
     def test_an_unknown_type_drops_the_rest_of_its_frame(self):
         view = video.ViewOnlyInput()
         self.assertEqual(view.filter(UPDATE + b"\x3c" + KEY + UPDATE), UPDATE)
