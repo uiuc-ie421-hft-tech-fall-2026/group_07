@@ -145,6 +145,104 @@ class BmcHub:
 
 
 class PlaybookTest(unittest.TestCase):
+    def _restart_during(self, directory, hub, operation):
+        """Run operation, then put back the state it had saved at its first BMC read or HTTP
+        request after entering an in-progress state, as a hub restart there would leave it."""
+        path = Path(directory) / "playbook.json"
+        saved = []
+
+        def keep():
+            if not saved and path.exists():
+                text = path.read_text()
+                if json.loads(text)["state"] in ("running", "verifying", "inspecting_image"):
+                    saved.append(text)
+
+        original = hub.call
+
+        def call(name, arguments, caller):
+            keep()
+            return original(name, arguments, caller)
+
+        def open_request(request, timeout):
+            keep()
+            return ImageResponse() if request.full_url.endswith("snapshot") else Response({})
+
+        hub.call = call
+        with patch("playbook.urllib.request.urlopen", side_effect=open_request):
+            operation()
+        hub.call = original
+        path.write_text(saved[0])
+
+    def test_restart_during_first_test_hands_session_to_operator_without_bmc_calls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = PowerBmcHub(["on"] * 3)
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            self._restart_during(directory, hub, lambda: playbook.start("sid=local", "operator"))
+            hub = PowerBmcHub(["on"] * 3)
+            with patch("playbook.urllib.request.urlopen") as urlopen:
+                restored = Playbook(hub, "http://127.0.0.1:8000", directory)
+            urlopen.assert_not_called()
+            self.assertEqual(hub.calls, [])
+            session = restored.current()
+            self.assertEqual(session["state"], "needs_operator")
+            self.assertEqual(session["stop_reason"], "hub_restarted")
+            self.assertEqual(session["result"]["status"], "failed")
+            self.assertIn("hub restarted", session["result"]["detail"])
+            self.assertEqual(json.loads((Path(directory) / "playbook.json").read_text()), session)
+            with self.assertRaisesRegex(ValueError, "no observation"):
+                restored.verify_outcome(session["id"], "sid=local", "operator")
+            self.assertEqual(restored.takeover(session["id"], "operator")["state"], "taken_over")
+            with patch("playbook.urllib.request.urlopen", return_value=Response({})):
+                started = restored.start("sid=local", "operator")
+            self.assertNotEqual(started["id"], session["id"])
+            self.assertEqual(started["state"], "observed")
+
+    def test_an_interrupted_session_loads_even_when_it_cannot_be_saved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "playbook.json").write_text(json.dumps(
+                {"id": "a", "state": "running", "test": {"id": "read_bmc_sensors"}}))
+            with patch("playbook.os.replace", side_effect=OSError("No space left on device")):
+                restored = Playbook(PowerBmcHub(["on"] * 3), "http://127.0.0.1:8000", directory)
+            self.assertEqual(restored.current()["state"], "needs_operator")
+
+    def test_restart_during_followup_keeps_the_first_observation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = BmcHub()
+            hub.call = self._warning_call(hub)
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen", return_value=Response({})):
+                first = playbook.start("sid=local", "operator")
+            self._restart_during(directory, hub, lambda: playbook.continue_test(
+                first["id"], "read_bmc_events", "sid=local", "operator"))
+            restored = Playbook(hub, "http://127.0.0.1:8000", directory)
+            session = restored.current()
+            self.assertEqual(session["state"], "needs_operator")
+            self.assertEqual(session["test"]["id"], "read_bmc_events")
+            self.assertEqual(session["result"]["status"], "failed")
+            self.assertIsNone(session["next_test"])
+            self.assertEqual([step["result"]["status"] for step in session["steps"]], ["observed", "failed"])
+            checked = restored.verify_outcome(first["id"], "sid=local", "operator")
+            self.assertEqual(checked["outcome"]["status"], "unchanged")
+
+    def test_restart_during_recheck_or_image_inspection_releases_the_session(self):
+        for operation, record, taken_over in (("verify_outcome", "outcome", True),
+                                              ("inspect_image", "image_inspection", False)):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as directory:
+                hub = BmcHub()
+                hub.call = self._warning_call(hub)
+                playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+                with patch("playbook.urllib.request.urlopen", return_value=Response({})):
+                    first = playbook.start("sid=local", "operator")
+                if taken_over:
+                    playbook.takeover(first["id"], "operator")
+                self._restart_during(directory, hub, lambda: getattr(playbook, operation)(
+                    first["id"], "sid=local", "operator"))
+                session = Playbook(hub, "http://127.0.0.1:8000", directory).current()
+                self.assertEqual(session["state"], "taken_over" if taken_over else "needs_operator")
+                self.assertEqual(session["stop_reason"], "hub_restarted")
+                self.assertEqual(session[record]["reason"], "hub_restarted")
+                self.assertEqual(session["result"], first["result"])
+
     def test_image_inspection_requires_fresh_frame_and_keeps_bytes_out_of_state(self):
         with tempfile.TemporaryDirectory() as directory:
             class Agent:

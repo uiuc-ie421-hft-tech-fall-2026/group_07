@@ -86,6 +86,36 @@ class Playbook:
             self.session = json.loads(self.path.read_text())
         except (OSError, ValueError):
             self.session = None
+        self._hand_over_interrupted()
+
+    def _hand_over_interrupted(self):
+        """A saved in-progress state has no request left to finish it after a restart, so give
+        the session to an operator. Nothing is read from or sent to a server."""
+        session = self.session
+        if not isinstance(session, dict) or session.get("state") not in (
+                "running", "verifying", "inspecting_image"):
+            return
+        interrupted = {"status": "inconclusive", "reason": "hub_restarted",
+                       "detail": "The hub restarted before this finished; nothing was retried."}
+        handed = dict(session, state="taken_over" if session.get("taken_over_by") else "needs_operator",
+                      stop_reason="hub_restarted")
+        if session["state"] == "verifying":
+            handed["outcome"] = interrupted
+        elif session["state"] == "inspecting_image":
+            handed["image_inspection"] = interrupted
+        else:
+            # A follow-up keeps the earlier steps, so the first observation can still be rechecked.
+            test = session.get("next_test") or session.get("test")
+            result = dict(interrupted, status="failed")
+            verification = {"status": "not_run", "detail": "The test produced no observation."}
+            handed.update(test=test, result=result, verification=verification, next_test=None,
+                          steps=[*session.get("steps", []),
+                                 {"test": test, "result": result, "verification": verification}])
+        self.session = handed
+        try:
+            self._save(handed)
+        except OSError:
+            pass  # a full or read-only disk must not keep the hub from starting
 
     def current(self):
         with self.lock:
