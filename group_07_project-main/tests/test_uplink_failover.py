@@ -285,6 +285,47 @@ class RuleTest(unittest.TestCase):
         saved = json.loads(self.status.read_text())
         self.assertEqual((saved["active"], saved["active_iface"]), ("backup", "wwan0"))
 
+    def test_sigterm_before_the_wait_does_not_sleep_the_full_interval(self):
+        import inspect
+        import signal
+        conf = Path(self.temp.name) / "uplink.conf"
+        conf.write_text(
+            f"ENABLE=1\nPRIMARY_IFACE=end0\nBACKUP_IFACE=wwan0\nTARGET=203.0.113.7\n"
+            f"INTERVAL_S=2\nFAIL_AFTER=2\nRECOVER_AFTER=5\nPING_TIMEOUT_S=1\n"
+            f"STATUS_PATH={self.status}\n"
+        )
+        lines, start = inspect.getsourcelines(uplink.main)
+        target = [start + i for i, line in enumerate(lines)
+                  if line.strip() == "in_sleep[0] = True"][-1]
+        fired = []
+
+        def tracer(frame, event, _arg):
+            if frame.f_code is not uplink.main.__code__:
+                return None
+            # The stop request lands after the loop has decided to wait but before the wait
+            # is entered. A level-triggered stop event must still make that wait return at once.
+            if event == "line" and frame.f_lineno == target and not fired:
+                fired.append(1)
+                os.kill(os.getpid(), signal.SIGTERM)
+            return tracer
+
+        old_env = os.environ.get("KVM_UPLINK_CONF")
+        old_trace = sys.gettrace()
+        os.environ["KVM_UPLINK_CONF"] = str(conf)
+        started = time.monotonic()
+        try:
+            sys.settrace(tracer)
+            rc = uplink.main(["run"], run=self.host, clock=lambda: self.now[0])
+        finally:
+            sys.settrace(old_trace)
+            if old_env is None:
+                os.environ.pop("KVM_UPLINK_CONF", None)
+            else:
+                os.environ["KVM_UPLINK_CONF"] = old_env
+        elapsed = time.monotonic() - started
+        self.assertTrue(fired)
+        self.assertEqual(rc, 0)
+        self.assertLess(elapsed, 1.5, "an already-requested stop must not wait for INTERVAL_S")
 
     def test_sigterm_as_sleep_ends_still_restores_the_lan_route(self):
         import inspect
@@ -471,6 +512,34 @@ class InjectedEvidenceTest(unittest.TestCase):
         state = self.round()
         self.assertEqual(len(state["switches"]), 2)
         self.assert_only_target_host_route_written()
+
+    def test_negative_handshake_age_is_not_fresh_evidence(self):
+        # A backward clock step on a Pi without a battery-backed RTC can make the newest
+        # handshake timestamp appear to be in the future. That is unknown evidence, not freshness.
+        self.evidence.handshake = -5
+        state = self.round()
+        self.assertIsNone(state["wg"]["handshake_age_s"])
+        self.assertFalse(state["wg"]["up"])
+        self.assertFalse(state["reachable"])
+
+    def test_failed_route_probe_does_not_reconcile_or_rewrite_the_route(self):
+        state = self.start_primary()
+        transitions = len(state["switches"])
+        commands_before = len(self.evidence.route_commands)
+
+        self.evidence.route = None   # ip route get failed or returned no device: the route is unknown
+        state = self.round()
+        self.assertEqual(len(state["switches"]), transitions)
+        self.assertEqual(len(self.evidence.route_commands), commands_before)
+        self.assertEqual(state["active"], "primary")
+        self.assertEqual(state["route_probe"]["device"], None)
+        self.assertFalse(state["route_probe"]["ok"])
+        self.assertIn("error", state["route_probe"])
+
+        state = self.round()
+        self.assertEqual(len(state["switches"]), transitions,
+                         "an unknown route must not cause the same reconciliation every tick")
+        self.assertEqual(len(self.evidence.route_commands), commands_before)
 
     def test_dead_tunnel_peer_is_not_healthy_and_does_not_oscillate(self):
         self.evidence.handshake = None   # both uplinks answer ICMP, but the WireGuard peer never completes a handshake

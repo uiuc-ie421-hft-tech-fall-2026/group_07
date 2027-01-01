@@ -58,7 +58,7 @@ class NcmProbeTest(unittest.TestCase):
         device = host / device_name
         device.mkdir(parents=True)
         for key, value in dict(idVendor="1d6b", idProduct="0104", manufacturer="PiKVM",
-                               product=product, serialnumber="fedcba98765432-v3").items():
+                               product=product, serial="fedcba98765432-v3").items():
             (device / key).write_text(value + "\n")
         interface = host / (interface_name or f"{device_name}:1.2")
         interface.mkdir()
@@ -104,9 +104,28 @@ class NcmProbeTest(unittest.TestCase):
         (device / "product").write_text("Another composite gadget")
         self.assertEqual(module.target_probe(host)["interfaces"], [])
         (device / "product").write_text("Composite KVM Device")
-        (device / "serialnumber").write_text("another-shared-gadget")
+        (device / "serial").write_text("another-shared-gadget")
         self.assertEqual(module.target_probe(host)["interfaces"], [])
         self.assertEqual(module.target_probe(host / "missing")["target_enumeration"], "unknown")
+
+    def test_target_identity_uses_the_kernel_sysfs_serial_attribute(self):
+        host, device, _ = self.target_fixture()
+        # The host-side USB sysfs ABI calls this string descriptor "serial". "serialnumber"
+        # is the gadget-side configfs key, not a file a kernel creates under /sys/bus/usb/devices.
+        (device / "serialnumber").unlink(missing_ok=True)
+        (device / "serial").write_text("fedcba98765432-v3\n")
+        self.assertEqual(module.target_probe(host)["target_enumeration"], "descriptor_seen")
+
+        (device / "serial").write_text("another-shared-gadget\n")
+        (device / "serialnumber").write_text("fedcba98765432-v3\n")
+        self.assertEqual(module.target_probe(host)["interfaces"], [],
+                         "the probe must not fall back to the gadget configfs key name")
+
+    def test_sysfs_fixture_uses_only_abi_documented_identity_filenames(self):
+        _, device, _ = self.target_fixture()
+        self.assertTrue((device / "serial").is_file())
+        self.assertFalse((device / "serialnumber").exists(),
+                         "Linux exposes the USB serial string as serial, not serialnumber")
 
     def test_unplug_or_missing_driver_does_not_claim_a_bound_nic(self):
         host, device, interface = self.target_fixture()
