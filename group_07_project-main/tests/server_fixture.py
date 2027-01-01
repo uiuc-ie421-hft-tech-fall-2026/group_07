@@ -78,6 +78,11 @@ class ServerFixture:
 
             self.port_file = self.root / "kvm-web.port"
             env = os.environ.copy()
+            # The server is a Linux service: probe PATH lookup (pinctrl auto-detection) must
+            # not walk a Windows-inherited PATH. Each /mnt/c entry is a 9P round-trip into the
+            # host that can stall for seconds in D-state, hanging startup past the readiness
+            # deadline (ShadoHax/ie421fa26#399).
+            env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             env.update({
                 "PORT": "0",
                 "KVM_PORT_FILE": str(self.port_file),
