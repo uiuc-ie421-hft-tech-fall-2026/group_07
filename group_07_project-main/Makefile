@@ -325,6 +325,13 @@ test: test-experiment
 test-experiment: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment test_experiment_orchestrator test_experiment_report_api test_experiment_variance test_analyze_experiment_variance
 
+# Offline administration planning models (ADM04/05/07-12): isolated previews and validators,
+# with no live BMC writes or dispatch authority.
+.PHONY: test-adm-plans
+test: test-adm-plans
+test-adm-plans:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_cert_replacement test_alert_pef_plan test_service_policy_plan test_threshold_review test_media_compat_plan test_reset_scope_plan test_backup_bundle_plan test_maintenance_decisions
+
 # Uplink failover (S5) and NET02 role separation: rules with fake commands plus, as root,
 # real traffic between disposable network namespaces.
 .PHONY: test-uplink

@@ -108,6 +108,7 @@ def evaluate_delegation(grant, task, context):
             or not _integer(target.get("revision")):
         return _review("invalid_grant")
     if (grant.get("trigger") not in TRIGGERS or not _number(grant.get("expires_at"))
+            or not _integer(grant.get("grant_revision"))
             or not isinstance(grant.get("id"), str) or not grant.get("id")
             or not isinstance(grant.get("owner"), str) or not grant.get("owner")):
         return _review("invalid_grant")
@@ -121,16 +122,16 @@ def evaluate_delegation(grant, task, context):
         return _review("grant_expired", expires_at=grant["expires_at"])
     if context.get("trigger") != grant["trigger"]:
         return _review("trigger_mismatch", expected=grant["trigger"], actual=context.get("trigger"))
-    if context.get("grant_revision") != grant["grant_revision"]:
+    if not _integer(context.get("grant_revision")) or context.get("grant_revision") != grant["grant_revision"]:
         return _review("policy_drift", expected=grant["grant_revision"], actual=context.get("grant_revision"))
 
     current_target = context.get("target")
     if not isinstance(current_target, dict) or current_target.get("uuid") != target["uuid"]:
         return _review("target_changed")
-    if current_target.get("revision") != target["revision"]:
+    if not _integer(current_target.get("revision")) or current_target.get("revision") != target["revision"]:
         return _review("target_revision_changed", expected=target["revision"], actual=current_target.get("revision"))
 
-    pauses = context.get("pauses") or {}
+    pauses = {} if context.get("pauses") is None else context.get("pauses")
     if not isinstance(pauses, dict):
         return _review("invalid_request")
     for key in ("global", "target", "manual_takeover", "grant"):
@@ -179,13 +180,13 @@ def evaluate_delegation(grant, task, context):
         return _review("invalid_task_arguments", task=task_type)
 
     limits = grant.get("limits")
-    usage = context.get("usage") or {}
+    usage = {} if context.get("usage") is None else context.get("usage")
     if not isinstance(limits, dict) or not isinstance(usage, dict):
         return _review("invalid_grant")
     for key, cost in spec["cost"].items():
         limit = limits.get(key)
         used = usage.get(key, 0)
-        if not _number(limit) or not _number(used):
+        if not _number(limit) or limit < 0 or not _number(used) or used < 0:
             return _review("invalid_grant")
         if used + cost > limit:
             return _review("limit_exceeded", limit=key, remaining=max(0, limit - used))

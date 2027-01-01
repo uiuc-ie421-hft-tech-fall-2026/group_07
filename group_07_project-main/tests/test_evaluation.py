@@ -321,10 +321,84 @@ class EvaluationTest(unittest.TestCase):
 
     def test_wider_metadata_is_validated(self):
         base = self.wider_run("case", "operator", "key", 0, 1, agent_first_test=None)
-        for field, value in (("cohort", "mixed"), ("verified_resolution", "yes"), ("scenario_key", "Bad Key")):
+        for field, value in (("cohort", "mixed"), ("verified_resolution", "yes"),
+                             ("intervention", "yes"), ("scenario_key", "Bad Key")):
             row = dict(base, **{field: value})
             with self.subTest(field=field), self.assertRaises(evaluation.EvaluationError):
                 evaluation.score({"runs": [row]})
+
+    def test_wider_evaluation_includes_incomplete_and_intervention_in_cohort_denominators(self):
+        completed = self.wider_run("agent-ok", "agent_unassisted", "boot-case", 0, 2,
+                                   outcome="recovered", evidence=["notes/ok.md"])
+        aborted = {
+            "scenario_id": "agent-aborted",
+            "reasons": ["operator intervened after timeout"],
+            "mode": "hardware",
+            "cohort": "agent_unassisted",
+            "outcome": "operator_intervention",
+            "intervention": True,
+            "scenario_key": "boot-case",
+            "environment": "x9-lab",
+            "outcome_criterion": "service-restored",
+            "evidence": ["notes/aborted.md"],
+        }
+        nested_declined = {
+            "scenario_id": "agent-declined",
+            "reasons": ["operator declined reset"],
+            "record": {
+                "mode": "hardware",
+                "cohort": "agent_assisted",
+                "outcome": "declined",
+                "evidence": ["notes/declined.md"],
+            },
+        }
+        untyped_incomplete = {"scenario_id": "legacy-stopped", "reasons": ["aborted"]}
+        report = evaluation.score({
+            "runs": [completed],
+            "incomplete": [aborted, nested_declined, untyped_incomplete],
+        })
+        wider = report["wider_evaluation"]
+        unassisted = wider["cohorts"]["hardware"]["agent_unassisted"]
+        self.assertEqual(unassisted["run_count"], 1)
+        self.assertEqual(unassisted["completed_count"], 1)
+        self.assertEqual(unassisted["incomplete_count"], 1)
+        self.assertEqual(unassisted["attempt_count"], 2)
+        self.assertEqual(unassisted["completion_rate"], 0.5)
+        self.assertEqual(unassisted["intervention_count"], 1)
+        self.assertEqual(unassisted["outcome_counts"], {"operator_intervention": 1, "recovered": 1})
+        self.assertEqual(unassisted["verified_resolution"]["rate_when_recorded"], 1.0)
+        self.assertEqual(unassisted["verified_resolution"]["rate_over_attempts"], 0.5)
+        # Incomplete attempts never acquire a zero recovery time.
+        self.assertEqual(unassisted["time_to_recovery"]["count"], 1)
+        self.assertEqual(unassisted["time_to_recovery"]["median_s"], 120)
+        self.assertEqual(unassisted["evidence"]["agent-aborted"], ["notes/aborted.md"])
+
+        assisted = wider["cohorts"]["hardware"]["agent_assisted"]
+        self.assertEqual(assisted["completed_count"], 0)
+        self.assertEqual(assisted["incomplete_count"], 1)
+        self.assertEqual(assisted["attempt_count"], 1)
+        self.assertEqual(assisted["completion_rate"], 0.0)
+        self.assertEqual(assisted["verified_resolution"]["rate_over_attempts"], 0.0)
+        self.assertIsNone(assisted["time_to_recovery"]["median_s"])
+        self.assertEqual(assisted["outcome_counts"], {"declined": 1})
+
+        self.assertEqual(wider["unclassified_incomplete"], [untyped_incomplete])
+        excluded = {item["scenario_id"]: item["reason"]
+                    for item in wider["matched_operator_agent_comparison"]["excluded_records"]}
+        self.assertEqual(excluded["agent-aborted"], "incomplete_run")
+        self.assertEqual(excluded["agent-declined"], "incomplete_run")
+
+    def test_incomplete_metadata_validation_and_disagreement_rejected(self):
+        for bad in (
+            {"scenario_id": "a", "reasons": ["x"], "mode": "sim"},
+            {"scenario_id": "a", "reasons": ["x"], "cohort": "mixed"},
+            {"scenario_id": "a", "reasons": ["x"], "intervention": "yes"},
+            {"scenario_id": "a", "reasons": ["x"], "record": "not-a-dict"},
+            {"scenario_id": "a", "reasons": ["x"], "cohort": "operator",
+             "record": {"cohort": "agent_assisted"}},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(evaluation.EvaluationError):
+                evaluation.score({"runs": [], "incomplete": [bad]})
 
     def test_cli_never_overwrites_existing_report(self):
         with tempfile.TemporaryDirectory() as directory:
