@@ -258,6 +258,70 @@ class IscsiLunsTest(unittest.TestCase):
         self.assertFalse((self.luns / "disk.img").exists())
         self.assertEqual(len(self.tgt_calls()), before)
 
+    def test_expected_mount_refuses_an_ancestor_overmount_shadowing_the_backing(self):
+        # The backing is mounted first; then a tmpfs is mounted over an ANCESTOR directory.
+        # Lookups beneath the backing mountpoint now resolve on the tmpfs — the backing mount
+        # is attached inside the hidden filesystem and is never crossed — so the guard must
+        # refuse even though the backing's own table entry is still present and verifiable.
+        external = self.configure_expected_mount()
+        self.write_mount_table([
+            (EXTERNAL_SOURCE, str(external), "ext4", EXPECTED_UUID),
+            ("tmpfs", str(self.root), "tmpfs", None),
+        ])
+        before = len(self.tgt_calls())
+        code, reply = self.run_helper("create", "disk", "16")
+        self.assertEqual(code, 5)
+        self.assertIn("refusing to use fallback storage", reply["error"])
+        self.assertFalse((self.luns / "disk.img").exists())
+        self.assertEqual(len(self.tgt_calls()), before)
+
+        # restore must refuse before binding a portal or touching any in-memory target.
+        self.state.write_text(json.dumps({"targets": {"7": {"iqn": f"{IQN}:disk", "luns": {},
+                                                            "acl": [], "sessions": 0}}}))
+        before = len(self.tgt_calls())
+        code, reply = self.run_helper("restore")
+        self.assertEqual(code, 5)
+        self.assertIn("refusing to use fallback storage", reply["error"])
+        self.assertEqual(len(self.tgt_calls()), before)
+        self.assertEqual(self.tgt()["targets"]["7"]["iqn"], f"{IQN}:disk")
+
+    def test_expected_mount_allows_the_backing_mounted_after_an_ancestor_overmount(self):
+        # Same entries in the opposite order: the backing mount is attached inside the
+        # overmounting filesystem, so lookups really do cross into it and the guard passes.
+        external = self.configure_expected_mount()
+        self.write_mount_table([
+            ("tmpfs", str(self.root), "tmpfs", None),
+            (EXTERNAL_SOURCE, str(external), "ext4", EXPECTED_UUID),
+        ])
+        code, lun = self.run_helper("create", "disk", "16")
+        self.assertEqual(code, 0, lun)
+        self.assertTrue((self.luns / "disk.img").exists())
+
+    def test_restore_refuses_before_mutating_tgt_when_the_backing_is_absent(self):
+        # expected_mount configured, backing never mounted, but tgtd holds live in-memory
+        # exports of the LUNs on the absent disk. restore must not bind portals or delete
+        # those targets while the backing cannot be verified.
+        self.configure_expected_mount(mounted=False)
+        self.luns.mkdir()
+        self.state.write_text(json.dumps({"targets": {"7": {"iqn": f"{IQN}:disk", "luns": {},
+                                                            "acl": [], "sessions": 0}}}))
+        before = len(self.tgt_calls())
+        code, reply = self.run_helper("restore")
+        self.assertEqual(code, 5)
+        self.assertIn("refusing to use fallback storage", reply["error"])
+        mutations = [line for line in self.tgt_calls()[before:]
+                     if "--op new" in line or "--op delete" in line or "--op bind" in line]
+        self.assertEqual(mutations, [])
+        self.assertEqual(self.tgt()["targets"]["7"]["iqn"], f"{IQN}:disk")
+
+    def test_a_malformed_address_wait_is_a_json_error_not_a_traceback(self):
+        self.values["ADDR"] = "auto"
+        os.environ["ISCSI_LUNS_ADDRESS_WAIT"] = "junk"
+        self.addCleanup(os.environ.pop, "ISCSI_LUNS_ADDRESS_WAIT", None)
+        code, reply = self.run_helper("restore")
+        self.assertEqual(code, 2)
+        self.assertIn("ISCSI_LUNS_ADDRESS_WAIT", reply["error"])
+
     def test_expected_mount_preserves_active_session_and_space_refusals(self):
         self.configure_expected_mount()
         self.values["ISCSI_MAX_LUN_BYTES"] = str(1 << 60)
