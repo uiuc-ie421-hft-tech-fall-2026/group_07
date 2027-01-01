@@ -1073,9 +1073,10 @@ class ServerTests(unittest.TestCase):
         self.arm_pin_block(3)
         worker, outcome = self.start_request("POST", "/api/cmos-clear", {
             "confirm_token": token,
-        }, cookie, timeout=8)
+        }, cookie, timeout=12)
         self.wait_for_pin_gets(3)
-        remaining = minted_before + 5.3 - time.time()
+        # Well past the expiry: WSL can step the clock back by a second, making the token valid again.
+        remaining = minted_before + 6.5 - time.time()
         if remaining > 0:
             time.sleep(remaining)
         self.release_pin_block()
