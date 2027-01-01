@@ -292,6 +292,58 @@ class ViewOnlyInput:
         return wakes
 
 
+class HeldInput:
+    """The keys and mouse buttons left down by what a viewer's browser has had forwarded to
+    the BMC, so the bridge can release them when the viewer goes without doing so."""
+
+    def __init__(self):
+        self.pending = b""  # a message, or its header, whose rest is still to come
+        self.skip = 0  # bytes still to come of a message that is neither key nor pointer
+        self.keys = {}  # key code: the press that holds it, in the order pressed
+        self.pointer = None  # the last pointer event, while it holds a button
+
+    def see(self, data):
+        """Follow data, as written to the BMC."""
+        data = self.pending + data
+        self.pending = b""
+        offset = min(self.skip, len(data))
+        self.skip -= offset
+        while offset < len(data):
+            length = message_length(data, offset)
+            if length == -1:
+                break
+            if length is None or (data[offset] in (4, 5) and offset + length > len(data)):
+                self.pending = data[offset:]
+                break
+            message = data[offset:offset + length]
+            if message[0] == 4:
+                if message[2]:
+                    self.keys[message[5:9]] = message
+                else:
+                    self.keys.pop(message[5:9], None)
+            elif message[0] == 5:
+                self.pointer = message if message[2] else None
+            self.skip = max(0, offset + length - len(data))
+            offset += length
+
+    def release(self):
+        """The bytes that let go of everything held, or none when nothing is. A message cut
+        short is first filled with zeros, or the BMC would read the releases as its rest."""
+        if not self.keys and self.pointer is None:
+            return b""
+        pointer = self.pointer  # before the filling: the last position the browser really sent
+        filling = bytearray()
+        while (self.pending or self.skip) and len(filling) < 65536:
+            self.see(b"\0")
+            filling.append(0)
+        pointer = pointer or self.pointer
+        messages = [pointer] if pointer else []
+        messages += reversed(list(self.keys.values()))
+        self.keys, self.pointer = {}, None
+        # Byte 2 is a key's down flag and a pointer's button mask.
+        return bytes(filling) + b"".join(m[:2] + b"\0" + m[3:] for m in messages)
+
+
 # kvm-hub, which keeps the admin setting that lets a view-only viewer wake a sleeping display
 # (Settings: "Let view-only consoles wake a sleeping display"), off by default.
 KVM_HUB_URL = os.environ.get("KVM_HUB_URL", "http://127.0.0.1:8003").rstrip("/")
@@ -343,6 +395,7 @@ async def bridge(websocket, target, view_only=False, progress=None, wake=None):
     reader, writer = await asyncio.wait_for(asyncio.open_connection(host, 5900), 8)
     tasks = []
     heartbeat = None
+    held = HeldInput()
     try:
         await websocket.send(await asyncio.wait_for(reader.readexactly(12), 10))
         progress["stage"] = "handshake"
@@ -383,6 +436,7 @@ async def bridge(websocket, target, view_only=False, progress=None, wake=None):
 
         view = ViewOnlyInput() if view_only else None
         wake = (wake or WakeGate()) if view_only else None
+        # A view-only viewer has no key or button forwarded, so nothing to release.
 
         async def client_to_bmc():
             first = True
@@ -396,6 +450,8 @@ async def bridge(websocket, target, view_only=False, progress=None, wake=None):
                     frame = view.filter(frame)
                 if frame:
                     writer.write(frame)
+                    if view is None:
+                        held.see(frame)
                     await writer.drain()
                 if view is not None and view.take_wakes() and await wake.allow():
                     # The bridge's own press and release, in one write: the browser shapes no
@@ -430,23 +486,27 @@ async def bridge(websocket, target, view_only=False, progress=None, wake=None):
             task.cancel()
         if heartbeat is not None:
             heartbeat.cancel()
-        await asyncio.gather(*tasks, *([heartbeat] if heartbeat is not None else []),
-                             return_exceptions=True)
-        if isinstance(websocket, vga_input.KeyboardPeer):
-            # If an internal action was interrupted while a key was down, make
-            # a best-effort release before closing its native console.
-            release = websocket.release_pending()
+        # If the viewer or internal action ends while a key or button is down, make
+        # a best-effort release before closing its native console. Written before any
+        # await: a takeover's cancel can arrive during this cleanup.
+        release = (websocket.release_pending() if isinstance(websocket, vga_input.KeyboardPeer)
+                   else held.release())
+        if release:
+            writer.write(release)
+        try:
+            await asyncio.gather(*tasks, *([heartbeat] if heartbeat is not None else []),
+                                 return_exceptions=True)
             if release:
                 try:
-                    writer.write(release)
                     await asyncio.wait_for(writer.drain(), 1)
                 except (OSError, asyncio.TimeoutError):
                     pass
-        writer.close()
-        try:
-            await asyncio.wait_for(writer.wait_closed(), 3)
-        except asyncio.TimeoutError:
-            pass
+        finally:
+            writer.close()
+            try:
+                await asyncio.wait_for(writer.wait_closed(), 3)
+            except asyncio.TimeoutError:
+                pass
 
 
 async def check_ready(target):
