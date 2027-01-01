@@ -811,7 +811,14 @@ class Handler(BaseHTTPRequestHandler):
     def read_body(self):
         if self._body is not None:
             return self._body
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self.close_connection = True  # its unread bytes would be parsed as the next request
+            raise ValueError("a non-numeric Content-Length is not a request body") from None
+        if length < 0:
+            self.close_connection = True  # read(-1) would consume until the client closes
+            raise ValueError("a negative Content-Length is not a request body")
         if length > MAX_BODY:
             self.close_connection = True  # its unread bytes would be parsed as the next request
             raise ValueError("request body too large")
@@ -889,11 +896,13 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/hub/api/"):
                 return self.console_api(method, path[len("/hub/api/"):])
             self.send_json(404, {"error": "not found"})
-        except Exception as error:  # keep the service up; report the failure
+        except Exception:  # keep the service up; the traceback in the log has the detail
             import traceback
             traceback.print_exc()
             try:
-                self.send_json(500, {"error": str(error)})
+                # Not str(error): internal messages carry paths, driver state and target internals
+                # an authenticated caller has no business reading.
+                self.send_json(500, {"error": "internal error; the detail is in the hub log"})
             except OSError:
                 pass
 

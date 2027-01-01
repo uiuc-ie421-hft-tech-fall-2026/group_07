@@ -2351,6 +2351,40 @@ class HubApiTest(GatewayCase):
         self.assertEqual(status, 200)
         self.assertEqual(report.get("mode"), "single", report)
 
+    def raw_post(self, path, content_length, body=b""):
+        """A POST with full control over the Content-Length header, valid or not."""
+        import http.client
+        connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=10)
+        connection.putrequest("POST", path)
+        connection.putheader("Cookie", "session=admin")
+        connection.putheader("Content-Type", "application/json")
+        connection.putheader("Content-Length", content_length)
+        connection.endheaders(body if str(content_length) != "0" else None)
+        response = connection.getresponse()
+        answer = response.status, response.read()
+        connection.close()
+        return answer
+
+    def test_a_negative_content_length_is_rejected_instead_of_reading_forever(self):
+        """read(-1) would consume until the client closes, parking a handler thread for as long as
+        the sender cares to wait; the length is a client error and the connection is done."""
+        status, raw = self.raw_post("/hub/api/tokens", "-1")
+        self.assertEqual(status, 400)
+        self.assertIn("negative", json.loads(raw)["error"])
+
+    def test_a_non_numeric_content_length_is_a_400_not_a_500(self):
+        status, raw = self.raw_post("/hub/api/tokens", "abc")
+        self.assertEqual(status, 400)
+        self.assertIn("Content-Length", json.loads(raw)["error"])
+
+    def test_an_internal_error_answer_does_not_echo_the_exception(self):
+        """A 500 is the service's own failure; its text carries paths, driver state and target
+        internals. The operator gets a generic answer and the traceback stays in the log."""
+        with mock.patch.object(self.service.racks, "view", side_effect=RuntimeError("secret internals")):
+            status, body = self.json_request("GET", "/hub/api/racks", headers=self.ADMIN)
+        self.assertEqual(status, 500)
+        self.assertNotIn("secret internals", json.dumps(body))
+
     def test_uplink_status_from_the_failover_service(self):
         status_file = self.temp / "uplink-status.json"
         os.environ["KVM_UPLINK_STATUS"] = str(status_file)
