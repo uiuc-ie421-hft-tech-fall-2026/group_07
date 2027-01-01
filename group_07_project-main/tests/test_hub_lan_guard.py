@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "services/kvm-mcp/hub_network.py"
@@ -324,6 +325,11 @@ class FakeNetfilter:
             if not 0 <= index < len(self.rules[family]):
                 raise hub_network.NetworkError("bad numbered delete")
             del self.rules[family][index]
+        elif args[:2] == ["-D", "FORWARD"] and len(args) > 3:
+            target = list(args[2:])
+            if target not in self.rules[family]:
+                raise hub_network.NetworkError("bad exact delete")
+            self.rules[family].remove(target)
         elif args[:2] == ["-I", "FORWARD"] and len(args) >= 4 and args[2].isdigit():
             index = int(args[2]) - 1
             if not 0 <= index <= len(self.rules[family]):
@@ -351,6 +357,15 @@ OVERLAY_SENTINEL = ["-i", "end0", "-o", "tailscale0", "-j", "ACCEPT"]
 UNRELATED_SENTINEL = ["-s", "203.0.113.99/32", "-j", "DROP"]
 OBSOLETE_OWNED = ["-i", "old0", "-o", "old1", "-m", "comment", "--comment",
                   "kvm-hub-isolation", "-j", "DROP"]
+OBSOLETE_KEY = ["old0", "old1", "DROP"]
+BASE_UNRELATED = [OVERLAY_SENTINEL, UNRELATED_SENTINEL]
+
+
+def isolation_family(previous=(), unrelated=None):
+    """Deep-copied v2 family fixture, defaulting to the unrelated base chain."""
+    table = {"previous": list(previous),
+             "unrelated": list(BASE_UNRELATED if unrelated is None else unrelated)}
+    return json.loads(json.dumps(table))
 
 
 def desired_isolation_specs():
@@ -427,6 +442,13 @@ class IsolationPolicyTest(unittest.TestCase):
             self.assertEqual(result["changed"], {"ipv4": True, "ipv6": True})
             self.assertTrue(result["state_created"])
             self.assertTrue(state.exists())
+            saved = json.loads(state.read_text())
+            self.assertEqual(saved["schema"], hub_network.ISOLATION_SCHEMA)
+            for family in ("ipv4", "ipv6"):
+                self.assertEqual(saved["families"][family]["unrelated"],
+                                 json.loads(json.dumps(BASE_UNRELATED)))
+                self.assertEqual(saved["families"][family]["previous"][0]["key"], OBSOLETE_KEY)
+                self.assertEqual(saved["families"][family]["previous"][0]["unrelated_before"], 1)
             desired = desired_isolation_specs()
             for family in ("ipv4", "ipv6"):
                 self.assertEqual(fake.rules[family][:len(desired)], desired)
@@ -464,6 +486,338 @@ class IsolationPolicyTest(unittest.TestCase):
             hub_network.rollback_isolation_policy(state, fake)
             self.assertEqual(fake.rules["ipv4"], initial)
             self.assertEqual(fake.rules["ipv6"], initial)
+
+    def test_shared_interface_and_malformed_owned_rules_are_refused_before_any_mutation(self):
+        shared = FakeNetfilter()
+        roles = dict(ISOLATION_ROLES, management="end0")
+        report = hub_network.preview_isolation_policy(roles, ISOLATION_FOUND, shared)
+        self.assertFalse(report["apply_safe"])
+        self.assertTrue(any("share interface end0" in error for error in report["errors"]))
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaises(hub_network.NetworkError):
+                hub_network.apply_isolation_policy(roles, ISOLATION_FOUND, Path(temp) / "state.json", shared)
+        self.assertEqual(shared.mutations, [])
+
+        malformed_owned = ["-i", "end0", "-o", "enx1", "-p", "tcp", "-m", "comment",
+                           "--comment", "kvm-hub-isolation", "-j", "DROP"]
+        fake = FakeNetfilter([malformed_owned], [])
+        report = hub_network.preview_isolation_policy(ISOLATION_ROLES, ISOLATION_FOUND, fake)
+        self.assertFalse(report["apply_safe"])
+        self.assertTrue(any("unsupported extra matches" in error for error in report["errors"]))
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaises(hub_network.NetworkError):
+                hub_network.apply_isolation_policy(ISOLATION_ROLES, ISOLATION_FOUND,
+                                                   Path(temp) / "state.json", fake)
+        self.assertEqual(fake.mutations, [])
+
+    def valid_state(self):
+        entry = {"ordinal": 0, "unrelated_before": 1, "key": list(OBSOLETE_KEY),
+                 "spec": list(OBSOLETE_OWNED)}
+        return {"schema": hub_network.ISOLATION_SCHEMA,
+                "families": {"ipv4": isolation_family([entry]),
+                             "ipv6": isolation_family([entry])}}
+
+    def assert_rollback_refused_without_mutations(self, state_data, fragment=None):
+        fake = FakeNetfilter([OVERLAY_SENTINEL], [OVERLAY_SENTINEL])
+        chains = {family: [list(rule) for rule in fake.rules[family]] for family in ("ipv4", "ipv6")}
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "isolation-state.json"
+            state.write_text(state_data if isinstance(state_data, str) else json.dumps(state_data))
+            with self.assertRaises(hub_network.NetworkError) as caught:
+                hub_network.rollback_isolation_policy(state, fake)
+            if fragment:
+                self.assertIn(fragment, str(caught.exception))
+        self.assertEqual(fake.mutations, [])
+        for family in ("ipv4", "ipv6"):
+            self.assertEqual(fake.rules[family], chains[family])
+
+    def test_malformed_or_incomplete_rollback_state_is_refused_before_any_mutation(self):
+        self.assert_rollback_refused_without_mutations("not json {")
+        self.assert_rollback_refused_without_mutations({"schema": hub_network.ISOLATION_SCHEMA,
+                                                        "families": {"ipv4": isolation_family()}},
+                                                       "ipv6")
+        legacy = self.valid_state()
+        legacy["schema"] = "kvm-hub-isolation-v1"
+        self.assert_rollback_refused_without_mutations(legacy, hub_network.ISOLATION_SCHEMA)
+
+        def owned_entry(**changes):
+            item = {"ordinal": 0, "unrelated_before": 1, "key": list(OBSOLETE_KEY),
+                    "spec": list(OBSOLETE_OWNED)}
+            item.update(changes)
+            return item
+
+        malformed_owned_spec = ["-i", "old0", "-o", "old1", "-p", "tcp", "-m", "comment",
+                                "--comment", "kvm-hub-isolation", "-j", "DROP"]
+        missing_key = owned_entry()
+        del missing_key["key"]
+        valid_empty = isolation_family()
+        broken = [
+            ("missing previous table", {"ipv4": {}, "ipv6": valid_empty}, "ipv4"),
+            ("missing unrelated table", {"ipv4": {"previous": []}, "ipv6": valid_empty}, "ipv4"),
+            ("entry not an object", {"ipv4": isolation_family(["x"]), "ipv6": valid_empty}, "object"),
+            ("unrelated table not a list",
+             {"ipv4": {"previous": [], "unrelated": "x"}, "ipv6": valid_empty}, "ipv4"),
+            ("empty unrelated spec",
+             {"ipv4": isolation_family([], [[]]), "ipv6": valid_empty}, "unrelated entry 0"),
+            ("unrelated spec with non-string token",
+             {"ipv4": isolation_family([], [["-j", 9]]), "ipv6": valid_empty}, "unrelated entry 0"),
+            ("owned rule recorded as unrelated",
+             {"ipv4": isolation_family([], [OBSOLETE_OWNED]), "ipv6": valid_empty}, "not an unrelated rule"),
+            ("string ordinal",
+             {"ipv4": isolation_family([owned_entry(ordinal="0")]), "ipv6": valid_empty}, "ordinal"),
+            ("negative ordinal",
+             {"ipv4": isolation_family([owned_entry(ordinal=-1)]), "ipv6": valid_empty}, "ordinal"),
+            ("bool unrelated_before",
+             {"ipv4": isolation_family([owned_entry(unrelated_before=True)]), "ipv6": valid_empty},
+             "unrelated_before"),
+            ("float unrelated_before",
+             {"ipv4": isolation_family([owned_entry(unrelated_before=0.5)]), "ipv6": valid_empty},
+             "unrelated_before"),
+            ("unrelated_before beyond the recorded sequence",
+             {"ipv4": isolation_family([owned_entry(unrelated_before=3)]), "ipv6": valid_empty},
+             "exceeds"),
+            ("spec not a list",
+             {"ipv4": isolation_family([owned_entry(spec="DROP")]), "ipv6": valid_empty}, "spec"),
+            ("spec with non-string token",
+             {"ipv4": isolation_family([owned_entry(spec=["-j", 9])]), "ipv6": valid_empty}, "spec"),
+            ("empty spec",
+             {"ipv4": isolation_family([owned_entry(spec=[])]), "ipv6": valid_empty}, "spec"),
+            ("malformed owned spec",
+             {"ipv4": isolation_family([owned_entry(spec=malformed_owned_spec)]), "ipv6": valid_empty},
+             "well-formed owned isolation rule"),
+            ("spec without ownership",
+             {"ipv4": isolation_family([owned_entry(spec=list(OVERLAY_SENTINEL))]), "ipv6": valid_empty},
+             "well-formed owned isolation rule"),
+            ("malformed key",
+             {"ipv4": isolation_family([owned_entry(key=["old0"])]), "ipv6": valid_empty}, "key"),
+            ("missing key",
+             {"ipv4": isolation_family([missing_key]), "ipv6": valid_empty}, "key"),
+            ("key and spec mismatch",
+             {"ipv4": isolation_family([owned_entry(key=["end0", "enx1", "DROP"])]),
+              "ipv6": valid_empty}, "does not exactly match"),
+            ("positions out of chain order", {"ipv4": isolation_family([
+                owned_entry(ordinal=0, unrelated_before=2),
+                owned_entry(ordinal=1, unrelated_before=1)]), "ipv6": valid_empty}, "chain order"),
+            ("gap in ordinals",
+             {"ipv4": isolation_family([owned_entry(ordinal=1)]), "ipv6": valid_empty}, "ordering"),
+            ("duplicate ordinals", {"ipv4": isolation_family([
+                owned_entry(ordinal=0), owned_entry(ordinal=0)]), "ipv6": valid_empty}, "ordering"),
+        ]
+        for name, families, fragment in broken:
+            with self.subTest(name=name):
+                state = {"schema": hub_network.ISOLATION_SCHEMA, "families": families}
+                self.assert_rollback_refused_without_mutations(state, fragment)
+
+    def test_unparseable_forward_output_is_refused_before_any_mutation(self):
+        valid = "-P FORWARD ACCEPT\n-A FORWARD -i end0 -o end0 -j ACCEPT\n"
+
+        def runner(family, *args):
+            if list(args)[:2] == ["-S", "FORWARD"]:
+                if family == "ipv4":
+                    return "-A FORWARD -i 'unterminated\n"
+                return valid
+            raise hub_network.NetworkError("unexpected netfilter mutation")
+
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "isolation-state.json"
+            state.write_text(json.dumps(self.valid_state()))
+            with self.assertRaises(hub_network.NetworkError) as caught:
+                hub_network.rollback_isolation_policy(state, runner)
+            self.assertIn("unparseable line", str(caught.exception))
+            self.assertFalse(Path(str(state) + ".before-rollback").exists())
+
+    def test_structurally_invalid_forward_output_is_refused_before_any_mutation(self):
+        valid = "-P FORWARD ACCEPT\n-A FORWARD -i end0 -o end0 -j ACCEPT\n"
+        outputs = [
+            ("empty output", "", "policy line"),
+            ("missing policy", "-A FORWARD -i end0 -o end0 -j ACCEPT\n", "policy line"),
+            ("wrong policy chain", "-P INPUT ACCEPT\n", "policy line"),
+            ("policy with extra tokens", "-P FORWARD ACCEPT extra\n", "policy line"),
+            ("empty policy target", "-P FORWARD \"\"\n", "policy line"),
+            ("unexpected chain operation", valid + "-A INPUT -j ACCEPT\n", "unexpected line"),
+            ("empty append operation", "-P FORWARD ACCEPT\n-A FORWARD\n", "unexpected line"),
+            ("blank output line", "-P FORWARD ACCEPT\n\n", "unexpected line"),
+        ]
+        for name, ipv4_output, fragment in outputs:
+            with self.subTest(name=name):
+                def runner(family, *args, ipv4_output=ipv4_output):
+                    if list(args)[:2] == ["-S", "FORWARD"]:
+                        return ipv4_output if family == "ipv4" else valid
+                    raise hub_network.NetworkError("unexpected netfilter mutation")
+
+                with tempfile.TemporaryDirectory() as temp:
+                    state = Path(temp) / "isolation-state.json"
+                    state.write_text(json.dumps(self.valid_state()))
+                    with self.assertRaises(hub_network.NetworkError) as caught:
+                        hub_network.rollback_isolation_policy(state, runner)
+                    self.assertIn(fragment, str(caught.exception))
+                    self.assertFalse(Path(str(state) + ".before-rollback").exists())
+
+    def test_unreadable_family_during_rollback_is_refused_before_any_mutation(self):
+        initial = [OVERLAY_SENTINEL, OBSOLETE_OWNED, UNRELATED_SENTINEL]
+        for unreadable in ("ipv4", "ipv6"):
+            with self.subTest(unreadable=unreadable):
+                fake = FakeNetfilter(initial, list(initial))
+                original = fake.__call__
+
+                def runner(family, *args, fake=fake, original=original):
+                    if family == unreadable and list(args)[:2] == ["-S", "FORWARD"]:
+                        raise hub_network.NetworkError("permission denied")
+                    return original(family, *args)
+
+                with tempfile.TemporaryDirectory() as temp:
+                    state = Path(temp) / "isolation-state.json"
+                    state.write_text(json.dumps(self.valid_state()))
+                    with self.assertRaises(hub_network.NetworkError) as caught:
+                        hub_network.rollback_isolation_policy(state, runner)
+                    self.assertIn("unreadable during rollback", str(caught.exception))
+                self.assertEqual(fake.mutations, [])
+                for family in ("ipv4", "ipv6"):
+                    self.assertEqual(fake.rules[family], initial)
+
+    def test_rollback_journals_the_current_state_and_survives_an_injected_failure(self):
+        initial = [OVERLAY_SENTINEL, OBSOLETE_OWNED, UNRELATED_SENTINEL]
+        fake = FakeNetfilter(initial, list(initial), fail_on_mutation=2)
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "isolation-state.json"
+            state.write_text(json.dumps(self.valid_state()))
+            with self.assertRaises(hub_network.NetworkError) as caught:
+                hub_network.rollback_isolation_policy(state, fake)
+            self.assertIn("injected failure", str(caught.exception))
+            journal = Path(str(state) + ".before-rollback")
+            self.assertTrue(journal.exists(), "the pre-rollback journal must be written before mutating")
+            journaled = json.loads(journal.read_text())
+            owned_specs = [item["spec"] for item in journaled["families"]["ipv4"]["previous"]]
+            self.assertEqual(owned_specs, [OBSOLETE_OWNED], journaled)
+            # Recovery snapshots carry the exact unrelated sequence too, so a follow-up rollback
+            # is held to the same positional boundary as the original state.
+            self.assertEqual(journaled["families"]["ipv4"]["unrelated"],
+                             json.loads(json.dumps(BASE_UNRELATED)), journaled)
+
+            recovery = hub_network.rollback_isolation_policy(journal, fake)
+            self.assertEqual(recovery["state"], str(journal))
+            for family in ("ipv4", "ipv6"):
+                self.assertEqual(fake.rules[family], initial)
+
+    def test_journal_write_failure_is_refused_before_any_mutation(self):
+        chain = [OVERLAY_SENTINEL, UNRELATED_SENTINEL]
+        fake = FakeNetfilter(chain, list(chain))
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "isolation-state.json"
+            state.write_text(json.dumps(self.valid_state()))
+            blocker = Path(temp) / "not-a-directory"
+            blocker.write_text("x")
+            with self.assertRaises(hub_network.NetworkError) as caught:
+                hub_network.rollback_isolation_policy(state, fake, journal_path=blocker / "journal.json")
+            self.assertIn("isolation rollback journal", str(caught.exception))
+        self.assertEqual(fake.mutations, [])
+        self.assertEqual(fake.rules["ipv4"], chain)
+        self.assertEqual(fake.rules["ipv6"], chain)
+
+    def test_journal_file_fsync_failure_is_refused_before_any_mutation(self):
+        chain = [OVERLAY_SENTINEL, UNRELATED_SENTINEL]
+        fake = FakeNetfilter(chain, list(chain))
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "isolation-state.json"
+            state.write_text(json.dumps(self.valid_state()))
+            with mock.patch.object(hub_network.os, "fsync", side_effect=OSError("sync failed")):
+                with self.assertRaises(hub_network.NetworkError) as caught:
+                    hub_network.rollback_isolation_policy(state, fake)
+            self.assertIn("isolation rollback journal", str(caught.exception))
+            self.assertFalse(Path(str(state) + ".before-rollback").exists())
+        self.assertEqual(fake.mutations, [])
+        self.assertEqual(fake.rules["ipv4"], chain)
+        self.assertEqual(fake.rules["ipv6"], chain)
+
+    def test_malformed_current_owned_rule_is_refused_because_it_cannot_be_journaled(self):
+        malformed_owned = ["-i", "end0", "-o", "enx1", "-p", "tcp", "-m", "comment",
+                           "--comment", "kvm-hub-isolation", "-j", "DROP"]
+        chain = [OVERLAY_SENTINEL, malformed_owned, UNRELATED_SENTINEL]
+        fake = FakeNetfilter(chain, list(chain))
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "isolation-state.json"
+            state.write_text(json.dumps(self.valid_state()))
+            with self.assertRaises(hub_network.NetworkError) as caught:
+                hub_network.rollback_isolation_policy(state, fake)
+            self.assertIn("well-formed owned isolation rule", str(caught.exception))
+            self.assertFalse(Path(str(state) + ".before-rollback").exists())
+        self.assertEqual(fake.mutations, [])
+        self.assertEqual(fake.rules["ipv4"], chain)
+        self.assertEqual(fake.rules["ipv6"], chain)
+
+    def test_changed_unrelated_sequence_is_refused_before_journaling_or_mutation(self):
+        replacement = ["-s", "198.51.100.99/32", "-j", "DROP"]
+        addition = ["-s", "192.0.2.99/32", "-j", "DROP"]
+        cases = [
+            ("reordered", [UNRELATED_SENTINEL, OVERLAY_SENTINEL]),
+            ("replaced", [OVERLAY_SENTINEL, replacement]),
+            ("added", [OVERLAY_SENTINEL, addition, UNRELATED_SENTINEL]),
+            ("removed", [OVERLAY_SENTINEL]),
+        ]
+        for name, chain in cases:
+            with self.subTest(name=name):
+                fake = FakeNetfilter(chain, list(chain))
+                before = {family: [list(rule) for rule in fake.rules[family]]
+                          for family in ("ipv4", "ipv6")}
+                with tempfile.TemporaryDirectory() as temp:
+                    state = Path(temp) / "isolation-state.json"
+                    state.write_text(json.dumps(self.valid_state()))
+                    with self.assertRaises(hub_network.NetworkError) as caught:
+                        hub_network.rollback_isolation_policy(state, fake)
+                    self.assertIn("unrelated rules changed", str(caught.exception))
+                    self.assertFalse(Path(str(state) + ".before-rollback").exists())
+                self.assertEqual(fake.mutations, [])
+                for family in ("ipv4", "ipv6"):
+                    self.assertEqual(fake.rules[family], before[family])
+
+    def test_successful_rollback_restores_the_exact_chain_and_deletes_owned_rules_by_spec(self):
+        current_owned = hub_network.isolation_spec(("end0", "enx1", "DROP"))
+        initial = [OVERLAY_SENTINEL, current_owned, UNRELATED_SENTINEL]
+        fake = FakeNetfilter(initial, list(initial))
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "isolation-state.json"
+            state.write_text(json.dumps(self.valid_state()))
+            result = hub_network.rollback_isolation_policy(state, fake)
+            self.assertEqual(result["journal"], str(state) + ".before-rollback")
+            self.assertEqual(result["changed"], {"ipv4": True, "ipv6": True})
+            exact = [OVERLAY_SENTINEL, OBSOLETE_OWNED, UNRELATED_SENTINEL]
+            for family in ("ipv4", "ipv6"):
+                self.assertEqual(fake.rules[family], exact)
+            deletes = [args for _, args in fake.mutations if args[:2] == ["-D", "FORWARD"]]
+            self.assertEqual([args[2:] for args in deletes], [current_owned, current_owned])
+            self.assertFalse(any(len(args) == 3 and args[2].isdigit() for args in deletes), deletes)
+
+    def test_successful_rollback_restores_interleaved_owned_rules_in_exact_chain_order(self):
+        unrelated_a = ["-s", "192.0.2.10/32", "-j", "DROP"]
+        unrelated_b = ["-s", "198.51.100.10/32", "-j", "DROP"]
+        unrelated_c = ["-s", "203.0.113.10/32", "-j", "DROP"]
+        first = hub_network.isolation_spec(("end0", "enx1", "DROP"))
+        second = hub_network.isolation_spec(("enx1", "end0", "DROP"))
+        current_first = hub_network.isolation_spec(("end0", "enx2", "DROP"))
+        current_second = hub_network.isolation_spec(("enx2", "end0", "DROP"))
+        current = [current_first, unrelated_a, current_second, unrelated_b, unrelated_c]
+        entries = [
+            {"ordinal": 0, "unrelated_before": 1, "key": ["end0", "enx1", "DROP"], "spec": first},
+            {"ordinal": 1, "unrelated_before": 2, "key": ["enx1", "end0", "DROP"], "spec": second},
+        ]
+        state_data = {"schema": hub_network.ISOLATION_SCHEMA,
+                      "families": {"ipv4": isolation_family(entries, [unrelated_a, unrelated_b, unrelated_c]),
+                                   "ipv6": isolation_family(entries, [unrelated_a, unrelated_b, unrelated_c])}}
+        fake = FakeNetfilter(current, list(current))
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "isolation-state.json"
+            state.write_text(json.dumps(state_data))
+            hub_network.rollback_isolation_policy(state, fake)
+        exact = [unrelated_a, first, unrelated_b, second, unrelated_c]
+        for family in ("ipv4", "ipv6"):
+            self.assertEqual(fake.rules[family], exact)
+
+    def test_missing_state_file_is_a_network_error_before_any_mutation(self):
+        fake = FakeNetfilter([OVERLAY_SENTINEL], [OVERLAY_SENTINEL])
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaises(hub_network.NetworkError):
+                hub_network.rollback_isolation_policy(Path(temp) / "absent.json", fake)
+        self.assertEqual(fake.mutations, [])
 
 
 class LanGuardTest(unittest.TestCase):
