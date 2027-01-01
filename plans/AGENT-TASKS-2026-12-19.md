@@ -1243,26 +1243,29 @@
 
 <a id="adm01"></a>
 
-- [ ] **ADM01 · Define a common change-review contract** · P2 · After [PAR10](#par10), [AG06](#ag06)
+- [x] **ADM01 · Define a common change-review contract** · P2 · After [PAR10](#par10), [AG06](#ag06)
   - **Implement** — Draft typed per-operation schemas in `../plans/API-CATALOG.md` with before/after, target identity, actor, capability, upstream revision, expiry, exact confirmation, audit and explicit recovery path. Add offline validators in a new hub module. No universal passthrough.
   - **Verify** — Reject unspecified arguments, stale state, missing recovery, wrong principal, expired/replayed approval and ambiguous timeout. Do not dispatch on any failed check.
   - **Write up** — Review envelope, decision matrix and candidate driver boundaries.
+  - **Offline result · 2027-01-01** — [Issue #233](https://github.com/ShadoHax/ie421fa26/issues/233) / PR uiuc-ie421-hft-tech-fall-2026/group_07#28 adds `services/kvm-hub/change_review.py` and `tests/test_change_review.py`. Typed per-operation envelopes bind before/after state, target identity, actor capability, upstream revision, expiry and an explicit recovery path; confirmations bind the exact envelope digest, so post-review edits, actor switches, expiry, replay and ambiguous timeouts all fail validation, and the module supplies no execution transport. 26 focused tests pass in the merged tree (`test_change_review`); no dispatch path exists. Offline fixtures only; no live BMC write or hardware verification is claimed.
   - [Specific instructions for ADM01](AGENT-TASKS-SPECIFIC-2026-12-19.md#adm01)
 
 <a id="adm02"></a>
 
-- [ ] **ADM02 · Plan BMC account lifecycle changes** · P2 · After [ADM01](#adm01), [PAR08](#par08)
+- [x] **ADM02 · Plan BMC account lifecycle changes** · P2 · After [ADM01](#adm01), [PAR08](#par08)
   - **Implement** — Model create, privilege change, disable and delete separately under `services/kvm-mcp/`. Reconcile generation-specific privilege names and protected slots. Require verified alternate access, protect the last admin and keep values outside audit and history.
   - **Verify** — Use fictional accounts. Test duplicate, reserved slot, self-lockout, temporary account disable, failed readback and partial rollback. No real account changes.
   - **Write up** — Lifecycle state table and missing firmware support.
+  - **Offline result · 2027-01-01** — [Issue #278](https://github.com/ShadoHax/ie421fa26/issues/278) / PR uiuc-ie421-hft-tech-fall-2026/group_07#38 adds `services/kvm-mcp/account_lifecycle.py` and `tests/test_account_lifecycle.py`. Create, privilege change, enable, disable and delete are separate typed transitions over fictional slots; access-losing transitions require a verified alternate path and can never remove the last enabled administrator, a protected slot or the actor’s own last path, and a disagreeing readback leaves the model unresolved and refusing further account removal. 20 focused tests pass in the merged tree (`test_account_lifecycle`). Offline fixtures only; no real account change or hardware verification is claimed.
   - [Specific instructions for ADM02](AGENT-TASKS-SPECIFIC-2026-12-19.md#adm02)
 
 <a id="adm03"></a>
 
-- [ ] **ADM03 · Plan address and interface changes** · P2 · After [ADM01](#adm01), [PAR03](#par03)
+- [x] **ADM03 · Plan address and interface changes** · P2 · After [ADM01](#adm01), [PAR03](#par03)
   - **Implement** — Build a dry-run diff for static/DHCP, VLAN, DNS, hostname, IPv6 and interface mode. One operation type per follow-up. Require recovery contact, alternative path and pre-change backup. No live routing changes.
   - **Verify** — Simulate lost access after commit, unchanged reachability, unavailable rollback and an unexpected peer at the new endpoint. Stop rather than retry on uncertain identity.
   - **Write up** — Recovery worksheet and allowed transitions.
+  - **Offline result · 2027-01-01** — [Issue #281](https://github.com/ShadoHax/ie421fa26/issues/281) / PR uiuc-ie421-hft-tech-fall-2026/group_07#101 adds `services/kvm-mcp/network_change_plan.py` and `tests/test_network_change_plan.py`. One dry-run diff at a time models address source, VLAN, DNS, hostname, IPv6 and interface mode with a required recovery route and bounded observation window; after a simulated commit the readback separates no_endpoint, wrong_board and settings_diverged, and neither retry nor rollback may act while endpoint identity is unconfirmed. 12 focused tests pass in the merged tree (`test_network_change_plan`). Offline fixtures only; no live routing change or hardware verification is claimed.
   - [Specific instructions for ADM03](AGENT-TASKS-SPECIFIC-2026-12-19.md#adm03)
 
 <a id="adm04"></a>
