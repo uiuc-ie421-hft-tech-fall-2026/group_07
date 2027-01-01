@@ -266,11 +266,16 @@ VIDEO_START = b"\x37\x07\x07\x80"
 # the handshake out of step or slip bytes past the checks that follow it.
 RFB_VERSION_REPLY = re.compile(rb"RFB \d{3}\.\d{3}\n")
 
+# View-only filtering never forwards clipboard text, but still parses its length so later
+# viewing messages stay aligned. One MiB is generous for a clipboard while keeping a hostile
+# length from making the filter skip the rest of the session.
+MAX_VIEW_CLIPBOARD_PAYLOAD = 1 << 20
 
-def message_length(data, offset):
+
+def message_length(data, offset, clipboard_limit=None):
     """Length of the client message starting at data[offset], None while its header is not all
-    there, or -1 for a type whose length the bridge does not know. ATEN's key (4) and pointer
-    (5) events are 18 bytes, not RFB's 8 and 6."""
+    there, or -1 for a type whose length the bridge does not know or trust. ATEN's key (4)
+    and pointer (5) events are 18 bytes, not RFB's 8 and 6."""
     kind = data[offset]
     if kind == 0x37:  # only the video start is known; any other 0x37 message is not
         return len(VIDEO_START) if VIDEO_START.startswith(data[offset:offset + len(VIDEO_START)]) else -1
@@ -283,7 +288,10 @@ def message_length(data, offset):
         if kind == 2:
             return header + 4 * struct.unpack(">H", data[offset + 2:offset + 4])[0]
         # Extended clipboard sends a negative length; its size is the absolute value.
-        return header + abs(struct.unpack(">i", data[offset + 4:offset + 8])[0])
+        payload = abs(struct.unpack(">i", data[offset + 4:offset + 8])[0])
+        if clipboard_limit is not None and payload > clipboard_limit:
+            return -1
+        return header + payload
     return -1
 
 
@@ -316,7 +324,7 @@ class ViewOnlyInput:
         offset = skipped
         kept = bytearray()
         while offset < len(data):
-            length = message_length(data, offset)
+            length = message_length(data, offset, clipboard_limit=MAX_VIEW_CLIPBOARD_PAYLOAD)
             if length == -1:
                 break
             # A key event (18 bytes) is held whole too, so a split wake press is still seen.
