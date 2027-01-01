@@ -50,26 +50,61 @@ def _get(path, opener=None):
     return status, kind, data
 
 
+def _json_object(data, path):
+    """A sidecar JSON object, or a clean error for malformed/non-object JSON."""
+    try:
+        value = json.loads(data)
+    except (TypeError, ValueError, RecursionError):
+        raise ThermalCameraError(f"the thermal camera service returned malformed JSON for {path}") from None
+    if not isinstance(value, dict):
+        raise ThermalCameraError(f"the thermal camera service returned malformed JSON for {path}")
+    return value
+
+
 def read(grid=False, image=False, opener=None):
     """(structured result, extra MCP content items)."""
     try:
         status, _, data = _get("/status", opener)
-        state = json.loads(data) if status == 200 else {}
     except ThermalCameraError as error:
         return {"configured": False, "note": str(error)}, []
+    if status != 200:
+        detail = f"the thermal camera service answered /status with HTTP {status}"
+        return {"configured": False, "error": "http_error", "detail": detail, "note": detail}, []
+    try:
+        state = _json_object(data, "/status")
+    except ThermalCameraError as error:
+        return {"configured": False, "error": "malformed_response", "detail": str(error), "note": str(error)}, []
     if not state.get("configured"):
         return {"configured": False, "note": "no thermal camera is set up on this hub (docs/THERMAL-CAMERA.md)"}, []
-    status, _, data = _get("/reading?grid=1" if grid else "/reading", opener)
+    try:
+        status, _, data = _get("/reading?grid=1" if grid else "/reading", opener)
+    except ThermalCameraError as error:
+        return {"configured": True, "source": state.get("source"), "error": "service_unavailable",
+                "detail": str(error)}, []
     if status != 200:
-        detail = json.loads(data) if data.startswith(b"{") else {}
+        try:
+            detail = _json_object(data, "/reading")
+        except ThermalCameraError:
+            detail = {}
         return {"configured": True, "source": state.get("source"), "error": detail.get("error") or f"HTTP {status}",
                 "detail": detail.get("detail") or state.get("error")}, []
-    result = {"configured": True, "verified_backend": state.get("verified") is not False, **json.loads(data)}
-    for region in result.get("regions", []):
-        region.pop("pixels", None)
+    try:
+        payload = _json_object(data, "/reading")
+    except ThermalCameraError as error:
+        return {"configured": True, "source": state.get("source"), "error": "malformed_response",
+                "detail": str(error)}, []
+    result = {"configured": True, "verified_backend": state.get("verified") is not False, **payload}
+    regions = result.get("regions", [])
+    if isinstance(regions, list):
+        for region in regions:
+            if isinstance(region, dict):
+                region.pop("pixels", None)
     extra = []
     if image:
-        status, kind, data = _get("/frame.png", opener)
+        try:
+            status, kind, data = _get("/frame.png", opener)
+        except ThermalCameraError:
+            status, kind, data = 0, "", b""
         if status == 200 and kind.startswith("image/png"):
             extra.append({"type": "image", "mimeType": "image/png", "data": base64.b64encode(data).decode()})
     return result, extra

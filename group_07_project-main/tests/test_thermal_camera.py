@@ -138,6 +138,13 @@ class FrameTest(unittest.TestCase):
         self.assertEqual(len(grid["values"]), grid["width"] * grid["height"])
         self.assertEqual(set(grid["values"]), {25.0})
 
+    def test_downsample_edge_blocks_average_only_their_own_rows(self):
+        frame = frames.Frame(5, 2, [1.0, 2.0, 3.0, 4.0, 100.0,
+                                    5.0, 6.0, 7.0, 8.0, 200.0])
+        small = frames.downsample(frame, 5)
+        self.assertEqual((small.width, small.height), (3, 1))
+        self.assertEqual(small.values, [3.5, 5.5, 150.0])
+
 
 def uvc_buffer(width, height, temperatures, picture=b"\x80\x10"):
     """A raw YUYV frame as a TC001-style camera sends it: a picture on top, then 1/64 K words."""
@@ -365,6 +372,35 @@ class SidecarFixture:
 
 def json_of(reply):
     return json.loads(reply[2])
+
+
+def opener_replying(*replies):
+    """An urllib opener returning (status, body) pairs in order."""
+
+    class Response:
+        def __init__(self, status, body):
+            self.status = status
+            self.body = body
+            self.headers = {"Content-Type": "application/json"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _limit=None):
+            return self.body
+
+    class Opener:
+        def __init__(self):
+            self.remaining = list(replies)
+
+        def open(self, _request, timeout=None):
+            status, body = self.remaining.pop(0)
+            return Response(status, body)
+
+    return Opener()
 
 
 class ProxyTest(unittest.TestCase):
@@ -606,6 +642,40 @@ class AgentToolTest(unittest.TestCase):
             self.assertEqual(extra[0]["mimeType"], "image/png")
             self.assertEqual(decode_png(base64.b64decode(extra[0]["data"]))[:2], (64, 48))
         self.assertFalse(self.audit.exists(), "read tools are not written to the audit log")
+
+    def test_malformed_status_json_is_a_clean_error_not_an_exception(self):
+        deeply_nested = b"[" * 5000 + b"]" * 5000
+        for body in (b"not json", b"{not-json", b"[]", b'"text"', deeply_nested):
+            with self.subTest(body=body):
+                result, extra = mcp_thermal.read(opener=opener_replying((200, body)))
+                self.assertEqual(extra, [])
+                self.assertFalse(result["configured"])
+                self.assertEqual(result["error"], "malformed_response")
+                self.assertIn("/status", result["detail"])
+
+    def test_a_status_http_error_is_not_reported_as_an_absent_camera(self):
+        result, _ = mcp_thermal.read(opener=opener_replying((500, b"broken")))
+        self.assertFalse(result["configured"])
+        self.assertEqual(result["error"], "http_error")
+        self.assertIn("HTTP 500", result["detail"])
+        self.assertNotIn("no thermal camera is set up", result.get("note", ""))
+
+    def test_malformed_reading_json_is_a_clean_error_not_an_exception(self):
+        status = (200, b'{"configured": true, "source": "fake"}')
+        for body in (b"not json", b"{not-json", b"[]", b'"text"'):
+            with self.subTest(body=body):
+                result, extra = mcp_thermal.read(opener=opener_replying(status, (200, body)))
+                self.assertEqual(extra, [])
+                self.assertTrue(result["configured"])
+                self.assertEqual((result["source"], result["error"]), ("fake", "malformed_response"))
+                self.assertIn("/reading", result["detail"])
+
+    def test_a_malformed_error_body_does_not_hide_the_reading_http_status(self):
+        status = (200, b'{"configured": true, "source": "fake"}')
+        for body in (b"{not-json", b"[]"):
+            with self.subTest(body=body):
+                result, _ = mcp_thermal.read(opener=opener_replying(status, (503, body)))
+                self.assertEqual(result["error"], "HTTP 503")
 
     def test_without_a_camera_it_says_so(self):
         with mock.patch.dict(os.environ, {"KVM_THERMAL_CAMERA_URL": "http://127.0.0.1:9"}):

@@ -1653,6 +1653,10 @@ class TargetsTest(unittest.TestCase):
             targets.make_target("a", {"host": "-oProxyCommand=x"})
         with self.assertRaises(targets.ConfigError):
             targets.make_target("a", {"host": "10.0.0.1", "access": "root"})
+        target = targets.make_target("a", {"host": "10.0.0.1", "user": "é" * 8})
+        self.assertEqual(target["user"], "é" * 8)  # 16 UTF-8 bytes: the IPMI limit exactly
+        with self.assertRaisesRegex(targets.ConfigError, "user names are at most 16 bytes"):
+            targets.make_target("a", {"host": "10.0.0.1", "user": "é" * 9})  # 9 characters, 18 bytes
         target = targets.make_target("a", {"host": "10.0.0.1", "inventory_id": "target-01"})
         self.assertEqual(target["inventory_id"], "target-01")
         with self.assertRaisesRegex(targets.ConfigError, "inventory_id"):

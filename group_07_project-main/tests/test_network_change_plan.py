@@ -78,6 +78,45 @@ class PreviewTest(unittest.TestCase):
         self.assertIn("address_source_invalid", nc.preview_change(state(), c)["reasons"])
 
 
+class MalformedInputTest(unittest.TestCase):
+
+    def test_non_object_changes_is_refused_not_iterated(self):
+        for bad in (None, 3, "address_source", ["address_source"]):
+            with self.subTest(changes=bad):
+                result = nc.preview_change(state(), change(changes=bad))
+                self.assertEqual(result["decision"], "refused")
+                self.assertIn("changes_not_object", result["reasons"])
+
+    def test_confirm_commit_with_malformed_pending_is_refused_not_raised(self):
+        result = nc.confirm_commit(state(), change(changes=None), {"reachable": False})
+        self.assertEqual(result["decision"], "refused")
+        self.assertIn("changes_not_object", result["reasons"])
+        self.assertEqual(nc.confirm_commit(state(), None, {"reachable": False})["decision"], "refused")
+
+    def test_malformed_state_shape_is_refused_not_raised(self):
+        broken = state()
+        broken["sessions"] = None
+        self.assertEqual(nc.preview_change(broken, change())["decision"], "refused")
+        self.assertEqual(nc.confirm_commit(broken, change(), {"reachable": False})["decision"], "refused")
+
+    def test_rollback_with_malformed_state_identity_is_refused_not_raised(self):
+        broken = state()
+        broken["identity"] = ["x9dri"]
+        observed = {"reachable": True, "identity": dict(state()["identity"])}
+        result = nc.preview_rollback(broken, change(), observed)
+        self.assertEqual(result["decision"], "refused")
+        self.assertIn("unconfirmed_machine", result["reasons"])
+
+    def test_rollback_with_malformed_state_is_refused_not_raised(self):
+        observed = {"reachable": True, "identity": {"board": None}}
+        for broken in (None, {}, {"interface": None}, {"interface": {}, "identity": {}},
+                       {"interface": {}, "identity": {"board": None}}):
+            with self.subTest(state=broken):
+                result = nc.preview_rollback(broken, change(), observed)
+                self.assertEqual(result["decision"], "refused")
+                self.assertIn("unconfirmed_machine", result["reasons"])
+
+
 class ConfirmTest(unittest.TestCase):
 
     def _accepted(self):

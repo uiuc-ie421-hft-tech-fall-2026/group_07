@@ -31,21 +31,33 @@ class Frame:
 
 
 def downsample(frame, max_pixels):
-    """The frame averaged over blocks until it has at most max_pixels pixels."""
+    """The frame averaged over blocks until it has at most max_pixels pixels.
+
+    Edge blocks are smaller when the frame size is not divisible by the factor; they still
+    average only their own pixels, never pixels wrapped in from the next row.
+    """
+    def blocks(size):
+        return (size + factor - 1) // factor
+
+    max_pixels = max(1, max_pixels)
     factor = 1
-    while (frame.width // factor) * (frame.height // factor) > max_pixels:
+    while blocks(frame.width) * blocks(frame.height) > max_pixels:
         factor += 1
     if factor == 1:
         return frame
-    width, height = max(1, frame.width // factor), max(1, frame.height // factor)
+    width, height = blocks(frame.width), blocks(frame.height)
     values = []
     for row in range(height):
+        y0 = row * factor
+        y1 = min(frame.height, y0 + factor)
         for column in range(width):
+            x0 = column * factor
+            x1 = min(frame.width, x0 + factor)
             total = 0.0
-            for y in range(row * factor, row * factor + factor):
-                base = y * frame.width + column * factor
-                total += sum(frame.values[base:base + factor])
-            values.append(total / (factor * factor))
+            for y in range(y0, y1):
+                base = y * frame.width
+                total += sum(frame.values[base + x0:base + x1])
+            values.append(total / ((y1 - y0) * (x1 - x0)))
     return Frame(width, height, values)
 
 
