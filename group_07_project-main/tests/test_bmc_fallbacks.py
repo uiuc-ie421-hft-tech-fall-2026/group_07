@@ -768,6 +768,17 @@ class RedfishDriverTests(unittest.TestCase):
         self.driver.identify(seconds=15)
         self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"IndicatorLED": "Blinking"}))
 
+    def test_identify_without_system_odata_id_is_a_clean_error_and_writes_nothing(self):
+        # A system resource with no @odata.id cannot be PATCHed; guessing Systems/1 could light
+        # the locator LED on the wrong machine, so identify must fail clean instead.
+        tree = resources()
+        del tree["/redfish/v1/Systems/1"]["@odata.id"]
+        driver = redfish.RedfishDriver(TARGET, client=client(tree))
+        with self.assertRaises(IpmiError) as caught:
+            driver.identify(seconds=15)
+        self.assertIn("@odata.id", str(caught.exception))
+        self.assertFalse(driver.redfish.session.writes)
+
     def test_event_log_reads_the_sel_entries(self):
         log = self.driver.event_log(10)
         self.assertEqual(log["entries"], 2)

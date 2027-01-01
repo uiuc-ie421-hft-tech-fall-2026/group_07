@@ -1105,6 +1105,11 @@ class RedfishDriver:
     def identify(self, seconds=15, force=False):
         system = self.redfish.system()
         path = _id(system)
+        if not path:
+            # Unlike set_boot_device there is no safe fallback here: lighting the locator LED
+            # on a guessed /redfish/v1/Systems/1 could point a technician at the wrong machine.
+            raise IpmiError("the system resource has no @odata.id, so the locator LED cannot be PATCHed",
+                            "failed")
         if "LocationIndicatorActive" in system:
             self.redfish.patch(path, {"LocationIndicatorActive": bool(force or seconds)})
         else:
