@@ -694,6 +694,36 @@ class NetbootApiTest(unittest.TestCase):
         _, _, body = self.request("/api/boot-images")
         self.assertEqual(len(json.loads(body)["images"]), 1)
 
+    def test_idle_upload_sessions_give_way_when_every_slot_is_taken(self):
+        def start(server):
+            status, _, body = server.request("/api/boot-images/upload/start", "POST",
+                                             {"filename": "slot.img", "size": 6})
+            return status, json.loads(body).get("uploadId")
+
+        def chunk(server, upload, offset):
+            return server.request(f"/api/boot-images/upload/chunk?uploadId={upload}&offset={offset}",
+                                  "POST", b"abc")[0]
+
+        def partial(server, upload):
+            return (server.images / f".boot-upload-{upload}.part").exists()
+
+        # By default a session has to be idle for ten minutes.
+        ids = [start(self.server)[1] for _ in range(4)]
+        self.assertEqual(start(self.server)[0], 429)
+        self.assertTrue(all(partial(self.server, upload) for upload in ids))
+
+        with ServerFixture(extra_env={"KVM_NETBOOT_UPLOAD_EVICT_S": "3"}) as server:
+            first, second, third, fourth = (start(server)[1] for _ in range(4))
+            self.assertEqual(start(server)[0], 429)
+            time.sleep(3.2)
+            # The oldest session is still sending, so the next oldest makes room.
+            self.assertEqual(chunk(server, first, 0), 200)
+            self.assertEqual(start(server)[0], 201)
+            self.assertEqual(chunk(server, second, 0), 404)
+            self.assertEqual([partial(server, upload) for upload in (first, second, third, fourth)],
+                             [True, False, True, True])
+            self.assertEqual(chunk(server, first, 3), 200)
+
     def test_url_imports_register_without_anyone_polling_the_job(self):
         def start(name):
             return self.request("/api/boot-images/import", "POST", {

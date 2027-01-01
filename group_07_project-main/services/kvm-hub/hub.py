@@ -1212,6 +1212,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, service.hub.tool_list_servers())
             if path == "fleet" and method == "GET":
                 return self.send_json(200, dict(service.fleet.status(), can_control=rank >= ROLE_RANK["operator"]))
+            match = re.fullmatch(r"telemetry/([A-Za-z0-9_.-]{1,64})", path)
+            if match and method == "GET":
+                server = match.group(1)
+                if server not in service.hub.targets:
+                    return self.send_json(404, {"error": "server not found"})
+                return self.send_json(200, service.fleet.telemetry.snapshot(server))
             if path == "racks":
                 return self.racks_api(method, name, rank, need)
             if path == "memtest" and method == "POST":
@@ -1424,15 +1430,22 @@ class Handler(BaseHTTPRequestHandler):
                     arguments = {"server": server, "device": device, "persistent": persistent, "efi": efi}
                     try:
                         applied, _ = service.hub.call("set_boot_device", arguments, caller=caller)
-                        readback, _ = service.hub.call("get_boot_device", {"server": server}, caller=caller)
                     except mcp.ToolError as error:
                         return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 400),
                                               {"error": str(error)})
                     except IpmiError as error:
                         return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
+                    # The BMC accepted the write: a failed readback leaves it unconfirmed, not failed.
+                    unconfirmed = {}
+                    try:
+                        readback, _ = service.hub.call("get_boot_device", {"server": server}, caller=caller)
+                        back = {key: readback.get(key) for key in keys if key in readback}
+                    except Exception as error:
+                        unconfirmed = {"unconfirmed": True}
+                        back = {"error": str(error) or type(error).__name__}
                     return self.send_json(200, {"server": server, "before": current,
                                                 "applied": {key: applied.get(key) for key in ("bmc_reply",) if key in applied},
-                                                "readback": {key: readback.get(key) for key in keys if key in readback},
+                                                "readback": back, **unconfirmed,
                                                 "note": "no power action was sent; the override arms the next boot the operating system or operator starts"})
                 finally:
                     lock.release()
@@ -1569,7 +1582,6 @@ class Handler(BaseHTTPRequestHandler):
                         tool = "set_fan_duty"
                     try:
                         applied, _ = service.hub.call(tool, arguments, caller=caller)
-                        readback, _ = service.hub.call("get_fan_status", {"server": server}, caller=caller)
                     except mcp.ToolError as error:
                         return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 400),
                                               {"error": str(error)})
@@ -1577,13 +1589,24 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
                     service.hub.audit({"tool": "fan_" + kind, "actor": "console:" + name, "ok": True,
                                        "server": server, **confirm_part})
-                    back = {"mode": readback.get("mode"),
-                            "zones": [{"zone": z.get("zone"), "percent": z.get("percent")}
-                                      for z in readback.get("zones") or [] if isinstance(z, dict)]}
+                    # As for the boot override: the write is accepted whether or not it reads back.
+                    unconfirmed = {}
+                    try:
+                        readback, _ = service.hub.call("get_fan_status", {"server": server}, caller=caller)
+                        zones = [z for z in readback.get("zones") or [] if isinstance(z, dict)]
+                        back = {"mode": readback.get("mode"),
+                                "zones": [{"zone": z.get("zone"), "percent": z.get("percent")} for z in zones]}
+                        # get_fan_status reports a zone it could not read in place, without raising.
+                        lost = [z["error"] for z in zones if kind == "duty" and z.get("zone") == zone and z.get("error")]
+                        if lost:
+                            unconfirmed, back["error"] = {"unconfirmed": True}, lost[0]
+                    except Exception as error:
+                        unconfirmed = {"unconfirmed": True}
+                        back = {"error": str(error) or type(error).__name__}
                     return self.send_json(200, {"server": server, "before": current,
                                                 "applied": {key: applied.get(key) for key in
                                                             ("mode", "zone", "percent", "bmc_reply", "register") if key in applied},
-                                                "readback": back,
+                                                "readback": back, **unconfirmed,
                                                 "note": "a duty write is only an acknowledged command; the readback is what the "
                                                         "BMC reports, and on some boards only the last value this hub requested"})
                 finally:

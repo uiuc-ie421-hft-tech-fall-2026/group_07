@@ -5,6 +5,7 @@
 #include "upload_worker.hpp"
 #include "auth.hpp"
 #include "audit.hpp"
+#include "boot_report.hpp"
 #include "gpio.hpp"
 #include "netboot.hpp"
 #include "iscsi.hpp"
@@ -797,6 +798,21 @@ static std::string usb_gadget_root() {
     return override && *override ? override : "/sys/kernel/config/usb_gadget/pikvm";
 }
 
+static std::vector<std::string> usb_config_links(const std::string &config_dir) {
+    std::vector<std::string> links;
+    if (DIR *config = opendir(config_dir.c_str())) {
+        while (dirent *entry = readdir(config)) {
+            if (entry->d_name[0] == '.') continue;
+            struct stat st{};
+            const std::string path = config_dir + "/" + entry->d_name;
+            if (lstat(path.c_str(), &st) == 0 && S_ISLNK(st.st_mode)) links.push_back(entry->d_name);
+        }
+        closedir(config);
+    }
+    std::sort(links.begin(), links.end());
+    return links;
+}
+
 static std::string usb_udc_root() {
     // Tests point this at a fixture. The production default is the kernel's
     // USB device-controller class; no path in /sys is ever written here.
@@ -978,6 +994,21 @@ static void hid_keepalive_timer(void *) {
     hid_uart_poll();
 }
 
+// Whether a netboot mutation is worth an audit record. A large image arrives as
+// thousands of chunks, which would push every other event out of the log, so an
+// accepted chunk is not recorded (the upload's start and completion are). A
+// refused or failed chunk is, at most 10 times a minute for each user so that a
+// client retrying in a loop cannot flood the log either. `reply_at` is where the
+// handler's reply starts in the send buffer.
+static bool netboot_audit_wanted(const struct mg_connection *c, const struct mg_http_message *hm,
+                                 size_t reply_at, const std::string &user) {
+    if (mg_strcmp(hm->uri, mg_str("/api/boot-images/upload/chunk")) != 0 ||
+        mg_strcmp(hm->method, mg_str("POST")) != 0) return true;
+    const bool accepted = c->send.len >= reply_at + 10 &&
+                          std::memcmp(c->send.buf + reply_at, "HTTP/1.1 2", 10) == 0;
+    return !accepted && boot_report_rate_ok("upload-chunk-audit", user);
+}
+
 static void reply_unauthorized(struct mg_connection *c) {
     mg_http_reply(c, 401, "Content-Type: application/json\r\n",
                   "{\"error\":\"unauthorized\",\"message\":\"authentication required\"}\n");
@@ -1064,22 +1095,35 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         if (memory_findings_handle_http(c, hm, audit_user)) return;
         if (mg_match(hm->uri, mg_str("/api/usb/profile"), NULL)) {
             if (mg_strcasecmp(hm->method, mg_str("GET")) == 0) {
-                auto linked = [](const char *name) {
-                    const std::string path = std::string("/sys/kernel/config/usb_gadget/pikvm/configs/c.1/") + name;
-                    struct stat st{};
-                    return lstat(path.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
+                const std::string config_dir = usb_gadget_root() + "/configs/c.1";
+                const std::vector<std::string> active = usb_config_links(config_dir);
+                auto linked = [&active](const char *name) {
+                    return std::find(active.begin(), active.end(), name) != active.end();
                 };
+                const std::set<std::string> managed = {"hid.usb0", "hid.usb1", "mass_storage.usb0", "ncm.usb0"};
+                std::vector<std::string> unmanaged;
+                for (const std::string &name : active) {
+                    if (!managed.count(name)) unmanaged.push_back(name);
+                }
                 const bool hid = linked("hid.usb0") && linked("hid.usb1");
                 const bool ncm = linked("ncm.usb0");
                 const bool media = linked("mass_storage.usb0");
-                const char *profile = !hid ? "unavailable" : ncm ? (media ? "full" : "netboot") :
-                                      media ? "kvm" : "unknown";
+                const char *profile = !unmanaged.empty() ? "custom" : !hid ? "unavailable" :
+                                      ncm ? (media ? "full" : "netboot") : media ? "kvm" : "unknown";
+                std::string unmanaged_json = "[";
+                for (size_t index = 0; index < unmanaged.size(); ++index) {
+                    if (index) unmanaged_json += ",";
+                    unmanaged_json += json_string(unmanaged[index]);
+                }
+                unmanaged_json += "]";
                 const char *enabled = std::getenv("KVM_USB_PROFILE_ACTIONS");
                 mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
                               "{\"profile\":\"%s\",\"actions_enabled\":%s,"
+                              "\"unmanaged_functions\":%s,"
                               "\"network_configuration\":\"unchanged\","
                               "\"target_enumeration\":\"unverified\"}\n",
-                              profile, enabled && std::strcmp(enabled, "1") == 0 ? "true" : "false");
+                              profile, enabled && std::strcmp(enabled, "1") == 0 ? "true" : "false",
+                              unmanaged_json.c_str());
                 return;
             }
             if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
@@ -1340,10 +1384,12 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         }
 
         if (kvm_try_handle_http(c, hm, audit_user.c_str(), nbd_client)) return;
+        const size_t reply_at = c->send.len;
         if (netboot_try_handle_http(c, hm)) {
-            if (mg_strcasecmp(hm->method, mg_str("POST")) == 0 ||
-                mg_strcasecmp(hm->method, mg_str("DELETE")) == 0 ||
-                mg_strcasecmp(hm->method, mg_str("PATCH")) == 0) {
+            if ((mg_strcasecmp(hm->method, mg_str("POST")) == 0 ||
+                 mg_strcasecmp(hm->method, mg_str("DELETE")) == 0 ||
+                 mg_strcasecmp(hm->method, mg_str("PATCH")) == 0) &&
+                netboot_audit_wanted(c, hm, reply_at, audit_user)) {
                 audit_log(audit_user, "netboot_request", std::string(hm->uri.buf, hm->uri.len),
                           "api", "submitted");
             }
