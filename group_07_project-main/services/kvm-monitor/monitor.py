@@ -235,8 +235,8 @@ def evaluate_fleet(fleet, now, stale_after=None, unread=None):
     """Alerts for every server the hub's fleet poller watches (kvm-hub/fleet.py), from
     fleet-servers.json: unreachable BMCs, and each line of a server's attention list.
 
-    `unread`, when given, collects what could not be checked: the names of unreachable servers,
-    or None when the whole snapshot is stale."""
+    `unread`, when given, collects what could not be checked: the names of unreachable servers
+    and of those not checked yet (checked is null), or None when the whole snapshot is stale."""
     if not isinstance(fleet, dict) or not isinstance(fleet.get("servers"), list):
         return []
     alerts = []
@@ -263,6 +263,10 @@ def evaluate_fleet(fleet, now, stale_after=None, unread=None):
         if not name or name in names:
             continue
         names.add(name)
+        if "checked" in server and server["checked"] is None:    # not checked since kvm-hub started
+            if unread is not None:
+                unread.add(name)
+            continue
         if server.get("state") == "unreachable":
             if unread is not None:
                 unread.add(name)

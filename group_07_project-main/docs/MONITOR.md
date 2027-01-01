@@ -63,9 +63,10 @@ An open alert clears only after its source was read and no longer reports it. Wh
 | Thermal camera not sending frames | its region alerts |
 | Fleet file stale or damaged | every server's alerts |
 | One server's BMC unreachable | that server's attention lines |
+| A server not checked yet since kvm-hub started | that server's alerts |
 | Routine file damaged | routine alerts |
 
-The alert for the unreadable source itself ("BMC unreachable", "Server checks have stopped" and so on) is raised and cleared as usual. A kept fault still sends its reminders, with "(last known)" after the title. Warnings, which have no reminders, just stay open. An alert not yet raised starts counting again after such a poll. Alerts still clear when what they watch is gone on purpose: a feature reported off, a missing fleet or routine file, or a server no longer in the fleet file.
+The alert for the unreadable source itself ("BMC unreachable", "Server checks have stopped" and so on) is raised and cleared as usual. A kept fault still sends its reminders, with "(last known)" after the title. Warnings, which have no reminders, just stay open. An alert not yet raised starts counting again after such a poll. Alerts still clear when what they watch is gone on purpose: a feature reported off, a missing fleet or routine file, or a server no longer in the fleet file. The hub lists every configured server there; one whose first check has not finished has `checked: null` and raises nothing.
 
 ## Channels
 
