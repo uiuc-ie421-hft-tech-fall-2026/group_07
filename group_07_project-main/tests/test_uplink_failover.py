@@ -178,6 +178,165 @@ class RuleTest(unittest.TestCase):
         with self.assertRaisesRegex(uplink.ConfigError, "unknown setting 'PASSWORD'"):
             uplink.read_config(path)
 
+    def test_stop_while_on_modem_restores_lan_when_lan_answers(self):
+        self.round()
+        self.host.up["end0"] = False
+        for _ in range(3):
+            state = self.round()
+        self.assertEqual((state["active"], self.host.route), ("backup", "wwan0"))
+        self.host.up["end0"] = True
+        self.now[0] += 5
+        state = self.uplinks.stop()
+        self.assertEqual((state["active"], state["active_iface"], self.host.route),
+                         ("primary", "end0", "end0"))
+        self.assertEqual(state["switches"][0]["reason"], "stop: the LAN answers")
+        self.assertEqual(json.loads(self.status.read_text())["active"], "primary")
+
+    def test_stop_while_on_modem_keeps_modem_when_lan_is_still_down(self):
+        self.round()
+        self.host.up["end0"] = False
+        for _ in range(3):
+            state = self.round()
+        self.assertEqual((state["active"], self.host.route), ("backup", "wwan0"))
+        switches_before = len(state["switches"])
+        self.now[0] += 5
+        state = self.uplinks.stop()
+        self.assertEqual((state["active"], state["active_iface"], self.host.route),
+                         ("backup", "wwan0", "wwan0"))
+        self.assertEqual(len(state["switches"]), switches_before,
+                         "stopping during a live LAN outage must not move the route to a dead LAN")
+        self.assertEqual(json.loads(self.status.read_text())["active"], "backup")
+
+    def test_stop_while_already_on_primary_does_nothing(self):
+        state = self.round()
+        calls_before = len(self.host.calls)
+        self.uplinks.stop()
+        # Only route_device() is checked; no probe or route replace is issued.
+        self.assertEqual(len(self.host.calls), calls_before + 1)
+        self.assertEqual(self.host.calls[-1][:4], ["ip", "-4", "route", "get"])
+        self.assertEqual(self.host.route, "end0")
+
+    def test_main_run_sigterm_while_on_modem_moves_route_back_if_lan_answers(self):
+        import signal
+        conf = Path(self.temp.name) / "uplink.conf"
+        conf.write_text(
+            f"ENABLE=1\nPRIMARY_IFACE=end0\nBACKUP_IFACE=wwan0\nTARGET=203.0.113.7\n"
+            f"INTERVAL_S=5\nFAIL_AFTER=2\nRECOVER_AFTER=5\nPING_TIMEOUT_S=1\n"
+            f"STATUS_PATH={self.status}\n"
+        )
+        rounds = [0]
+
+        def fake_sleep(_seconds):
+            rounds[0] += 1
+            self.now[0] += 5
+            if rounds[0] == 1:
+                self.host.up["end0"] = False
+            elif rounds[0] == 3:
+                # Now on backup (wwan0); bring LAN back and stop the service immediately.
+                self.assertEqual(self.host.route, "wwan0")
+                self.host.up["end0"] = True
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        old_env = os.environ.get("KVM_UPLINK_CONF")
+        os.environ["KVM_UPLINK_CONF"] = str(conf)
+        try:
+            rc = uplink.main(["run"], run=self.host, sleep=fake_sleep, clock=lambda: self.now[0])
+        finally:
+            if old_env is None:
+                os.environ.pop("KVM_UPLINK_CONF", None)
+            else:
+                os.environ["KVM_UPLINK_CONF"] = old_env
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.host.route, "end0")
+        saved = json.loads(self.status.read_text())
+        self.assertEqual((saved["active"], saved["active_iface"]), ("primary", "end0"))
+        self.assertEqual(saved["switches"][0]["reason"], "stop: the LAN answers")
+
+    def test_main_run_sigterm_while_on_modem_keeps_modem_if_lan_still_down(self):
+        import signal
+        conf = Path(self.temp.name) / "uplink.conf"
+        conf.write_text(
+            f"ENABLE=1\nPRIMARY_IFACE=end0\nBACKUP_IFACE=wwan0\nTARGET=203.0.113.7\n"
+            f"INTERVAL_S=5\nFAIL_AFTER=2\nRECOVER_AFTER=5\nPING_TIMEOUT_S=1\n"
+            f"STATUS_PATH={self.status}\n"
+        )
+        rounds = [0]
+
+        def fake_sleep(_seconds):
+            rounds[0] += 1
+            self.now[0] += 5
+            if rounds[0] == 1:
+                self.host.up["end0"] = False
+            elif rounds[0] == 3:
+                self.assertEqual(self.host.route, "wwan0")
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        old_env = os.environ.get("KVM_UPLINK_CONF")
+        os.environ["KVM_UPLINK_CONF"] = str(conf)
+        try:
+            rc = uplink.main(["run"], run=self.host, sleep=fake_sleep, clock=lambda: self.now[0])
+        finally:
+            if old_env is None:
+                os.environ.pop("KVM_UPLINK_CONF", None)
+            else:
+                os.environ["KVM_UPLINK_CONF"] = old_env
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.host.route, "wwan0")
+        saved = json.loads(self.status.read_text())
+        self.assertEqual((saved["active"], saved["active_iface"]), ("backup", "wwan0"))
+
+
+    def test_sigterm_as_sleep_ends_still_restores_the_lan_route(self):
+        import inspect
+        import signal
+        conf = Path(self.temp.name) / "uplink.conf"
+        conf.write_text(
+            f"ENABLE=1\nPRIMARY_IFACE=end0\nBACKUP_IFACE=wwan0\nTARGET=203.0.113.7\n"
+            f"INTERVAL_S=5\nFAIL_AFTER=2\nRECOVER_AFTER=5\nPING_TIMEOUT_S=1\n"
+            f"STATUS_PATH={self.status}\n"
+        )
+        rounds = [0]
+
+        def fake_sleep(_seconds):
+            rounds[0] += 1
+            self.now[0] += 5
+            if rounds[0] == 1:
+                self.host.up["end0"] = False
+            elif rounds[0] == 3:
+                self.assertEqual(self.host.route, "wwan0")
+                self.host.up["end0"] = True
+
+        lines, start = inspect.getsourcelines(uplink.main)
+        target = [start + i for i, line in enumerate(lines)
+                  if line.strip() == "in_sleep[0] = False"][-1]
+        fired = []
+
+        def tracer(frame, event, _arg):
+            if frame.f_code is not uplink.main.__code__:
+                return None
+            if event == "line" and frame.f_lineno == target and rounds[0] == 3 and not fired:
+                fired.append(1)
+                os.kill(os.getpid(), signal.SIGTERM)
+            return tracer
+
+        old_env = os.environ.get("KVM_UPLINK_CONF")
+        old_trace = sys.gettrace()
+        os.environ["KVM_UPLINK_CONF"] = str(conf)
+        try:
+            sys.settrace(tracer)
+            rc = uplink.main(["run"], run=self.host, sleep=fake_sleep, clock=lambda: self.now[0])
+        finally:
+            sys.settrace(old_trace)
+            if old_env is None:
+                os.environ.pop("KVM_UPLINK_CONF", None)
+            else:
+                os.environ["KVM_UPLINK_CONF"] = old_env
+        self.assertTrue(fired)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.host.route, "end0")
+        saved = json.loads(self.status.read_text())
+        self.assertEqual((saved["active"], saved["active_iface"]), ("primary", "end0"))
+
 
 class InjectedEvidenceTest(unittest.TestCase):
     """The same rule replayed one tick at a time with independently controlled evidence."""

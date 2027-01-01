@@ -204,6 +204,37 @@ class Uplinks:
               file=sys.stderr, flush=True)
         return entry["ok"]
 
+    def _finish_status(self, now):
+        config = self.config
+        active = self.state["active"]
+        interfaces = self.state["interfaces"]
+        age = self.handshake_age()
+        handshake_at = (self.clock() - age) if age is not None else None
+        # A handshake is evidence for this path only when it is newer than the last actual interface
+        # change. WireGuard does not say which uplink a handshake used and reports whole seconds, so a
+        # handshake in the same second as the change is ambiguous and is not proof either.
+        path_since = self.state.get("path_since_epoch", 0)
+        proof_after = int(path_since) + 1 if path_since else 0
+        new_for_path = handshake_at is not None and handshake_at >= proof_after
+        tunnel_up = age is not None and age <= HANDSHAKE_FRESH_S and new_for_path
+        active_entry = interfaces.get(active) if active else None
+        path_ok = bool(active_entry and active_entry.get("ok"))
+        # Link/ICMP evidence says only that this uplink can reach the probe. With a tunnel configured,
+        # service health also needs a fresh WireGuard handshake; otherwise a carrier or an answering
+        # endpoint host can make a dead peer look recovered.
+        reachable = bool(path_ok and (tunnel_up or not config["WG_IFACE"]))
+        self.state.update(
+            checked=iso(now), target=config["TARGET"], probe=config["PROBE"],
+            active_iface=config["PRIMARY_IFACE" if active == "primary" else "BACKUP_IFACE"] if active else None,
+            rtt_ms=active_entry.get("rtt_ms") if active_entry else None,
+            reachable=reachable,
+            wg={"iface": config["WG_IFACE"], "handshake_age_s": int(age) if age is not None else None,
+                "up": tunnel_up} if config["WG_IFACE"] else None,
+            rule={"interval_s": config["INTERVAL_S"], "fail_after": config["FAIL_AFTER"],
+                  "recover_after": config["RECOVER_AFTER"]})
+        self.save()
+        return self.state
+
     def once(self):
         """One round: probe both uplinks, switch if the rule says so, save the status."""
         config, now = self.config, self.clock()
@@ -229,32 +260,24 @@ class Uplinks:
             self.use("backup", f"the LAN missed {primary['failures']} probes in a row", route_before)
         elif active == "backup" and primary["successes"] >= config["RECOVER_AFTER"]:
             self.use("primary", f"the LAN answered {primary['successes']} probes in a row", route_before)
-        active = self.state["active"]
-        age = self.handshake_age()
-        handshake_at = (self.clock() - age) if age is not None else None
-        # A handshake is evidence for this path only when it is newer than the last actual interface
-        # change. WireGuard does not say which uplink a handshake used and reports whole seconds, so a
-        # handshake in the same second as the change is ambiguous and is not proof either.
-        path_since = self.state.get("path_since_epoch", 0)
-        proof_after = int(path_since) + 1 if path_since else 0
-        new_for_path = handshake_at is not None and handshake_at >= proof_after
-        tunnel_up = age is not None and age <= HANDSHAKE_FRESH_S and new_for_path
-        path_ok = bool(active and seen[active]["ok"])
-        # Link/ICMP evidence says only that this uplink can reach the probe. With a tunnel configured,
-        # service health also needs a fresh WireGuard handshake; otherwise a carrier or an answering
-        # endpoint host can make a dead peer look recovered.
-        reachable = bool(path_ok and (tunnel_up or not config["WG_IFACE"]))
-        self.state.update(
-            checked=iso(now), target=config["TARGET"], probe=config["PROBE"],
-            active_iface=config["PRIMARY_IFACE" if active == "primary" else "BACKUP_IFACE"] if active else None,
-            rtt_ms=seen[active]["rtt_ms"] if active else None,
-            reachable=reachable,
-            wg={"iface": config["WG_IFACE"], "handshake_age_s": int(age) if age is not None else None,
-                "up": tunnel_up} if config["WG_IFACE"] else None,
-            rule={"interval_s": config["INTERVAL_S"], "fail_after": config["FAIL_AFTER"],
-                  "recover_after": config["RECOVER_AFTER"]})
-        self.save()
-        return self.state
+        return self._finish_status(now)
+
+    def stop(self):
+        """On clean stop while on the modem, move the route back to the LAN only if the LAN answers."""
+        config, now = self.config, self.clock()
+        route_before = self.route_device()
+        if self.state.get("active") != "backup" and route_before != config["BACKUP_IFACE"]:
+            return self.state
+        primary_iface = config["PRIMARY_IFACE"]
+        ok, rtt = self.probe(primary_iface)
+        entry = self.state["interfaces"].get("primary") or {}
+        entry.update(iface=primary_iface, ok=ok, rtt_ms=rtt, checked=iso(now),
+                     failures=0 if ok else entry.get("failures", 0) + 1,
+                     successes=entry.get("successes", 0) + 1 if ok else 0)
+        self.state["interfaces"]["primary"] = entry
+        if ok:
+            self.use("primary", "stop: the LAN answers", route_before)
+        return self._finish_status(now)
 
     def save(self):
         self.status_path.parent.mkdir(parents=True, exist_ok=True)
@@ -266,6 +289,10 @@ class Uplinks:
 
 def config_path():
     return os.environ.get("KVM_UPLINK_CONF", "/etc/kvm/uplink.conf")
+
+
+class _StopSignal(BaseException):
+    pass
 
 
 def main(argv=None, run=subprocess.run, sleep=time.sleep, clock=time.time):
@@ -289,10 +316,32 @@ def main(argv=None, run=subprocess.run, sleep=time.sleep, clock=time.time):
         print(json.dumps(uplinks.once(), indent=2, sort_keys=True))
         return 0
     stopping = []
-    signal.signal(signal.SIGTERM, lambda *_: stopping.append(True))
-    while not stopping:
-        uplinks.once()
-        sleep(config["INTERVAL_S"])
+    in_sleep = [False]
+
+    def _request_stop(*_):
+        stopping.append(True)
+        if in_sleep[0]:
+            in_sleep[0] = False
+            raise _StopSignal()
+
+    previous = {}
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        previous[sig] = signal.signal(sig, _request_stop)
+    try:
+        try:
+            while not stopping:
+                uplinks.once()
+                if stopping:
+                    break
+                in_sleep[0] = True
+                sleep(config["INTERVAL_S"])
+                in_sleep[0] = False
+        except _StopSignal:
+            pass
+        uplinks.stop()
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
     return 0
 
 

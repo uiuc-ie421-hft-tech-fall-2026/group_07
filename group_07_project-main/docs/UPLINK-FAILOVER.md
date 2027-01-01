@@ -17,6 +17,9 @@ Every `INTERVAL_S` seconds it pings `PROBE` (the endpoint, by default) once out 
 - **On the modem:** `RECOVER_AFTER` answers in a row from the LAN move it back.
 - **At start, or after someone changes the route by hand:** it takes the LAN if it answers, else
   the modem.
+- **At stop (`SIGTERM` / `SIGINT`):** if the route is on the modem, it probes the LAN once and moves
+  the route back to the LAN only if the LAN answers. During a live LAN outage, stopping or
+  restarting the service leaves the route on the modem so traffic is not moved onto a dead link.
 
 WireGuard handshake evidence qualifies health after that path choice; it does not itself move the
 route. A dead peer is common to both uplinks, so treating it as a path failure by itself would only
