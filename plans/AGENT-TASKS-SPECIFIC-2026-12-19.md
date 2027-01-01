@@ -1691,6 +1691,7 @@
   - **Check the result** — Shorten the simulated timeout below current session age, then expire the reviewer or move the fixture clock backward. Require renewed review. A partial result cannot be silently retried or take an existing console.
   - **Verify** — Fake clock jump, expired session, remote console in use, unavailable service and partial update. Confirm no silent retry, session takeover or unintended eject.
   - **Write up** — One field group per patch and its readback test.
+  - **Offline progress · 2027-01-01** — [Issue #372](https://github.com/ShadoHax/ie421fa26/issues/372): first slice adds `services/kvm-mcp/session_change_plan.py` and `tests/test_session_change_plan.py` (14 tests pass in WSL). The web-timeout preview enforces fresh inventory, review expiry and backward-clock renewal, surfaces interrupted and uncertain-age sessions, requires explicit disruption acknowledgement, and its commit readback never licenses silent retry. Remaining adapters (time/NTP, SMTP/syslog, mouse mode, attach mode) are follow-ups; the card stays unchecked.
 
 <a id="adm07"></a>
 

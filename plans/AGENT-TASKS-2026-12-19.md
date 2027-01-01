@@ -1293,6 +1293,7 @@
   - **Implement** — Use one small adapter per claim for time/NTP, SMTP/syslog, mouse mode, attach mode or web timeout. Validate against the PAR read model. Require a fresh diff and explicit warning for session disruption.
   - **Verify** — Fake clock jump, expired session, remote console in use, unavailable service and partial update. Confirm no silent retry, session takeover or unintended eject.
   - **Write up** — One field group per patch and its readback test.
+  - **Offline progress · 2027-01-01** — [Issue #372](https://github.com/ShadoHax/ie421fa26/issues/372): first slice adds `services/kvm-mcp/session_change_plan.py` and `tests/test_session_change_plan.py` (14 tests pass in WSL). The web-timeout preview enforces fresh inventory, review expiry and backward-clock renewal, surfaces interrupted and uncertain-age sessions, requires explicit disruption acknowledgement, and its commit readback never licenses silent retry. Remaining adapters (time/NTP, SMTP/syslog, mouse mode, attach mode) are follow-ups; the card stays unchecked.
   - [Specific instructions for ADM06](AGENT-TASKS-SPECIFIC-2026-12-19.md#adm06)
 
 <a id="adm07"></a>
