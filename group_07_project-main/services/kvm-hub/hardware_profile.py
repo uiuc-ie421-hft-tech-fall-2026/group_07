@@ -201,6 +201,14 @@ class HardwareError(Exception):
         self.status = status
 
 
+class StoreError(HardwareError):
+    """The profile file is there but cannot be read, so it must not be replaced."""
+
+    def __init__(self, path, why):
+        super().__init__(f"{path} cannot be read ({why}). Nothing was changed. Repair or restore it, "
+                         "or move it aside to start with empty profiles.", 503)
+
+
 class Conflict(Exception):
     """The profile changed since the editor loaded it."""
 
@@ -337,12 +345,17 @@ class HardwareProfiles:
     # Persistence
 
     def _load(self):
+        """The stored profiles; empty only when there is no file. Raises StoreError otherwise, so no
+        caller can go on to save over what a person entered."""
         try:
             data = json.loads(self.path.read_text())
-        except (OSError, ValueError):
+        except FileNotFoundError:
             data = {}
-        if not isinstance(data, dict):
-            data = {}
+        except (OSError, ValueError, RecursionError) as error:
+            raise StoreError(self.path, type(error).__name__) from error
+        if not isinstance(data, dict) or not all(isinstance(data.get(key, {}), dict)
+                                                 for key in ("servers", "ai_cache")):
+            raise StoreError(self.path, "not a profile file")
         data.setdefault("servers", {})
         data.setdefault("ai_cache", {})
         return data
@@ -636,7 +649,10 @@ class HardwareProfiles:
 
     def supply_inventory(self, server):
         """Never use expired inventory as live evidence. The panel still dates the last scan."""
-        record = self._record(self._load(), server)
+        try:
+            record = self._record(self._load(), server)
+        except StoreError:
+            return [], None
         if record.get("scan_warning") or self.clock() >= record.get("scan_due", 0):
             return [], None
         return (record.get("smbios") or {}).get("supplies", []), record.get("smbios_at")
@@ -856,7 +872,11 @@ class HardwareProfiles:
         if value is None or server not in self.hub.targets:
             return False
         with self.lock:
-            data = self._load()
+            try:
+                data = self._load()
+            except StoreError as error:
+                print(f"hardware profile {server}: {error}", flush=True)
+                return False
             record = self._record(data, server)
             at = now_iso(self.clock())
             changed = self._store_observation(record, field, {"value": value, "source": source, "at": at,
@@ -1144,7 +1164,10 @@ class HardwareProfiles:
 
     def _note_lookup(self, server, fields):
         with self.lock:
-            data = self._load()
+            try:
+                data = self._load()
+            except StoreError:
+                return  # the lookup's own error is what the caller reports
             record = self._record(data, server)
             record["lookup"] = dict(record.get("lookup") or {}, last=now_iso(self.clock()), **fields)
             self._save(data)
@@ -1216,7 +1239,13 @@ class HardwareProfiles:
 
     def lookup_soon(self, server):
         """After an admin entered a model: look up in the background (automatic lookups only)."""
-        threading.Thread(target=self.maybe_auto_lookup, args=(server,), daemon=True).start()
+        def run():
+            try:
+                self.maybe_auto_lookup(server)
+            except StoreError as error:
+                print(f"hardware profile {server}: {error}", flush=True)
+
+        threading.Thread(target=run, daemon=True).start()
 
     # The console's routes: /hub/api/hardware...
 

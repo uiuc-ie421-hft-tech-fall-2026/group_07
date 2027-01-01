@@ -119,6 +119,10 @@ after a fleet check, at most every 6 hours, and on "Read from the BMC again".
 The X9's FRU names only "Supermicro": no board, chassis or serial. On it, automatic identification
 fails, and an admin enters the board or chassis model.
 
+Only a missing file means there are no profiles yet. If the file is there but cannot be read or parsed,
+the hub saves nothing over it: the Server info panel and the API answer 503 with the file's path, and no
+questions are shown. An admin repairs or restores the file, or moves it aside to start with empty profiles.
+
 ## The "info needed" questions
 
 A guessed or unknown fact that matters becomes a question. A triangle marked "Info" appears next to
