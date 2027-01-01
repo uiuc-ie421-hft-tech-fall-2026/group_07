@@ -303,6 +303,17 @@ class ControllerTest(unittest.TestCase):
                                   sensor("nvme0", 35, name="NVMe0 Temp"), sensor("sys", 30, name="System Temp")))
         self.assertEqual(state["zones"][0]["reason"], "CPU1 Temp has stopped reading (and 1 more)")
 
+    def test_a_numeric_placeholder_with_no_reading_status_is_not_a_cold_reading(self):
+        # Some BMCs report a number even while the status says there is no valid reading. Treating
+        # that placeholder as 0 °C would ramp the zone toward the floor exactly when it went blind.
+        h = Harness()
+        h.controller.configure(mode="auto")
+        h.tick(ipmi_snapshot(X9_SDR))
+        blind = sdr_row(X9_SDR, "CPU1 Temp", "ns", "0 degrees C")
+        state = h.tick(ipmi_snapshot(blind))
+        self.assertEqual(state["zones"][0]["duty"], 100)
+        self.assertEqual(state["zones"][0]["reason"], "CPU1 Temp has stopped reading")
+
     def test_a_sensor_that_never_read_or_a_server_that_is_off_is_not_a_failure(self):
         # A probe that is not fitted reads nothing from the start: that is no reason for full speed.
         absent = X9_SDR + "P1-DIMMA2 Temp   | B1h | ns  | 32.2 | No Reading\n"
