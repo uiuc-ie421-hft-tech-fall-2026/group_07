@@ -874,7 +874,7 @@ class Conversation:
     # own message history and the pending tool calls stay in memory; a restored conversation rebuilds its
     # provider when a person replies and hands the model `log` as text instead.
     SAVED = ("id", "kind", "started_as", "provider_name", "model", "access", "events", "created", "updated",
-             "result_text", "role", "user", "log", "busy", "awaiting")
+             "result_text", "role", "user", "log", "busy", "awaiting", "tool_output_seen")
     SAVED_LOG_CHARS = 40000  # as much of the record as a restored conversation hands the model
 
     def __init__(self, kind, provider, model, access):
@@ -900,7 +900,9 @@ class Conversation:
         self.log = []             # plain-text record, handed to the chat model when a run becomes a chat
         # The model has read tool output somewhere in this conversation's history. Memory consent covers
         # the whole conversation, not one turn: output from an earlier turn stays in the model's context,
-        # so once it has read any, every note it makes waits for a person.
+        # so once it has read any, every note it makes waits for a person. A run the hub started on its own
+        # carries server data too (in its prompt or its picture), so replying to one counts. Saved, because
+        # the trimmed log may no longer show it.
         self.tool_output_seen = False
         # The current job (see TOOL_CALLS_PER_TURN): the settings it started with and what is left of its
         # budget. Approvals resume it; only a person's new message starts another.
@@ -949,6 +951,8 @@ class Conversation:
         conversation.result_text = str(record.get("result_text") or "")
         conversation.role = record.get("role") if isinstance(record.get("role"), str) else None
         conversation.user = record.get("user") if isinstance(record.get("user"), str) else None
+        # Saved before this was recorded: the log may have lost its tool lines, so assume it read some.
+        conversation.tool_output_seen = record.get("tool_output_seen") is not False
         conversation.created = float(record.get("created") or time.time())
         conversation.updated = float(record.get("updated") or conversation.created)
         if record.get("awaiting"):
@@ -1133,8 +1137,9 @@ class AgentHost:
             model_text = text
             if conversation.kind != "chat" or conversation.provider is None:
                 model_text = self._continue_as_chat(conversation, values) + text
-                # The record handed over includes the earlier tool output.
-                conversation.tool_output_seen = any(line.startswith("Tool ") for line in conversation.log)
+                # The record handed over includes the earlier tool output, and an unattended run's data.
+                conversation.tool_output_seen = (conversation.tool_output_seen or conversation.started_as != "chat"
+                                                 or any(line.startswith("Tool ") for line in conversation.log))
             conversation.busy = True
             conversation.role = role
             conversation.user = user
