@@ -9,6 +9,7 @@ network identifiers, credentials, serial numbers or raw console captures.
 
 import argparse
 import gzip
+import ipaddress
 import json
 import re
 from pathlib import Path
@@ -53,12 +54,29 @@ CHOICE_MAP = dict(CHOICE_FIELDS)
 MISSING = object()
 
 IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
-IPV6_RE = re.compile(
-    r"(?:\b[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b|"
-    r"\b[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4})*::(?:[0-9a-fA-F]{0,4}:?)*\b"
+IPV6_CANDIDATE_RE = re.compile(
+    r"(?<![0-9a-fA-F:])[0-9a-fA-F]*(?::[0-9a-fA-F]*)+(?![0-9a-fA-F:])"
 )
 MAC_RE = re.compile(r"\b[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}\b")
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ][0-9:.+-Z]+)?$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ][0-9:.+Z-]+)?$")
+
+
+def contains_ipv6(value):
+    """True when a colon-delimited hex token in value parses as IPv6.
+
+    The candidate expression is linear-time: group boundaries are fixed at
+    each colon, so no input drives exponential backtracking. Parsing with
+    ipaddress keeps compressed forms like "::1", "2001:db8::" and "fe80::"
+    from slipping past redaction, which the word-boundary anchors missed,
+    and rejects colon-delimited hex that is not a valid IPv6 address.
+    """
+    for match in IPV6_CANDIDATE_RE.finditer(value):
+        try:
+            ipaddress.IPv6Address(match.group(0))
+        except ValueError:
+            continue
+        return True
+    return False
 FORBIDDEN_KEY_PARTS = (
     "password", "credential", "token", "secret", "hostname", "serial",
     "mac_address", "ip_address",
@@ -179,7 +197,7 @@ def redaction_errors(value, path=""):
                 errors.append(f"{path}{key}: field name is not redacted")
             errors.extend(redaction_errors(child, f"{path}{key}."))
     elif isinstance(value, str):
-        if IPV4_RE.search(value) or IPV6_RE.search(value) or MAC_RE.search(value):
+        if IPV4_RE.search(value) or contains_ipv6(value) or MAC_RE.search(value):
             errors.append(f"{path[:-1]}: value appears to contain a network identifier")
     return errors
 

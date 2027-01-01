@@ -279,6 +279,30 @@ class NcmProbeTest(unittest.TestCase):
         self.assertEqual(assessment["outcome"], "invalid_intake")
         self.assertFalse(assessment["matrix_ready"])
 
+    def test_compressed_ipv6_forms_are_redacted(self):
+        for token in ("::1", "::", "::ffff:c000:0280", "2001:db8::", "fe80::", "fe80::1%25eth0".split("%")[0]):
+            record = self.intake_fixture()
+            record["notes"] = f"lease source {token} end"
+            errors = module.validate_intake(record)
+            self.assertTrue(any("network identifier" in error for error in errors), (token, errors))
+
+    def test_long_hex_run_after_compressed_ipv6_does_not_backtrack(self):
+        import time
+        record = self.intake_fixture()
+        record["notes"] = "token fe80::" + "ab" * 40 + " end"
+        start = time.monotonic()
+        module.validate_intake(record)
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_observed_at_rejects_non_date_characters(self):
+        record = self.intake_fixture()
+        record["capture"]["observed_at"] = "2026-12-29T@FOOBAR;???"
+        errors = module.validate_intake(record)
+        self.assertTrue(any("observed_at" in error for error in errors), errors)
+        for good in ("2026-12-19", "2026-12-19T12:30:00Z", "2026-12-19T12:30:00+00:00", "2026-12-19 12:30:00"):
+            record["capture"]["observed_at"] = good
+            self.assertEqual(module.validate_intake(record), [], good)
+
     def test_validate_intake_cli_returns_machine_readable_assessment(self):
         intake = Path(self.temp.name) / "intake.json"
         intake.write_text(json.dumps(self.intake_fixture()))
