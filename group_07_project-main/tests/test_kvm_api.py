@@ -10,6 +10,7 @@ import pty
 import shutil
 import socket
 import struct
+import subprocess
 import tempfile
 import threading
 import time
@@ -50,6 +51,22 @@ def hid_frames(data):
         frames.append((kind, bytes(data[index + 3:end])))
         index = end + 1
     return frames
+
+
+def fill_pty(slave):
+    """Pad a pty nobody is reading, so that the next write to it finds no room."""
+    os.set_blocking(slave, False)
+    refused = 0
+    while refused < 5:  # the pty moves bytes along after a write, freeing room again
+        wrote = False
+        for padding in (bytes(1024), bytes(1)):  # zeros never look like a frame
+            try:
+                while os.write(slave, padding):
+                    wrote = True
+            except BlockingIOError:
+                pass
+        refused = 0 if wrote else refused + 1
+        time.sleep(0.02)
 
 
 class WebSocket:
@@ -1463,6 +1480,190 @@ class NetworkDriveSessionTest(NetworkDriveFixture):
         self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
 
 
+class NetworkDriveFlushTest(NetworkDriveFixture):
+    """The drive's cached writes reach the disk client before it is disconnected, or it says not."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="kvm-nbd-flush-")
+        self.addCleanup(directory.cleanup)
+        self.fail_flush, self.hang_flush, self.hang_delay = (
+            Path(directory.name) / name for name in ("fail", "hang", "delay"))
+        self.extra_env = {"KVM_NBD_FLUSH_TIMEOUT_MS": "1500", "KVM_TEST_NBD_FLUSH_FAIL": str(self.fail_flush),
+                          "KVM_TEST_NBD_FLUSH_HANG": str(self.hang_flush),
+                          "KVM_TEST_USLEEP_BLOCK": str(self.hang_delay)}
+        super().setUp()
+        self.disconnects = []  # the commands run by the time of each disconnect
+        self.nbd.on_disconnect = lambda: self.disconnects.append(self.commands())
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        self.client.send({"type": "ready"})
+        self.wait_for(self.mounted)
+
+    def commands(self):
+        return self.server.command_log.read_text().splitlines()
+
+    def unmount(self):
+        self.assertEqual(self.json_request("/api/unmount", "POST"), (200, {"status": "ok"}))
+        self.assertEqual(self.command(), {"cmd": "stop"})
+
+    def unflushed(self):
+        return self.json_request("/api/drives")[1].get("unflushed", False)
+
+    def flush_results(self):
+        records = [json.loads(line) for line in Path(self.server.env["KVM_AUDIT_PATH"]).read_text().splitlines()]
+        return [record["result"] for record in records if record["action"] == "disk_flush"]
+
+    def assert_flushed_between_eject_and_disconnect(self, commands):
+        ejected = max(i for i, line in enumerate(commands) if line.startswith("echo > ") and "lun.0/file" in line)
+        self.assertIn("nbd flush", commands[ejected:], commands)
+
+    def mount_again(self):
+        self.wait_for(lambda: self.json_request("/api/mount", "POST", {"path": "/dev/sdc"})[0] == 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
+        self.assertFalse(self.unflushed())
+
+    def test_unmount_flushes_after_the_eject_and_before_the_disconnect(self):
+        self.unmount()
+        self.wait_for(lambda: self.disconnects)
+        self.assert_flushed_between_eject_and_disconnect(self.disconnects[0])
+        self.assertFalse(self.unflushed())
+        self.assertEqual(self.flush_results(), [])
+
+    def test_a_failed_flush_is_reported_and_still_disconnects(self):
+        self.fail_flush.touch()
+        self.unmount()
+        self.wait_for(lambda: self.disconnects)
+        self.assertTrue(self.unflushed())
+        self.assertEqual(self.flush_results(), ["failed"])
+        self.mount_again()
+
+    def test_a_client_that_hangs_the_flush_is_cut_off(self):
+        self.hang_flush.touch()
+        started = time.monotonic()
+        self.unmount()
+        self.assertLess(time.monotonic() - started, 1)
+        self.wait_for(lambda: self.disconnects)
+        self.assertGreater(time.monotonic() - started, 1.2)
+        self.wait_for(self.unflushed)
+        self.assertEqual(self.flush_results(), ["timeout"])
+        self.mount_again()
+
+    def test_a_client_that_hangs_the_eject_is_cut_off(self):
+        self.hang_delay.touch()  # the gadget switch stops part way, as it would on stuck I/O
+        self.addCleanup(self.hang_delay.unlink, missing_ok=True)
+        self.unmount()
+        self.wait_for(lambda: self.disconnects, timeout=4)
+        self.assertNotIn("nbd flush", self.disconnects[0])
+        self.hang_delay.unlink()
+        self.wait_for(self.unflushed)
+        self.assertEqual(self.flush_results(), ["timeout"])
+        self.mount_again()
+
+    def test_a_lost_connection_is_reported(self):
+        self.nbd.close_connections()
+        self.wait_for(self.unflushed)
+        self.assertEqual(self.flush_results(), ["connection_lost"])
+        self.mount_again()
+
+    def test_stopping_the_server_flushes_the_drive(self):
+        started = time.monotonic()
+        self.server._stop_process()
+        self.assertLess(time.monotonic() - started, 5)
+        self.wait_for(lambda: self.disconnects)
+        self.assert_flushed_between_eject_and_disconnect(self.disconnects[0])
+        self.assertEqual(self.flush_results(), [])
+
+    def test_stopping_the_server_does_not_wait_for_a_hung_client(self):
+        self.hang_flush.touch()
+        started = time.monotonic()
+        self.server._stop_process()
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(self.flush_results(), ["timeout"])
+
+
+class UnreachableDiskClientTest(NetworkDriveFixture):
+    """A disk client whose NBD port drops packets, as behind a firewall.
+
+    A listener with a full accept queue stands in for it: Linux drops further
+    SYNs, so connect() neither succeeds nor is refused.
+    """
+
+    def setUp(self):
+        self.listener = socket.socket()
+        self.addCleanup(self.listener.close)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(0)
+        self.fillers = []
+        for _ in range(3):
+            filler = socket.socket()
+            self.addCleanup(filler.close)
+            filler.setblocking(False)
+            filler.connect_ex(self.listener.getsockname())
+            self.fillers.append(filler)
+        time.sleep(0.3)
+        self.extra_env = {"KVM_TEST_NBD_PORT": str(self.listener.getsockname()[1])}
+        super().setUp()
+
+    def mount(self):
+        return self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0]
+
+    def start_dialling(self):
+        self.assertEqual(self.mount(), 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        self.client.send({"type": "ready"})
+        self.wait_for(lambda: "NBD Thread: Connecting to" in self.log())
+
+    def log(self):
+        return (self.server.root / "kvm-web.log").read_text(encoding="utf-8", errors="replace")
+
+    def test_the_server_gives_up_and_tells_the_client_to_stop(self):
+        started = time.monotonic()
+        self.start_dialling()
+        self.assertEqual(self.mount(), 409)
+        self.client.sock.settimeout(20)
+        self.assertEqual(self.command(), {"cmd": "stop"})
+        self.assertGreater(time.monotonic() - started, 8)
+        self.assertLess(time.monotonic() - started, 18)
+        self.assertGreaterEqual(self.log().count("failed: Connection timed out"), 3)
+        self.assertEqual(self.mount(), 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+
+    def test_unmount_stops_the_dialling(self):
+        self.start_dialling()
+        self.assertEqual(self.json_request("/api/unmount", "POST")[0], 200)
+        self.assertEqual(self.command(), {"cmd": "stop"})
+        started = time.monotonic()
+        self.wait_for(lambda: self.mount() == 200, timeout=5)
+        self.assertLess(time.monotonic() - started, 1.5)
+
+    def test_a_replacement_client_is_not_told_to_stop(self):
+        self.start_dialling()
+        replacement = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(replacement.close)
+        self.assertEqual(replacement.receive(), {"cmd": "list"})
+        self.wait_for(lambda: "Failed to connect after retries" in self.log(), timeout=20)
+        time.sleep(1.5)  # past the one-second check that sends the stop
+        self.client = replacement
+        self.list_drives(self.drives)
+        self.assertEqual(self.mount(), 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+
+    def test_a_port_that_opens_late_is_still_reached(self):
+        self.start_dialling()
+        time.sleep(2.5)  # past the first try's limit
+        self.listener.settimeout(8)
+        for _ in range(8):  # empty the queue until the server's own connection turns up
+            connection, address = self.listener.accept()
+            self.addCleanup(connection.close)
+            if address not in [filler.getsockname() for filler in self.fillers]:
+                break
+        else:
+            self.fail("the server never connected")
+        handshake = b"NBDMAGIC" + bytes.fromhex("00420281861253") + b"\x00" + struct.pack("!Q", 512)
+        connection.sendall(handshake + bytes(152 - len(handshake)))
+        self.wait_for(self.mounted)
+
+
 class UnansweredMountTest(NetworkDriveFixture):
     """A client that never answers a mount request does not block mounts for good."""
 
@@ -1666,6 +1867,34 @@ class StalledTargetTest(unittest.TestCase):
             time.sleep(0.02)
         self.assertIn(bytes([0, 0, 30, 0, 0, 0, 0, 0]), received)
 
+    def test_closing_a_socket_whose_release_was_dropped_releases_again(self):
+        idle = WebSocket(self.server.port, "/control")  # a second tab, sending nothing
+        self.addCleanup(idle.close)
+        typing = WebSocket(self.server.port, "/control")
+        self.addCleanup(typing.close)
+
+        def received(name, report):
+            data = b""
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and report not in data:
+                data += self.drain(name)
+                time.sleep(0.02)
+            self.assertIn(report, data)
+
+        typing.send({"type": "keyboard", "modifiers": 0, "keys": [4]})
+        received("hidg0", bytes([0, 0, 4, 0, 0, 0, 0, 0]))
+        filler = os.open(self.hid / "hidg0", os.O_WRONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, filler)
+        with self.assertRaises(BlockingIOError):
+            while True:
+                os.write(filler, b"\xff")
+        typing.send({"type": "keyboard", "modifiers": 0, "keys": []})  # the target does not take it
+        typing.send({"type": "mouse", "movementX": 3})  # handled after it, on the same socket
+        received("hidg1", bytes([0, 3, 0, 0]))
+        self.drain("hidg0")
+        typing.close()
+        received("hidg0", bytes(8))
+
 
 class InputEmulatorLinkTest(unittest.TestCase):
     """KVM_HID_UART sends framed reports to the RP2040 input emulator."""
@@ -1675,7 +1904,9 @@ class InputEmulatorLinkTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.link = Path(directory.name) / "uart"
         self.link.write_bytes(b"")
-        self.server = ServerFixture(extra_env={"KVM_HID_UART": str(self.link)}).start()
+        self.tokens = self.link.with_name("hub-tokens")
+        self.server = ServerFixture(extra_env={"KVM_HID_UART": str(self.link),
+                                               "KVM_HUB_TOKENS": str(self.tokens)}).start()
         self.addCleanup(self.server.stop)
 
     def frames(self, wanted, timeout=5):
@@ -1774,6 +2005,92 @@ class InputEmulatorLinkTest(unittest.TestCase):
         self.assertEqual(reports, [(0x01, bytes([255, 0, 255, 0, 4, 0, 0, 0])),
                                    (0x02, bytes([255, 127, 0x81, 127])),
                                    (0x02, bytes([0, 0x81, 12, 0x81]))])
+
+    def test_disk_sockets_cannot_send_input(self):
+        # An nbd token grants a disk, not the target's keyboard and mouse.
+        token = "khub_" + "a" * 43
+        self.tokens.write_text(f"disk:{hashlib.sha256(token.encode()).hexdigest()}:nbd:0\n")
+        # What Caddy forwards once the hub's /hub/nbd-auth has accepted the token.
+        proxied = ["X-KVM-NBD-Authorized: yes", f"Authorization: Bearer {token}"]
+
+        def connect(path, headers=()):
+            ws = WebSocket(self.server.port, path, headers)
+            self.addCleanup(ws.close)
+            if path == "/ws/client":
+                self.assertEqual(ws.receive(), {"cmd": "list"})
+            return ws
+
+        def try_input(ws):
+            ws.send({"type": "keyboard", "modifiers": 5, "keys": [76]})  # Ctrl+Alt+Delete
+            ws.send({"type": "mouse", "buttons": 1, "movementX": 10})
+            ws.send({"type": "mouse_abs", "x": 100, "y": 100, "buttons": 1})
+            # The pong shows that the server has read everything sent before the ping.
+            ws.sock.sendall(b"\x89\x80\0\0\0\0")
+            self.assertEqual(ws.read(2), b"\x8a\x00")
+
+        first = connect("/ws/client", proxied)
+        try_input(first)
+        try_input(connect("/ws/client"))  # reached directly, without Caddy
+        try_input(first)  # no longer the current disk client, but still connected
+
+        control = connect("/control")
+        control.send({"type": "keyboard", "modifiers": 0, "keys": [30]})
+        control.send({"type": "mouse", "buttons": 0, "movementX": 2})
+        frames = self.frames(lambda items: (0x02, bytes([0, 2, 0, 0])) in items)
+        self.assertEqual([frame for frame in frames if frame[0] in (0x01, 0x02, 0x05)],
+                         [(0x01, bytes([0, 0, 30, 0, 0, 0, 0, 0])), (0x02, bytes([0, 2, 0, 0]))])
+    KEY_DOWN = (0x01, bytes([0, 0, 4, 0, 0, 0, 0, 0]))
+    BUTTON_DOWN = (0x02, bytes([1, 0, 0, 0]))
+    RELEASE = (0x03, b"")
+
+    def tab(self):
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        return ws
+
+    def after(self, marker, wanted):
+        """The input and release frames that follow marker, once wanted is among them."""
+        frames = self.frames(lambda items: marker in items and wanted in items[items.index(marker) + 1:])
+        return [frame for frame in frames[frames.index(marker) + 1:] if frame[0] != 0x04]
+
+    def test_closing_the_socket_that_holds_input_releases_it_while_another_stays_open(self):
+        self.tab()  # a second tab, sending nothing
+        for down, message in ((self.KEY_DOWN, {"type": "keyboard", "modifiers": 0, "keys": [4]}),
+                              (self.BUTTON_DOWN, {"type": "mouse", "buttons": 1})):
+            with self.subTest(message=message["type"]):
+                holder = self.tab()
+                holder.send(message)
+                self.assertIn(down, self.frames(lambda items: down in items))
+                holder.close()
+                self.assertIn(self.RELEASE, self.after(down, self.RELEASE))
+
+    def test_closing_an_idle_socket_does_not_disturb_another_tabs_input(self):
+        idle, typing = self.tab(), self.tab()
+        # A tab that typed and let go again holds nothing either.
+        idle.send({"type": "keyboard", "modifiers": 0, "keys": [5]})
+        idle.send({"type": "keyboard", "modifiers": 0, "keys": []})
+        idle_up = (0x01, bytes(8))
+        self.assertIn(idle_up, self.frames(lambda items: idle_up in items))
+        typing.send({"type": "keyboard", "modifiers": 0, "keys": [4]})
+        self.assertIn(self.KEY_DOWN, self.frames(lambda items: self.KEY_DOWN in items))
+        idle.close()
+        time.sleep(0.5)
+        typing.send({"type": "keyboard", "modifiers": 2, "keys": [4]})
+        shifted = (0x01, bytes([2, 0, 4, 0, 0, 0, 0, 0]))
+        self.assertEqual(self.after(self.KEY_DOWN, shifted), [shifted])
+
+    def test_closing_one_holder_leaves_the_other_tabs_key_down(self):
+        typing, pointing = self.tab(), self.tab()
+        typing.send({"type": "keyboard", "modifiers": 0, "keys": [4]})
+        self.assertIn(self.KEY_DOWN, self.frames(lambda items: self.KEY_DOWN in items))
+        pointing.send({"type": "mouse", "buttons": 1})
+        self.assertIn(self.BUTTON_DOWN, self.frames(lambda items: self.BUTTON_DOWN in items))
+        pointing.close()
+        button_up = (0x02, bytes(4))
+        self.assertEqual(self.after(self.BUTTON_DOWN, button_up), [button_up])
+        # The key's own tab is now the only one left, and closing it releases everything.
+        typing.close()
+        self.assertEqual(self.after(button_up, self.RELEASE), [self.RELEASE])
 
 
 class InputEmulatorSlowActionTest(unittest.TestCase):
@@ -1965,6 +2282,99 @@ class InputEmulatorStatusTest(unittest.TestCase):
 
     def frame_count(self, kind):
         return sum(1 for frame_kind, _ in self.received if frame_kind == kind)
+
+    def inputs(self):
+        return [frame for frame in self.received
+                if frame[0] not in (pico_firmware.KEEPALIVE, pico_firmware.RELEASE_ALL)]
+
+    def send_into_full_link(self, ws, *messages):
+        fill_pty(self.slave)
+        self.received.clear()
+        for message in messages:
+            ws.send(message)
+        time.sleep(0.4)  # long enough for the hub to try, and for a keepalive to retry
+
+    def test_full_link_keeps_latest_keys_and_buttons(self):
+        keyboard, mouse = pico_firmware.KEYBOARD, pico_firmware.MOUSE
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        ws.send({"type": "keyboard", "keys": [4]})
+        ws.send({"type": "mouse", "buttons": 1})
+        self.hub_frames(lambda items: any(kind == mouse for kind, _ in items))
+
+        # Only the newest of each arrives, keys before buttons as they changed,
+        # with no new event from the client and without the dropped motion.
+        self.send_into_full_link(ws, {"type": "keyboard", "keys": [5]}, {"type": "keyboard", "keys": []},
+                                 {"type": "mouse", "buttons": 0, "movementX": 9, "deltaY": 2})
+        up = [(keyboard, bytes(8)), (mouse, bytes(4))]
+        self.hub_frames(lambda items: len(self.inputs()) >= 2)
+        self.read_hub_for(0.6)
+        self.assertEqual(self.inputs(), up)
+        self.assertEqual(self.frame_count(pico_firmware.RELEASE_ALL), 0)
+
+        # A press that found no room is delivered too.
+        self.send_into_full_link(ws, {"type": "keyboard", "keys": [6]})
+        self.hub_frames(lambda items: bool(self.inputs()))
+        self.assertEqual(self.inputs(), [(keyboard, bytes([0, 0, 6, 0, 0, 0, 0, 0]))])
+
+    def test_full_link_keeps_absolute_button_release(self):
+        absolute = pico_firmware.MOUSE_ABSOLUTE
+        flags = pico_firmware.STATUS_USB | pico_firmware.STATUS_HUB | pico_firmware.STATUS_ABSOLUTE
+        self.emulator_says(1, flags)
+        self.wait_for(lambda value: value["ready"])
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        ws.send({"type": "mouse_abs", "x": 100, "y": 100, "buttons": 1})
+        self.hub_frames(lambda items: any(kind == absolute for kind, _ in items))
+
+        self.emulator_says(2, flags)
+        self.send_into_full_link(ws, {"type": "mouse_abs", "x": 200, "y": 300, "buttons": 0, "deltaY": 2})
+        self.emulator_says(3, flags)
+        self.hub_frames(lambda items: bool(self.inputs()))
+        self.assertEqual(self.inputs(), [(absolute, bytes([0, 200, 0, 44, 1, 0]))])
+        self.assertEqual(self.frame_count(pico_firmware.RELEASE_ALL), 0)
+
+    def test_capability_lost_while_an_absolute_release_waits(self):
+        absolute = pico_firmware.MOUSE_ABSOLUTE
+        self.emulator_says(1, pico_firmware.STATUS_USB | pico_firmware.STATUS_HUB | pico_firmware.STATUS_ABSOLUTE)
+        self.wait_for(lambda value: value["ready"])
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        ws.send({"type": "mouse_abs", "x": 100, "y": 100, "buttons": 1})
+        self.hub_frames(lambda items: any(kind == absolute for kind, _ in items))
+
+        # The button-up is still waiting when the status goes stale, so the emulator
+        # still has the button down: only a release-all can lift it now.
+        self.send_into_full_link(ws, {"type": "mouse_abs", "x": 100, "y": 100, "buttons": 0})
+        time.sleep(1.6)
+        self.hub_frames(lambda items: self.frame_count(pico_firmware.RELEASE_ALL) >= 1)
+        self.assertGreaterEqual(self.frame_count(pico_firmware.RELEASE_ALL), 1)
+        self.assertEqual(self.inputs(), [])
+
+    def test_release_all_overrides_a_report_waiting_for_the_link(self):
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        ws.send({"type": "keyboard", "keys": [4]})
+        self.hub_frames(lambda items: any(kind == pico_firmware.KEYBOARD for kind, _ in items))
+
+        self.send_into_full_link(ws, {"type": "keyboard", "keys": [7]})
+        ws.close()
+        time.sleep(0.4)
+        self.hub_frames(lambda items: self.frame_count(pico_firmware.RELEASE_ALL) >= 1)
+        self.read_hub_for(0.6)
+        self.assertGreaterEqual(self.frame_count(pico_firmware.RELEASE_ALL), 1)
+        self.assertEqual(self.inputs(), [])
+
+    def test_lost_link_does_not_replay_a_waiting_report(self):
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        self.hub_frames(bool)
+
+        self.send_into_full_link(ws, {"type": "keyboard", "keys": [8]})
+        self.replace_test_uart()
+        self.hub_frames(lambda items: self.frame_count(pico_firmware.KEEPALIVE) >= 3)
+        self.assertEqual(self.received[0], (pico_firmware.RELEASE_ALL, b""))
+        self.assertEqual(self.inputs(), [])
 
     def test_no_status_is_not_ready(self):
         self.assertEqual(self.hub_frames(bool)[0], (pico_firmware.RELEASE_ALL, b""))
@@ -2169,6 +2579,96 @@ class InputEmulatorStatusTest(unittest.TestCase):
         frames = self.received
         self.assertFalse(any(kind in input_types for kind, _ in frames[release_index + 1:]))
         self.assertEqual(self.frame_count(absolute), accepted)
+
+    def test_closing_the_pointer_tab_lifts_its_button_and_keeps_another_tabs_key(self):
+        typing = WebSocket(self.server.port, "/control")
+        self.addCleanup(typing.close)
+        pointing = WebSocket(self.server.port, "/control")
+        self.addCleanup(pointing.close)
+        absolute = pico_firmware.MOUSE_ABSOLUTE
+        self.emulator_says(1, pico_firmware.STATUS_USB | pico_firmware.STATUS_HUB |
+                           pico_firmware.STATUS_ABSOLUTE)
+        self.wait_for(lambda value: value["emulator"] is not None and value["emulator"]["sequence"] == 1)
+        typing.send({"type": "keyboard", "modifiers": 0, "keys": [4]})
+        self.hub_frames(lambda items: any(kind == pico_firmware.KEYBOARD for kind, _ in items))
+        pointing.send({"type": "mouse_abs", "x": 100, "y": 200, "buttons": 1})
+        self.hub_frames(lambda items: self.frame_count(absolute) >= 1)
+        releases = self.frame_count(pico_firmware.RELEASE_ALL)
+        pointing.close()
+        frames = self.hub_frames(lambda items: self.frame_count(absolute) >= 2, timeout=1)
+        self.assertEqual([payload for kind, payload in frames if kind == absolute],
+                         [bytes([1, 100, 0, 200, 0, 0]), bytes([0, 100, 0, 200, 0, 0])])
+        self.assertEqual(self.frame_count(pico_firmware.RELEASE_ALL), releases)
+
+
+HID_LINK_DRIVER = r"""
+#include "hid_link.hpp"
+#include <iostream>
+int main() {
+    hid_uart_init();
+    const uint8_t keys[6] = {4};
+    for (char command; std::cin >> command;) {
+        if (command == 'p') hid_uart_poll();
+        std::cout << (command == 'k' ? hid_uart_keyboard(0, keys)
+                      : command == 'm' ? hid_uart_mouse(1, 2, 3, 0)
+                      : command == 'a' ? hid_uart_mouse_absolute(1, 2, 3, 0)
+                      : command == 'r' ? hid_uart_release_all()
+                      : command == 'i' ? hid_uart_keepalive()
+                      : true) << std::endl;
+    }
+}
+"""
+
+
+class HidLinkReturnValueTest(unittest.TestCase):
+    """What the report functions of src/hid_link.cpp tell their caller."""
+
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory(prefix="kvm-hid-driver-")
+        cls.addClassCleanup(directory.cleanup)
+        cls.work = Path(directory.name)
+        source = cls.work / "driver.cpp"
+        source.write_text(HID_LINK_DRIVER)
+        src = Path(__file__).resolve().parents[1] / "src"
+        cls.driver = cls.work / "driver"
+        subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-I", str(src), str(source),
+                        str(src / "hid_link.cpp"), "-o", str(cls.driver)], check=True, timeout=60)
+
+    def start(self, link):
+        process = subprocess.Popen([str(self.driver)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   text=True, env={**os.environ, "KVM_HID_UART": str(link)})
+        self.addCleanup(process.communicate, timeout=5)
+
+        def call(commands):
+            answers = []
+            for command in commands:
+                process.stdin.write(command + "\n")
+                process.stdin.flush()
+                answers.append(process.stdout.readline().strip() == "1")
+            return answers
+        return call
+
+    def test_true_means_written_or_held(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        tty.setraw(slave)
+        call = self.start(os.ttyname(slave))
+        self.assertEqual(call("kmi"), [True, True, True])
+        self.assertEqual(call("a"), [False])  # nothing attests to an absolute pointer
+
+        os.write(master, pico_firmware.encode_status(1, pico_firmware.STATUS_ABSOLUTE, 0, 0))
+        time.sleep(0.1)
+        call("p")
+        fill_pty(slave)
+        self.assertEqual(call("kma"), [True, True, True])  # held
+        self.assertEqual(call("ir"), [False, False])  # not written, and never "held"
+        self.assertEqual(call("k"), [True])  # held behind the waiting release-all
+
+    def test_false_without_a_link(self):
+        call = self.start(self.work / "missing")
+        self.assertEqual(call("kmair"), [False] * 5)
 
 
 if __name__ == "__main__":

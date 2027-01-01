@@ -557,17 +557,22 @@ def allocated(metadata):
     return metadata.st_blocks * 512
 
 
-def describe(settings, name, metadata, target):
-    return {
+def describe(settings, name, metadata, target, others=None):
+    """One LUN's row. `others` are targets under other names that serve its file."""
+    others = others or {}
+    row = {
         "name": name,
         "iqn": settings.iqn(name),
         "target": settings.uri(name),
         "size": metadata.st_size,
         "allocated": allocated(metadata),
         "exported": target is not None,
-        "sessions": target["sessions"] if target else 0,
+        "sessions": sum(item["sessions"] for item in ([target] if target else []) + list(others.values())),
         "initiators": target["acl"] if target else [],
     }
+    if others:
+        row["servedAs"] = sorted(others)
+    return row
 
 
 def locked(settings):
@@ -580,6 +585,56 @@ def locked(settings):
 def require_usable(settings):
     if settings.problem:
         raise LunError(f"iSCSI is not configured: {settings.problem}", EXIT_UNAVAILABLE)
+
+
+# --- one image, one name --------------------------------------------------------------------
+
+def same_file(one, other):
+    """Whether two paths name the same file, however each is spelled or linked."""
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return os.path.realpath(one) == os.path.realpath(other)
+
+
+def serves(target, path):
+    return any(same_file(backing, path) for backing in target["backing"])
+
+
+def other_names(settings, name, path, targets):
+    """{iqn: target} serving the LUN's file under any name but its current one."""
+    return {iqn: target for iqn, target in targets.items() if iqn != settings.iqn(name) and serves(target, path)}
+
+
+def made_here(settings, name, iqn, target):
+    """Whether this helper made a target that serves NAME.img: one disk, at its LUN, under that name
+    with any base (ISCSI_IQN_BASE may have changed since) or under the current base."""
+    base, _, suffix = iqn.rpartition(":")
+    return (target["lun_numbers"] == [str(DISK_LUN)] and bool(IQN_BASE_RE.match(base))
+            and (suffix == name or base == settings.iqn_base))
+
+
+def remove_idle(iqn, targets):
+    """Remove a target that has no session, from tgt and from `targets`. Returns whether it went."""
+    target = targets[iqn]
+    # Without --force tgtd also refuses a target that gained a session meanwhile.
+    if target["sessions"] or tgtadm("--mode", "target", "--op", "delete", "--tid", str(target["tid"]),
+                                    check=False).returncode != 0:
+        return False
+    del targets[iqn]
+    return True
+
+
+def free_image(settings, name, path, targets):
+    """Remove this helper's idle targets that serve the file under another name. Returns the names
+    removed, and the targets that stay because they are in use or were not made here."""
+    dropped, holding = [], {}
+    for iqn, target in sorted(other_names(settings, name, path, targets).items()):
+        if made_here(settings, name, iqn, target) and remove_idle(iqn, targets):
+            dropped.append(iqn)
+        else:
+            holding[iqn] = target
+    return dropped, holding
 
 
 # --- commands -------------------------------------------------------------------------------
@@ -645,7 +700,8 @@ def cmd_list(settings, rescue=False):
         "allowedInitiators": settings.initiators,
         "maxLunBytes": settings.max_bytes,
         "freeBytes": free,
-        "luns": [describe(settings, name, files[name][1], targets.get(settings.iqn(name)))
+        "luns": [describe(settings, name, files[name][1], targets.get(settings.iqn(name)),
+                          other_names(settings, name, files[name][0], targets))
                  for name in sorted(files)],
     }
 
@@ -666,6 +722,11 @@ def cmd_create(settings, name, size_mib):
         targets = live_targets()
         if settings.iqn(name) in targets:
             raise LunError(f"tgt already has a target {settings.iqn(name)}", EXIT_CONFLICT)
+        # A target can outlive its file. Clear it before a new file takes the same path.
+        _, holding = free_image(settings, name, path, targets)
+        if holding:
+            raise LunError(f"tgt target {', '.join(holding)} still uses {path.name}; shut down whatever "
+                           "is logged in to it, or remove it, then try again", EXIT_CONFLICT)
         # Each sparse file may still grow to its full size, so what is free must hold this one
         # and the rest of every other.
         promised = sum(max(0, meta.st_size - allocated(meta)) for _, meta in files.values())
@@ -718,18 +779,34 @@ def cmd_delete(settings, name):
         files = lun_files(settings)
         targets = live_targets()
         iqn = settings.iqn(name)
-        target = targets.get(iqn)
-        if name not in files and target is None:
+        if name not in files and iqn not in targets:
             raise LunError(f"no LUN named {name}", EXIT_NOT_FOUND)
-        if target and target["sessions"]:
-            raise LunError(f"{name} has {target['sessions']} open session(s); shut the target down "
+        # Every target serving this image goes, under whatever name: an earlier ISCSI_IQN_BASE leaves
+        # its target behind until tgt restarts. So does this name's own target when it has no disk
+        # (a half-made export) or there is no image left.
+        serving = {}
+        for other, target in targets.items():
+            if ((other == iqn and (name not in files or not target["backing"]))
+                    or (name in files and any(same_file(path, files[name][0]) for path in target["backing"]))):
+                serving[other] = target
+        busy = [f"{other} ({target['sessions']})" for other, target in serving.items() if target["sessions"]]
+        if busy:
+            raise LunError(f"{name} has open session(s) on {', '.join(busy)}; shut the target down "
                            "or log it out first", EXIT_CONFLICT)
         require_backing(settings)
-        if target:
-            # Without --force tgtd also refuses a target that gained a session meanwhile.
-            result = tgtadm("--mode", "target", "--op", "delete", "--tid", str(target["tid"]), check=False)
-            if result.returncode != 0:
-                raise LunError(f"tgt did not remove {iqn}; it may have just gained a session", EXIT_CONFLICT)
+        removed = []
+        for other, target in sorted(serving.items(), key=lambda item: item[1]["tid"]):
+            try:
+                # Without --force tgtd also refuses a target that gained a session meanwhile.
+                gone = tgtadm("--mode", "target", "--op", "delete", "--tid", str(target["tid"]),
+                              check=False).returncode == 0
+            except LunError:
+                gone = False
+            if not gone:
+                done = f"; already removed: {', '.join(removed)}" if removed else ""
+                raise LunError(f"tgt did not remove {other}; it may have just gained a session. "
+                               f"{name}.img is kept{done}", EXIT_CONFLICT)
+            removed.append(other)
         if name in files:
             files[name][0].unlink()
         return {"deleted": name, "iqn": iqn, "target": settings.uri(name)}
@@ -744,9 +821,26 @@ def cmd_restore(settings):
         targets = live_targets()
         portal = bind_portal(settings)
         exported, updated, removed, failed = [], [], [], []
+        dropped, held = [], []
         for name in sorted(files):
-            target = targets.get(settings.iqn(name))
+            iqn = settings.iqn(name)
             try:
+                gone, holding = free_image(settings, name, files[name][0], targets)
+                dropped += gone
+                if holding:
+                    # Another name has the file and keeps it, so this name must not serve it too.
+                    target = targets.get(iqn)
+                    if target and serves(target, files[name][0]) and remove_idle(iqn, targets):
+                        dropped.append(iqn)
+                    # An address taken off the list loses its access under the old name as well.
+                    for other, kept in holding.items():
+                        if made_here(settings, name, other, kept) and sorted(kept["acl"]) != sorted(settings.initiators):
+                            match_acl(settings, kept)
+                            updated.append(name)
+                    held.append({"name": name, "servedAs": sorted(holding),
+                                 "sessions": sum(kept["sessions"] for kept in holding.values())})
+                    continue
+                target = targets.get(iqn)
                 if target is None:
                     export(settings, name, files[name][0], targets)
                     exported.append(name)
@@ -772,8 +866,18 @@ def cmd_restore(settings):
         if not portal:
             raise LunError(f"tgt could not listen on {settings.portal} alone; is {settings.boot_address} "
                            "on the boot interface yet?", EXIT_UNAVAILABLE)
-        return {"enabled": True, "portal": settings.portal, "exported": exported,
-                "updated": updated, "removed": removed}
+        result = {"enabled": True, "portal": settings.portal, "exported": exported,
+                  "updated": updated, "removed": removed}
+        if dropped:
+            result["dropped"] = dropped
+        # Not a failure: every other LUN is up, and the unit must not fail at each hub start.
+        if held:
+            result["held"] = held
+            for item in held:
+                print(f"iscsi_luns: {item['name']}.img is not exported as {settings.iqn(item['name'])}: "
+                      f"{', '.join(item['servedAs'])} still serves it ({item['sessions']} open session(s)). "
+                      "Log that server out or remove that target, then restart kvm-iscsi.", file=sys.stderr)
+        return result
 
 
 class Parser(argparse.ArgumentParser):

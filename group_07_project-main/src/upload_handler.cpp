@@ -109,9 +109,10 @@ bool complete(mg_connection *c, Upload &upload) {
     uploads.erase(c);
     if (result.status == 200) {
         mg_iobuf_del(&c->recv, 0, c->recv.len);
-        const std::string response = "{\"status\":\"ok\",\"filename\":\"" + result.filename +
-            "\",\"size\":" + std::to_string(result.size) + "}\n";
-        mg_http_reply(c, 200, kResponseHeaders, "%s", response.c_str());
+        // %m with MG_ESC writes a quoted, escaped JSON string: names may contain '"'.
+        mg_http_reply(c, 200, kResponseHeaders, "{\"status\":\"ok\",\"filename\":%m,\"size\":%llu}\n",
+                      MG_ESC(result.filename.c_str()),
+                      static_cast<unsigned long long>(result.size));
         end_response(c);
     } else {
         error_response(c, result.status, result.message.c_str());

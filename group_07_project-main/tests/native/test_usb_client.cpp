@@ -1040,6 +1040,111 @@ void test_client_connects_to_an_ipv6_hub() {
   g_client_done = false;
 }
 
+// The hub's end of a real NBD connection, so that mongoose's own buffering is
+// what takes the bytes. Both ends run on this thread.
+struct HubNbd {
+  mg_mgr &manager;
+  int fd;
+
+  HubNbd(HubSession &session) : manager(session.manager), fd(socket(AF_INET, SOCK_STREAM, 0)) {
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = htons(static_cast<uint16_t>(
+        std::stoi(session.listen_url.substr(session.listen_url.rfind(':') + 1))));
+    CHECK(connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0);
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    CHECK(receive(152).size() == 152);
+  }
+  ~HubNbd() {
+    close(fd);
+    for (int i = 0; i < 5; ++i) mg_mgr_poll(&manager, 5);
+  }
+
+  // Fewer bytes than asked for when the client closes or stalls.
+  std::string receive(size_t wanted) {
+    std::string result;
+    for (int idle = 0; result.size() < wanted && idle < 1000;) {
+      mg_mgr_poll(&manager, 1);
+      char buffer[65536];
+      const ssize_t n = recv(fd, buffer, std::min(sizeof(buffer), wanted - result.size()), 0);
+      if (n == 0) break;
+      if (n > 0) result.append(buffer, static_cast<size_t>(n)), idle = 0;
+      else ++idle;
+    }
+    return result;
+  }
+
+  // The reply's error number, or -1 without a reply.
+  int request(uint32_t type, uint64_t offset, const std::string &payload, uint32_t length) {
+    const auto frame = make_request(type, offset, payload, handle("large"), length);
+    size_t sent = 0;
+    for (int idle = 0; sent < frame.size() && idle < 1000;) {
+      const ssize_t n = send(fd, frame.data() + sent, frame.size() - sent, MSG_NOSIGNAL);
+      if (n > 0) sent += static_cast<size_t>(n), idle = 0;
+      else if (errno != EAGAIN) break;
+      else ++idle;
+      mg_mgr_poll(&manager, 1);
+    }
+    const std::string bytes = receive(sizeof(nbd_rep));
+    if (bytes.size() != sizeof(nbd_rep)) return -1;
+    nbd_rep reply{};
+    std::memcpy(&reply, bytes.data(), sizeof(reply));
+    return static_cast<int>(ntohl(reply.err));
+  }
+};
+
+void serve_mock_drive(HubSession &session) {
+  g_mock_drives = true;
+  g_mock_data.clear();
+  session.command("{\"cmd\":\"list\"}");
+  session.command("{\"cmd\":\"serve\",\"path\":\"MOCK:\\\\\\\\USB0\"}");
+  CHECK(g_drive_is_open);
+}
+
+// Linux sends writes of several MiB when it flushes its cache; nbd allows 32.
+void test_large_writes_are_taken_whole() {
+  {
+    HubSession session;
+    serve_mock_drive(session);
+    HubNbd hub(session);
+    const std::string payload(4u << 20, 'x');
+    CHECK(hub.request(1, 512, payload, payload.size()) == 0);
+    CHECK(hub.request(0, 4u << 20, "", 512) == 0);
+    CHECK(hub.receive(512) == std::string(512, 'x'));
+    // The largest there is does not fit this 16 MiB drive: an I/O error, and
+    // the connection goes on.
+    const std::string largest(32u << 20, 'y');
+    CHECK(hub.request(1, 0, largest, largest.size()) == 5);
+    CHECK(hub.request(0, 0, "", 512) == 0);
+    CHECK(hub.receive(512).size() == 512);
+  }
+  g_mock_drives = false;
+  g_mock_data.clear();
+}
+
+void test_requests_over_the_limit_are_refused() {
+  const uint32_t too_long = (32u << 20) + 1;
+  for (const uint32_t type : {0u, 1u}) {
+    reset_nbd_state();
+    TemporaryImage image;
+    g_fd = open(image.path().c_str(), O_RDWR);
+    g_drive_is_open = true;
+    g_drive_size = image.contents().size();
+    FakeConnection fake;
+    fake.push(make_request(type, 0, type == 1 ? "abc" : "", handle("toolong"), too_long));
+    nbd_handler(&fake.connection, MG_EV_READ, nullptr);
+    check_reply(fake, 0, handle("toolong"), 22);
+    CHECK(fake.connection.send.len == sizeof(nbd_rep));
+    CHECK(fake.connection.recv.len == 0);
+    // A refused write ends the connection: its payload was not taken.
+    CHECK(static_cast<bool>(fake.connection.is_draining) == (type == 1));
+    CHECK(!fake.connection.is_closing);
+    CHECK(image.read_at(0, image.contents().size()) == image.contents());
+    close_drive();
+  }
+}
+
 void run_test(const char *name, void (*test)()) {
   ++test_cases;
   const int before = failures;
@@ -1077,6 +1182,8 @@ int main() {
   run_test("the client connects to an IPv6 hub", test_client_connects_to_an_ipv6_hub);
   run_test("the client reconnects after losing the hub", test_client_reconnects_after_losing_the_hub);
   run_test("--drive offers only the configured drive", test_configured_drive_is_the_only_one_offered);
+  run_test("large NBD writes are taken whole", test_large_writes_are_taken_whole);
+  run_test("NBD requests over 32 MiB are refused", test_requests_over_the_limit_are_refused);
   std::cout << test_cases << " test cases, " << checks << " checks, " << failures
             << " failure(s)\n";
   return failures == 0 ? 0 : 1;

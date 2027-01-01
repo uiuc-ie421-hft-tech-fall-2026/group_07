@@ -36,7 +36,7 @@ jobs:
       - name: Require real WebSocket test dependency
         working-directory: group_07_project-main
         run: |
-          python -m pip install websockets==13.1
+          python -m pip install websockets==13.1 cryptography==43.0.3
           python -c 'from websockets.asyncio.server import serve; import websockets; print("websockets", websockets.__version__)'
           PYTHONPATH=tests python -m unittest -v test_bmc_video.ServedReadinessTest
       - name: Run all feature tests

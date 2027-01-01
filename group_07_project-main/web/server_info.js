@@ -229,7 +229,7 @@
   // displayed. A 409 means the state moved or the confirmation is stale: the boot domain is
   // refreshed so the operator reviews the new state before trying again.
   function bootEditForm(document, context) {
-    const { server, host, endpoint, boot, submit, busy } = context;
+    const { server, host, endpoint, boot, submit, busy, choice, onChoice } = context;
     const form = document.createElement("form");
     form.className = "server-info-boot-edit";
     const deviceLabel = document.createElement("label");
@@ -257,6 +257,16 @@
     efiLabel.appendChild(efi);
     efiLabel.appendChild(document.createTextNode ? document.createTextNode(" EFI (unchecked: legacy)") : { textContent: " EFI", children: [] });
     form.appendChild(efiLabel);
+    if (choice) {
+      select.value = choice.device;
+      persistent.checked = choice.persistent;
+      efi.checked = choice.efi;
+    }
+    for (const input of [select, persistent, efi]) {
+      input.addEventListener("change", () => {
+        if (onChoice) onChoice({ device: select.value, persistent: !!persistent.checked, efi: !!efi.checked });
+      });
+    }
     const button = document.createElement("button");
     button.className = "btn";
     button.type = "button";
@@ -304,7 +314,7 @@
   }
 
   function fanControlForm(document, context) {
-    const { status, busy, submitMode, submitDuty, control } = context;
+    const { status, busy, submitMode, submitDuty, control, choice = {} } = context;
     const form = document.createElement("form");
     form.className = "server-info-fan-edit";
     const text = (t) => document.createTextNode ? document.createTextNode(t) : { textContent: t, children: [] };
@@ -371,6 +381,14 @@
     });
     form.appendChild(dutyButton);
 
+    // What the operator chose or typed survives a redraw: `choice` is the caller's to keep.
+    if (choice.mode && (status.modes || []).includes(choice.mode)) modeSelect.value = choice.mode;
+    if (choice.zone !== undefined) zoneSelect.value = choice.zone;
+    if (choice.percent !== undefined) percent.value = choice.percent;
+    modeSelect.addEventListener("change", () => { choice.mode = modeSelect.value; });
+    zoneSelect.addEventListener("change", () => { choice.zone = zoneSelect.value; });
+    percent.addEventListener("input", () => { choice.percent = percent.value; });
+
     const note = document.createElement("p");
     note.className = "muted server-info-fan-note";
     note.textContent = "A duty write is an acknowledged command, not a measurement: compare the readback row after applying.";
@@ -431,8 +449,17 @@
 
   function mount(document, mountPoint, controller, options) {
     const opts = options || {};
+    // Unsent choices in the two edit forms, kept across redraws of the same server only.
+    let shownServer = null;
+    let bootChoice = null;
+    let fanChoice = {};
     function draw(state) {
       if (!mountPoint) return;
+      if (state.server !== shownServer) {
+        shownServer = state.server;
+        bootChoice = null;
+        fanChoice = {};
+      }
       if (!state.server) {
         mountPoint.hidden = true;
         return;
@@ -503,6 +530,7 @@
       bootBusy.delete(server);
       let bootMessage;
       if (reply.status === 200) {
+        if (controller.state.server === server) bootChoice = null;
         bootMessage = { error: false, text: readbackNote(requested, reply.body && reply.body.readback) +
           " No power action was sent." };
       } else if (reply.status === 409) {
@@ -523,6 +551,7 @@
       const { form } = bootEditForm(document, {
         server: state.server, host: fleetServer.host, endpoint: fleetServer.endpoint,
         boot: state.bodies.boot, busy: bootBusy.has(state.server),
+        choice: bootChoice, onChoice: (choice) => { bootChoice = choice; },
         submit: (requested) => submitBoot(state, requested),
       });
       section.appendChild(form);
@@ -563,6 +592,10 @@
       fanBusy.delete(server);
       let fanMessage;
       if (reply.status === 200) {
+        if (controller.state.server === server) {
+          if (kind === "mode") delete fanChoice.mode;
+          else { delete fanChoice.zone; delete fanChoice.percent; }
+        }
         const back = reply.body && reply.body.readback;
         const seen = back && back.mode != null ? "mode reads back as " + back.mode : "no mode readback";
         fanMessage = { error: false, text: back && back.error
@@ -583,7 +616,7 @@
       const status = state.bodies.fans;
       const control = fanControlState(status);
       const { form } = fanControlForm(document, {
-        status, busy: fanBusy.has(state.server), control,
+        status, busy: fanBusy.has(state.server), control, choice: fanChoice,
         submitMode: (mode) => submitFan(state, "mode", { mode }),
         submitDuty: (zone, percent) => submitFan(state, "duty", { zone, percent }),
       });

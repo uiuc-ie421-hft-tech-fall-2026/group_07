@@ -252,3 +252,83 @@ test("opening an unscanned server requests its inventory once and shows the resu
   assert.match(text(h.body), /PSU1 · Absent/);
   assert.match(text(h.body), /PSU2 · Present · 750 W/);
 });
+
+// ---- typed values that are not saved yet ----------------------------------------------------
+
+// An element that behaves as a browser's where it matters here: assigning textContent removes the
+// children, and a control shows its value attribute until it is typed into.
+function browserElement(tag) {
+  const node = richElement(tag);
+  let own = "", typed;
+  Object.defineProperty(node, "textContent", { get: () => own, set: (value) => { own = String(value); node.children = []; } });
+  Object.defineProperty(node, "value", { get: () => typed ?? node.attributes.value ?? "", set: (value) => { typed = String(value); } });
+  return node;
+}
+
+// The panel with two questions. POSTs wait for reply(status, body).
+async function typingPanel() {
+  const field = (name) => ({ field: name, label: name, type: "int", value: null });
+  const question = (id, name) => ({ id, prompt: id + "?", help: "", state: "unknown", guess: null, fields: [field(name)] });
+  const view = { server: "x9", version: 3, can_edit: true, notes: [], skipped: [], lookup: {}, fields: {},
+    questions: [question("psu", "psu_desired"), question("cpu", "cpu_sockets")] };
+  const body = browserElement("body");
+  const document = documentDouble({}, { body, createElement: browserElement });
+  let answer;
+  const context = { document, encodeURIComponent, CustomEvent: CustomEventDouble, location: { hash: "" },
+    fetch: async (url, options = {}) => {
+      const [status, data] = options.method === "POST"
+        ? await new Promise((resolve) => { answer = resolve; }) : [200, view];
+      return { ok: status === 200, status, json: async () => data };
+    } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/hardware_ui.js"), "utf8"), context);
+  await context.hardwareUi.openPanel("x9");
+  await settle();
+  const input = (name) => walk(body, (node) => node.dataset.field === name)[0];
+  return { view, input,
+    type: (name, value) => { input(name).value = value; },
+    shown: (name) => input(name).value,
+    save: async (index) => {
+      walk(body, (node) => node.tag === "button" && node.textContent === "Save")[index].listeners.click();
+      await settle();
+    },
+    reply: async (status, data) => { answer([status, data]); await settle(); },
+    open: async (server) => { await context.hardwareUi.openPanel(server); await settle(); },
+    close: () => walk(body, (node) => node.tag === "dialog")[0].listeners.close() };
+}
+
+test("typed values stay while a save is in flight and after it fails", async () => {
+  const h = await typingPanel();
+  h.type("psu_desired", "1");
+  h.type("cpu_sockets", "2");
+  await h.save(0);
+  assert.equal(h.shown("psu_desired"), "1");
+  assert.equal(h.shown("cpu_sockets"), "2");
+  await h.reply(502, {});
+  assert.equal(h.shown("psu_desired"), "1");
+  assert.equal(h.shown("cpu_sockets"), "2");
+});
+
+test("saving one question keeps the other's entry and lets go of the saved value", async () => {
+  const h = await typingPanel();
+  h.type("psu_desired", "1");
+  h.type("cpu_sockets", "2");
+  await h.save(0);
+  const saved = JSON.parse(JSON.stringify(h.view));
+  saved.version = 4;
+  saved.questions[0].fields[0].value = 4;  // the hub's answer is what counts once saved
+  await h.reply(200, saved);
+  assert.equal(h.shown("psu_desired"), "4");
+  assert.equal(h.shown("cpu_sockets"), "2");
+});
+
+test("typed values are dropped when the panel closes or shows another server", async () => {
+  for (const leave of ["close", "switch"]) {
+    const h = await typingPanel();
+    h.type("psu_desired", "1");
+    await h.save(0);
+    await h.reply(502, {});
+    if (leave === "close") h.close();
+    await h.open(leave === "close" ? "x9" : "x10");
+    assert.equal(h.shown("psu_desired"), "", leave);
+  }
+});

@@ -120,7 +120,7 @@ $(BUILD_DIR)/tests/hardware_shim.o: tests/hardware_shim.c
 	$(CC) -Wall -Wextra -O2 $(DEPFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/kvm-web-test: $(OBJS) $(BUILD_DIR)/tests/hardware_shim.o
-	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS) -Wl,--wrap=open,--wrap=open64,--wrap=stat64,--wrap=access,--wrap=system,--wrap=ioctl,--wrap=usleep,--wrap=connect
+	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS) -Wl,--wrap=open,--wrap=open64,--wrap=stat64,--wrap=access,--wrap=system,--wrap=ioctl,--wrap=usleep,--wrap=connect,--wrap=fsync
 
 test-netboot: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_netboot_api test_netboot_setup test_boot_asset_server
@@ -182,7 +182,7 @@ test-release-deploy:
 .PHONY: test-install-scripts
 test: test-install-scripts
 test-install-scripts:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_install_scripts test_system_units
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_install_scripts test_install_safety test_system_units
 
 test-bmc-proxy: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_proxy

@@ -37,6 +37,10 @@ case "$1" in
             [[ "$arg" == "$TEST_ROOT"/* && "$arg" != *..* ]] || exit 0
         done
         exec rm "$@" ;;
+    ln)
+        # Only the install link, and only when a test names a stand-in for /opt/pikvm.
+        [[ -n "${PIKVM_STAND_IN:-}" && "$2" == -sfn && "$4" == /opt/pikvm ]] &&
+            exec ln -sfn "$3" "$PIKVM_STAND_IN" ;;
 esac
 exit 0
 """
@@ -74,8 +78,8 @@ class InstallScriptTest(unittest.TestCase):
         self.env = dict(os.environ, PATH=f"{fakes}{os.pathsep}{os.environ['PATH']}",
                         SUDO_LOG=str(self.sudo_log), MAKE_LOG=str(self.make_log), KVM_HOST="kvm.lab")
 
-    def install(self, **env):
-        return subprocess.run(["bash", str(self.project / "install.sh")], env={**self.env, **env},
+    def install(self, root=None, **env):
+        return subprocess.run(["bash", str((root or self.project) / "install.sh")], env={**self.env, **env},
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
 
     def sudo_commands(self):
@@ -210,6 +214,13 @@ class InstallScriptTest(unittest.TestCase):
         self.assertIn("systemctl disable --now kvm-iscsi tgt", commands)
         self.assertNotIn("systemctl start tgt", commands)
         self.assertIn("install -d -m 0700 /var/lib/kvm/iscsi", commands)
+
+    def test_a_rerun_through_the_install_link_keeps_it_pointing_at_the_project(self):
+        link = self.tmp / "opt-pikvm"  # Stands in for /opt/pikvm.
+        link.symlink_to(self.project, target_is_directory=True)
+        result = self.install(root=link, PIKVM_STAND_IN=str(link))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(os.readlink(link), os.path.realpath(self.project))
 
 
 class UninstallScriptTest(unittest.TestCase):
@@ -565,6 +576,14 @@ class BuildUsbClientsTest(unittest.TestCase):
         self.assertEqual(len(builds), 4)
         for call in builds:
             self.assertIn(" -DMG_ENABLE_IPV6=1 -DMG_IPV6_V6ONLY=1 ", call + " ")
+
+    def test_clients_can_receive_the_largest_nbd_write(self):
+        result, calls, _ = self.run_build("x86_64-linux-gnu")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        compiles = [call for call in calls if "mongoose.c" in call or "clientside_usb.cpp" in call]
+        self.assertEqual(len(compiles), 4, calls)
+        for call in compiles:
+            self.assertIn("-DMG_MAX_RECV_SIZE=34603008", call)
 
     def test_build_on_another_architecture_stops_before_compiling(self):
         result, calls, outputs = self.run_build("aarch64-linux-gnu")

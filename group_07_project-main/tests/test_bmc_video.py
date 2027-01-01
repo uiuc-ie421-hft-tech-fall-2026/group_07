@@ -1134,6 +1134,140 @@ class RefusalTest(BridgeCase):
         self.assertEqual(bmc.sessions[0].input(), b"")
 
 
+def key(code, down):
+    """noVNC's ATEN key event."""
+    return bytes((4, 0, down, 0, 0)) + struct.pack(">I", code) + bytes(9)
+
+
+def pointer(mask, x, y):
+    """noVNC's ATEN pointer event."""
+    return bytes((5, 0, mask)) + struct.pack(">HH", x, y) + bytes(11)
+
+
+CTRL, A = 0xE0, 0x04
+
+
+class HeldInputTest(BridgeCase):
+    """What a viewer holds is released when it goes."""
+
+    handler = ViewersTest.handler
+    relay = ViewersTest.relay
+
+    async def hold(self, *frames, sent=None, headers=None):
+        """A viewer, through bridge(), whose frames have reached the X9."""
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser([*BROWSER_FRAMES, *frames], headers=headers)
+        task = self.spawn(browser)
+        sent = b"".join(frames) if sent is None else sent
+        self.assertTrue(await until(lambda: bmc.ready(0) and bmc.sessions[0].input() == sent))
+        return bmc.sessions[0], browser, task
+
+    async def assert_released(self, session, task, sent, release):
+        self.assertTrue(await finished(task), "the viewer did not end")
+        self.assertTrue(await until(session.ended.is_set), "the X9 connection was left open")
+        self.assertEqual(session.input(), sent + release)
+
+    async def test_a_dropped_browser_releases_keys_and_buttons_where_the_pointer_is(self):
+        frames = (key(CTRL, 1), key(A, 1), pointer(1, 10, 20), pointer(1, 300, 400))
+        session, browser, task = await self.hold(*frames)
+        browser.outbox.put_nowait(None)
+        await self.assert_released(session, task, b"".join(frames),
+                                   pointer(0, 300, 400) + key(A, 0) + key(CTRL, 0))
+
+    async def test_only_what_is_still_held_is_released(self):
+        frames = (key(CTRL, 1), key(A, 1) + key(A, 0), pointer(1, 10, 20), pointer(0, 10, 20))
+        session, browser, task = await self.hold(*frames)
+        browser.outbox.put_nowait(None)
+        await self.assert_released(session, task, b"".join(frames), key(CTRL, 0))
+
+    async def test_a_viewer_holding_nothing_sends_nothing_extra(self):
+        for frames in ((), (key(A, 1), key(A, 0), pointer(1, 1, 2), pointer(0, 1, 2)),
+                       (key(A, 1)[:7],)):
+            with self.subTest(frames=frames):
+                session, browser, task = await self.hold(*frames)
+                browser.outbox.put_nowait(None)
+                await self.assert_released(session, task, b"".join(frames), b"")
+
+    async def test_a_message_cut_short_is_finished_before_the_releases(self):
+        cut = pointer(1, 50, 60)[:4]
+        frames = (key(CTRL, 1), pointer(1, 7, 8), cut)
+        session, browser, task = await self.hold(*frames)
+        browser.outbox.put_nowait(None)
+        await self.assert_released(session, task, b"".join(frames),
+                                   bytes(14) + pointer(0, 7, 8) + key(CTRL, 0))
+
+    async def test_a_takeover_releases_before_the_next_viewer(self):
+        self.patch("session_status", lambda cookie: 200)
+        handler = await self.handler()
+        bmc = await FakeBmc().start(self)
+        first = FakeBrowser([*BROWSER_FRAMES, key(CTRL, 1)], headers={"Cookie": "s"})
+        one = self.launch(handler(first))
+        self.assertTrue(await until(lambda: bmc.ready(0) and bmc.sessions[0].input() == key(CTRL, 1)))
+        second = FakeBrowser(path="/bmc-vnc?takeover=1", headers={"Cookie": "s"})
+        self.launch(handler(second))
+        await self.assert_released(bmc.sessions[0], one, key(CTRL, 1), key(CTRL, 0))
+        self.assertTrue(await until(lambda: bmc.ready(1)))
+        self.assertEqual(bmc.sessions[1].input(), b"")
+
+    async def test_a_cancel_releases_even_if_cancelled_again_while_closing(self):
+        session, browser, task = await self.hold(key(CTRL, 1))
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        await self.assert_released(session, task, key(CTRL, 1), key(CTRL, 0))
+
+    async def test_an_ended_session_releases(self):
+        answers = [200]
+        self.patch("session_status", lambda cookie: answers[0])
+        handler = await self.handler()
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser([*BROWSER_FRAMES, key(CTRL, 1)], headers={"Cookie": "s"})
+        task = self.launch(handler(browser))
+        self.assertTrue(await until(lambda: bmc.ready(0) and bmc.sessions[0].input() == key(CTRL, 1)))
+        answers[0] = 401
+        await self.assert_released(bmc.sessions[0], task, key(CTRL, 1), key(CTRL, 0))
+        self.assertEqual(browser.closed_code, 1008)
+
+    async def test_the_release_goes_before_the_close(self):
+        events = []
+        dial = self.aio.open_connection
+
+        async def open_connection(host, port):
+            reader, writer = await dial(host, port)
+            write, close = writer.write, writer.close
+            writer.write = lambda data: (events.append(bytes(data)), write(data))
+            writer.close = lambda: (events.append("close"), close())
+            return reader, writer
+
+        self.aio.open_connection = open_connection
+        session, browser, task = await self.hold(key(CTRL, 1))
+        browser.outbox.put_nowait(None)
+        await self.assert_released(session, task, key(CTRL, 1), key(CTRL, 0))
+        self.assertEqual(events[-2:], [key(CTRL, 0), "close"])
+
+    async def test_a_view_only_viewer_releases_nothing(self):
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser([*BROWSER_FRAMES, key(CTRL, 1), pointer(1, 1, 2)])
+        task = self.launch(video.bridge(browser, TARGET, view_only=True))
+        self.assertTrue(await until(lambda: bmc.ready(0)))
+        browser.outbox.put_nowait(None)
+        await self.assert_released(bmc.sessions[0], task, b"", b"")
+
+
+class HeldTeardownTest(BridgeCase):
+    scale = 0.02
+    short = (30, 1, 3)
+
+    async def test_a_bmc_that_stopped_reading_does_not_hold_up_the_close(self):
+        bmc = await FakeBmc("stop-reading").start(self)
+        browser = FakeBrowser([*BROWSER_FRAMES, key(CTRL, 1)], flood=FLOOD)
+        task = self.spawn(browser)
+        self.assertTrue(await finished(task), "the bridge kept waiting to release or close")
+        self.assertIsInstance(task.exception(), asyncio.TimeoutError)
+        self.assertEqual(self.aio.expired, [30, 1, 3])
+        self.assertTrue(bmc.ready(0))
+
+
 class StallTest(BridgeCase):
     scale = 0.02  # a 10 s limit runs out after 0.2 s
 

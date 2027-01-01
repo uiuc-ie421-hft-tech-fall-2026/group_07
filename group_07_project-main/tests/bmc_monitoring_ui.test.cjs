@@ -600,3 +600,89 @@ test("unsupported acknowledgement stays disabled and local filtering leaves the 
   assert.equal(save.disabled, true);
   assert.match(text(list), /No events/);
 });
+
+// ---- the fan label editor across polls ------------------------------------------------------
+
+const findNode = (node, match) => match(node) ? node
+  : (node.children || []).map((child) => findNode(child, match)).find(Boolean);
+
+async function editorPage() {
+  const nodes = { "bmc-health": element(), "bmc-sensors": element("ul"),
+                  "bmc-dimm-temps": element("ul"), "bmc-events": element("ul") };
+  const document = documentDouble(nodes, { querySelector: () => ({ hidden: false }) });
+  const state = { down: false, putFails: false, sensors: [{ name: "FAN1", value: 1800, unit: "RPM", status: "ok" }] };
+  let tick;
+  vm.runInNewContext(script, {
+    document, CustomEvent: CustomEventDouble, setInterval: (handler) => { tick = handler; },
+    fetch: async (url, options = {}) => {
+      const reply = (body) => ({ ok: true, status: 200, json: async () => body });
+      if (options.method === "PUT") return state.putFails ? { ok: false, status: 502, json: async () => ({}) } : reply({});
+      if (state.down) return { ok: false, status: 502 };
+      if (url === "/api/capabilities") return reply({ bmc: true });
+      if (url === "/api/bmc/health") return reply({ reachable: true, stale: false, power: { state: "on" } });
+      if (url === "/api/bmc/sensors") return reply({ sensors: state.sensors });
+      if (url === "/api/bmc/events") return reply({ events: [] });
+      if (url.startsWith("/hub/api/fan-labels")) return reply({ labels: {}, can_edit: true });
+      return { ok: false, status: 404 };
+    },
+  });
+  await document.ready();
+  await settle();
+  const list = nodes["bmc-sensors"];
+  const find = (match) => findNode(list, match);
+  return { list, state, find, poll: async () => { await tick(); await settle(); },
+    input: () => find((node) => node.tag === "input"),
+    button: (label) => find((node) => node.tag === "button" && node.textContent === label) };
+}
+
+test("after a failed poll the sensors and the open editor come back, with the typed text", async () => {
+  const h = await editorPage();
+  h.button("Label").listeners.click();
+  h.input().value = "Front intake";
+  h.state.down = true;
+  await h.poll();
+  await h.poll();
+  h.state.down = false;
+  await h.poll();
+  assert.match(text(h.list), /FAN1/);
+  assert.equal(h.input().value, "Front intake");
+  h.button("Cancel").listeners.click();
+  assert.equal(h.input(), undefined);
+  h.button("Label").listeners.click();
+  assert.equal(h.input().value, "", "a cancelled draft is not offered again");
+});
+
+test("a poll does not redraw over an editor that is on screen", async () => {
+  const h = await editorPage();
+  h.button("Label").listeners.click();
+  const input = h.input();
+  h.state.sensors = [{ name: "FAN1", value: 2400, unit: "RPM", status: "ok" }];
+  await h.poll();
+  assert.equal(h.input(), input);
+});
+
+test("the list keeps updating when the fan being edited is no longer reported", async () => {
+  const h = await editorPage();
+  h.button("Label").listeners.click();
+  h.input().value = "Front intake";
+  h.state.down = true;
+  await h.poll();
+  h.state.down = false;
+  h.state.sensors = [];
+  await h.poll();
+  assert.match(text(h.list), /No sensor readings/);
+  h.state.sensors = [{ name: "FAN1", value: 1800, unit: "RPM", status: "ok" }];
+  await h.poll();
+  assert.equal(h.input().value, "Front intake");
+});
+
+test("a failed label save keeps the typed text", async () => {
+  const h = await editorPage();
+  h.button("Label").listeners.click();
+  h.input().value = "Front intake";
+  h.state.putFails = true;
+  h.find((node) => node.tag === "form").listeners.submit({ preventDefault() {} });
+  await settle();
+  assert.match(text(h.list), /Could not save label/);
+  assert.equal(h.input().value, "Front intake");
+});

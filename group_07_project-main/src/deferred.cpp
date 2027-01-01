@@ -141,6 +141,11 @@ DeferredStart deferred_background(struct mg_connection *c, DeferredWork work,
     return start(c, nullptr, std::move(work), std::move(finish));
 }
 
+bool deferred_background_full() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_mgr != nullptr && g_background >= kMaxBackground;
+}
+
 std::string deferred_hardware_label() {
     std::lock_guard<std::mutex> lock(g_mutex);
     return g_hardware_label;

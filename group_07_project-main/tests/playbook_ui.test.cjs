@@ -387,3 +387,54 @@ test("a denied CMOS proposal shows the refusal and offers no review link", async
   assert.equal(calls.filter(([url]) => url.includes("cmos-proposal")).length, 0);
   assert.match(nodes["playbook-cmos"].textContent, /Select a server/);
 });
+
+async function cmosHarness() {
+  const ids = ["start", "continue", "verify", "inspect-image", "takeover", "status", "cmos-proposal",
+    "cmos", "cmos-review-line", "cmos-review"];
+  const nodes = Object.fromEntries(ids.map((id) => ["playbook-" + id, element()]));
+  const document = documentDouble(nodes);
+  const location = { hash: "#console=lab-a" };
+  const windowListeners = {};
+  const held = [];
+  vm.runInNewContext(script, { document, location, CustomEvent: CustomEventDouble,
+    window: { addEventListener(name, handler) { windowListeners[name] = handler; } },
+    fetch: async (url, options) => {
+      if (url === "/hub/api/agent/playbook" && options.method === "GET") return { ok: true, json: async () => ({ session: null }) };
+      return new Promise((resolve) => held.push({ url, reply: (body) => resolve({ ok: true, json: async () => body }) }));
+    } });
+  await document.ready();
+  await settle();
+  const preview = () => document.dispatchEvent(new CustomEventDouble("console:status", { detail: {
+    triagePreview: { next_test: { id: "read_bmc_sensors" }, target: { server: "lab-a" } } } }));
+  return { nodes, location, windowListeners, held, preview };
+}
+const observed = { session: { id: "p1", state: "observed", target: { server: "lab-a" },
+  test: { id: "read_bmc_sensors" }, result: { status: "observed" } } };
+
+test("the CMOS proposal button works again after a server switch during a proposal", async () => {
+  const h = await cmosHarness();
+  const button = h.nodes["playbook-cmos-proposal"];
+  const pending = button.listeners.click();
+  h.location.hash = "#console=lab-b";
+  h.windowListeners.hashchange();
+  assert.equal(button.disabled, false);
+  h.held[0].reply({ status: "refused", detail: "lab-a detail" });
+  await pending;
+  assert.equal(button.disabled, false);
+  assert.doesNotMatch(h.nodes["playbook-cmos"].textContent, /lab-a detail/);
+});
+
+test("a CMOS proposal and a running test do not cancel each other", async () => {
+  for (const order of [[1, 0], [0, 1]]) {
+    const h = await cmosHarness();
+    h.preview();
+    const calls = [h.nodes["playbook-start"].listeners.click(), h.nodes["playbook-cmos-proposal"].listeners.click()];
+    for (const index of order) {
+      h.held[index].reply(index ? { status: "refused", detail: "pins do not reach lab-a" } : observed);
+      await calls[index];
+    }
+    assert.match(h.nodes["playbook-status"].textContent, /read_bmc_sensors: observed/);
+    assert.equal(h.nodes["playbook-cmos"].textContent, "pins do not reach lab-a");
+    assert.equal(h.nodes["playbook-cmos-proposal"].disabled, false);
+  }
+});

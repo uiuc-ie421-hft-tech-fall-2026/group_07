@@ -208,9 +208,10 @@ class Fleet:
 
     def publish(self):
         """Write each server's state and attention list to fleet-servers.json for the hub monitor
-        (services/kvm-monitor), which turns them into notifications. Best effort, atomic."""
+        (services/kvm-monitor), which turns them into notifications. Best effort, atomic.
+        A server not checked yet is listed with checked = None, so it is not taken as removed."""
         servers = [{key: server.get(key) for key in ("name", "host", "state", "attention", "error", "checked")}
-                   for server in self.servers() if server.get("checked")]
+                   for server in self.servers()]
         record = {"updated_epoch": self.clock(), "poll_seconds": self.poll_seconds, "servers": servers}
         temp = self.state_dir / f"fleet-servers.json.{threading.get_ident()}.tmp"
         try:

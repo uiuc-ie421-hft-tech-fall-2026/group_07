@@ -69,7 +69,20 @@ WEB_ANSWERED=0     # set by note_active: kvm-web answered on loopback before the
 RESTARTED=()       # filled by restart_services
 
 die() { echo "activate_release: $*" >&2; exit 1; }
-current() { readlink -f "$LINK" 2>/dev/null || true; }
+# The release that is running: where the link leads. Empty when it leads to no folder (a hub with no
+# /opt/pikvm yet, or a broken link), where readlink -f alone can answer with the link's own path.
+current() { [[ -d "$LINK" ]] && readlink -f "$LINK" 2>/dev/null; true; }
+# A path with its folder resolved and its last part, which may be a link, left alone.
+location() { printf '%s/%s\n' "$(readlink -m -- "$(dirname -- "$1")")" "$(basename -- "$1")"; }
+# What --rollback returns to; empty when nothing is recorded. Earlier versions of this script recorded
+# the link's own path on a first install: that is no release, and pointing $LINK at it would leave a
+# link to itself.
+previous_release() {
+    local prev
+    [[ -f "$RELEASES/previous" ]] || return 0
+    prev=$(cat "$RELEASES/previous")
+    [[ "$(location "$prev")" == "$(location "$LINK")" ]] || printf '%s\n' "$prev"
+}
 
 switch_to() {
     local target=$1 tmp="$LINK.new.$$"
@@ -358,16 +371,26 @@ refresh_caddy() {
 }
 
 list() {
-    local cur
+    local cur prev
     cur=$(current)
     echo "running: ${cur:-nothing}"
-    [[ -f "$RELEASES/previous" ]] && echo "previous: $(cat "$RELEASES/previous")"
+    prev=$(previous_release)
+    [[ -z $prev ]] || echo "previous: $prev"
     [[ -d "$RELEASES" ]] || return 0
     local d
     for d in $(newest_first); do
         printf '%s %s  %s\n' "$([[ "$RELEASES/$d" == "$cur" ]] && echo '*' || echo ' ')" "$d" \
             "$(sed -n 's/^installed=//p' "$RELEASES/$d/.release")"
     done
+}
+
+# One activation or rollback at a time, or one's switch-back undoes what the other reported done. The
+# lock is on fd 9 and goes when this process does, however it ends. What runs under it is wrapped in
+# 9>&-, so that nothing it starts inherits the lock and keeps it: bash sets fd 9 aside, close-on-exec,
+# for as long as the wrapped commands run.
+lock_releases() {
+    exec 9>>"$RELEASES/.lock" || die "cannot open $RELEASES/.lock"
+    flock -n 9 || die "another activation or rollback is running (lock $RELEASES/.lock); nothing was changed, retry when it has finished"
 }
 
 # Release names, newest install first: by the seq= each install records, not the folder's time, which
@@ -456,9 +479,9 @@ prune_candidates() {
     local cur prev d n=0
     cur=$(current)
     [[ -n "$cur" ]] || return 1
-    prev=
-    if [[ -e "$RELEASES/previous" ]]; then
-        prev=$(readlink -f "$(cat "$RELEASES/previous")") || return 1
+    prev=$(previous_release) || return 1
+    if [[ -n $prev ]]; then
+        prev=$(readlink -f "$prev") || return 1
     fi
     local root ordered
     root=$(readlink -e "$RELEASES") || return 1
@@ -568,8 +591,12 @@ link_state() {
 case "${1:-}" in
     --list) list; exit 0 ;;
     --rollback)
+        [[ -d "$RELEASES" ]] || die "no previous release recorded"
+        lock_releases
+        {
         [[ -f "$RELEASES/previous" ]] || die "no previous release recorded"
-        target=$(cat "$RELEASES/previous")
+        target=$(previous_release)
+        [[ -n "$target" ]] || die "no previous release to roll back to ($RELEASES/previous names none); $LINK is unchanged"
         [[ -d "$target" ]] || die "previous release $target is gone"
         old=$(current)
         echo "Rolling back: $old -> $target"
@@ -577,7 +604,7 @@ case "${1:-}" in
         prepare_gpio_override
         note_active
         switch_to "$target"
-        printf '%s\n' "$old" > "$RELEASES/previous"
+        if [[ -n "$old" ]]; then printf '%s\n' "$old" > "$RELEASES/previous"; else rm -f "$RELEASES/previous"; fi
         install_units "$target"
         retire_units_missing_from "$old" "$target"
         failed=0
@@ -585,7 +612,8 @@ case "${1:-}" in
         verify_running || failed=1
         refresh_caddy || failed=1
         [[ $failed == 0 ]] || die "now on $target, but not everything came up (above)"
-        exit 0 ;;
+        exit 0
+        } 9>&- ;;
     -h|--help|"") sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 
@@ -596,6 +624,8 @@ NAME=${2:-}
 [[ $(id -u) == 0 || -n "${ALLOW_NON_ROOT:-}" ]] || die "run as root (sudo)"
 
 install -d -m 0755 "$RELEASES"
+lock_releases
+{ # to the end of the script: see lock_releases
 DEST="$RELEASES/$NAME"
 OLD=$(current)
 [[ "$DEST" != "$OLD" ]] || die "$NAME is already running"
@@ -660,8 +690,9 @@ note_active
 # preparation itself fails, activation has not started and there is nothing to roll back.
 snapshot_unit_state "$DEST"
 PREVIOUS=$(cat "$RELEASES/previous" 2>/dev/null || true)
-trap switch_back EXIT
-[[ -z "$OLD" ]] || printf '%s\n' "$OLD" > "$RELEASES/previous"
+trap 'switch_back 9>&-' EXIT
+# With nothing running there is nothing to roll back to, whatever an earlier run recorded.
+if [[ -n "$OLD" ]]; then printf '%s\n' "$OLD" > "$RELEASES/previous"; else rm -f "$RELEASES/previous"; fi
 switch_to "$DEST"
 install_units "$DEST"
 restart_changed "$OLD" "$DEST" || switch_back
@@ -671,3 +702,4 @@ trap - EXIT
 rm -rf -- "$UNIT_STATE_BEFORE"
 prune
 echo "Running $NAME. Undo with: sudo $DEST/scripts/activate_release.sh --rollback"
+} 9>&-

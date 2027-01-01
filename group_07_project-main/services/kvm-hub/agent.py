@@ -48,6 +48,10 @@ ACCESS_LEVELS = ("read", "control", "full")
 # The most a person of each console role may have the agent do, by asking for it or approving it.
 ROLE_ACCESS = {"viewer": "read", "operator": "control", "admin": "full"}
 CONFIRM_POLICIES = ("control", "destructive", "never")  # strictest first
+# Tools whose results not every console role may see: account names, the BMC's network settings, and
+# whatever a raw command returns. The one list for the Servers page's named reads (hub.py), for who may
+# have the agent run them, and for who may see a conversation that did.
+TOOL_ROLES = {"get_bmc_users": "admin", "get_bmc_network": "operator", "ipmi_raw": "admin"}
 # A job is what one person's message (or one unattended run) sets going; resuming it after an approval
 # does not refill its budget. MAX_STEPS bounds its model turns; these bound its tool calls and the time
 # the hub spends working on it (waiting for a person is not counted).
@@ -184,6 +188,12 @@ def lower_role(*roles):
     return min(known, key=lambda role: order.index(role) if role in order else -1) if known else None
 
 
+def role_allows(role, needed):
+    """Whether a console role may see or do what needs `needed`. A role of None is an in-process caller."""
+    order = list(ROLE_ACCESS)
+    return role is None or needed is None or role in order and order.index(role) >= order.index(needed)
+
+
 def stricter_confirm(*policies):
     """The approval policy that asks about the most."""
     return min(policies, key=CONFIRM_POLICIES.index)
@@ -243,6 +253,10 @@ class AgentError(Exception):
 
 class AgentConflict(AgentError):
     """A stale or repeated request: the state it was made against has changed (HTTP 409)."""
+
+
+class AgentForbidden(AgentError):
+    """The person's console role is too low for this conversation (HTTP 403)."""
 
 
 class ReplyIncomplete(AgentError):
@@ -414,10 +428,16 @@ class AgentConfig:
         self.update({"KEY_" + provider.upper(): entry["id"], "CLEAR_API_KEY": "1", "BASE_URL": ""})
         return entry
 
-    def load(self):
+    def load(self, writing=False):
+        """The settings; the defaults if the file cannot be read. A writer gets AgentError instead, so that
+        it never saves the defaults over settings it could not read."""
         try:
             raw = self.path.read_bytes()
-        except OSError:
+        except FileNotFoundError:
+            raw = b""
+        except OSError as error:
+            if writing:
+                raise AgentError(f"could not read {self.path}, so nothing was changed: {error}") from error
             raw = b""
         values = dict(DEFAULTS)
         saved = parse_conf(raw.decode("utf-8", "replace"))
@@ -443,7 +463,7 @@ class AgentConfig:
         """Apply `changes` to the saved settings. With `revision` (from load()), refuse with AgentConflict
         if the file has changed since; without, the changes are applied to whatever is saved now."""
         with self.lock:
-            values = self.load()
+            values = self.load(writing=True)
             if revision is not None and str(revision) != values["REVISION"]:
                 raise AgentConflict("the hub agent's settings were changed elsewhere since you loaded them; "
                                     "reload them and save again")
@@ -874,7 +894,7 @@ class Conversation:
     # own message history and the pending tool calls stay in memory; a restored conversation rebuilds its
     # provider when a person replies and hands the model `log` as text instead.
     SAVED = ("id", "kind", "started_as", "provider_name", "model", "access", "events", "created", "updated",
-             "result_text", "role", "user", "log", "busy", "awaiting")
+             "result_text", "role", "user", "log", "busy", "awaiting", "tool_output_seen")
     SAVED_LOG_CHARS = 40000  # as much of the record as a restored conversation hands the model
 
     def __init__(self, kind, provider, model, access):
@@ -900,7 +920,9 @@ class Conversation:
         self.log = []             # plain-text record, handed to the chat model when a run becomes a chat
         # The model has read tool output somewhere in this conversation's history. Memory consent covers
         # the whole conversation, not one turn: output from an earlier turn stays in the model's context,
-        # so once it has read any, every note it makes waits for a person.
+        # so once it has read any, every note it makes waits for a person. A run the hub started on its own
+        # carries server data too (in its prompt or its picture), so replying to one counts. Saved, because
+        # the trimmed log may no longer show it.
         self.tool_output_seen = False
         # The current job (see TOOL_CALLS_PER_TURN): the settings it started with and what is left of its
         # budget. Approvals resume it; only a person's new message starts another.
@@ -913,11 +935,32 @@ class Conversation:
         self.events.append({"type": kind, "time": time.time(), **fields})
         self.updated = time.time()
 
-    def public(self):
+    def needs_role(self):
+        """The least console role that may see this conversation, or None for any: the highest that a tool
+        it has run needs (TOOL_ROLES). Read from the events, which are kept whole across restarts."""
+        roles = [TOOL_ROLES[event["name"]] for event in list(self.events)
+                 if event.get("type") == "tool" and event.get("ok") and event.get("name") in TOOL_ROLES]
+        return max(roles, key=list(ROLE_ACCESS).index) if roles else None
+
+    def check_role(self, role):
+        needed = self.needs_role()
+        if not role_allows(role, needed):
+            raise AgentForbidden(f"this conversation read data that needs the {needed} role")
+
+    def public(self, role=None):
+        """The conversation as a browser gets it. Below needs_role() nothing said in it is sent: the replies,
+        the approval card and the person's own words can all repeat what was read."""
         title = next((e["text"] for e in self.events if e["type"] == "user"), "")[:80]
+        events, awaiting = self.events, self.awaiting
+        needed = self.needs_role()
+        if not role_allows(role, needed):
+            title = f"Hidden: needs the {needed} role"
+            events = [{"type": "error", "time": self.updated, "text": "This conversation read data that only "
+                       f"the {needed} role may see, so its contents are hidden from your role."}]
+            awaiting = None
         return {"id": self.id, "kind": self.kind, "started_as": self.started_as, "provider": self.provider_name,
-                "model": self.model, "access": self.access, "title": title, "busy": self.busy, "awaiting": self.awaiting,
-                "events": self.events, "created": self.created, "updated": self.updated}
+                "model": self.model, "access": self.access, "title": title, "busy": self.busy, "awaiting": awaiting,
+                "events": events, "created": self.created, "updated": self.updated}
 
     def saved(self):
         """A copy for conversations.json. Screenshots are left out (they would make every save rewrite
@@ -949,6 +992,8 @@ class Conversation:
         conversation.result_text = str(record.get("result_text") or "")
         conversation.role = record.get("role") if isinstance(record.get("role"), str) else None
         conversation.user = record.get("user") if isinstance(record.get("user"), str) else None
+        # Saved before this was recorded: the log may have lost its tool lines, so assume it read some.
+        conversation.tool_output_seen = record.get("tool_output_seen") is not False
         conversation.created = float(record.get("created") or time.time())
         conversation.updated = float(record.get("updated") or conversation.created)
         if record.get("awaiting"):
@@ -1100,10 +1145,10 @@ class AgentHost:
 
     # Public API (called from HTTP handlers) ---------------------------------------
 
-    def list(self):
+    def list(self, role=None):
         with self.lock:
             items = sorted(self.conversations.values(), key=lambda c: c.updated, reverse=True)
-        return [{key: value for key, value in c.public().items() if key != "events"} for c in items]
+        return [{key: value for key, value in c.public(role).items() if key != "events"} for c in items]
 
     def get(self, conversation_id):
         conversation = self.conversations.get(conversation_id)
@@ -1126,6 +1171,7 @@ class AgentHost:
             conversation.provider = provider
             self._remember(conversation)
         with conversation.lock:
+            conversation.check_role(role)
             if conversation.busy:
                 raise AgentError("the agent is still working on this conversation")
             if conversation.awaiting:
@@ -1133,8 +1179,9 @@ class AgentHost:
             model_text = text
             if conversation.kind != "chat" or conversation.provider is None:
                 model_text = self._continue_as_chat(conversation, values) + text
-                # The record handed over includes the earlier tool output.
-                conversation.tool_output_seen = any(line.startswith("Tool ") for line in conversation.log)
+                # The record handed over includes the earlier tool output, and an unattended run's data.
+                conversation.tool_output_seen = (conversation.tool_output_seen or conversation.started_as != "chat"
+                                                 or any(line.startswith("Tool ") for line in conversation.log))
             conversation.busy = True
             conversation.role = role
             conversation.user = user
@@ -1189,6 +1236,7 @@ class AgentHost:
             raise AgentError("approve must be true or false")
         conversation = self.get(conversation_id)
         with conversation.lock:
+            conversation.check_role(role)
             awaiting = conversation.awaiting
             if not awaiting:
                 raise AgentConflict("nothing is waiting for approval: it was decided already or withdrawn")
@@ -1428,8 +1476,10 @@ class AgentHost:
 
     def _load_conversations(self):
         """The conversations saved before the last restart (the newest MAX_CONVERSATIONS). A missing file
-        means none; an unreadable one is logged and ignored (the next save replaces it)."""
+        means none; a damaged one is logged and ignored (the next save replaces it). One that could not be read
+        is left alone until it can be (see _save_conversations)."""
         path = self.state_dir / CONVERSATIONS_FILE
+        self._unread = False
         try:
             data = json.loads(path.read_text())
             records = data["conversations"]
@@ -1438,6 +1488,7 @@ class AgentHost:
         except FileNotFoundError:
             return {}
         except (OSError, ValueError, TypeError, KeyError) as error:
+            self._unread = isinstance(error, OSError)
             print(f"kvm-hub: ignoring unreadable {path}: {error}", file=sys.stderr, flush=True)
             return {}
         restored = []
@@ -1455,6 +1506,13 @@ class AgentHost:
         every model turn or tool call (the hub's storage is often an SD card). It takes no conversation's lock, and nothing that holds self.lock or _save_lock waits
         for one, so it may be called with or without a conversation locked. A failed write is logged."""
         with self._save_lock:
+            if self._unread:  # saving now would replace chats that were never read
+                earlier = self._load_conversations()
+                if self._unread:
+                    return
+                with self.lock:
+                    for identifier, conversation in earlier.items():
+                        self.conversations.setdefault(identifier, conversation)
             with self.lock:
                 records = [c.saved() for c in self.conversations.values()]
             path = self.state_dir / CONVERSATIONS_FILE
@@ -1529,6 +1587,10 @@ class AgentHost:
                     if reply.stop == "refusal" or not reply.calls:
                         conversation.result_text = reply.text  # the final reply, not a preamble to tool calls
                 if reply.stop == "refusal" or not reply.calls:
+                    if reply.calls:  # never run a refused call, but answer it: the history needs a result
+                        conversation.pending = {"calls": [{"id": call_id} for call_id, _, _ in reply.calls],
+                                                "results": []}
+                        self._abandon_calls(conversation, "the model declined the request")
                     return
                 truncated = reply.stop in ("max_tokens", "length")
                 ids = [call_id for call_id, _, _ in reply.calls]
@@ -1584,6 +1646,16 @@ class AgentHost:
         if role is not None and not level_allowed(level, ROLE_ACCESS.get(role, "read")):
             return (f"{name} needs access={level}, more than a person with the {role} role may have the agent "
                     "do; ask an admin")
+        needed = TOOL_ROLES.get(name)
+        if needed and (conversation is None or conversation.kind != "chat"):
+            return f"{name} runs only in a chat with a person: not every role may see what it reads"
+        if not role_allows(role, needed):
+            return f"{name} needs the {needed} role, as on the console's own pages; ask someone who has it"
+        if (name == "remember" or name == "change_hub_settings" and
+                "WATCH_PROMPT" in str(args.get("changes")).upper()) and conversation and conversation.needs_role():
+            # Notes and the health check's prompt are shown to every role.
+            return ("not saved: this conversation read data that not every role may see; a person can add it "
+                    "on the Hub page")
         if name in MEMORY_TOOLS and (conversation is None or conversation.kind != "chat"):
             return "memory changes only in a chat with a person; unattended runs only read it"
         if name in MEMORY_TOOLS and conversation.tool_output_seen:
@@ -1645,9 +1717,10 @@ class AgentHost:
                 return "not run: the approved action does not match this call", None, values
         values = self._current_values(values)
         actor_role = None
-        if changes_state(call["name"], call["arguments"]):
-            if values["PROVIDER"] == "off":
-                return "not run: the hub agent was turned off", None, values
+        changes = changes_state(call["name"], call["arguments"])
+        if changes and values["PROVIDER"] == "off":
+            return "not run: the hub agent was turned off", None, values
+        if changes or call["name"] in TOOL_ROLES:
             actor_role, problem = self._actor_role(conversation)
             if problem:
                 return problem, None, values
@@ -1849,15 +1922,26 @@ class AgentHost:
         return record
 
     def watch_forever(self):
+        waited = 0  # seconds of the current interval already slept
+        scheduled = 0  # the interval next_run was worked out for
         while not self._stop.is_set():
+            # Sleep at most a minute at a time, so a changed interval (or off) is noticed.
             minutes = int(self.config.load().get("WATCH_INTERVAL_MIN") or 0)
             if minutes <= 0:
                 self.watch_state["next_run"] = None
+                waited = scheduled = 0
                 self._stop.wait(60)
                 continue
-            self.watch_state["next_run"] = time.time() + minutes * 60
-            if self._stop.wait(minutes * 60):
-                return
+            if minutes != scheduled:
+                scheduled = minutes
+                self.watch_state["next_run"] = time.time() + max(0, minutes * 60 - waited)
+            if waited < minutes * 60:
+                step = min(60, minutes * 60 - waited)
+                if self._stop.wait(step):
+                    return
+                waited += step
+                continue  # read the settings again before running
+            waited = scheduled = 0
             if self._watch_running.locked():
                 continue  # one someone started from the Hub page is still running
             try:

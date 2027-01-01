@@ -524,32 +524,43 @@
 
   async function select(state, id) {
     state.selectedId = id;
+    const request = state.selectRequest = {};
     try {
       const data = await api("experiments/" + id);
+      if (request !== state.selectRequest) return;   // another experiment was clicked meanwhile
       state.selected = data.experiment;
       renderDetail(state);
       renderList(state);
       showError(null);
     } catch (error) {
-      showError(error);
+      if (request === state.selectRequest) showError(error);
     }
+  }
+
+  // After an action on `id`: show it again, unless the person has moved on to another experiment.
+  function reshow(state, id) {
+    return state.selectedId === id ? select(state, id) : load(state);
+  }
+
+  function actionError(state, id, error) {
+    showError(state.selectedId === id ? error : new Error(id + ": " + (error.message || error)));
   }
 
   async function act(state, id, action) {
     try {
       await api("experiments/" + id + "/" + action, { method: "POST", body: {} });
-      await select(state, id);
+      await reshow(state, id);
     } catch (error) {
-      showError(error);
+      actionError(state, id, error);
     }
   }
 
   async function decide(state, id, decision) {
     try {
       await api("experiments/" + id + "/decide", { method: "POST", body: { decision } });
-      await select(state, id);
+      await reshow(state, id);
     } catch (error) {
-      showError(error);
+      actionError(state, id, error);
     }
   }
 

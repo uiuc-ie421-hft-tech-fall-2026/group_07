@@ -1,10 +1,12 @@
 """Operator-assigned custom fan labels (services/kvm-hub/fan_labels.py) and /hub/api/fan-labels."""
 
+import errno
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services/kvm-mcp"))
@@ -46,6 +48,22 @@ class FanLabelStoreTest(unittest.TestCase):
             with self.subTest(text=text):
                 path.write_text(text, encoding="utf-8")
                 self.assertEqual(self.store.get("@bmc")["labels"], {})
+
+    def test_a_file_that_cannot_be_read_is_never_saved_over(self):
+        self.store.set_label("x9-lab", "FAN1", "CPU intake", "alice")
+        path = Path(self.dir.name) / fan_labels.FILE_NAME
+        good = path.read_bytes()
+        with mock.patch.object(Path, "read_text", side_effect=OSError(errno.EIO, "Input/output error")):
+            with self.assertRaisesRegex(Exception, "cannot be read"):
+                self.store.set_label("x10-lab", "FAN2", "PSU side", "bob")
+        self.assertEqual(path.read_bytes(), good)
+        for damaged in (good[:-10], b"[]", b'{"servers": []}', b"\xff\xfe", b"[" * 100000):
+            with self.subTest(damaged=damaged[:20]):
+                path.write_bytes(damaged)
+                self.assertEqual(self.store.get("x9-lab")["labels"], {})
+                with self.assertRaisesRegex(Exception, "cannot be read"):
+                    self.store.set_label("x10-lab", "FAN2", "PSU side", "bob")
+                self.assertEqual(path.read_bytes(), damaged)
 
     def test_validation_rejects_invalid_inputs_and_preserves_plain_text(self):
         for server in ("", "bad server", "../x9", 123):
@@ -138,6 +156,18 @@ class FanLabelsApiTest(GatewayCase):
 
         status, body = self.json_request("PUT", "/hub/api/fan-labels",
                                          {"server": "retired-box", "fan": "FAN2", "label": ""}, self.OPERATOR)
+        self.assertEqual((status, body["labels"]), (200, {}))
+
+    def test_save_over_a_damaged_file_is_refused_with_the_reason(self):
+        path = self.temp / "agent" / fan_labels.FILE_NAME
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("{not json", encoding="utf-8")
+        status, body = self.json_request("PUT", "/hub/api/fan-labels", {"fan": "FAN1", "label": "Intake"},
+                                         self.OPERATOR)
+        self.assertEqual(status, 503)
+        self.assertIn("Label not saved", body["error"])
+        self.assertEqual(path.read_text(encoding="utf-8"), "{not json")
+        status, body = self.json_request("GET", "/hub/api/fan-labels", headers=self.VIEWER)
         self.assertEqual((status, body["labels"]), (200, {}))
 
     def test_invalid_requests_are_rejected(self):

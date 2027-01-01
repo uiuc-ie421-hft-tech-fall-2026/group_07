@@ -198,6 +198,9 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   let editingFanKey = null;
   let fanLabelError = "";
   let savingFanLabel = false;
+  // A failed poll takes the editor off the screen with the list; its typed text waits here.
+  let fanLabelDraft = null;
+  let editorInput = null;  // the editor's input while it is on screen
   let latestSensors = [];
   let latestStale = false;
   let rendered = {};
@@ -237,6 +240,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       }
       labelsAt = Date.now();
       editingFanKey = null;
+      fanLabelDraft = null;
       fanLabelError = "";
       emitFanLabels();
     } catch (error) {
@@ -254,7 +258,8 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     const input = document.createElement("input");
     input.type = "text";
     input.className = "text-input fan-label-input";
-    input.value = currentLabel;
+    input.value = fanLabelDraft ?? currentLabel;
+    editorInput = input;
     input.maxLength = fanLabelMaxLength;
     input.disabled = savingFanLabel;
     input.setAttribute("aria-label", `Label for ${rawName}`);
@@ -266,6 +271,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     saveButton.disabled = savingFanLabel;
     form.addEventListener("submit", (event) => {
       if (event && typeof event.preventDefault === "function") event.preventDefault();
+      fanLabelDraft = input.value;
       saveFanLabel(key, input.value);
     });
     form.append(hint, input, saveButton);
@@ -285,6 +291,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     cancelButton.disabled = savingFanLabel;
     cancelButton.addEventListener("click", () => {
       editingFanKey = null;
+      fanLabelDraft = null;
       fanLabelError = "";
       renderSensors(true);
     });
@@ -311,6 +318,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     const stateKey = [latestSensors, latestStale, history, fanLabels, canEditFanLabels, editingFanKey, fanLabelError, savingFanLabel];
     if (!force && !changed("sensors", stateKey)) return;
     if (force) rendered.sensors = JSON.stringify(stateKey) ?? "";
+    editorInput = null;
     const trends = new Map((Array.isArray(history?.series) ? history.series : [])
       .filter((series) => series && typeof series.id === "string").map((series) => [series.id, series]));
     if (dimmList) renderList(dimmList, dimmTemperatureSensors(latestSensors), (item, sensor) => {
@@ -353,6 +361,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
           editButton.setAttribute("aria-label", `${customLabel ? "Edit" : "Add"} label for ${name}`);
           editButton.addEventListener("click", () => {
             editingFanKey = key;
+            fanLabelDraft = null;
             fanLabelError = "";
             renderSensors(true);
           });
@@ -440,7 +449,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       healthText.dataset.tone = health.reachable && !health.stale ? "ok" : health.reachable ? "warn" : "fault";
       latestStale = health.stale === true;
       latestSensors = Array.isArray(sensors?.sensors) ? sensors.sensors : [];
-      if (editingFanKey === null) renderSensors();
+      if (!editorInput) renderSensors();  // never over an editor that is on screen
       if (review) {
         if (changed("events", events)) review.update(ipmiServer, events);
         return;
@@ -460,6 +469,8 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     } catch (error) {
       healthText.textContent = `BMC monitoring unavailable: ${error.message}`;
       healthText.dataset.tone = "fault";
+      if (editorInput) fanLabelDraft = editorInput.value;
+      editorInput = null;
       sensorsList.replaceChildren();
       if (dimmList) dimmList.replaceChildren();
       review?.clear();
@@ -475,7 +486,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   document.addEventListener("bmc:fan-labels", (event) => {
     if (event.detail?.server !== labelScope || !event.detail?.labels || typeof event.detail.labels !== "object") return;
     fanLabels = event.detail.labels;
-    if (editingFanKey === null) renderSensors();
+    if (!editorInput) renderSensors();
   });
   document.addEventListener("console:tab", (event) => { if (event.detail === "monitoring") refresh(); });
   document.addEventListener("visibilitychange", refresh);

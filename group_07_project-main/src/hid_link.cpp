@@ -1,5 +1,6 @@
 #include "hid_link.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -29,6 +30,12 @@ HidEmulatorStatus g_status;
 std::chrono::steady_clock::time_point g_status_at;
 uint8_t g_absolute_buttons = 0;  // buttons in the last absolute report accepted for the wire
 bool g_release_pending = false;  // an all-up was requested but has not provably reached the wire
+// State reports that found the line full: the newest of each type, in the order the states changed.
+struct HeldReport {
+    uint8_t type;
+    std::vector<uint8_t> payload;
+};
+std::vector<HeldReport> g_held;
 
 uint8_t crc8(const uint8_t *data, size_t length) {
     uint8_t crc = 0;
@@ -55,6 +62,7 @@ void close_link_locked() {
     if (g_fd >= 0) close(g_fd);
     g_fd = -1;
     g_rx.clear();  // a reopened line starts a new frame
+    g_held.clear();  // input from before the loss is never replayed
     // Whatever the old link proved about firmware and pressed buttons ended
     // with the file descriptor. A fast replug must earn both back.
     g_have_status = false;
@@ -93,22 +101,68 @@ bool open_link_locked() {
 
 bool flush_release_locked();
 
-bool send_locked(uint8_t type, const uint8_t *payload, size_t length) {
-    if (!g_enabled) return false;
+// What became of a report: on the wire, waiting for room, or gone.
+enum class Delivery { written, held, lost };
+
+// Keeps what a report that found the line full says about keys and buttons, so
+// that a release is not lost. Relative motion and wheel steps are dropped.
+Delivery hold_locked(uint8_t type, const uint8_t *payload, size_t length) {
+    if (type == HID_FRAME_KEEPALIVE || type == HID_FRAME_RELEASE_ALL) return Delivery::lost;
+    std::vector<uint8_t> state(payload, payload + length);
+    if (type == HID_FRAME_MOUSE) std::fill(state.begin() + 1, state.end(), 0);
+    if (type == HID_FRAME_MOUSE_ABSOLUTE) state.back() = 0;
+    for (auto held = g_held.begin(); held != g_held.end(); ++held) {
+        if (held->type != type) continue;
+        // Moving the pointer does not change when its buttons last changed.
+        const bool same = type == HID_FRAME_KEYBOARD ? held->payload == state : held->payload[0] == state[0];
+        if (same) {
+            held->payload = state;
+            return Delivery::held;
+        }
+        g_held.erase(held);
+        break;
+    }
+    g_held.push_back({type, state});
+    return Delivery::held;
+}
+
+bool absolute_pointer_capable_locked();
+
+// Writes the held reports, oldest first. False while any is still waiting.
+bool flush_held_locked() {
+    while (!g_held.empty()) {
+        const HeldReport &held = g_held.front();
+        const bool absolute = held.type == HID_FRAME_MOUSE_ABSOLUTE;
+        if (!absolute || absolute_pointer_capable_locked()) {
+            FrameWrite result = write_frame(g_fd, held.type, held.payload.data(), held.payload.size());
+            if (result == FrameWrite::failed) close_link_locked();
+            if (result != FrameWrite::written) return false;
+            if (absolute) g_absolute_buttons = held.payload[0];
+        }
+        g_held.erase(g_held.begin());
+    }
+    return true;
+}
+
+Delivery send_locked(uint8_t type, const uint8_t *payload, size_t length) {
+    if (!g_enabled) return Delivery::lost;
     // Release is a state transition, not another sample in the input stream.
-    // Input may not overtake a release that is still waiting for serial space.
-    if (type != HID_FRAME_RELEASE_ALL && g_release_pending && !flush_release_locked()) return false;
-    if (!open_link_locked()) return false;
+    // Input may not overtake a release, or an older report, that is still waiting for serial space.
+    if (type != HID_FRAME_RELEASE_ALL && (!flush_release_locked() || !flush_held_locked())) {
+        return g_fd >= 0 ? hold_locked(type, payload, length) : Delivery::lost;
+    }
+    if (!open_link_locked()) return Delivery::lost;
     FrameWrite result = write_frame(g_fd, type, payload, length);
-    if (result == FrameWrite::written) return true;
-    if (result == FrameWrite::full) return false;  // drop, keep the link
+    if (result == FrameWrite::written) return Delivery::written;
+    // A held report is retried by the next send, at the latest a keepalive.
+    if (result == FrameWrite::full) return hold_locked(type, payload, length);
     close_link_locked();  // a hard error or a partial frame: framing restarts on reopen
-    return false;
+    return Delivery::lost;
 }
 
 bool send(uint8_t type, const uint8_t *payload, size_t length) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    return send_locked(type, payload, length);
+    return send_locked(type, payload, length) != Delivery::lost;
 }
 
 // Unlike an input report, a release is a state transition rather than a stream
@@ -117,13 +171,14 @@ bool send(uint8_t type, const uint8_t *payload, size_t length) {
 // it is retried until one complete frame is accepted by the wire.
 bool flush_release_locked() {
     if (!g_release_pending) return true;
-    if (!send_locked(HID_FRAME_RELEASE_ALL, nullptr, 0)) return false;
+    if (send_locked(HID_FRAME_RELEASE_ALL, nullptr, 0) != Delivery::written) return false;
     g_release_pending = false;
     g_absolute_buttons = 0;
     return true;
 }
 
 bool request_release_locked() {
+    g_held.clear();  // the release overrides every report still waiting
     g_release_pending = true;
     return flush_release_locked();
 }
@@ -202,7 +257,8 @@ bool absolute_pointer_capable_locked() {
 // report the current emulator has not attested to. Retrying on every poll is
 // deliberate: a transiently full serial buffer must not make the release lost.
 void release_held_absolute_if_uncertain_locked() {
-    if (!g_absolute_buttons || absolute_pointer_capable_locked()) return;
+    // One request is enough: asking again would discard input newer than the release.
+    if (g_release_pending || !g_absolute_buttons || absolute_pointer_capable_locked()) return;
     request_release_locked();
 }
 
@@ -372,9 +428,10 @@ bool hid_uart_mouse_absolute(uint8_t buttons, uint16_t x, uint16_t y, int8_t whe
         release_held_absolute_if_uncertain_locked();
         return false;
     }
-    if (!send_locked(HID_FRAME_MOUSE_ABSOLUTE, report, sizeof(report))) return false;
-    g_absolute_buttons = buttons;
-    return true;
+    const Delivery delivery = send_locked(HID_FRAME_MOUSE_ABSOLUTE, report, sizeof(report));
+    // g_absolute_buttons is what the emulator has; a held report updates it when written.
+    if (delivery == Delivery::written) g_absolute_buttons = buttons;
+    return delivery != Delivery::lost;
 }
 
 bool hid_uart_release_all() {

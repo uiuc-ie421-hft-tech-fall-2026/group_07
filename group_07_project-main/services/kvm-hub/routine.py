@@ -107,6 +107,13 @@ def percent(value):
     return int(match.group(1)) if match else None
 
 
+def fullness_unknown(log):
+    """Whether a get_event_log reply says nothing about how full the log is: no overflow and no percentage
+    at all (`sel info` failed, or Redfish answered). ipmitool's "unknown" percentage is an answer: it
+    prints that for a BMC with 64 KB or more free."""
+    return log.get("percent_used") is None and log.get("overflow") is not True
+
+
 def event_key(event):
     return [str(event.get("id", "")), str(event.get("date", "")), str(event.get("time", ""))]
 
@@ -332,14 +339,15 @@ class Sweep:
             # marked unconfirmed, so they neither clear today nor come back as new tomorrow.
             if entry.get("error"):
                 carried = ("power", "attention", "sel_full")
-            elif sel is None:
+            elif sel is None or sel["fullness_unknown"]:
                 carried = ("sel_full",)
             else:
                 carried = ()
             for fid, finding in previous_findings.items():
                 if finding.get("server") != name or fid in findings:
                     continue
-                if finding.get("kind") in carried or self._unread(finding, entry.get("unread")):
+                if (finding.get("kind") in carried or self._unread(finding, entry.get("unread"))
+                        or self._no_reading(finding, entry.get("read_sensors"))):
                     findings[fid] = dict(finding, unconfirmed=True)
             if sel is not None and self._full(sel, threshold):
                 archive = self._archive(name, sel, started)
@@ -459,6 +467,11 @@ class Sweep:
         # pcie.py reports a source it could not read as a note, not as an error.
         if pcie.get("error") or any("unavailable:" in str(note) for note in pcie.get("notes") or []):
             entry["unread"].add("pcie")
+        # The sensors that gave a reading, by finding key: one with "no reading" (or gone from the list) was
+        # not looked at. None when the overview lists no readings at all, as when the section failed.
+        readings = sensors.get("readings")
+        entry["read_sensors"] = None if not isinstance(readings, list) else {
+            attention_key(f"{s.get('name')} is {s.get('status')}") for s in readings if s.get("status") != "unavailable"}
         entry["sensor_count"] = sensors.get("count")
         entry["hottest"] = sensors.get("hottest")
         try:
@@ -470,7 +483,8 @@ class Sweep:
         entries = log.get("entries")
         entry["sel"] = {"entries": entries if isinstance(entries, int) and not isinstance(entries, bool) else None,
                         "percent": percent(log.get("percent_used")), "overflow": log.get("overflow") is True,
-                        "last_add_time": log.get("last_add_time"), "events": events}
+                        "last_add_time": log.get("last_add_time"), "events": events,
+                        "fullness_unknown": fullness_unknown(log)}
         return entry
 
     @staticmethod
@@ -482,6 +496,13 @@ class Sweep:
         if sections is None:   # filed before sections were recorded: tell by the wording
             sections = ["pcie" if ": PCIe " in finding.get("text", "") else "sensors"]
         return bool(sections) and set(sections) <= unread
+
+    @staticmethod
+    def _no_reading(finding, read_sensors):
+        """Whether this is a sensor's finding and that sensor gave no reading this time."""
+        if read_sensors is None or "sensors" not in (finding.get("sections") or ()):
+            return False
+        return finding["id"].rsplit(":attention:", 1)[-1] not in read_sensors
 
     @staticmethod
     def _full(sel, threshold):
@@ -902,12 +923,15 @@ class RoutineActions:
         sel = {"entries": log.get("entries") if isinstance(log.get("entries"), int) else None,
                "percent": percent(log.get("percent_used")), "overflow": log.get("overflow") is True,
                "events": [e for e in log.get("events") or [] if isinstance(e, dict)]}
+        if fullness_unknown(log):
+            return stop("not_run", f"Not cleared: the BMC did not say how full {name}'s event log is; nothing was "
+                                   "done. Run the check again, then ask again.")
         if not Sweep._full(sel, threshold):
+            how = f"only {sel['percent']}% full" if sel["percent"] is not None else "not overflowed"
             self._update(session_id, state="not_needed", outcome="not_needed", approval=approval,
                          recovered_at=self._after(now),
-                         detail=f"The log is only {sel['percent']}% full now; nothing was done.")
-            self.agents.note(conversation, f"{name}'s event log is only {sel['percent']}% full now, so I did not "
-                             "clear it.")
+                         detail=f"The log is {how} now; nothing was done.")
+            self.agents.note(conversation, f"{name}'s event log is {how} now, so I did not clear it.")
             return
         archive = self.sweep()._archive(name, sel, self.clock(), label="-pre-clear")
         if archive.get("error") or not archive["complete"]:
@@ -959,8 +983,12 @@ class RoutineActions:
                          detail=detail)
             self.agents.note(conversation, f"Done: {detail}")
         else:
-            detail = (f"The clear was sent, but the log reads {verify.get('percent_used')}% full afterwards"
-                      if "error" not in verify else f"The clear was sent, but the check failed ({verify['error']})")
+            if "error" in verify:
+                detail = f"The clear was sent, but the check failed ({verify['error']})"
+            elif verify["percent_used"] is None and not verify["overflow"]:
+                detail = "The clear was sent, but the BMC did not say how full the log is afterwards"
+            else:
+                detail = f"The clear was sent, but the log reads {verify.get('percent_used')}% full afterwards"
             self._update(session_id, state="not_cleared", outcome="not_cleared", verify=verify, detail=detail + ".")
             self.agents.note(conversation, detail + ". It needs a person.", kind="error")
             self.agents.record_alert(f"ALERT: {name}'s event log did not clear after the approved clear: {detail}",
