@@ -69,6 +69,23 @@ def intervals(run, start, end):
     return result
 
 
+COHORTS = ("operator", "agent_assisted", "agent_unassisted")
+CONTEXT_FIELDS = ("scenario_key", "environment", "outcome_criterion", "boot_mode", "link")
+INTERVENTION_OUTCOMES = ("intervention", "operator_intervention", "takeover", "operator_takeover")
+
+
+def _extract_optional(entry, record, field):
+    in_entry = field in entry and entry[field] is not None
+    in_record = record is not None and field in record and record[field] is not None
+    if in_entry and in_record and entry[field] != record[field]:
+        raise EvaluationError(f"incomplete {field} disagrees with nested record")
+    if in_entry:
+        return entry[field]
+    if in_record:
+        return record[field]
+    return None
+
+
 def incomplete_run(entry):
     if not isinstance(entry, dict):
         raise EvaluationError("each incomplete run must be an object")
@@ -76,7 +93,41 @@ def incomplete_run(entry):
     if not isinstance(reasons, list) or not 1 <= len(reasons) <= 16 or any(
             not isinstance(item, str) or not 1 <= len(item) <= 256 for item in reasons):
         raise EvaluationError("an incomplete run needs 1 to 16 reasons")
-    return {"scenario_id": slug(entry.get("scenario_id"), "incomplete scenario_id"), "reasons": reasons}
+    record = entry.get("record")
+    if record is not None and not isinstance(record, dict):
+        raise EvaluationError("incomplete record must be an object")
+    result = {"scenario_id": slug(entry.get("scenario_id"), "incomplete scenario_id"), "reasons": reasons}
+    mode = _extract_optional(entry, record, "mode")
+    if mode is not None:
+        if mode not in ("hardware", "replay"):
+            raise EvaluationError("incomplete mode must be hardware or replay")
+        result["mode"] = mode
+    cohort = _extract_optional(entry, record, "cohort")
+    if cohort is not None:
+        if cohort not in COHORTS:
+            raise EvaluationError("incomplete cohort must be operator, agent_assisted or agent_unassisted")
+        result["cohort"] = cohort
+    outcome = _extract_optional(entry, record, "outcome")
+    if outcome is not None:
+        if not isinstance(outcome, str) or not 1 <= len(outcome) <= 64:
+            raise EvaluationError("incomplete outcome must be a short text")
+        result["outcome"] = outcome
+    intervention = _extract_optional(entry, record, "intervention")
+    if intervention is not None:
+        if not isinstance(intervention, bool):
+            raise EvaluationError("incomplete intervention must be a boolean")
+        result["intervention"] = intervention
+    evidence = _extract_optional(entry, record, "evidence")
+    if evidence is not None:
+        if not isinstance(evidence, list) or not 1 <= len(evidence) <= 32 or any(
+                not isinstance(item, str) or not 1 <= len(item) <= 256 for item in evidence):
+            raise EvaluationError("incomplete evidence must contain 1 to 32 nonempty references")
+        result["evidence"] = evidence
+    for field in CONTEXT_FIELDS:
+        value = _extract_optional(entry, record, field)
+        if value is not None:
+            result[field] = slug(value, f"incomplete {field}")
+    return result
 
 
 def score_run(run):
@@ -114,8 +165,11 @@ def score_run(run):
     verified = run.get("verified_resolution")
     if verified is not None and not isinstance(verified, bool):
         raise EvaluationError("verified_resolution must be a boolean")
+    intervention = run.get("intervention")
+    if intervention is not None and not isinstance(intervention, bool):
+        raise EvaluationError("intervention must be a boolean")
     metadata = {}
-    for field in ("scenario_key", "environment", "outcome_criterion", "boot_mode", "link"):
+    for field in CONTEXT_FIELDS:
         value = run.get(field)
         metadata[field] = slug(value, field) if value is not None else None
     result = {"scenario_id": scenario, "mode": mode, "time_to_recovery_s": int(elapsed),
@@ -125,6 +179,8 @@ def score_run(run):
               "operator_first_test_correct": operator_first in expected if operator_first is not None else None,
               "cohort": cohort, "verified_resolution": verified, **metadata,
               "evidence": evidence}
+    if intervention is not None:
+        result["intervention"] = intervention
     stages = intervals(run, start, end)
     if stages:
         result["intervals_s"] = stages
@@ -160,26 +216,62 @@ def choice_stats(rows, first_field, correct_field, catalog):
             "correct_rate": (sum(comparable) / len(comparable) if comparable else None)}
 
 
-def cohort_report(rows, catalog):
+def _is_intervention(row):
+    if row.get("intervention") is True:
+        return True
+    outcome = row.get("outcome")
+    return isinstance(outcome, str) and outcome.strip().lower().replace("-", "_") in INTERVENTION_OUTCOMES
+
+
+def cohort_report(rows, catalog, incomplete_rows=()):
     verified_true = sum(row["verified_resolution"] is True for row in rows)
     verified_false = sum(row["verified_resolution"] is False for row in rows)
     verified_known = verified_true + verified_false
+    attempt_count = len(rows) + len(incomplete_rows)
+    outcome_counts = {}
+    for row in rows:
+        label = row.get("outcome") or "completed"
+        outcome_counts[label] = outcome_counts.get(label, 0) + 1
+    for row in incomplete_rows:
+        label = row.get("outcome") or "incomplete"
+        outcome_counts[label] = outcome_counts.get(label, 0) + 1
+    intervention_count = sum(_is_intervention(row) for row in rows) + sum(
+        _is_intervention(row) for row in incomplete_rows)
     phases = {}
     for name, _, _ in STAGES:
         values = [row.get("intervals_s", {}).get(name) for row in rows]
         present = [value for value in values if value is not None]
         phases[name] = {"count": len(present), "missing_count": len(rows) - len(present),
                         "median_s": median(present), "unit": "seconds"}
+    evidence = {row["scenario_id"]: row["evidence"] for row in rows}
+    incomplete_summary = []
+    for row in incomplete_rows:
+        if "evidence" in row:
+            evidence[row["scenario_id"]] = row["evidence"]
+        item = {"scenario_id": row["scenario_id"], "reasons": row["reasons"]}
+        if "outcome" in row:
+            item["outcome"] = row["outcome"]
+        if "intervention" in row:
+            item["intervention"] = row["intervention"]
+        incomplete_summary.append(item)
     return {"run_count": len(rows),
+            "completed_count": len(rows),
+            "incomplete_count": len(incomplete_rows),
+            "attempt_count": attempt_count,
+            "completion_rate": (len(rows) / attempt_count if attempt_count else None),
+            "intervention_count": intervention_count,
+            "outcome_counts": dict(sorted(outcome_counts.items())),
+            "incomplete_runs": incomplete_summary,
             "operator_first_choice": choice_stats(rows, "operator_first_test", "operator_first_test_correct", catalog),
             "agent_first_choice": choice_stats(rows, "agent_first_test", "first_test_correct", catalog),
             "verified_resolution": {"verified_count": verified_true, "not_verified_count": verified_false,
                                     "missing_count": len(rows) - verified_known,
-                                    "rate_when_recorded": verified_true / verified_known if verified_known else None},
+                                    "rate_when_recorded": verified_true / verified_known if verified_known else None,
+                                    "rate_over_attempts": verified_true / attempt_count if attempt_count else None},
             "time_to_recovery": {"count": len(rows), "median_s": median(row["time_to_recovery_s"] for row in rows),
                                  "unit": "seconds"},
             "phases": phases,
-            "evidence": {row["scenario_id"]: row["evidence"] for row in rows}}
+            "evidence": evidence}
 
 
 def context_figures(rows, field):
@@ -223,7 +315,7 @@ def pair_comparison(operator, agent):
             "phases": phases, "operator_evidence": operator["evidence"], "agent_evidence": agent["evidence"]}
 
 
-def matched_comparisons(rows):
+def matched_comparisons(rows, incomplete=()):
     candidates = []
     excluded = []
     replay_excluded = 0
@@ -232,10 +324,20 @@ def matched_comparisons(rows):
             replay_excluded += 1
             continue
         key = comparison_key(row)
-        if row["cohort"] not in ("operator", "agent_assisted", "agent_unassisted") or key is None:
+        if row["cohort"] not in COHORTS or key is None:
             excluded.append({"scenario_id": row["scenario_id"], "reason": "missing_cohort_or_comparison_metadata"})
             continue
         candidates.append((key, row))
+    for row in incomplete:
+        if row.get("mode") == "replay":
+            replay_excluded += 1
+            continue
+        if row.get("mode") == "hardware":
+            entry = {"scenario_id": row["scenario_id"], "reason": "incomplete_run"}
+            for field in ("scenario_key", "environment", "outcome_criterion"):
+                if field in row:
+                    entry[field] = row[field]
+            excluded.append(entry)
     groups = {}
     for key, row in candidates:
         groups.setdefault(key, []).append(row)
@@ -269,15 +371,31 @@ def matched_comparisons(rows):
             "speedup_claim": "not_computed"}
 
 
-def wider_evaluation(rows, catalog):
+def wider_evaluation(rows, catalog, incomplete=()):
     hardware = [row for row in rows if row["mode"] == "hardware"]
-    cohorts = {"hardware": {}, "replay": {}}
+    completed_cohorts = {"hardware": {}, "replay": {}}
+    incomplete_cohorts = {"hardware": {}, "replay": {}}
+    unclassified_incomplete = []
     for row in rows:
-        cohorts[row["mode"]].setdefault(row["cohort"] or "unspecified", []).append(row)
+        completed_cohorts[row["mode"]].setdefault(row["cohort"] or "unspecified", []).append(row)
+    for row in incomplete:
+        mode = row.get("mode")
+        if mode in ("hardware", "replay"):
+            incomplete_cohorts[mode].setdefault(row.get("cohort") or "unspecified", []).append(row)
+        else:
+            unclassified_incomplete.append(row)
+    cohorts = {}
+    for mode in ("hardware", "replay"):
+        names = sorted(set(completed_cohorts[mode]) | set(incomplete_cohorts[mode]))
+        cohorts[mode] = {
+            name: cohort_report(completed_cohorts[mode].get(name, ()), catalog,
+                                incomplete_cohorts[mode].get(name, ()))
+            for name in names
+        }
     return {"boundary": "wider evaluation only; binding M8 acceptance remains the separate hardware review",
-            "cohorts": {mode: {name: cohort_report(items, catalog) for name, items in sorted(groups.items())}
-                        for mode, groups in cohorts.items()},
-            "matched_operator_agent_comparison": matched_comparisons(rows),
+            "cohorts": cohorts,
+            "unclassified_incomplete": unclassified_incomplete,
+            "matched_operator_agent_comparison": matched_comparisons(rows, incomplete),
             "boot_mode_figures": context_figures(hardware, "boot_mode"),
             "link_figures": context_figures(hardware, "link")}
 
@@ -353,7 +471,7 @@ def score(document):
     review["hardware_cases_awaiting_review"] = [row["scenario_id"] for row in hardware]
     review["human_review_count_pending"] = len(hardware)
     review["incomplete"] = unfinished
-    return {"runs": runs, "review": review, "wider_evaluation": wider_evaluation(runs, catalog), "summary": {
+    return {"runs": runs, "review": review, "wider_evaluation": wider_evaluation(runs, catalog, unfinished), "summary": {
         "hardware_median_time_to_recovery_s": median,
         "unrecognized_test_ids": None if catalog is None else sorted(used - set(catalog)),
         "run_count": len(runs), "hardware_run_count": len(hardware),

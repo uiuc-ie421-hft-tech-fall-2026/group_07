@@ -529,6 +529,7 @@
   - **Implement** — Extend `docs/ISCSI.md` with a disposable iBFT-aware guest recipe for an opt-in OS root. Record UEFI/legacy support, reconnect after initramfs and repeat-boot bytes. Keep installer and work LUNs distinct.
   - **Verify** — Using a lab VM and disposable export, verify one active session prevents delete, two successful boots retain a marker and losing the link cannot silently redirect writes. A loader-only stop is partial.
   - **Write up** — Root/data comparison and tested firmware mode.
+  - **Progress · 2027-01-01** — [Issue #255](https://github.com/ShadoHax/ie421fa26/issues/255) / PR #96 tightens the disposable iBFT recipe documentation: iPXE URI field grammar, explicit installer versus repeat-boot drive sequence, installer detachment, and `/` -> parent disk -> sysfs/iBFT/open-iscsi -> hub target/session correlation. Documentation accuracy improved only; the required lab-VM/disposable-export verification remains open, so this card stays unchecked.
   - [Specific instructions for DISK09](AGENT-TASKS-SPECIFIC-2026-12-19.md#disk09)
 
 <a id="usb"></a>
@@ -1008,6 +1009,7 @@
   - **Verify** — Test missing operator baseline, intervention, partial timing, zero completed cases and mixed replay. Show fractions and missing counts. Avoid claiming a speedup without a matched comparison.
   - **Write up** — Report with separate cohorts and raw evidence references.
   - **Offline result · 2026-12-20** — [Issue #243](https://github.com/ShadoHax/ie421fa26/issues/243) at `9ff8aa7` adds `wider_evaluation` to scorer output. Hardware and replay cohorts stay separate; operator/agent first-choice correctness, verified-resolution counts, missing counts, phase medians in seconds, evidence references, boot-mode and link figures are reported. Comparisons join only exactly one operator and one agent row sharing scenario key, environment and outcome criterion; missing baselines, duplicate matches and metadata gaps remain explicit. Zero pairs yield `unavailable_no_matched_pairs` and no speedup field. `make test-evaluation` passed 41 tests. No live evaluation evidence or M8 acceptance is claimed.
+  - **Repair result · 2027-01-01** — [Issue #243](https://github.com/ShadoHax/ie421fa26/issues/243) / PR #93 preserves validated metadata on incomplete records, exposes unclassified incomplete attempts separately, counts incomplete and intervention attempts in wider cohort denominators and outcome counts, and keeps incomplete attempts out of recovery-time or matched timing comparisons. `test_evaluation` passed offline; no live evaluation evidence or M8 acceptance is claimed.
   - [Specific instructions for EV06](AGENT-TASKS-SPECIFIC-2026-12-19.md#ev06)
 
 <a id="del"></a>
@@ -1246,18 +1248,20 @@
 
 <a id="adm04"></a>
 
-- [ ] **ADM04 · Model certificate replacement** · P2 · After [ADM01](#adm01), [PAR07](#par07)
+- [x] **ADM04 · Model certificate replacement** · P2 · After [ADM01](#adm01), [PAR07](#par07)
   - **Implement** — Separate certificate/key validation from activation. Use maintained libraries and in-memory test fixtures, check intended identity, expiration, operator recovery and post-restart readback. Exclude secret values from logs and model context.
   - **Verify** — Reject mismatched material, invalid validity, stale device and interrupted activation. Require explicit independent verification before recording success.
   - **Write up** — Rotation states and recovery owner.
+  - **Offline result · 2027-01-01** — [Issue #370](https://github.com/ShadoHax/ie421fa26/issues/370) / PR #90 adds `services/kvm-hub/cert_replacement.py`, `tests/test_cert_replacement.py` and `docs/ADM04-CERTIFICATE-REPLACEMENT.md`. The offline model validates pair, identity and validity window, separates reviewed activation intent and approval, treats interruption as unverified, and requires independent post-restart identity readback before success; serialized reports reject secret or raw key material. `make test-adm-plans` passed 62/62 across the ADM04/05/07-12 offline models. Offline fixtures only; no live BMC write, dispatch, reset, update or hardware verification is claimed.
   - [Specific instructions for ADM04](AGENT-TASKS-SPECIFIC-2026-12-19.md#adm04)
 
 <a id="adm05"></a>
 
-- [ ] **ADM05 · Model alert destination and PEF edits** · P2 · After [ADM01](#adm01), [PAR05](#par05)
+- [x] **ADM05 · Model alert destination and PEF edits** · P2 · After [ADM01](#adm01), [PAR05](#par05)
   - **Implement** — Build a preview for adding, changing or deleting one destination, followed by a separate filter/policy preview. Use the exact generation-specific enum model and keep actions that change power disabled.
   - **Verify** — Test dangling policy references, unknown flags, duplicate index, disabled destinations and rejected disruptive action. No external messages from fixtures.
   - **Write up** — Action matrix distinguishing hub delivery and BMC alert tests.
+  - **Offline result · 2027-01-01** — [Issue #371](https://github.com/ShadoHax/ie421fa26/issues/371) / PR #95 adds `alert_pef_plan.py` and `docs/ADM05-ALERT-PEF-PLAN.md`. Destination, filter and policy previews are separate, referenced or disabled destinations block removal/use, unknown flags and power-changing actions stay denied, approval is digest-bound, and fixture sender spies remain idle. `make test-adm-plans` passed 62/62 across the ADM04/05/07-12 offline models. Offline fixtures only; no live BMC write, dispatch, reset, update or hardware verification is claimed.
   - [Specific instructions for ADM05](AGENT-TASKS-SPECIFIC-2026-12-19.md#adm05)
 
 <a id="adm06"></a>
@@ -1270,50 +1274,56 @@
 
 <a id="adm07"></a>
 
-- [ ] **ADM07 · Keep sensitive service policy changes isolated** · P3 · After [ADM01](#adm01), [PAR08](#par08)
+- [x] **ADM07 · Keep sensitive service policy changes isolated** · P3 · After [ADM01](#adm01), [PAR08](#par08)
   - **Implement** — Prepare independent disabled plans for directory providers, access lists, ports, dynamic DNS, SNMP, KCS, SSDP and vendor authentication policy. One capability per claim. Preserve local recovery, existing authentication and transport protections. Unknown firmware remains unsupported.
   - **Verify** — Use only fictional policy fixtures. Reject weaker security, loss of final admin path, overlapping rules, unrecognized options and unsupported firmware.
   - **Write up** — Coverage/deferral decision and safe rollback boundary per setting.
+  - **Offline result · 2027-01-01** — [Issue #364](https://github.com/ShadoHax/ie421fa26/issues/364) / PR #88 adds `service_policy_plan.py` and `docs/ADM07-SERVICE-POLICY-PLAN.md`. Eight sensitive capabilities produce disabled one-capability plans only; secret fields, weaker transport/security, missing local recovery, overlapping rules, unknown firmware and loss of the final administration path are rejected. `make test-adm-plans` passed 62/62 across the ADM04/05/07-12 offline models. Offline fixtures only; no live BMC write, dispatch, reset, update or hardware verification is claimed.
   - [Specific instructions for ADM07](AGENT-TASKS-SPECIFIC-2026-12-19.md#adm07)
 
 <a id="adm08"></a>
 
-- [ ] **ADM08 · Review sensor threshold changes separately** · P2 · After [ADM01](#adm01), [PAR09](#par09)
+- [x] **ADM08 · Review sensor threshold changes separately** · P2 · After [ADM01](#adm01), [PAR09](#par09)
   - **Implement** — Add an advisory threshold comparison under `services/kvm-hub/`. Keep controller tuning and BMC protection distinct. Require sensor identity, units, reviewed vendor ranges and prior state. Never silently modify a threshold.
   - **Verify** — Simulate wrong units, absent range, thermal alarm, changed fan and out-of-bound values. Ensure recommendations cannot trigger device writes.
   - **Write up** — Advisory table and explicit human-only cases.
+  - **Offline result · 2027-01-01** — [Issue #365](https://github.com/ShadoHax/ie421fa26/issues/365) / PR #92 adds `threshold_review.py` and `docs/ADM08-THRESHOLD-REVIEW.md`. The comparison is advisory-only, requires identity/unit/range/prior-state evidence, suppresses advice for alarms, changed fans, incompatible units and missing or out-of-bound data, marks protective cases human-only, and permits no device write. `make test-adm-plans` passed 62/62 across the ADM04/05/07-12 offline models. Offline fixtures only; no live BMC write, dispatch, reset, update or hardware verification is claimed.
   - [Specific instructions for ADM08](AGENT-TASKS-SPECIFIC-2026-12-19.md#adm08)
 
 <a id="adm09"></a>
 
-- [ ] **ADM09 · Classify remaining media compatibility gaps** · P3 · After [ADM01](#adm01), [MED03](#med03)
+- [x] **ADM09 · Classify remaining media compatibility gaps** · P3 · After [ADM01](#adm01), [MED03](#med03)
   - **Implement** — Write a generation-specific design covering virtual floppy, USB image upload and client-streamed virtual storage. Compare to the existing network CD and NBD paths. Reject unverified transports. Keep Java runtime and browser credential exposure out of scope.
   - **Verify** — Model capabilities and conflicts with attached disks and concurrent viewers. Validate unsupported UI and no automatic fallback to a different disk.
   - **Write up** — Separate support or defer decisions and interoperability fixtures needed.
+  - **Offline result · 2027-01-01** — [Issue #367](https://github.com/ShadoHax/ie421fa26/issues/367) / PR #97 adds `media_compat_plan.py` and `docs/ADM09-MEDIA-COMPATIBILITY.md`. The generation/transport matrix keeps Java and browser-credential mechanisms out of scope, models mounted-media and viewer conflicts, rejects unverified transports, and never remaps a drive or falls back silently. `make test-adm-plans` passed 62/62 across the ADM04/05/07-12 offline models. Offline fixtures only; no live BMC write, dispatch, reset, update or hardware verification is claimed.
   - [Specific instructions for ADM09](AGENT-TASKS-SPECIFIC-2026-12-19.md#adm09)
 
 <a id="adm10"></a>
 
-- [ ] **ADM10 · Separate console reset from controller reset** · P2 · After [ADM01](#adm01), [PAR06](#par06)
+- [x] **ADM10 · Separate console reset from controller reset** · P2 · After [ADM01](#adm01), [PAR06](#par06)
   - **Implement** — Expose only a simulated maintenance plan in the gateway. Distinguish iKVM reset, existing BMC reset and host reset. Enumerate sessions/media affected and require explicit recovery availability. Never substitute a broader reset.
   - **Verify** — Mock busy console, active remote media, unsupported subsystem reset, unavailable observer, lost acknowledgement and recovery readback. Verify zero automatic fallback.
   - **Write up** — Scope and affected services per reset type.
+  - **Offline result · 2027-01-01** — [Issue #366](https://github.com/ShadoHax/ie421fa26/issues/366) / PR #89 adds `reset_scope_plan.py` and `docs/ADM10-RESET-SCOPE-PLAN.md`. Viewer, bridge, controller and host scopes stay distinct with affected sessions/media enumerated; unsupported viewer reset, unavailable observer or recovery blocks the simulated plan, and a lost acknowledgement stays unknown with zero escalation. `make test-adm-plans` passed 62/62 across the ADM04/05/07-12 offline models. Offline fixtures only; no live BMC write, dispatch, reset, update or hardware verification is claimed.
   - [Specific instructions for ADM10](AGENT-TASKS-SPECIFIC-2026-12-19.md#adm10)
 
 <a id="adm11"></a>
 
-- [ ] **ADM11 · Scope a troubleshooting bundle and configuration backup** · P2 · After [ADM01](#adm01), [PAR09](#par09)
+- [x] **ADM11 · Scope a troubleshooting bundle and configuration backup** · P2 · After [ADM01](#adm01), [PAR09](#par09)
   - **Implement** — Design separate redacted diagnostic export and private configuration backup. Capture schema/firmware version and check integrity without exposing credentials. Keep event logging enablement, backup, restore and factory defaults as separate actions.
   - **Verify** — Fixture-test partial archives, unsupported schema, mismatched board, missing sensitive-field policy and denied restore. Validate export without applying anything.
   - **Write up** — Export inventory, recovery prerequisites and restore exclusions.
+  - **Offline result · 2027-01-01** — [Issue #368](https://github.com/ShadoHax/ie421fa26/issues/368) / PR #91 adds `backup_bundle_plan.py` and `docs/ADM11-BACKUP-BUNDLE-PLAN.md`. Redacted diagnostics and private backup manifests stay separate; partial archives, digest/board/schema mismatches and unclassified private fields are rejected, and neither path applies anything or confers restore authority. `make test-adm-plans` passed 62/62 across the ADM04/05/07-12 offline models. Offline fixtures only; no live BMC write, dispatch, reset, update or hardware verification is claimed.
   - [Specific instructions for ADM11](AGENT-TASKS-SPECIFIC-2026-12-19.md#adm11)
 
 <a id="adm12"></a>
 
-- [ ] **ADM12 · Split disruptive maintenance into independent decisions** · P3 · After [ADM11](#adm11)
+- [x] **ADM12 · Split disruptive maintenance into independent decisions** · P3 · After [ADM11](#adm11)
   - **Implement** — Create one design brief per factory restore, SDR package, BMC firmware, licensed UEFI BIOS update and license activation. In each describe compatible board, provenance, authorized operator, preservation choices, downtime, recovery medium and vendor support. No live updater in this task.
   - **Verify** — Use metadata-only fixtures. Reject wrong board, unsupported license, unknown provenance, interrupted operation or missing recovery. Require an independent approval before any implementation work.
   - **Write up** — Five implement/defer decisions with one future issue boundary each.
+  - **Offline result · 2027-01-01** — [Issue #369](https://github.com/ShadoHax/ie421fa26/issues/369) / PR #94 adds `maintenance_decisions.py` and `docs/ADM12-DISRUPTIVE-MAINTENANCE.md`. Five independent deferred briefs validate metadata-only readiness; wrong board, unknown provenance, unsupported license, interrupted prior operation or missing recovery blocks review and never creates an executable update or reset action. `make test-adm-plans` passed 62/62 across the ADM04/05/07-12 offline models. Offline fixtures only; no live BMC write, dispatch, reset, update or hardware verification is claimed.
   - [Specific instructions for ADM12](AGENT-TASKS-SPECIFIC-2026-12-19.md#adm12)
 
 <a id="opt"></a>

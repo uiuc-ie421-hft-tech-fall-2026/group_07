@@ -148,6 +148,30 @@ class DelegationPolicyTest(unittest.TestCase):
         result = evaluate(task={"type": "read_sensors", "arguments": {"unexpected": True}})
         self.assertEqual(self.reason(result), "invalid_task_arguments")
 
+    def test_negative_usage_or_limits_cannot_bypass_budgets(self):
+        zero_limit = grant(limits={"tool_calls": 0, "model_turns": 4, "changes": 1, "elapsed_seconds": 120})
+        negative_usage = context(usage={"tool_calls": -50})
+        self.assertEqual(self.reason(evaluate(zero_limit, current_context=negative_usage)), "invalid_grant")
+        negative_limit = grant(limits={"tool_calls": -1, "model_turns": 4, "changes": 1, "elapsed_seconds": 120})
+        self.assertEqual(self.reason(evaluate(negative_limit, current_context=negative_usage)), "invalid_grant")
+
+    def test_boolean_context_and_grant_revisions_are_rejected(self):
+        self.assertEqual(self.reason(evaluate(grant(grant_revision=True), current_context=context(grant_revision=1))),
+                         "invalid_grant")
+        self.assertEqual(self.reason(evaluate(grant(grant_revision=1), current_context=context(grant_revision=True))),
+                         "policy_drift")
+        target_rev_one = grant(target={"uuid": "host-a", "revision": 1})
+        bool_target_ctx = context(target={"uuid": "host-a", "revision": True})
+        self.assertEqual(self.reason(evaluate(target_rev_one, current_context=bool_target_ctx)),
+                         "target_revision_changed")
+
+    def test_falsy_non_dict_pauses_and_usage_are_rejected(self):
+        for bad in ([], "", False, 0):
+            with self.subTest(field="pauses", bad=bad):
+                self.assertEqual(self.reason(evaluate(current_context=context(pauses=bad))), "invalid_request")
+            with self.subTest(field="usage", bad=bad):
+                self.assertEqual(self.reason(evaluate(current_context=context(usage=bad))), "invalid_grant")
+
 
 if __name__ == "__main__":
     unittest.main()

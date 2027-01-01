@@ -32,25 +32,37 @@ faults before reporting acceptance. JSON alone does not establish live verificat
 Completed run records may carry optional lowercase identifiers for the wider original
 evaluation: `cohort` (`operator`, `agent_assisted` or `agent_unassisted`),
 `scenario_key`, `environment`, `outcome_criterion`, `boot_mode` and `link`.
-`operator_first_test` records the human first choice, and `verified_resolution` is a
-boolean separate from the existence of a recovery timestamp. These fields are claims
+`operator_first_test` records the human first choice, `verified_resolution` is a
+boolean separate from the existence of a recovery timestamp, and `intervention` is
+an optional boolean recording whether an operator had to intervene. Incomplete
+entries may carry the same validated optional metadata (`mode`, `cohort`, `outcome`,
+`intervention`, `evidence`, and context identifiers) either at top level or inside a
+nested `record` object (as written by `fault_run.py`). These fields are claims
 to check against retained evidence; the scorer does not authenticate the reviewer.
 
 `wider_evaluation` keeps this wider report outside the binding M8 review. Explicit
 `operator` cohort baselines also stay outside the M8 agent-trial counts and hardware
 review rows, while remaining visible in the wider cohort and matched-comparison
 report. Cohort tables are split into `hardware` and `replay` so synthetic rows never
-pool with real runs. They count operator and agent first-choice correctness only
-when the recorded choice and every expected test are recognized by the current agent
-catalog; verified/not-verified and missing resolution marks, total and per-phase
-time-to-recovery medians in seconds, missing phase counts, and raw evidence references
-remain independent of that catalog check. Boot-mode and link figures include only
+pool with real runs. Each cohort reports `completed_count` (also `run_count`),
+`incomplete_count`, `attempt_count` (`completed_count + incomplete_count`),
+`completion_rate`, `intervention_count`, `outcome_counts`, `incomplete_runs`, and
+`verified_resolution.rate_over_attempts`, so incomplete and intervention attempts
+remain visible in assisted and unassisted denominators rather than being dropped.
+Incomplete entries that omit `mode` are reported under `unclassified_incomplete`
+instead of being pooled into `hardware` or `replay`. Cohort tables count operator
+and agent first-choice correctness only when the recorded choice and every expected
+test are recognized by the current agent catalog; verified/not-verified and missing
+resolution marks, total and per-phase time-to-recovery medians in seconds (over
+completed runs only), missing phase counts, and raw evidence references remain
+independent of that catalog check. Boot-mode and link figures include only
 completed hardware rows that carry those labels.
 
 A timing comparison is attempted only when exactly one operator row and exactly one
 agent row share the same `scenario_key`, `environment` and `outcome_criterion` in
 completed hardware records. Replay rows are excluded, incomplete attempts never
-acquire a zero recovery time, and missing baselines, missing agent rows, missing
+acquire a zero recovery time (incomplete hardware rows appear in `excluded_records`
+with reason `incomplete_run`), and missing baselines, missing agent rows, missing
 metadata or duplicate matches stay visible in `excluded_records`. Each matched pair
 reports total and common-phase `agent_minus_operator` seconds. When no pair exists
 the status is `unavailable_no_matched_pairs`; the report deliberately has no speedup
