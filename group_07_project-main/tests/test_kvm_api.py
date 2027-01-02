@@ -317,7 +317,7 @@ class KvmApiTest(unittest.TestCase):
         ws = WebSocket(self.server.port, "/ws/client")
         self.addCleanup(ws.close)
         self.assertEqual(ws.receive(), {"cmd": "list"})
-        drives = [{"path": "/dev/mock", "size": 8192, "name": "Fixture disk"}]
+        drives = [{"path": "/dev/mock", "label": "Fixture disk"}]
         ws.send({"type": "drives", "data": drives})
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
@@ -425,6 +425,44 @@ class KvmApiTest(unittest.TestCase):
         ws.send({"type": "drives", "data": []})
         state = self.drives_until(lambda s: not s["pending"])
         self.assertEqual((state["connected"], state["pending"], state["drives"]), (True, False, []))
+
+    def test_malformed_drive_lists_do_not_replace_the_last_good_list(self):
+        ws = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(ws.close)
+        self.assertEqual(ws.receive(), {"cmd": "list"})
+        good = [{"path": "/dev/sdb", "label": "Client disk"}]
+        ws.send({"type": "drives", "data": good})
+        self.assertEqual(self.drives_until(lambda s: s["drives"] == good)["drives"], good)
+
+        invalid_lists = [
+            {"path": "/dev/sdc", "label": "not an array"},
+            [["/dev/sdc"]],
+            ["/dev/sdc"],
+            [{"path": 5, "label": "numeric path"}],
+            [{"label": "no path"}],
+            [{"path": "", "label": "empty path"}],
+            [{"path": "/dev/sdc", "label": {"nested": "object"}}],
+            [{"path": "/dev/sdc", "label": "x" * 257}],
+            [{"path": "/dev/sdc", **{"k" * 33: "long field name"}}],
+            [{"path": "/dev/sdc", **{f"f{n}": "x" for n in range(8)}}],  # 9 fields in all
+            [{"path": "/dev/sdc", "label": "too many"}] * 65,
+        ]
+        log = self.server.root / "kvm-web.log"
+
+        def rejections():
+            return log.read_text(errors="replace").count("ignoring malformed drive list") if log.exists() else 0
+
+        before = rejections()
+        for invalid in invalid_lists:
+            ws.send({"type": "drives", "data": invalid})
+        ws.send({"type": "drives"})  # no data member at all
+        expected = before + len(invalid_lists) + 1
+        deadline = time.monotonic() + 5
+        while rejections() < expected and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(rejections(), expected)
+        _, state = self.json_request("/api/drives")
+        self.assertEqual(state["drives"], good)
 
     def test_mount_picked_from_previous_client_list_is_refused(self):
         a_drives = [{"path": "/dev/sdb", "label": "Client A disk"}]
@@ -1104,14 +1142,20 @@ class GadgetMediaSwitchTest(unittest.TestCase):
         self.assertTrue(self.key_reaches_keyboard())
 
 
+def nbd_handshake(size, preamble=b"NBDMAGIC", magic=0x00420281861253):
+    """The disk client's 152-byte greeting: NBDMAGIC, the old-style magic, size, flags, padding."""
+    return preamble + struct.pack("!Q", magic) + struct.pack("!Q", size) + struct.pack("!I", 1) + bytes(124)
+
+
 class FakeNbdServer:
     """Stands in for the disk client's NBD server.
 
     The server dials the fixed NBD port; the test binary sends that connection
     to KVM_TEST_NBD_PORT, this server's own free port, so parallel runs do not
-    share it. It sends the 152-byte old-style handshake and holds each
-    connection open until closed, which is when the server's NBD_DO_IT
-    stand-in returns.
+    share it. It sends the disk client's fixed hybrid 152-byte greeting — the
+    ASCII NBDMAGIC preamble, then the old-style magic, size, flags and padding —
+    and holds each connection open until closed, which is when the server's
+    NBD_DO_IT stand-in returns.
     """
 
     def __init__(self, dual_stack=False):
@@ -1134,18 +1178,17 @@ class FakeNbdServer:
         # Called when the server cuts a connection (NBD_DISCONNECT shuts its socket).
         self.on_disconnect = None
         self.running = True
+        self.handshake = nbd_handshake(512)
         self.thread = threading.Thread(target=self.serve, daemon=True)
         self.thread.start()
 
     def serve(self):
-        handshake = b"NBDMAGIC" + bytes.fromhex("00420281861253") + b"\x00" + struct.pack("!Q", 512)
-        handshake += bytes(152 - len(handshake))
         while self.running:
             try:
                 connection, _ = self.listener.accept()
             except (socket.timeout, OSError):
                 continue
-            connection.sendall(handshake)
+            connection.sendall(self.handshake)
             self.dialled.append(connection.getsockname())
             self.callers.append(connection.getpeername())
             self.connections.append(connection)
@@ -1353,6 +1396,33 @@ class RevokedDriveTest(NetworkDriveFixture):
 class NetworkDriveSessionTest(NetworkDriveFixture):
     """One network drive at a time on /dev/nbd0, with a stand-in device and NBD server."""
 
+    def test_nbd_handshake_magic_and_size_are_verified(self):
+        cases = [
+            ("bad preamble", nbd_handshake(512, preamble=b"NOTMAGIC")),
+            ("bad old-style magic", nbd_handshake(512, magic=0x00420281861254)),
+            ("zero size", nbd_handshake(0)),
+            ("absurd size", nbd_handshake((1 << 54) + 512)),
+        ]
+        disconnects = []
+        self.nbd.on_disconnect = lambda: disconnects.append(True)
+
+        def serve_command():
+            while True:
+                message = self.command()
+                if message.get("cmd") == "serve":
+                    return message
+
+        for name, handshake in cases:
+            with self.subTest(name):
+                disconnects.clear()
+                self.nbd.handshake = handshake
+                self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"}),
+                                 (200, {"status": "init"}))
+                self.assertEqual(serve_command(), {"cmd": "serve", "path": "/dev/sdb"})
+                self.client.send({"type": "ready"})
+                self.wait_for(lambda: disconnects, timeout=3)
+                self.assertFalse(self.mounted())
+
     def test_mount_needs_a_path_string(self):
         for body in ({}, {"path": 5}, {"path": None}, {"path": ""}, {"path": ["/dev/sdb"]}):
             with self.subTest(body=body):
@@ -1391,12 +1461,8 @@ class NetworkDriveSessionTest(NetworkDriveFixture):
         self.assertEqual(self.json_request("/api/unmount", "POST"), (200, {"status": "ok"}))
         self.assertEqual(self.command(), {"cmd": "stop"})
 
-        # A list that is not a list of drives offers nothing.
-        for drives in ([], {"path": "/dev/sdb"}, [["/dev/sdb"]], ["/dev/sdb"], [{"path": 5}, {"label": "/dev/sdb"}],
-                       "/dev/sdb"):
-            with self.subTest(drives=drives):
-                self.list_drives(drives)
-                self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"}), unlisted)
+        # Malformed replacement lists are ignored rather than cached; the
+        # last-good-list regression lives in KvmApiTest.
 
     def test_a_client_that_has_not_listed_its_drives_serves_nothing(self):
         successor = WebSocket(self.server.port, "/ws/client")
@@ -1700,8 +1766,7 @@ class UnreachableDiskClientTest(NetworkDriveFixture):
                 break
         else:
             self.fail("the server never connected")
-        handshake = b"NBDMAGIC" + bytes.fromhex("00420281861253") + b"\x00" + struct.pack("!Q", 512)
-        connection.sendall(handshake + bytes(152 - len(handshake)))
+        connection.sendall(nbd_handshake(512))
         self.wait_for(self.mounted)
 
 
