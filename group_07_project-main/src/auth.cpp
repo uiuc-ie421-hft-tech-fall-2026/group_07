@@ -219,7 +219,14 @@ std::string env_or(const char *key, const char *fallback) {
 
 std::string random_token_hex(size_t nbytes) {
   std::vector<uint8_t> buf(nbytes);
-  mg_random(buf.data(), buf.size());
+  if (!mg_random(buf.data(), buf.size())) {
+    // Tokens are the whole authentication boundary: minting them from mongoose's
+    // weak fallback PRNG must never happen, even in a degraded process. A
+    // /dev/urandom failure means file descriptors are exhausted or worse, in
+    // which case the server cannot serve anyway — refuse to run instead.
+    fprintf(stderr, "strong randomness unavailable; refusing to mint tokens\n");
+    _exit(1);
+  }
   static const char *hex = "0123456789abcdef";
   std::string out;
   out.resize(nbytes * 2);

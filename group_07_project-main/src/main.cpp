@@ -204,6 +204,37 @@ static std::string json_string(const std::string &value) {
     return result;
 }
 
+// The host part of an authority or Origin URL, lowercased, without port or brackets.
+static std::string host_only(const std::string &value) {
+    std::string host = value;
+    size_t scheme = host.find("://");
+    if (scheme != std::string::npos) host = host.substr(scheme + 3);
+    size_t slash = host.find('/');
+    if (slash != std::string::npos) host = host.substr(0, slash);
+    if (!host.empty() && host.front() == '[') {
+        size_t close = host.find(']');
+        host = close != std::string::npos ? host.substr(1, close - 1) : host.substr(1);
+    } else {
+        size_t colon = host.rfind(':');
+        if (colon != std::string::npos) host = host.substr(0, colon);
+    }
+    for (char &ch : host) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+    return host;
+}
+
+// Cross-site WebSocket hijacking rides the browser's cookies. SameSite=Strict is the
+// primary defense; in depth, a browser upgrade whose Origin names another site than
+// the one it connected to is never legitimate here. Non-browser clients carry no
+// Origin and are unaffected — explicit actors need no CSRF protection.
+static bool ws_origin_matches_host(struct mg_http_message *hm) {
+    struct mg_str *origin = mg_http_get_header(hm, "Origin");
+    if (origin == NULL || origin->len == 0) return true;
+    struct mg_str *host = mg_http_get_header(hm, "X-Forwarded-Host");
+    if (host == NULL) host = mg_http_get_header(hm, "Host");
+    if (host == NULL) return true;
+    return host_only(std::string(origin->buf, origin->len)) == host_only(std::string(host->buf, host->len));
+}
+
 static void reply_json_error(struct mg_connection *c, int status, const char *err,
                              const char *msg) {
     mg_http_reply(c, status, "Content-Type: application/json\r\n",
@@ -1502,6 +1533,10 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         struct mg_http_serve_opts opts = {.root_dir = s_root_dir};
 
         if (mg_match(hm->uri, mg_str("/control"), NULL)) {
+            if (!ws_origin_matches_host(hm)) {
+                mg_http_reply(c, 403, "Content-Type: application/json\r\n", "{\"status\":\"error\",\"error\":\"cross-origin request refused\"}\n");
+                return;
+            }
             mg_ws_upgrade(c, hm, NULL);
             if (c->is_websocket) s_control_sockets[c->id] = auth_session_token(hm);
         }
