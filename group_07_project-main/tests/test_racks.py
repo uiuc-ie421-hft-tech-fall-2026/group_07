@@ -112,8 +112,8 @@ class ValidateTest(unittest.TestCase):
         self.assertIn("used twice", self.problems(layout(rack(id="a"), rack("B", id="a")))[0])
 
     def test_versions_parse_from_headers_and_json(self):
-        for value, expected in (('"racks-3"', 3), ('W/"racks-3"', 3), ("7", 7), (4, 4), (None, None),
-                                ("abc", None), (True, None)):
+        for value, expected in (('"racks-3"', 3), ('W/"racks-3"', 3), ("7", 7), (4, 4), (0, 0), (None, None),
+                                ("abc", None), (True, None), (-1, None), (-1.0, None), ("-1", None)):
             self.assertEqual(racks.parse_version(value), expected, value)
 
     def test_grid_and_rack_positions_validate_and_round_trip(self):
@@ -261,6 +261,40 @@ class StoreTest(unittest.TestCase):
         self.assertIn("unreadable", view["load_error"])
         self.store.save(layout(rack()), 0, KNOWN, "alice")
         self.assertNotIn("load_error", self.store.view(KNOWN, True))
+
+    def write_record(self, record):
+        (self.dir / "racks.json").write_text(json.dumps(record))
+
+    def assert_corrupt_record_falls_back(self, record):
+        self.write_record(record)
+        view = self.store.view(KNOWN, True)
+        self.assertEqual((view["version"], view["racks"]), (0, []))
+        self.assertIn("load_error", view)
+
+    def test_a_corrupt_file_is_reported_and_replaced_by_the_next_save(self):
+        for version in (None, "3", True, -1, -1.0, 1.5):
+            with self.subTest(version=version):
+                self.assert_corrupt_record_falls_back({"version": version, "racks": []})
+        for entry in (None, "rack", [], 4):
+            with self.subTest(rack_entry=entry):
+                self.assert_corrupt_record_falls_back({"version": 4, "racks": [entry]})
+        for items in ("bad", 123, None, {}, True):
+            with self.subTest(items=items):
+                broken = {"id": "rack-1", "name": "Rack A", "height": 42, "items": items}
+                self.assert_corrupt_record_falls_back({"version": 4, "racks": [broken]})
+
+        # The fallback is version 0, so the next save replaces the corrupt file instead of
+        # crashing while trying to increment whatever value corruption left behind.
+        self.write_record({"version": "3", "racks": []})
+        record, _ = self.store.save(layout(rack()), 0, KNOWN, "alice")
+        self.assertEqual(record["version"], 1)
+        self.assertNotIn("load_error", self.store.view(KNOWN, True))
+
+    def test_a_record_without_a_version_or_items_still_loads(self):
+        self.write_record({"racks": [{"id": "rack-1", "name": "Rack A", "height": 42}]})
+        view = self.store.view(KNOWN, True)
+        self.assertEqual((view["version"], len(view["racks"])), (0, 1))
+        self.assertNotIn("load_error", view)
 
 
 class RackApiTest(GatewayCase):

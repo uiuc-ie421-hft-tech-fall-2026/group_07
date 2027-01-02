@@ -254,7 +254,7 @@ def parse_version(value):
         return None
     number = _int(value)
     if number is not None:
-        return number
+        return number if number >= 0 else None
     match = re.fullmatch(r'\s*(?:W/)?"?(?:racks-)?(\d{1,12})"?\s*', str(value))
     return int(match.group(1)) if match else None
 
@@ -277,7 +277,18 @@ class RackStore:
         if not isinstance(record, dict) or not isinstance(record.get("racks"), list):
             return {"version": 0, "racks": [], "updated": None, "updated_by": None,
                     "load_error": f"{FILE_NAME} has no racks list; saving replaces it"}
-        record.setdefault("version", 0)
+        version = _int(record.get("version", 0))
+        valid = (version is not None and version >= 0
+                 and all(isinstance(rack, dict) and
+                         ("items" not in rack or isinstance(rack["items"], list))
+                         for rack in record["racks"]))
+        if not valid:
+            # view() and save() rely on these container types and on a monotonic integer
+            # version; serving a partial record can crash them or let corruption choose
+            # the next version. The file stays in place until the next save replaces it.
+            return {"version": 0, "racks": [], "updated": None, "updated_by": None,
+                    "load_error": f"{FILE_NAME} is corrupt; saving replaces it"}
+        record["version"] = version
         return record
 
     def view(self, known, can_edit):
