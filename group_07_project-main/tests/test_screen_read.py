@@ -852,7 +852,8 @@ class HubScreenTest(gateway.GatewayCase):
             return agents._gate({"name": "change_hub_settings", "arguments": {"changes": changes}, "truncated": False},
                                values, conversation)
 
-        self.assertEqual(gate({"SCREEN_MAX_PER_HOUR": "10", "SCREEN_MODEL": "claude-haiku-5"}), "run")
+        # Every settings change asks now — the cost bounds are still the model's own operating shape.
+        self.assertEqual(gate({"SCREEN_MAX_PER_HOUR": "10", "SCREEN_MODEL": "claude-haiku-5"}), "ask")
         self.assertEqual(gate({"SCREEN_PROVIDER": "openai"}), "ask")
         self.assertEqual(gate({"screen_key": "k00000000"}), "ask")
         settings = agents._hub_tool("hub_settings", {}, "hosted-agent")
