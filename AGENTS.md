@@ -129,13 +129,17 @@ a few lines means the hook was bypassed — do not push it.
 cd <worktree-root>   # the dir with group_07_project-main/ in it — REQUIRED
 export MSYS_NO_PATHCONV=1
 export GIT_DIR=$(cygpath -m "$(git rev-parse --git-dir)") GIT_WORK_TREE=$(pwd -W)
-export CPATH=/root/.cache/kvm-dev/argon/root/usr/include \
-       LIBRARY_PATH=/root/.cache/kvm-dev/argon/root/usr/lib/x86_64-linux-gnu \
-       LD_LIBRARY_PATH=/root/.cache/kvm-dev/argon/root/usr/lib/x86_64-linux-gnu
-export WSLENV="GIT_DIR/p:GIT_WORK_TREE/p:GIT_INDEX_FILE/p:CPATH:LIBRARY_PATH:LD_LIBRARY_PATH"
-export MSYS2_ENV_CONV_EXCL="CPATH;LIBRARY_PATH;LD_LIBRARY_PATH"
+export WSLENV="GIT_DIR/p:GIT_WORK_TREE/p:GIT_INDEX_FILE/p"
 git commit --author="Beyond <alshjei@gmail.com>" -F ./.git-msg.txt   # relative or cygpath -m path, never bare /tmp/...
 ```
+
+The argon2 development package (`libargon2-dev` in the WSL distro) provides the headers and
+library the C++ build needs; no extra include paths are required. An older version of this dance
+exported `CPATH`/`LIBRARY_PATH`/`LD_LIBRARY_PATH` pointing at `/root/.cache/kvm-dev/argon` —
+do not do that. gcc tolerates a nonexistent `CPATH` entry but fails hard on an inaccessible one
+(`cc1plus: error: ...: Permission denied`), and `/root` is not traversable by the unprivileged
+WSL user, so those exports break every compile. If a machine genuinely needs a nonstandard
+argon2 location, point the variables there; otherwise leave them unset.
 
 **CRITICAL — test isolation rule, learned the hard way:** the hook exports
 `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE` into the test environment. Any test that shells out
