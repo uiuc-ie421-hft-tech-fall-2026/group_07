@@ -51,7 +51,23 @@ test("view helpers format temperatures, boxes, tones and the summary", () => {
     "2026-12-15T12:00:02Z · max 91.2 °C · over threshold: cpu1");
 });
 
-function start({ statusReply, role = "operator" }) {
+const reply = (status, body) => ({ ok: status === 200, status, json: async () => body });
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
+async function flush() {
+  for (let index = 0; index < 4; index += 1) await settle();
+}
+
+function start({ statusReply, role = "operator", fetchImpl }) {
   const nodes = Object.fromEntries(IDS.map((id) => [id, element(id === "thermal-camera-snapshots" ? "ul" : "div")]));
   nodes["thermal-camera-hottest"].hidden = true;
   const tab = element("button");
@@ -69,7 +85,8 @@ function start({ statusReply, role = "operator" }) {
     encodeURIComponent,
     fetch: async (url, options) => {
       requests.push([url, (options && options.method) || "GET", options && options.body]);
-      const reply = (status, body) => ({ ok: status === 200, status, json: async () => body });
+      const custom = fetchImpl ? await fetchImpl(url, options) : undefined;
+      if (custom !== undefined) return custom;
       if (url === "/api/thermal-camera/status") return statusReply;
       if (url === "/api/auth/me") return reply(200, { user: "u", role });
       if (url === "/api/thermal-camera/reading") return reply(200, READING);
@@ -148,4 +165,128 @@ test("a viewer sees the preview but cannot save a snapshot", async () => {
   assert.match(nodes["thermal-camera-snapshot-status"].textContent, /operator or admin/);
   await nodes["thermal-camera-snapshot"].listeners.click();
   assert.ok(!requests.some(([url]) => url === "/api/thermal-camera/snapshot"));
+});
+
+function assertMeasurementsCleared(nodes) {
+  assert.equal(nodes["thermal-camera-meta"].textContent, "Waiting for a frame");
+  assert.equal(nodes["thermal-camera-scale-min"].textContent, "–");
+  assert.equal(nodes["thermal-camera-scale-max"].textContent, "–");
+  assert.equal(nodes["thermal-camera-boxes"].children.length, 0);
+  assert.equal(nodes["thermal-camera-hottest"].hidden, true);
+  assert.equal(nodes["thermal-camera-regions"].children.length, 0);
+}
+
+test("a poll finishing after the operator leaves the tab is dropped", async () => {
+  const pending = deferred();
+  const { nodes, document, requests } = start({ statusReply: configured,
+    fetchImpl: (url) => url === "/api/thermal-camera/reading" ? pending.promise : undefined });
+  await document.ready();
+  await flush();
+
+  document.dispatchEvent({ type: "console:tab", detail: "thermal-camera" });
+  await flush();
+  assert.ok(requests.some(([url]) => url === "/api/thermal-camera/reading"));
+  document.dispatchEvent({ type: "console:tab", detail: "servers" });
+  pending.resolve(reply(200, READING));
+  await flush();
+
+  assert.equal(nodes["thermal-camera-summary"].textContent, "");
+  assert.equal(nodes["thermal-camera-image"].src, undefined);
+  assert.equal(nodes["thermal-camera-boxes"].children.length, 0);
+});
+
+test("an older overlapping reading cannot overwrite a newer one", async () => {
+  const first = deferred();
+  const newer = { ...READING, max_c: 80.1, scale: { min_c: 20, max_c: 80.1 },
+    hottest: { ...READING.hottest, c: 80.1 }, regions: [], alerts: [] };
+  let readingCalls = 0;
+  const { nodes, document } = start({ statusReply: configured, fetchImpl: (url) => {
+    if (url !== "/api/thermal-camera/reading") return undefined;
+    readingCalls += 1;
+    return readingCalls === 1 ? first.promise : reply(200, newer);
+  } });
+  await document.ready();
+  await flush();
+
+  document.dispatchEvent({ type: "console:tab", detail: "thermal-camera" });
+  await flush();
+  document.dispatchEvent({ type: "console:tab", detail: "thermal-camera" });
+  await flush();
+  assert.equal(readingCalls, 2);
+  assert.equal(nodes["thermal-camera-scale-max"].textContent, "80.1 °C");
+
+  first.resolve(reply(200, READING));
+  await flush();
+  assert.equal(nodes["thermal-camera-scale-max"].textContent, "80.1 °C");
+  assert.equal(nodes["thermal-camera-boxes"].children.length, 0);
+});
+
+test("a slow snapshot list cannot overwrite the list refreshed after saving", async () => {
+  const initialList = deferred();
+  const oldItem = { id: "old-list-item", saved_at: "2026-12-15T11:59:00Z", max_c: 70, alerts: [] };
+  const newItem = { id: "new-list-item", saved_at: "2026-12-15T12:00:03Z", max_c: 80.1, alerts: [] };
+  let listCalls = 0;
+  const { nodes, document } = start({ statusReply: configured, fetchImpl: (url) => {
+    if (url === "/api/thermal-camera/snapshots") {
+      listCalls += 1;
+      return listCalls === 1 ? initialList.promise : reply(200, { snapshots: [newItem] });
+    }
+    if (url === "/api/thermal-camera/snapshot") return reply(200, { status: "ok", id: newItem.id, max_c: newItem.max_c, alerts: [] });
+    return undefined;
+  } });
+  await document.ready();
+  await flush();
+
+  document.dispatchEvent({ type: "console:tab", detail: "thermal-camera" });
+  await flush();
+  assert.equal(listCalls, 1);
+  await nodes["thermal-camera-snapshot"].listeners.click();
+  assert.equal(nodes["thermal-camera-snapshots"].children[0].children[0].href,
+    "/api/thermal-camera/snapshots/new-list-item.png");
+
+  initialList.resolve(reply(200, { snapshots: [oldItem] }));
+  await flush();
+  assert.equal(nodes["thermal-camera-snapshots"].children[0].children[0].href,
+    "/api/thermal-camera/snapshots/new-list-item.png");
+});
+
+test("a network failure clears measurements from the previous frame", async () => {
+  let readingCalls = 0;
+  const { nodes, document } = start({ statusReply: configured, fetchImpl: (url) => {
+    if (url !== "/api/thermal-camera/reading") return undefined;
+    readingCalls += 1;
+    if (readingCalls > 1) throw new Error("hub lost camera");
+    return undefined;
+  } });
+  await document.ready();
+  await flush();
+
+  document.dispatchEvent({ type: "console:tab", detail: "thermal-camera" });
+  await flush();
+  assert.equal(nodes["thermal-camera-scale-max"].textContent, "91.2 °C");
+  document.dispatchEvent({ type: "console:tab", detail: "thermal-camera" });
+  await flush();
+
+  assert.match(nodes["thermal-camera-summary"].textContent, /Thermal camera unavailable: hub lost camera/);
+  assertMeasurementsCleared(nodes);
+});
+
+test("an unsuccessful reading response clears measurements from the previous frame", async () => {
+  let readingCalls = 0;
+  const { nodes, document } = start({ statusReply: configured, fetchImpl: (url) => {
+    if (url !== "/api/thermal-camera/reading") return undefined;
+    readingCalls += 1;
+    return readingCalls > 1 ? reply(500, { error: "camera_read_failed" }) : undefined;
+  } });
+  await document.ready();
+  await flush();
+
+  document.dispatchEvent({ type: "console:tab", detail: "thermal-camera" });
+  await flush();
+  assert.equal(nodes["thermal-camera-scale-max"].textContent, "91.2 °C");
+  document.dispatchEvent({ type: "console:tab", detail: "thermal-camera" });
+  await flush();
+
+  assert.equal(nodes["thermal-camera-summary"].textContent, "No frame from the camera yet.");
+  assertMeasurementsCleared(nodes);
 });

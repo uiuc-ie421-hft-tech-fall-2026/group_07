@@ -74,6 +74,8 @@
   let active = false;
   let timer = null;
   let busy = false;
+  let refreshGeneration = 0;
+  let snapshotsGeneration = 0;
 
   async function getJson(path, options) {
     const response = await root.fetch(path, Object.assign({ credentials: "same-origin" }, options || {}));
@@ -92,7 +94,18 @@
     $("thermal-camera-summary").textContent = view.summary(reading);
     $("thermal-camera-meta").textContent = !reading ? "Waiting for a frame" :
       reading.stale ? "Stale" : "Updated " + (reading.observed_at || "").replace("T", " ").replace("Z", " UTC");
-    if (!reading) return;
+    if (!reading) {
+      // Blank measurements are safer than leaving the last frame's precise-looking
+      // scale and overlays on screen after the reading behind them is gone.
+      $("thermal-camera-scale-min").textContent = view.formatC(null);
+      $("thermal-camera-scale-max").textContent = view.formatC(null);
+      $("thermal-camera-boxes").replaceChildren();
+      const marker = $("thermal-camera-hottest");
+      marker.hidden = true;
+      marker.title = "";
+      $("thermal-camera-regions").replaceChildren();
+      return;
+    }
     const scale = reading.scale || { min_c: reading.min_c, max_c: reading.max_c };
     $("thermal-camera-scale-min").textContent = view.formatC(scale.min_c);
     $("thermal-camera-scale-max").textContent = view.formatC(scale.max_c);
@@ -120,18 +133,27 @@
   }
 
   async function refresh() {
-    if (!status) return;
+    if (!status || !active) return;
+    // Only the newest poll may render, and never after the operator leaves the tab:
+    // a slow reply must not reopen the image or overwrite a fresher reading.
+    const generation = ++refreshGeneration;
     try {
       const result = await getJson("/api/thermal-camera/reading");
+      if (!active || generation !== refreshGeneration) return;
       render(result.ok ? result.data : null);
       if (result.ok) $("thermal-camera-image").src = "/api/thermal-camera/frame.png?t=" + Date.now();
     } catch (error) {
+      if (!active || generation !== refreshGeneration) return;
+      render(null);
       $("thermal-camera-summary").textContent = "Thermal camera unavailable: " + error.message;
     }
   }
 
   async function loadSnapshots() {
+    // Snapshot saves start a newer list load; an older slow reply must not erase it.
+    const generation = ++snapshotsGeneration;
     const result = await getJson("/api/thermal-camera/snapshots").catch(() => null);
+    if (generation !== snapshotsGeneration) return;
     const list = $("thermal-camera-snapshots");
     if (!result || !result.ok) return;
     list.replaceChildren(...(result.data.snapshots || []).slice(0, 10).map((item) => {
