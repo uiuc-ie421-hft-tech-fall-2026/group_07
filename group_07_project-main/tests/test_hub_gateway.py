@@ -2797,6 +2797,24 @@ class HostedAgentTest(GatewayCase):
                    {"role": "assistant", "content": "ok"}, {"role": "user", "content": "second"}]
         self.assertEqual(hosted.compact_history(history)[0]["content"], hosted.HISTORY_DROPPED + "second")
 
+    def test_tool_event_images_carry_only_bitmap_data_uris(self):
+        # A screenshot the chat log shows is attacker-influenced content: only plain bitmap types
+        # become data: URIs, anything else a tool claims (svg, html, ...) is dropped.
+        self.configure()
+        picture = base64.b64encode(b"\xff\xd8pic").decode()
+        images = [{"type": "image", "mimeType": mime, "data": picture}
+                  for mime in ("image/svg+xml", "text/html", "image/png", "image/jpeg")]
+        call = lambda name, args, caller=None: ({"ok": True}, images)
+        self.anthropic.replies = [
+            message(block("tool_use", id="t1", name="console_screenshot", input={"server": "x9-lab"}),
+                    stop="tool_use"),
+            message(block("text", text="Here is the screen."))]
+        with mock.patch.object(self.service.agents.hub, "call", side_effect=call):
+            done = self.chat("show the screen of x9-lab")
+        event = next(e for e in done["events"] if e["type"] == "tool")
+        self.assertEqual(event["images"], ["data:image/png;base64," + picture])  # first bitmap, at most one
+        self.assertNotIn("svg", json.dumps(done["events"]))
+
     def restarted(self):
         """A new AgentHost on the same state dir, as after a kvm-hub restart."""
         old = self.service.agents
