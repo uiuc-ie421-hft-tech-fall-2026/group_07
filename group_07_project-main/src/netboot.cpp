@@ -545,6 +545,43 @@ static void refresh_menu_host() {
     }
 }
 
+// An import URL host may never be link-local or unspecified: 169.254.169.254 is cloud
+// metadata on every platform and fe80::/10 is its IPv6 counterpart, and neither can
+// legitimately serve a boot image. Loopback and private ranges stay allowed — in this
+// homelab product the hub importing an image from another machine on its own LAN
+// (or from a service on the hub itself) is ordinary use, not an attack. DNS names are
+// not resolved here; a name pointing at a blocked address is accepted and documented.
+static bool host_is_blocked(const std::string &host) {
+    if (host.empty()) return false;
+    // Numeric encodings curl's resolver accepts beyond dotted quads: decimal/octal
+    // integers are digits-and-dots only, hex integers start with 0x. Anything that
+    // shape must parse strictly or it is an encoding trick, never a real hostname.
+    bool numericish = host.find_first_not_of("0123456789.") == std::string::npos ||
+                      host.rfind("0x", 0) == 0 || host.rfind("0X", 0) == 0;
+    if (host.front() == '[' && host.back() == ']') {
+        struct in6_addr ip6{};
+        // A bracketed authority is a literal or nothing — an unparseable one
+        // (zone ids, truncation games) is never a legitimate image server.
+        if (inet_pton(AF_INET6, host.substr(1, host.size() - 2).c_str(), &ip6) != 1) return true;
+        if (IN6_IS_ADDR_UNSPECIFIED(&ip6) || IN6_IS_ADDR_LINKLOCAL(&ip6)) return true;
+        // IPv4-mapped literals (e.g. [::ffff:169.254.169.254]) take the IPv4 path.
+        if (IN6_IS_ADDR_V4MAPPED(&ip6)) {
+            uint32_t ip4 = ntohl(*reinterpret_cast<const uint32_t *>(&ip6.s6_addr[12]));
+            return (ip4 >> 16) == 0xa9fe || ip4 == 0;
+        }
+        return false;
+    }
+    struct in_addr ip{};
+    if (numericish) {
+        // Strict dotted-quad only — curl also accepts decimal/octal integer encodings
+        // (e.g. http://2851995648/ is 169.254.169.254), which must not slip past.
+        if (inet_pton(AF_INET, host.c_str(), &ip) != 1) return true;
+        uint32_t addr = ntohl(ip.s_addr);
+        return (addr >> 16) == 0xa9fe || addr == 0;
+    }
+    return false;
+}
+
 static bool valid_http_url(const std::string &url) {
     if (url.empty() || url.size() > 4096 || url.find('\r') != std::string::npos || url.find('\n') != std::string::npos) return false;
     for (unsigned char ch : url) if (ch <= 0x20 || ch == 0x7f || ch == '\\') return false;
@@ -559,6 +596,16 @@ static bool valid_http_url(const std::string &url) {
     if (authority_end == authority_begin) return false;
     std::string authority = url.substr(authority_begin, authority_end - authority_begin);
     if (authority.find('@') != std::string::npos) return false;
+    // Strip the port for the address checks (IPv6 literals are bracketed).
+    std::string host = authority;
+    if (!host.empty() && host.front() == '[') {
+        size_t close = host.find(']');
+        if (close != std::string::npos) host = host.substr(0, close + 1);
+    } else {
+        size_t colon = host.rfind(':');
+        if (colon != std::string::npos && host.find(':') == colon) host = host.substr(0, colon);
+    }
+    if (host_is_blocked(host)) return false;
     return true;
 }
 

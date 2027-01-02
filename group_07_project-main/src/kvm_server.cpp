@@ -774,7 +774,14 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
 
   if (mg_match(hm->uri, mg_str("/ws/client"), nullptr) || 
       mg_match(hm->uri, mg_str("/api/*"), nullptr)) {
-      MG_INFO(("HTTP Request: %.*s", (int)hm->uri.len, hm->uri.buf));
+      // The raw request target can carry formatting characters into the journal.
+      // ASCII controls are rejected by the HTTP parser, but multi-byte UTF-8
+      // passes — including U+2028/U+2029, which journal viewers render as line
+      // breaks, and bidi overrides that reshape what an admin reads. Every
+      // legitimate target here is plain ASCII; print nothing else.
+      std::string uri(hm->uri.buf, hm->uri.len);
+      for (char &ch : uri) if (static_cast<unsigned char>(ch) < 0x20 || static_cast<unsigned char>(ch) >= 0x7f) ch = '?';
+      MG_INFO(("HTTP Request: %s", uri.c_str()));
   }
 
   if (mg_match(hm->uri, mg_str("/ws/client"), nullptr)) {

@@ -121,6 +121,32 @@ class NetbootApiTest(unittest.TestCase):
         _, _, body = self.request("/api/boot-images")
         self.assertEqual(len(json.loads(body)["images"]), 4)
 
+    def test_url_import_refuses_link_local_and_unspecified_hosts(self):
+        """Cloud metadata endpoints (169.254.169.254 et al.) must not be reachable through image import."""
+        blocked = [
+            "http://169.254.169.254/latest/meta-data",
+            "https://169.254.1.1/image.iso",
+            "http://0.0.0.0/image.iso",
+            "http://2851995648/latest/meta-data",   # decimal integer encoding of 169.254.169.254
+            "http://[fe80::1]/image.iso",
+            "http://[::]/image.iso",
+            "http://[::ffff:169.254.169.254]/latest/meta-data",
+        ]
+        for url in blocked:
+            with self.subTest(url=url):
+                status, _, body = self.request("/api/boot-images/import", "POST", {
+                    "source": "url", "name": "Probe", "url": url
+                })
+                self.assertEqual(status, 400, body)
+
+        # Loopback and private LAN sources remain legitimate in this homelab product.
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "url", "name": "Online disk", "url": f"http://127.0.0.1:{self.source_port}/remote.iso"
+        })
+        self.assertEqual(status, 202, body)
+        job = self.wait_for_job(json.loads(body)["job"]["id"])
+        self.assertEqual(job["status"], "completed", job.get("error"))
+
     def test_selection_audit_stops_before_anonymous_firmware_fetch(self):
         """Authenticated default selection, an anonymous firmware fetch, and actual boot are separate."""
         password = "boot01-selection-password"

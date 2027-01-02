@@ -456,6 +456,47 @@ class KvmApiTest(unittest.TestCase):
         self.assertEqual([record["result"] for record in records if record["action"] == "mount"],
                          ["stale", "unavailable", "unavailable"])
 
+    def test_request_target_unicode_formatting_cannot_forge_log_lines(self):
+        # The HTTP parser admits multi-byte UTF-8 in the request target, which includes
+        # U+2028/U+2029 — rendered as line breaks by journal viewers, enough to fake log
+        # entries — and bidi overrides. The server must log printable ASCII only.
+        sock = socket.create_connection(("127.0.0.1", self.server.port), timeout=5)
+        self.addCleanup(sock.close)
+        target = b"/api/drives" + "\u2028forged".encode()  # raw U+2028, valid UTF-8, passes parsing
+        sock.sendall(b"GET " + target + b" HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        try:
+            sock.recv(4096)
+        except socket.timeout:
+            pass
+        deadline = time.monotonic() + 5
+        log = ""
+        while time.monotonic() < deadline:
+            log = (self.server.root / "kvm-web.log").read_text(encoding="utf-8", errors="replace")
+            if "forged" in log:
+                break
+            time.sleep(0.1)
+        self.assertIn("forged", log)
+        for line in log.splitlines():
+            if "forged" in line:
+                self.assertNotIn("\u2028", line)
+                self.assertIn("???forged", line)
+
+    def test_control_socket_refuses_a_cross_origin_browser_upgrade(self):
+        # Cross-site WebSocket hijacking rides ambient cookies; a browser Origin that
+        # names another site than the one it connected to is never legitimate here.
+        with self.assertRaises(AssertionError) as refused:
+            WebSocket(self.server.port, "/control",
+                      headers=[f"Origin: http://evil.example"])
+        self.assertIn("403", str(refused.exception))
+
+        # A matching Origin, no Origin (non-browser clients), and a differing port all pass:
+        # the check compares hosts, not authorities.
+        for headers in ([f"Origin: http://localhost:{self.server.port}"],
+                        [],
+                        ["Origin: http://localhost"]):
+            ws = WebSocket(self.server.port, "/control", headers=headers)
+            ws.close()
+
     def test_hid_control_socket_does_not_claim_drive_client(self):
         ws = WebSocket(self.server.port, "/control")
         self.addCleanup(ws.close)
