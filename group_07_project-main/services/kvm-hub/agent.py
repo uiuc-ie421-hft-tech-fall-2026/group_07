@@ -57,6 +57,10 @@ TOOL_ROLES = {"get_bmc_users": "admin", "get_bmc_network": "operator", "ipmi_raw
 # the hub spends working on it (waiting for a person is not counted).
 TOOL_CALLS_PER_TURN = 8
 JOB_MAX_SECONDS = 1800
+# The MIME types a tool result image may carry when it is shown in the chat log as a data: URI:
+# plain bitmaps only. A tool result is attacker-influenced content, and anything it claims beyond
+# these (image/svg+xml, text/html, ...) is dropped rather than emitted into the page.
+EVENT_IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 EFFORTS = ("off", "low", "medium", "high", "xhigh", "max")
 DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "openai": "", "local": ""}
 # With no model picked for a role, take the provider's listed model whose id contains this word:
@@ -1817,7 +1821,8 @@ class AgentHost:
             text = text[:60000] + " …(truncated)"
         conversation.event("tool", name=call["name"], arguments=call["arguments"], ok=True,
                            summary=summarize(structured), images=[
-                               f"data:{image['mimeType']};base64,{image['data']}" for image in images][:1])
+                               f"data:{image['mimeType']};base64,{image['data']}" for image in images
+                               if image.get("mimeType") in EVENT_IMAGE_MIMES][:1])
         return {"id": call["id"], "text": text, "error": False, "images": images}
 
     def _hub_tool(self, name, args, actor, conversation=None):

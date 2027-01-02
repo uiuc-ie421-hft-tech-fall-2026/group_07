@@ -12,21 +12,41 @@
     return token ? text.split("<TOKEN>").join(token) : text;
   }
 
+  // Bidi overrides, zero-width and other invisible format characters in attacker-influenced text
+  // (tool output, model replies, approval titles) can reshape or hide what a chat line or approval
+  // card actually says: show the replacement character instead. Display-only — the digest a
+  // decision binds to is computed server-side and never passes through this.
+  function sanitizeDisplay(value) {
+    return String(value).replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "\uFFFD");
+  }
+
+  // The approval card's arguments preview: pretty-printed, display-safe, and bounded so a huge or
+  // hostile payload cannot flood the card (event_review.js bounds SEL strings the same way).
+  const ARGUMENTS_DISPLAY_LIMIT = 2048;
+  function approvalArguments(args) {
+    const text = sanitizeDisplay(JSON.stringify(args, null, 1));
+    return text.length <= ARGUMENTS_DISPLAY_LIMIT ? text :
+      text.slice(0, ARGUMENTS_DISPLAY_LIMIT) + "\n… (truncated)";
+  }
+
   function describeEvent(event) {
     switch (event.type) {
-      case "user": return { cls: "chat-msg chat-user", text: event.text };
-      case "assistant": return { cls: "chat-msg chat-assistant", text: event.text };
+      case "user": return { cls: "chat-msg chat-user", text: sanitizeDisplay(event.text) };
+      case "assistant": return { cls: "chat-msg chat-assistant", text: sanitizeDisplay(event.text) };
       case "tool": {
         const args = event.arguments ? JSON.stringify(event.arguments) : "";
         return { cls: "chat-tool" + (event.ok ? "" : " chat-error"),
-          text: (event.ok ? "✓ " : "✗ ") + event.name + "(" + args + ")" + (event.summary ? " → " + event.summary : ""),
+          text: sanitizeDisplay((event.ok ? "✓ " : "✗ ") + event.name + "(" + args + ")" +
+            (event.summary ? " → " + event.summary : "")),
           image: event.images && event.images[0] };
       }
-      case "approval": return { cls: "chat-tool hub-warn", text: "Waiting for approval: " + event.title };
-      case "approved": return { cls: "chat-tool hub-ok", text: event.user + " approved " + event.name };
-      case "declined": return { cls: "chat-tool hub-warn", text: event.user + " declined " + event.name };
-      case "error": return { cls: "chat-msg chat-error", text: event.text };
-      default: return { cls: "chat-tool", text: JSON.stringify(event) };
+      case "approval": return { cls: "chat-tool hub-warn", text: "Waiting for approval: " + sanitizeDisplay(event.title) };
+      case "approved": return { cls: "chat-tool hub-ok",
+        text: sanitizeDisplay(event.user + " approved " + event.name) };
+      case "declined": return { cls: "chat-tool hub-warn",
+        text: sanitizeDisplay(event.user + " declined " + event.name) };
+      case "error": return { cls: "chat-msg chat-error", text: sanitizeDisplay(event.text) };
+      default: return { cls: "chat-tool", text: sanitizeDisplay(JSON.stringify(event)) };
     }
   }
 
@@ -184,7 +204,7 @@
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { grantSummary, memoryLine, conversationLabel, runReplyNote, snippetFor, describeEvent, modelGroups, parseChoice,
       keyOptions, autoLabel, OTHER_MODEL, screenProvider, screenModelPlaceholder, screenWarning, screenUsageLine,
-      screenBody, approvalView, decisionBody, scopeLines };
+      screenBody, approvalView, decisionBody, scopeLines, sanitizeDisplay, approvalArguments, ARGUMENTS_DISPLAY_LIMIT };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -791,8 +811,8 @@
     });
     if (conversation.awaiting) {
       const box = el("div", { class: "chat-approval" });
-      box.appendChild(el("strong", {}, "The agent wants to: " + conversation.awaiting.title));
-      box.appendChild(el("pre", { class: "hub-mono" }, JSON.stringify(conversation.awaiting.arguments, null, 1)));
+      box.appendChild(el("strong", {}, "The agent wants to: " + sanitizeDisplay(conversation.awaiting.title)));
+      box.appendChild(el("pre", { class: "hub-mono" }, approvalArguments(conversation.awaiting.arguments)));
       const awaiting = conversation.awaiting;
       const view = approvalView(awaiting, state.agent && state.agent.role);
       const row = el("div", { class: "hub-row" });
