@@ -35,6 +35,7 @@ if str(HERE) not in sys.path:
 
 import bios  # noqa: E402
 import detect  # noqa: E402
+import fan_control  # noqa: E402
 import hub_network  # noqa: E402
 import psu  # noqa: E402
 from ipmi import BOOT_DEVICES, POWER_ACTIONS, IpmiError  # noqa: E402
@@ -675,10 +676,33 @@ class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTool
             result["fans"] = {"error": str(error)}
         return result
 
+    def fan_write_gate(self, server):
+        """Refuse a fan write the automatic controller may own, exactly as the console's fan write
+        routes in kvm-hub do: unknown ownership blocks, an engaged controller on this target blocks,
+        damaged ownership evidence blocks. The sidecar answers on this machine's loopback whether the
+        tools are reached through kvm-hub's /mcp or the stdio server, so the probe is the same one.
+
+        Without this gate a manual duty write can fight the controller's closed loop: the console
+        path was already refused (hub.py), but the tool path is what an agent actually reaches.
+        """
+        ownership = fan_control.fan_ownership(self.target(server), fan_control.fan_sidecar_state())
+        if ownership.get("controlled") is None:
+            raise ToolError("The fan controller's ownership is unknown; fan writes stay blocked "
+                            "until its sidecar answers.", "conflict")
+        if ownership.get("controlled"):
+            raise ToolError("The automatic fan controller owns this target; a manual write would "
+                            "compete with it. Hand control back first.", "conflict")
+        if ownership.get("ownership_blocked"):
+            raise ToolError("The fan controller's ownership evidence is damaged; fan writes stay blocked.",
+                            "conflict")
+        return ownership
+
     def tool_set_fan_mode(self, driver, server, mode):
+        self.fan_write_gate(server)
         return {"server": server, **driver.set_fan_mode(mode)}
 
     def tool_set_fan_duty(self, driver, server, zone, percent, force_low):
+        self.fan_write_gate(server)
         return {"server": server, **driver.set_fan_duty(zone, percent, force_low)}
 
     def tool_serial_console(self, driver, server, keys=None, text=None, seconds=5, takeover=False):

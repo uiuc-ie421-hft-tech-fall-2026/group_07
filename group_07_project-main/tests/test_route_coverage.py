@@ -279,10 +279,10 @@ class WebRuntimeProbeTest(unittest.TestCase):
         # Operators may select quiet, and automatic takeover requires an admin.
         status, _, body = fans({"profile": "quiet"}, operator)
         self.assertEqual((status, json.loads(body)["status"]), (200, "ok"))
-        self.assertEqual(FanSidecar.posts, [("/fans", {"profile": "quiet"})])
+        self.assertEqual(FanSidecar.posts, [("/fans", {"profile": "quiet", "admin": False})])
         # The admin passes and the relay happens.
         self.assertEqual(fans({"mode": "auto"}, admin)[0], 200)
-        self.assertEqual(FanSidecar.posts[-1], ("/fans", {"mode": "auto"}))
+        self.assertEqual(FanSidecar.posts[-1], ("/fans", {"mode": "auto", "admin": True}))
         # The recorded denial: exactly one fan_control record with result denied for mode=auto,
         # and it is the operator's, while the two relayed writes are recorded ok.
         status, _, body = server.request("/api/audit?action=fan_control", headers=admin)

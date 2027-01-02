@@ -99,6 +99,40 @@ def make_bmp(width=4, height=2):
     return header + info + pixels
 
 
+class FakeSidecar(http.server.ThreadingHTTPServer):
+    """The fan-control sidecar's /fans evidence, as much as the ownership probe reads."""
+
+    def __init__(self, state=None):
+        self.state = state if state is not None else {
+            "engaged": False, "mode": "advise", "sample_fresh": True,
+            "sidecar": {"host": "127.0.0.1", "stale": False}}
+        super().__init__(("127.0.0.1", 0), self.Handler)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.shutdown()
+        self.server_close()
+
+    @property
+    def base(self):
+        return f"http://127.0.0.1:{self.server_address[1]}"
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path != "/fans":
+                self.send_error(404)
+                return
+            body = json.dumps(self.server.state).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+
 class FakeAtenWeb(http.server.ThreadingHTTPServer):
     """The bits of the X9 ATEN web CGI the driver uses."""
 
@@ -1818,7 +1852,12 @@ class McpProtocolTest(unittest.TestCase):
             f"[ro]\nhost = 127.0.0.1\nuser = ADMIN\npassword = ADMIN\naccess = read\ndriver = supermicro-x9\n"
             f"web = off\n")
         config.chmod(0o600)
-        env = dict(os.environ, KVM_IPMITOOL=str(self.work.ipmitool), KVM_BMC_TARGETS=str(config))
+        # The fan write tools probe the sidecar's ownership evidence on loopback; a reachable
+        # idle controller is what lets the writes below proceed at all.
+        self.sidecar = FakeSidecar()
+        self.addCleanup(self.sidecar.close)
+        env = dict(os.environ, KVM_IPMITOOL=str(self.work.ipmitool), KVM_BMC_TARGETS=str(config),
+                   KVM_BMC_SIDECAR_URL=self.sidecar.base)
         self.proc = subprocess.Popen([sys.executable, str(SERVICE / "server.py")], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
         self.addCleanup(self.stop)
@@ -1959,6 +1998,52 @@ class McpProtocolTest(unittest.TestCase):
         self.assertEqual(listed[1]["board"], "X9DRi-LN4+/X9DR3-LN4+")
         self.assertNotIn("password", json.dumps(listed))
         self.assertEqual(self.call("recent_actions")["structuredContent"]["actions"][-1]["tool"], "serial_console")
+
+    def test_fan_writes_follow_the_sidecars_ownership(self):
+        engaged = {"engaged": True, "mode": "auto", "sidecar": {"host": "127.0.0.1", "stale": False}}
+        self.sidecar.state = engaged
+        for name, arguments in (("set_fan_mode", {"mode": "full"}),
+                                ("set_fan_duty", {"zone": 0, "percent": 50})):
+            refused = self.call(name, server="x9-lab", **arguments)
+            self.assertTrue(refused["isError"], name)
+            self.assertEqual(refused["structuredContent"]["kind"], "conflict", name)
+            self.assertIn("compete", refused["structuredContent"]["error"], name)
+        # Nothing reached the BMC: the mode is still the fake's initial standard.
+        self.assertEqual(self.call("get_fan_status", server="x9-lab")["structuredContent"]["mode"], "standard")
+
+        # Damaged ownership evidence blocks just the same, and so does a sidecar that never answers:
+        # unknown ownership is never permission.
+        self.sidecar.state = dict(engaged, engaged=False, ownership_blocked=True)
+        refused = self.call("set_fan_mode", server="x9-lab", mode="full")
+        self.assertEqual(refused["structuredContent"]["kind"], "conflict")
+        self.assertIn("evidence is damaged", refused["structuredContent"]["error"])
+        self.sidecar.state = None  # a non-dict answer is no evidence at all
+        refused = self.call("set_fan_duty", server="x9-lab", zone=0, percent=50)
+        self.assertEqual(refused["structuredContent"]["kind"], "conflict")
+        self.assertIn("ownership is unknown", refused["structuredContent"]["error"])
+
+        # A controller engaged on a DIFFERENT machine makes no claim on this one.
+        self.sidecar.state = dict(engaged, sidecar={"host": "192.0.2.9", "stale": False})
+        written = self.call("set_fan_mode", server="x9-lab", mode="full")
+        self.assertFalse(written["isError"], written)
+
+    def test_fan_write_gate_unit(self):
+        target = targets.make_target("x9", {"host": "127.0.0.1", "access": "control"})
+        hub = server.Hub({"targets": {"x9": target}, "hub": {"audit_log": str(self.work.audit)}})
+        hub.console_audit = None
+        idle = {"engaged": False, "sidecar": {"host": "127.0.0.1"}}
+        with patch.object(server.fan_control, "fan_sidecar_state", return_value=idle):
+            self.assertIs(hub.fan_write_gate("x9")["controlled"], False)
+        with patch.object(server.fan_control, "fan_sidecar_state", return_value=None):
+            with self.assertRaises(server.ToolError) as caught:
+                hub.fan_write_gate("x9")
+        self.assertEqual(caught.exception.kind, "conflict")
+        self.assertIn("ownership is unknown", str(caught.exception))
+        engaged = {"engaged": True, "sidecar": {"host": "127.0.0.1"}}
+        with patch.object(server.fan_control, "fan_sidecar_state", return_value=engaged):
+            with self.assertRaises(server.ToolError) as caught:
+                hub.fan_write_gate("x9")
+        self.assertIn("compete", str(caught.exception))
 
 
 class VgaKeyboardMcpTest(unittest.TestCase):

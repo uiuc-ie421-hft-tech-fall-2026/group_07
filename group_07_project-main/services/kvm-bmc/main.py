@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 import signal
 import sys
 import threading
@@ -587,6 +588,29 @@ def handler_for(cache, fans=None, dumper=None):
     return Handler
 
 
+def control_loop(cache, stop, fans, exit=os._exit):
+    """The poll thread's last-resort guard. The loop drives every fan tick, so its death must
+    never be silent: while the hub holds the fans, only fans.tick seeing stale telemetry hands
+    them back, and a dead loop pins the last duty forever. Whatever escapes the loop — or the
+    loop returning without being asked to stop — exits the service non-zero: systemd's
+    Restart=on-failure brings the controller back up, and ExecStopPost hands the fans to the
+    BMC in the meantime. A bug this cannot recover from is still written to the journal."""
+    try:
+        cache.run(stop, fans)
+    except Exception as error:
+        # During a requested shutdown the finally in main() already hands the fans back;
+        # the forced exit is for a loop that dies while the service runs on.
+        print(f"kvm-bmc: the poll loop died ({type(error).__name__}: {error})" +
+              ("" if stop.is_set() else "; exiting so systemd restarts it"), file=sys.stderr, flush=True)
+        if not stop.is_set():
+            exit(1)
+        return
+    if not stop.is_set():
+        print("kvm-bmc: the poll loop ended without being stopped; exiting so systemd restarts it",
+              file=sys.stderr, flush=True)
+        exit(1)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="/etc/kvm/bmc.conf")
@@ -596,7 +620,7 @@ def main(argv=None):
     cache = SnapshotCache(config)
     fans = FanController(config) if config["enabled"] else None
     stop = threading.Event()
-    thread = threading.Thread(target=cache.run, args=(stop, fans), daemon=True)
+    thread = threading.Thread(target=control_loop, args=(cache, stop, fans), daemon=True)
     thread.start()
 
     def terminate(_signal, _frame):

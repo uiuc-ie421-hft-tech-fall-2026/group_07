@@ -1350,7 +1350,9 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             std::string body = "{";
             if (!mode.empty()) body += "\"mode\":\"" + mode + "\"";
             if (!profile.empty()) body += std::string(mode.empty() ? "" : ",") + "\"profile\":\"" + profile + "\"";
-            body += "}";
+            // The sidecar gates direction-dependent cooling changes on this flag
+            // (fans.py set_policy); without it even an admin's loosening is refused.
+            body += ",\"admin\":" + std::string(have_session && auth_is_admin(session) ? "true" : "false") + "}";
             bmc_proxy_fans(c, body, summary, audit_user);
             return;
         }

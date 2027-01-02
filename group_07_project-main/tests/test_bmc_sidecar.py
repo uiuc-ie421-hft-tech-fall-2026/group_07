@@ -112,6 +112,40 @@ class BmcPollThreadTest(unittest.TestCase):
         self.assertEqual(cache.snapshot()["error"], "BMC telemetry unavailable")
 
 
+class BmcControlLoopWatchdogTest(unittest.TestCase):
+    """The poll loop drives every fan tick; its death exits the service for systemd's restart."""
+
+    class Run:
+        """A stand-in poll loop whose behavior the test scripts."""
+
+        def __init__(self, behavior):
+            self.behavior = behavior
+
+        def run(self, stop, fans):
+            if isinstance(self.behavior, Exception):
+                raise self.behavior
+
+    def exercise(self, behavior, stopped):
+        exits = []
+        stop = threading.Event()
+        if stopped:
+            stop.set()
+        sidecar.control_loop(self.Run(behavior), stop, fans=None, exit=exits.append)
+        return exits
+
+    def test_an_escaping_error_exits_non_zero(self):
+        self.assertEqual(self.exercise(RuntimeError("loop broke"), stopped=False), [1])
+
+    def test_an_escaping_error_during_shutdown_stays_a_normal_stop(self):
+        self.assertEqual(self.exercise(RuntimeError("loop broke"), stopped=True), [])
+
+    def test_an_unasked_return_exits_non_zero(self):
+        self.assertEqual(self.exercise(None, stopped=False), [1])
+
+    def test_a_stopped_return_is_the_normal_shutdown(self):
+        self.assertEqual(self.exercise(None, stopped=True), [])
+
+
 class BmcPowerTest(unittest.TestCase):
     def serve(self, config, client):
         cache = sidecar.SnapshotCache(config, client_factory=client)

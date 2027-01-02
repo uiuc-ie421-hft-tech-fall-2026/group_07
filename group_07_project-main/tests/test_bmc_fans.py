@@ -1208,6 +1208,19 @@ class ControllerTest(unittest.TestCase):
         state = h.tick(cool_server())
         self.assertEqual(state["fan_power_pct"], 3)  # 30 % speed is about 3 % of full power
 
+    def test_the_threshold_fix_command_quotes_a_fan_name_with_shell_metacharacters(self):
+        h = Harness(control=False)
+        hostile = "FAN1; rm -rf /"
+        for index in range(10):
+            low = index % 2 == 0
+            data = cool_server()
+            data["sensors"][-1] = sensor("fan1", 300 if low else 1500, unit="RPM",
+                                         status="crit" if low else "ok", name=hostile)
+            state = h.tick(data, 10)
+        command = state["warnings"][0]["command"]
+        self.assertIn(f"sensor thresh '{hostile}' lower", command)
+        self.assertNotIn(f"thresh {hostile} lower", command)
+
 
 class ThermalPolicyTest(unittest.TestCase):
     def test_policy_lists_each_class_with_its_bounds(self):
@@ -1257,6 +1270,29 @@ class ThermalPolicyTest(unittest.TestCase):
         self.assertEqual(state["zones"][0]["duty"], 100)  # the limit still forces full speed
         self.assertEqual(h.controller.set_policy(targets=None, clear_targets=True)["classes"][0]["target"], 70)
         self.assertEqual(h.controller.targets, {})
+
+    def test_a_profile_that_loosens_cooling_needs_an_admin_but_tightening_does_not(self):
+        h = Harness()
+        self.assertEqual(h.controller.profile, "balanced")
+        # quiet raises every target by 5 °C and lowers the duty floor: loosening is an admin's decision.
+        with self.assertRaises(fans.FanError) as refused:
+            h.controller.set_policy(profile="quiet")
+        self.assertEqual(str(refused.exception), "admin_required")
+        self.assertEqual(h.controller.profile, "balanced")
+        # cool lowers every target and raises the floor: tightening stays the operator's.
+        self.assertEqual(h.controller.set_policy(profile="cool")["profile"], "cool")
+        # From cool even balanced loosens (higher offset, lower floor); quiet loosens further.
+        for loosening in ("balanced", "quiet"):
+            with self.subTest(loosening=loosening), self.assertRaises(fans.FanError) as refused:
+                h.controller.set_policy(profile=loosening)
+            self.assertEqual(str(refused.exception), "admin_required")
+            self.assertEqual(h.controller.profile, "cool")
+        # ...unless an admin asks for it.
+        self.assertEqual(h.controller.set_policy(profile="balanced", admin=True)["profile"], "balanced")
+        # Restating the current profile is no change at all, so it needs no admin either way.
+        self.assertEqual(h.controller.set_policy(profile="balanced")["profile"], "balanced")
+        # Back toward cool is tightening again, from anywhere.
+        self.assertEqual(h.controller.set_policy(profile="cool")["profile"], "cool")
 
     def test_targets_survive_a_restart_and_bad_saved_ones_are_dropped(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -1920,8 +1956,12 @@ class StalledPollTest(unittest.TestCase):
 class SidecarExitTest(unittest.TestCase):
     def test_exit_shuts_fan_control_down(self):
         controller = mock.Mock()
+        cache = mock.Mock()
+        # The real run returns only once stop is set; an instant return would be the dead-loop
+        # bug the control loop's watchdog exits the service for.
+        cache.run.side_effect = lambda stop, fans: stop.wait(5)
         with mock.patch.object(sidecar, "read_config", return_value={"enabled": True}), \
-                mock.patch.object(sidecar, "SnapshotCache"), \
+                mock.patch.object(sidecar, "SnapshotCache", return_value=cache), \
                 mock.patch.object(sidecar, "FanController", return_value=controller), \
                 mock.patch.object(sidecar, "ThreadingHTTPServer", side_effect=SystemExit(0)), \
                 mock.patch.object(sidecar.signal, "signal"):
