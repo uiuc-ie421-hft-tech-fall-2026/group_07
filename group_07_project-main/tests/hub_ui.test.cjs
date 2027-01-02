@@ -304,6 +304,53 @@ test("the Approve button decides the card it was drawn for, and a stale card rel
   assert.equal(page.waiting.at(-1).id, "aaaaaaaaaaaa");
 });
 
+// ---- display integrity: bidi/zero-width characters and bounded rendering (review finding) --------
+
+// Invisible in the strings they are smuggled into: the replacement character must show instead.
+const BIDI = String.fromCharCode(0x202E);   // right-to-left override
+const ZWSP = String.fromCharCode(0x200B);   // zero-width space
+const LRI = String.fromCharCode(0x2066);    // left-to-right isolate
+const BOM = String.fromCharCode(0xFEFF);    // zero-width no-break space
+const REPLACEMENT = "�";
+
+test("bidi-override and zero-width characters render as the replacement character", () => {
+  const { sanitizeDisplay, describeEvent } = require("../web/hub.js");
+  assert.equal(sanitizeDisplay("power off x9" + BIDI + ZWSP + LRI + BOM), "power off x9" + REPLACEMENT.repeat(4));
+  assert.equal(sanitizeDisplay("plain ascii"), "plain ascii");
+  // Every chat line passes through it: what the model or a tool output says cannot visually reshape.
+  assert.equal(describeEvent({ type: "user", text: "hi" + ZWSP }).text, "hi" + REPLACEMENT);
+  assert.equal(describeEvent({ type: "assistant", text: "ok" + BIDI }).text, "ok" + REPLACEMENT);
+  assert.equal(describeEvent({ type: "error", text: "bad" + BOM }).text, "bad" + REPLACEMENT);
+  const tool = describeEvent({ type: "tool", name: "power", ok: true,
+    arguments: { server: "x9" + ZWSP }, summary: "done" + BIDI });
+  assert.doesNotMatch(tool.text, new RegExp(ZWSP + "|" + BIDI));
+  assert.match(describeEvent({ type: "approval", title: "Power" + LRI }).text, new RegExp("Power" + REPLACEMENT));
+});
+
+test("the approval card's arguments are display-safe and bounded with a truncation indicator", () => {
+  const { approvalArguments, ARGUMENTS_DISPLAY_LIMIT } = require("../web/hub.js");
+  assert.equal(approvalArguments({ server: "x9" }), '{\n "server": "x9"\n}');
+  assert.equal(approvalArguments({ note: ZWSP + BIDI }), '{\n "note": "' + REPLACEMENT.repeat(2) + '"\n}');
+  const big = approvalArguments({ note: "n".repeat(ARGUMENTS_DISPLAY_LIMIT * 2) });
+  assert.ok(big.length <= ARGUMENTS_DISPLAY_LIMIT + 20);
+  assert.match(big, /… \(truncated\)$/);
+  assert.equal(approvalArguments({ note: "short" }).includes("truncated"), false);
+});
+
+test("the approval card renders its title and arguments display-safe and bounded", async () => {
+  const page = await hubPage({ agent: { role: "admin" } });
+  const awaiting = { id: "p-bidi", digest: "d-bidi", name: "power", level: "control",
+    title: "Power off x9" + BIDI + "-lab", arguments: { server: "x9", note: "n".repeat(6000) } };
+  const picked = page.pick("aaaaaaaaaaaa");
+  await page.answer(false, "aaaaaaaaaaaa", { awaiting });
+  await picked;
+  const shown = text(page.nodes["chat-log"]);
+  assert.ok(shown.includes("Power off x9" + REPLACEMENT + "-lab"), shown.slice(0, 200));
+  assert.ok(!shown.includes(BIDI));
+  assert.ok(!shown.includes("n".repeat(6000)));
+  assert.ok(shown.includes("… (truncated)"));
+});
+
 test("the settings say what is in effect, scope by scope, and never 'fully autonomous'", async () => {
   const { scopeLines } = require("../web/hub.js");
   const scopes = [

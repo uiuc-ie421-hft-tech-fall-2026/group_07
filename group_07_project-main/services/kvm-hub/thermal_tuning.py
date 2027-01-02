@@ -171,6 +171,13 @@ class ThermalTuner:
             if plan.get("state") == "awaiting_approval":
                 plan.update(state="expired", detail="The hub restarted before anyone decided; nothing was done.")
                 changed = True
+            elif plan.get("state") == "approved":
+                # apply() records "applying" before it posts to the sidecar, so a plan still in
+                # "approved" across the restart never reached the BMC: expiring it costs nothing,
+                # while leaving it would let a later apply resurrect a stale decision.
+                plan.update(state="expired", detail="The hub restarted before the approved change was "
+                                                    "applied; nothing was done.")
+                changed = True
             elif plan.get("state") == "applying":
                 # apply() records `apply` before it posts, so the change may be live: settle it unconfirmed
                 # and let verify() read the policy. Older files have no record to check against.
@@ -228,10 +235,17 @@ class ThermalTuner:
         expired = []
         with self.lock:
             for plan in self.state["plans"]:
-                if plan["state"] == "awaiting_approval" and now - plan["created_at"] > self.approval_ttl:
-                    plan.update(state="expired", detail=f"Nobody decided within {self.approval_ttl // 60} min; "
-                                                        "nothing was done.")
-                    expired.append(plan)
+                # Approved plans live under the same timeout: state "approved" means the apply never
+                # started ("applying" is written before the sidecar is touched), so expiry is safe.
+                if plan["state"] not in ("awaiting_approval", "approved") or \
+                        now - plan["created_at"] <= self.approval_ttl:
+                    continue
+                if plan["state"] == "awaiting_approval":
+                    detail = f"Nobody decided within {self.approval_ttl // 60} min; nothing was done."
+                else:
+                    detail = "The approval was never applied before the plan expired; nothing was done."
+                plan.update(state="expired", detail=detail)
+                expired.append(plan)
             if expired:
                 self._save()
         for plan in expired:
@@ -493,6 +507,18 @@ class ThermalTuner:
             text += "\n\nNote:\n" + "\n".join("- " + warning for warning in plan["warnings"])
         return text
 
+    def _close_decision(self, plan_id, approval, **fields):
+        """The terminal writes of a decision, CAS-style under the lock (mirroring decided_boot in
+        experiment_orchestrator.py): only a plan still waiting leaves awaiting_approval, so a late or
+        doubled decision never resurrects one that was withdrawn, superseded or expired meanwhile."""
+        with self.lock:
+            plan = self._plan(plan_id)
+            if plan["state"] != "awaiting_approval":
+                return False
+            plan.update(fields, approval=approval)
+            self._save()
+            return True
+
     def decided(self, plan_id, approved, user):
         with self.lock:
             plan = next((p for p in self.state["plans"] if p["id"] == plan_id), None)
@@ -502,15 +528,18 @@ class ThermalTuner:
         now = self.clock()
         approval = {"decision": "approved" if approved else "declined", "by": user, "at": now}
         if not approved:
-            self._update(plan_id, state="declined", approval=approval, detail=f"{user} declined; nothing was done.")
+            self._close_decision(plan_id, approval, state="declined", detail=f"{user} declined; nothing was done.")
             self._note(plan, f"{user} declined. The thermal policy was not changed.")
             return
         if now - plan["created_at"] > self.approval_ttl:
-            self._update(plan_id, state="expired", approval=approval,
-                         detail="Approved after the plan expired; nothing was done.")
+            self._close_decision(plan_id, approval, state="expired",
+                                 detail="Approved after the plan expired; nothing was done.")
             self._note(plan, "This plan had expired, so nothing was done. Ask for a new suggestion.", kind="error")
             return
-        self._update(plan_id, state="approved", approval=approval)
+        # The approval write is compare-and-swap under the lock: between the check above and here the
+        # plan may have been superseded or expired, and writing "approved" then would resurrect it.
+        if not self._close_decision(plan_id, approval, state="approved"):
+            return
         self._note(plan, f"Approved by {user}. Applying: {self.describe(plan['changes'])}.")
         try:
             self.hub.call("apply_thermal_plan", {"plan": plan_id},
@@ -530,6 +559,9 @@ class ThermalTuner:
         approved on the Hub page; called through the apply_thermal_plan tool."""
         if not isinstance(plan_id, str) or not PLAN_RE.fullmatch(plan_id):
             raise IpmiError("no such fan tuning plan", "invalid")
+        # An approved plan is not a standing permission: past the approval timeout it expires
+        # instead of applying, exactly as one nobody decided does.
+        self._expire()
         with self.lock:
             try:
                 plan = self._plan(plan_id)

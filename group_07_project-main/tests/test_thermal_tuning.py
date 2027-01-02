@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -558,6 +559,82 @@ class TunerTest(TunerCase):
         with self.assertRaises(IpmiError):
             self.hub.call("apply_thermal_plan", {"plan": plan["id"]}, caller={"name": "x", "access": "full"})
         self.assertEqual(self.policy()["targets"], {})
+
+    def stranded_approval(self):
+        """Approve a plan while the apply never starts, as the crash window in decided() leaves it:
+        state "approved" with nothing sent to the sidecar."""
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        plan = self.tuner.propose("bob")
+        real = self.hub.call
+
+        def dropped(name, arguments, caller=None):
+            if name == "apply_thermal_plan":
+                return {}, []
+            return real(name, arguments, caller=caller)
+
+        with mock.patch.object(self.hub, "call", dropped):
+            self.approve(plan)
+        self.assertEqual(self.tuner.get(plan["id"])["state"], "approved")
+        self.assertEqual(self.policy()["targets"], {})
+        return plan
+
+    def test_an_approved_plan_that_was_never_applied_expires(self):
+        plan = self.stranded_approval()
+        # Inside the timeout it can still be applied; past it the approval is no standing permission.
+        self.clock.now += self.tuner.approval_ttl + 60
+        self.tuner.poll_once()
+        self.assertEqual(self.tuner.get(plan["id"])["state"], "expired")
+        with self.assertRaises(IpmiError):
+            self.hub.call("apply_thermal_plan", {"plan": plan["id"]}, caller={"name": "x", "access": "full"})
+        self.assertEqual(self.policy()["targets"], {})
+
+    def test_apply_itself_refuses_an_expired_approval(self):
+        plan = self.stranded_approval()
+        self.clock.now += self.tuner.approval_ttl + 60
+        with self.assertRaises(IpmiError):
+            self.tuner.apply(plan["id"])
+        self.assertEqual(self.tuner.get(plan["id"])["state"], "expired")
+        self.assertEqual(self.policy()["targets"], {})
+
+    def test_a_restart_expires_an_approved_but_unapplied_plan(self):
+        plan = self.stranded_approval()
+        restarted = self.make()
+        self.assertEqual(restarted.get(plan["id"])["state"], "expired")
+        with self.assertRaises(IpmiError):
+            restarted.apply(plan["id"])
+        self.assertEqual(self.policy()["targets"], {})
+
+    def test_a_decision_in_flight_never_resurrects_a_superseded_plan(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        plan = self.tuner.propose("bob")
+        # A decision that passed the awaiting_approval check and then paused — the other side of
+        # the race with a newer proposal superseding it.
+        entered, release = threading.Event(), threading.Event()
+        original = self.tuner.clock
+        calls = []
+
+        def clock():
+            if not calls:
+                calls.append(1)
+                entered.set()
+                release.wait(10)
+            return original()
+
+        self.tuner.clock = clock
+        decider = threading.Thread(target=self.tuner.decided, args=(plan["id"], True, "alice"), daemon=True)
+        decider.start()
+        self.assertTrue(entered.wait(10))
+        self.tuner.propose("bob")
+        self.assertEqual(self.tuner.get(plan["id"])["state"], "superseded")
+        release.set()
+        decider.join(10)
+        self.assertFalse(decider.is_alive())
+        # The late approval writes nothing: the plan stays superseded and nothing reaches the sidecar.
+        self.assertEqual(self.tuner.get(plan["id"])["state"], "superseded")
+        self.assertEqual(self.policy()["targets"], {})
+        self.assertEqual([entry for entry in self.audit() if entry["tool"] == "apply_thermal_plan"], [])
 
     def test_missing_telemetry_never_counts_as_a_successful_tune(self):
         self.tuner.set_mode(True, "alice")

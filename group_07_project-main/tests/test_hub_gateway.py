@@ -33,6 +33,7 @@ sys.path.insert(0, str(ROOT / "services/kvm-hub"))
 sys.path.insert(0, str(ROOT / "services/kvm-monitor"))
 
 import agent as hosted  # noqa: E402
+import fan_control  # noqa: E402
 import fleet as fleet_module  # noqa: E402
 import hub  # noqa: E402
 import hub_network  # noqa: E402
@@ -1468,7 +1469,7 @@ class HubApiTest(GatewayCase):
         idle = {"engaged": False, "mode": "advise", "sample_fresh": True,
                 "sidecar": {"host": "127.0.0.1", "stale": False}}
         failure = mcp.IpmiError("the BMC timed out", "unreachable")
-        with mock.patch.object(hub, "fan_sidecar_state", return_value=idle):
+        with mock.patch.object(fan_control, "fan_sidecar_state", return_value=idle):
             for kind, body in (("mode", self.fan_write_body(endpoint)),
                                ("duty", self.fan_write_body(endpoint, zone=1, percent=50))):
                 # the gateway's own status read before the write must still succeed
@@ -1511,7 +1512,7 @@ class HubApiTest(GatewayCase):
     def test_fan_status_read_carries_ownership_and_write_eligibility(self):
         path = "/hub/api/bmc/x9-lab/fan-status"
         self.assertEqual(self.json_request("GET", path)[0], 401)
-        with mock.patch.object(hub, "fan_sidecar_state", return_value=None):
+        with mock.patch.object(fan_control, "fan_sidecar_state", return_value=None):
             status, body = self.json_request("GET", path, headers={"Cookie": "session=view"})
         self.assertEqual(status, 200)
         self.assertEqual(body["server"], "x9-lab")
@@ -1526,14 +1527,14 @@ class HubApiTest(GatewayCase):
         self.assertNotIn("password", json.dumps(body))
         engaged = {"engaged": True, "mode": "auto", "observed_mode": "full", "sample_fresh": True,
                    "sidecar": {"host": "127.0.0.1", "stale": False}}
-        with mock.patch.object(hub, "fan_sidecar_state", return_value=engaged):
+        with mock.patch.object(fan_control, "fan_sidecar_state", return_value=engaged):
             status, body = self.json_request("GET", path, headers=self.OPERATOR)
         self.assertEqual(status, 200)
         self.assertIs(body["ownership"]["controlled"], True)
         self.assertTrue(any("compete" in reason for reason in body["writes"]["duty"]["reasons"]))
         # a sidecar engaged on a DIFFERENT machine is no claim on this one
         away = dict(engaged, sidecar={"host": "192.0.2.9", "stale": False})
-        with mock.patch.object(hub, "fan_sidecar_state", return_value=away):
+        with mock.patch.object(fan_control, "fan_sidecar_state", return_value=away):
             status, body = self.json_request("GET", path, headers=self.OPERATOR)
         self.assertIs(body["ownership"]["controlled"], False)
         self.assertIs(body["ownership"]["controls_this_target"], False)
@@ -1569,15 +1570,15 @@ class HubApiTest(GatewayCase):
     def test_fan_ownership_matches_by_numeric_address_and_failures_are_ambiguous(self):
         state = {"engaged": True, "sidecar": {"host": "192.0.2.10"}}
         # a DNS-named fleet target and a numeric sidecar host naming the same machine must match
-        ownership = hub.fan_ownership({"host": "bmc-one.lab"}, state,
+        ownership = fan_control.fan_ownership({"host": "bmc-one.lab"}, state,
                                       resolver=lambda host: {"bmc-one.lab": "192.0.2.10", "192.0.2.10": "192.0.2.10"}.get(host))
         self.assertIs(ownership["controlled"], True)
         # genuinely different machines stay unowned
-        ownership = hub.fan_ownership({"host": "bmc-two.lab"}, state,
+        ownership = fan_control.fan_ownership({"host": "bmc-two.lab"}, state,
                                       resolver=lambda host: {"bmc-two.lab": "192.0.2.11", "192.0.2.10": "192.0.2.10"}.get(host))
         self.assertIs(ownership["controlled"], False)
         # an unresolvable name can prove nothing: ambiguous, never a clean bill
-        ownership = hub.fan_ownership({"host": "unresolvable.invalid"}, state,
+        ownership = fan_control.fan_ownership({"host": "unresolvable.invalid"}, state,
                                       resolver=lambda host: "192.0.2.10" if host == "192.0.2.10" else None)
         self.assertIsNone(ownership["controlled"])
 
@@ -1588,18 +1589,18 @@ class HubApiTest(GatewayCase):
                 "sidecar": {"host": "127.0.0.1", "stale": False}}
         mode_path = "/hub/api/bmc/x9-lab/fan-mode"
         duty_path = "/hub/api/bmc/x9-lab/fan-duty"
-        with mock.patch.object(hub, "fan_sidecar_state", return_value=None):
+        with mock.patch.object(fan_control, "fan_sidecar_state", return_value=None):
             # unknown ownership blocks before anything reaches the driver
             status, body = self.json_request("POST", mode_path,
                                              self.fan_write_body(endpoint), self.OPERATOR)
             self.assertEqual(status, 409)
             self.assertIn("ownership is unknown", body["error"])
         engaged = {"engaged": True, "mode": "auto", "sidecar": {"host": "127.0.0.1", "stale": False}}
-        with mock.patch.object(hub, "fan_sidecar_state", return_value=engaged):
+        with mock.patch.object(fan_control, "fan_sidecar_state", return_value=engaged):
             status, body = self.json_request("POST", mode_path, self.fan_write_body(endpoint), self.OPERATOR)
             self.assertEqual(status, 409)
             self.assertIn("compete", body["error"])
-        with mock.patch.object(hub, "fan_sidecar_state", return_value=idle):
+        with mock.patch.object(fan_control, "fan_sidecar_state", return_value=idle):
             viewer = {"Cookie": "session=view"}
             body = self.fan_write_body(endpoint)
             self.assertEqual(self.json_request("POST", mode_path, body)[0], 401)
@@ -1638,7 +1639,7 @@ class HubApiTest(GatewayCase):
         idle = {"engaged": False, "mode": "advise", "sample_fresh": True,
                 "sidecar": {"host": "127.0.0.1", "stale": False}}
         duty_path = "/hub/api/bmc/x9-lab/fan-duty"
-        with mock.patch.object(hub, "fan_sidecar_state", return_value=idle):
+        with mock.patch.object(fan_control, "fan_sidecar_state", return_value=idle):
             # arm full mode first so the duty write itself is what gets exercised
             status, _ = self.json_request("POST", "/hub/api/bmc/x9-lab/fan-mode",
                                           self.fan_write_body(endpoint), self.OPERATOR)
@@ -1664,6 +1665,21 @@ class HubApiTest(GatewayCase):
                 status, body = self.json_request("POST", duty_path, duty, self.OPERATOR)
             self.assertEqual(status, 409)
             self.assertIn("thermal evidence", body["error"])
+
+    def test_a_fan_write_the_tool_level_gate_refuses_is_a_conflict_not_a_bad_request(self):
+        # The gateway's own probes pass, then the controller engages before the write itself:
+        # the MCP tool's ownership gate is the last refusal, and it is the same 409 shape.
+        fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]
+        endpoint = next(item["endpoint"] for item in fleet["servers"] if item["name"] == "x9-lab")
+        idle = {"engaged": False, "mode": "advise", "sample_fresh": True,
+                "sidecar": {"host": "127.0.0.1", "stale": False}}
+        engaged = dict(idle, engaged=True, mode="auto")
+        probes = iter([idle, idle, engaged, engaged])
+        with mock.patch.object(fan_control, "fan_sidecar_state", side_effect=lambda *a, **k: next(probes, engaged)):
+            status, body = self.json_request("POST", "/hub/api/bmc/x9-lab/fan-mode",
+                                             self.fan_write_body(endpoint), self.OPERATOR)
+        self.assertEqual(status, 409)
+        self.assertIn("compete", body["error"])
 
     def test_power_dispatch_binds_selected_target_access_and_actor(self):
         class RecordingPower:
@@ -2796,6 +2812,24 @@ class HostedAgentTest(GatewayCase):
         history = [{"role": "user", "content": "first " + "z" * hosted.HISTORY_BUDGET},
                    {"role": "assistant", "content": "ok"}, {"role": "user", "content": "second"}]
         self.assertEqual(hosted.compact_history(history)[0]["content"], hosted.HISTORY_DROPPED + "second")
+
+    def test_tool_event_images_carry_only_bitmap_data_uris(self):
+        # A screenshot the chat log shows is attacker-influenced content: only plain bitmap types
+        # become data: URIs, anything else a tool claims (svg, html, ...) is dropped.
+        self.configure()
+        picture = base64.b64encode(b"\xff\xd8pic").decode()
+        images = [{"type": "image", "mimeType": mime, "data": picture}
+                  for mime in ("image/svg+xml", "text/html", "image/png", "image/jpeg")]
+        call = lambda name, args, caller=None: ({"ok": True}, images)
+        self.anthropic.replies = [
+            message(block("tool_use", id="t1", name="console_screenshot", input={"server": "x9-lab"}),
+                    stop="tool_use"),
+            message(block("text", text="Here is the screen."))]
+        with mock.patch.object(self.service.agents.hub, "call", side_effect=call):
+            done = self.chat("show the screen of x9-lab")
+        event = next(e for e in done["events"] if e["type"] == "tool")
+        self.assertEqual(event["images"], ["data:image/png;base64," + picture])  # first bitmap, at most one
+        self.assertNotIn("svg", json.dumps(done["events"]))
 
     def restarted(self):
         """A new AgentHost on the same state dir, as after a kvm-hub restart."""

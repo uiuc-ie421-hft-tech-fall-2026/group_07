@@ -37,6 +37,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -918,6 +919,13 @@ class FanController:
                     raise FanError("admin_required")
             if mode == "auto" and not admin:
                 raise FanError("admin_required")
+            if profile is not None and profile != self.profile and not admin:
+                # Direction-dependent, like the target check above: a profile that raises every
+                # target (its offset) or lowers the duty floor loosens cooling, so it is an
+                # admin's decision; tightening stays available to an operator.
+                current, requested = PROFILES[self.profile], PROFILES[profile]
+                if requested["offset"] > current["offset"] or requested["floor"] < current["floor"]:
+                    raise FanError("admin_required")
             if mode is not None or profile is not None:
                 self.configure(mode=mode, profile=profile)
             changed = {}
@@ -1397,7 +1405,8 @@ class FanController:
                     "text": (f"{name} jumped between low and full speed {swings} times in the last "
                              f"{self.FAN_WINDOW_S // 60} minutes. The BMC is probably treating its low speed as a "
                              f"failure; lower that fan's thresholds below its slowest normal speed."),
-                    "command": f"ipmitool -I lanplus -H <bmc> -U <user> -E sensor thresh {name} lower 100 200 300",
+                    "command": f"ipmitool -I lanplus -H <bmc> -U <user> -E sensor thresh {shlex.quote(name)} "
+                               "lower 100 200 300",
                 })
         return warnings
 

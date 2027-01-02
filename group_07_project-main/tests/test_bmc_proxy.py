@@ -149,8 +149,11 @@ class BmcPowerProxyTest(unittest.TestCase):
         self.assertEqual(fans({"profile": "cool"})[0], 200)
         for bad in ({}, {"mode": "turbo"}, {"profile": "silent"}):
             self.assertEqual(fans(bad)[0], 400, bad)
-        self.assertEqual(SidecarHandler.posts, [("/fans", {"mode": "auto", "profile": "quiet"}),
-                                                ("/fans", {"profile": "cool"})])
+        # The relayed body carries the caller's admin standing for the sidecar's
+        # direction-dependent gate; this fixture runs the auth-disabled lab mode, whose
+        # standing is admin.
+        self.assertEqual(SidecarHandler.posts, [("/fans", {"mode": "auto", "profile": "quiet", "admin": True}),
+                                                ("/fans", {"profile": "cool", "admin": True})])
         SidecarHandler.post_status = 403
         self.assertEqual(fans({"mode": "auto"}), (403, {"error": "x"}))  # the sidecar's answer, as is
         status, _, body = server.request("/api/audit?action=fan_control")

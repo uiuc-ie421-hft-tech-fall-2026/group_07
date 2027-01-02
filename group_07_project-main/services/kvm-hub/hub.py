@@ -36,7 +36,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import socket
 import sys
 import tempfile
 import threading
@@ -53,6 +52,7 @@ for path in (str(HERE), str(MCP_DIR)):
 
 import agent as hosted  # noqa: E402
 from delegation_store import GrantStore
+import fan_control  # noqa: E402
 from fleet import Fleet  # noqa: E402
 import hub_network  # noqa: E402
 import server as mcp  # noqa: E402
@@ -296,78 +296,9 @@ def fan_lock(hub, server):
         return hub.fan_write_locks.setdefault(server, threading.Lock())
 
 
-SIDECAR_URL = "http://127.0.0.1:8002"
-
-
-def fan_sidecar_state(url=None, timeout=2.0):
-    """Probe the fan-control sidecar's ownership evidence.
-
-    None means unreachable — and unreachable means ownership is unknown, never that the
-    controller is absent. Only a reached sidecar's own state can say what it owns.
-    """
-    base = (url or os.environ.get("KVM_BMC_SIDECAR_URL") or SIDECAR_URL).rstrip("/")
-    try:
-        with urllib.request.urlopen(urllib.request.Request(base + "/fans"), timeout=timeout) as response:
-            state = json.loads(response.read(1 << 20))
-    except Exception:
-        return None
-    return state if isinstance(state, dict) else None
-
-
-def _resolve_host(host):
-    """Best-effort numeric address for a configured host, None when unresolvable."""
-    if not host:
-        return None
-    try:
-        return socket.gethostbyname(host)
-    except (OSError, UnicodeError):
-        return None
-
-
-def fan_ownership(target, state, resolver=_resolve_host):
-    """Reduce sidecar evidence to one fleet target's fan-ownership picture.
-
-    `controlled` is three-valued: True — the controller is engaged on this target, so a manual
-    duty write would compete with it; False — the evidence says no controller owns this target;
-    None — ownership is ambiguous (no probe answer), and ambiguity must block writes. When the
-    sidecar watches a different machine its engagement is evidence about that machine, never
-    about this one, so a mismatch is not control of this target.
-
-    The comparison is by numeric address, not literal string: fleet targets may be configured
-    by DNS name while the sidecar requires a literal IPv4, and the same machine must never
-    look like two different ones. A host that cannot be resolved makes the match unprovable —
-    and an unprovable match is ambiguous, never a clean bill.
-    """
-    if not isinstance(state, dict):
-        return {"probe": "unreachable", "controlled": None}
-    sidecar = state.get("sidecar") if isinstance(state.get("sidecar"), dict) else {}
-    host = sidecar.get("host")
-    target_host = (target or {}).get("host")
-    if host and target_host and host == target_host:
-        controls = True
-    elif host and target_host:
-        sidecar_ip = resolver(host)
-        target_ip = resolver(target_host)
-        if sidecar_ip and target_ip:
-            controls = sidecar_ip == target_ip
-        else:
-            # Unresolvable on either side: the match cannot be proven either way.
-            return {"probe": "reached", "sidecar_host": host, "controlled": None,
-                    "match": "unresolvable"}
-    else:
-        controls = False
-    return {
-        "probe": "reached",
-        "sidecar_host": host,
-        "controls_this_target": controls,
-        "engaged": state.get("engaged") is True,
-        "controlled": (state.get("engaged") is True) if controls else False,
-        "ownership_blocked": state.get("ownership_blocked") is True,
-        "controller_mode": state.get("mode"),
-        "observed_mode": state.get("observed_mode"),
-        "sample_fresh": state.get("sample_fresh") is True,
-        "telemetry_stale": sidecar.get("stale"),
-    }
+# The ownership evidence lives in kvm-mcp's fan_control.py, shared with the MCP tool path
+# (set_fan_mode/set_fan_duty): every fan write path reads the sidecar the same way, and the
+# one module attribute is the single place a test doubles it.
 
 
 def fan_write_eligibility(result, ownership):
@@ -1533,7 +1464,7 @@ class Handler(BaseHTTPRequestHandler):
                 reviewed = body.get("reviewed")
                 if not isinstance(reviewed, dict) or "mode" not in reviewed:
                     return self.send_json(409, {"error": "Review the current fan state first."})
-                ownership = fan_ownership(target, fan_sidecar_state())
+                ownership = fan_control.fan_ownership(target, fan_control.fan_sidecar_state())
                 if ownership.get("controlled") is None:
                     return self.send_json(409, {"error": "The fan controller's ownership is unknown; fan writes stay blocked "
                                                          "until its sidecar answers."})
@@ -1570,7 +1501,7 @@ class Handler(BaseHTTPRequestHandler):
                     # Re-probe ownership under the lock, immediately before writing: the sidecar's
                     # automatic loop shares no lock with this gateway, so the probe that admitted
                     # the request can be seconds old. This is the narrowest check available.
-                    fresh_ownership = fan_ownership(target, fan_sidecar_state())
+                    fresh_ownership = fan_control.fan_ownership(target, fan_control.fan_sidecar_state())
                     if fresh_ownership.get("controlled") is not False or fresh_ownership.get("ownership_blocked"):
                         return self.send_json(409, {"error": "Fan ownership changed while the request was checked; review it again."})
                     current = {"mode": before.get("mode"),
@@ -1596,7 +1527,9 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         applied, _ = service.hub.call(tool, arguments, caller=caller)
                     except mcp.ToolError as error:
-                        return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 400),
+                        # conflict is the tool's own ownership refusal (server.py's fan_write_gate):
+                        # the same refusal this gateway makes itself, at the same status.
+                        return self.send_json({"denied": 403, "unsupported": 409, "conflict": 409}.get(error.kind, 400),
                                               {"error": str(error)})
                     except IpmiError as error:
                         return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
@@ -1678,7 +1611,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(503, {"error": "read result does not match the requested server"})
                 reply = {key: result[key] for key in fields if key in result}
                 if kind == "fan-status":
-                    ownership = fan_ownership(service.hub.targets.get(server), fan_sidecar_state())
+                    ownership = fan_control.fan_ownership(service.hub.targets.get(server), fan_control.fan_sidecar_state())
                     reply["ownership"] = ownership
                     reply["writes"] = fan_write_eligibility(result, ownership)
                 return self.send_json(200, reply)
