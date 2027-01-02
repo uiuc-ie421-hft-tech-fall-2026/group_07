@@ -85,6 +85,11 @@ PUBLIC_CA = "/etc/ssl/certs/ISRG_Root_X2.pem"
 HUB_ENV = "/etc/kvm/hub.env"
 MAX_BODY = 1 << 20
 ROLE_RANK = {"viewer": 0, "operator": 1, "admin": 2}
+# A read-only serial request otherwise holds the BMC's exclusive SOL session for the
+# whole two-second sample. Five seconds is short enough for a manual refresh to feel
+# current, while a tight read loop can start at most one two-second session every
+# seven seconds and leaves the rest of that time to control sessions.
+SERIAL_READ_CACHE_TTL = 5.0
 
 
 # --- connection details ---------------------------------------------------------------
@@ -575,9 +580,35 @@ class HubService:
         self.session_cache = {}
         self.cache_lock = threading.Lock()
         self.serial_locks = {server: threading.Lock() for server in hub.targets}
+        self.serial_read_cache = {}
+        self.serial_read_cache_lock = threading.Lock()
         self.console_frame_lock = threading.Lock()
         self.console_frame_generations = {}
         self.console_frame_committed = {}
+
+    def serial_read_cached(self, server):
+        """The server's fresh cached read-only console result, or None.
+
+        SOL is exclusive on the BMCs this console serves. Answering repeated reads from
+        one recent sample keeps a viewer's refresh loop from re-opening that session
+        back-to-back and locking operators out."""
+        now = time.monotonic()
+        with self.serial_read_cache_lock:
+            hit = self.serial_read_cache.get(server)
+            if hit is None:
+                return None
+            if hit[0] <= now:
+                del self.serial_read_cache[server]
+                return None
+            return hit[1]
+
+    def serial_read_store(self, server, result):
+        with self.serial_read_cache_lock:
+            self.serial_read_cache[server] = (time.monotonic() + SERIAL_READ_CACHE_TTL, result)
+
+    def serial_read_invalidate(self, server):
+        with self.serial_read_cache_lock:
+            self.serial_read_cache.pop(server, None)
 
     def console_user(self, cookie, fresh=False):
         """Ask kvm-web who owns this session cookie; cached briefly unless `fresh`. None when kvm-web says
@@ -930,12 +961,22 @@ class Handler(BaseHTTPRequestHandler):
         access = "control" if key or text else "read"
         if access == "control" and ROLE_RANK[user["role"]] < ROLE_RANK["operator"]:
             return self.send_json(403, {"error": "Operator role required"})
+        if access == "read":
+            cached = service.serial_read_cached(server)
+            if cached is not None:
+                return self.send_json(200, cached)
         lock = service.serial_locks[server]
         if not lock.acquire(blocking=False):
             return self.send_json(409, {"error": "Serial console busy"})
         try:
+            if access == "control":
+                # Once input is accepted for transmission, the pre-input screen is stale
+                # even if the BMC write itself goes on to fail.
+                service.serial_read_invalidate(server)
             result, _ = service.hub.call("serial_console", args,
                                          caller={"name": "console:" + user["user"], "access": access})
+            if access == "read":
+                service.serial_read_store(server, result)
             return self.send_json(200, result)
         except (mcp.ToolError, IpmiError) as error:
             status = {"denied": 403, "unsupported": 409, "busy": 409, "invalid": 400}.get(error.kind, 503)

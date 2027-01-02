@@ -21,10 +21,12 @@
 #include <chrono>
 #include <condition_variable>
 #include <fstream>
+#include <limits>
 #include <mutex>
 #include <cerrno>
 #include <poll.h>
 #include <thread>
+#include <utility>
 
 #include <cstdio>
 #include <cstdlib>
@@ -211,6 +213,52 @@ static std::string json_quote(const std::string &value) {
   if (printed) cJSON_free(printed);
   cJSON_Delete(item);
   return result;
+}
+
+// The picker needs only small string labels and paths. Bound the whole answer too: it is
+// echoed into /api/drives and parsed again for every mount. A malformed replacement must
+// never displace the last good list.
+static constexpr size_t kDriveListBytes = 16 * 1024;
+static constexpr size_t kDriveListEntries = 64;
+static constexpr size_t kDriveObjectFields = 8;
+static constexpr size_t kDriveFieldNameBytes = 32;
+static constexpr size_t kDriveStringBytes = 256;
+
+static bool valid_drive_list(const std::string &text) {
+  if (text.empty() || text.size() > kDriveListBytes) return false;
+  cJSON *drives = cJSON_ParseWithLength(text.data(), text.size());
+  bool valid = cJSON_IsArray(drives);
+  size_t entries = 0;
+  if (valid) {
+    const cJSON *drive = nullptr;
+    cJSON_ArrayForEach(drive, drives) {
+      ++entries;
+      if (entries > kDriveListEntries || !cJSON_IsObject(drive)) {
+        valid = false;
+        break;
+      }
+      const cJSON *path = cJSON_GetObjectItemCaseSensitive(drive, "path");
+      if (!cJSON_IsString(path) || !path->valuestring || !path->valuestring[0] ||
+          std::strlen(path->valuestring) > kDriveStringBytes) {
+        valid = false;
+        break;
+      }
+      size_t fields = 0;
+      for (const cJSON *field = drive->child; field; field = field->next) {
+        ++fields;
+        if (fields > kDriveObjectFields || !field->string || !field->string[0] ||
+            std::strlen(field->string) > kDriveFieldNameBytes ||
+            !cJSON_IsString(field) || !field->valuestring ||
+            std::strlen(field->valuestring) > kDriveStringBytes) {
+          valid = false;
+          break;
+        }
+      }
+      if (!valid) break;
+    }
+  }
+  cJSON_Delete(drives);
+  return valid;
 }
 
 // Whether the connected disk client's drive list (g_drive_cache, the JSON array it sent) offers
@@ -426,6 +474,13 @@ static void nbd_send_abandoned_stop() {
 static constexpr int kNbdDialTries = 50;
 static constexpr auto kNbdDialTryLimit = std::chrono::seconds(2);
 static constexpr auto kNbdDialLimit = std::chrono::seconds(10);
+// The disk client speaks its fixed 152-byte greeting: the ASCII NBD preamble,
+// the old-style magic, size, flags and padding. Sizes far past any drive this
+// feature can physically serve are treated as a broken peer rather than a
+// geometry to hand the kernel. 2^54 bytes is 16 PiB.
+static constexpr uint64_t kNbdPreambleMagic = 0x4e42444d41474943ULL;  // "NBDMAGIC"
+static constexpr uint64_t kNbdOldStyleMagic = 0x00420281861253ULL;
+static constexpr uint64_t kNbdMaxBytes = 1ULL << 54;
 
 // One try on a socket of its own: the connected socket, blocking again, or -1 with errno set.
 // Gives up at the deadline or on an unmount.
@@ -550,12 +605,26 @@ static void *nbd_thread_func(void *arg) {
     close(sock); free(ip); return nullptr;
   }
 
-  MG_INFO(("NBD Thread: Handshake received. Magic: %02x %02x %02x %02x", 
-           (unsigned char)tmp[0], (unsigned char)tmp[1], (unsigned char)tmp[2], (unsigned char)tmp[3]));
-
-  uint64_t net_size;
+  uint64_t net_preamble, net_magic, net_size;
+  std::memcpy(&net_preamble, tmp, sizeof(net_preamble));
+  std::memcpy(&net_magic, tmp + 8, sizeof(net_magic));
   std::memcpy(&net_size, tmp + 16, sizeof(net_size));
-  uint64_t size_bytes = mg_ntohll(net_size);
+  const uint64_t preamble = mg_ntohll(net_preamble);
+  const uint64_t magic = mg_ntohll(net_magic);
+  const uint64_t size_bytes = mg_ntohll(net_size);
+
+  if (preamble != kNbdPreambleMagic || magic != kNbdOldStyleMagic) {
+    MG_ERROR(("NBD Thread: Invalid handshake magic %016llx/%016llx; closing",
+              (unsigned long long)preamble, (unsigned long long)magic));
+    close(sock); free(ip); return nullptr;
+  }
+  const uint64_t blocks = size_bytes / 512;
+  if (size_bytes < 512 || size_bytes > kNbdMaxBytes ||
+      blocks > std::numeric_limits<unsigned long>::max()) {
+    MG_ERROR(("NBD Thread: Implausible drive size %llu bytes; closing", (unsigned long long)size_bytes));
+    close(sock); free(ip); return nullptr;
+  }
+  const unsigned long nbd_blocks = static_cast<unsigned long>(blocks);
 
   MG_INFO(("NBD Thread: Handshake complete. Drive Size: %llu bytes", (unsigned long long)size_bytes));
 
@@ -576,7 +645,7 @@ static void *nbd_thread_func(void *arg) {
   if (ioctl(nbd, NBD_CLEAR_SOCK) < 0) MG_ERROR(("IOCTL CLEAR_SOCK failed: %s", strerror(errno)));
   if (ioctl(nbd, NBD_SET_SOCK, sock) < 0) MG_ERROR(("IOCTL SET_SOCK failed: %s", strerror(errno)));
   if (ioctl(nbd, NBD_SET_BLKSIZE, (uint32_t)512) < 0) MG_ERROR(("IOCTL SET_BLKSIZE failed: %s", strerror(errno)));
-  if (ioctl(nbd, NBD_SET_SIZE_BLOCKS, size_bytes / 512) < 0) MG_ERROR(("IOCTL SET_SIZE_BLOCKS failed: %s", strerror(errno)));
+  if (ioctl(nbd, NBD_SET_SIZE_BLOCKS, nbd_blocks) < 0) MG_ERROR(("IOCTL SET_SIZE_BLOCKS failed: %s", strerror(errno)));
   if (ioctl(nbd, BLKRASET, 256) < 0) MG_INFO(("IOCTL BLKRASET failed (non-critical): %s", strerror(errno)));
 
   setup.unlock();
@@ -942,7 +1011,12 @@ bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data) {
 
     if (mg_strcmp(type, mg_str("drives")) == 0) {
       struct mg_str data = mg_json_get_tok(wm->data, "$.data");
-      g_drive_cache.assign(data.buf, data.len);
+      std::string drives(data.buf ? data.buf : "", data.len);
+      if (!data.buf || !valid_drive_list(drives)) {
+        MG_ERROR(("WS: ignoring malformed drive list"));
+        return true;
+      }
+      g_drive_cache = std::move(drives);
       MG_INFO(("WS: Drive cache updated. Len: %lu", g_drive_cache.length()));
       return true;
     } else if (mg_strcmp(type, mg_str("error")) == 0) {
