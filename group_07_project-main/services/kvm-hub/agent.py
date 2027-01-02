@@ -112,7 +112,10 @@ How to work:
 Notes on the tools:
 """ + mcp.INSTRUCTIONS
 
-# Changing these changes what the agent may do or where conversations go: always ask a person first.
+# The settings whose change most directly reshapes what the agent may do or where conversations go.
+# Documentation of intent for readers and tests: since every change_hub_settings call waits for a
+# person regardless (the tool is the model's self-modification surface), the gate no longer
+# differentiates — but these are the keys a reviewer should look at hardest on the approval card.
 SENSITIVE_SETTINGS = ("PROVIDER", "WATCH_PROVIDER", "SCREEN_PROVIDER", "BASE_URL", "ACCESS", "CONFIRM",
                       "KEY_ANTHROPIC", "KEY_OPENAI", "KEY_LOCAL", "CHAT_KEY", "WATCH_KEY", "SCREEN_KEY")
 HUB_TOOLS = [
@@ -129,8 +132,8 @@ HUB_TOOLS = [
     mcp.tool("change_hub_settings", "Change the hub agent's settings",
              "Change hub agent settings, e.g. {\"WATCH_INTERVAL_MIN\": \"15\", \"WATCH_MODEL\": \"gpt-6-luna\"}. "
              "Read hub_settings first for the keys and allowed values. Changes apply to new conversations and the "
-             "next health check. Only an admin may change settings; changes to the providers, keys, BASE_URL, "
-             "ACCESS or CONFIRM always wait for a person's approval. The API key can only be entered on the "
+             "next health check. Only an admin may change settings, and every change waits for a person's "
+             "approval — these settings shape what you are and do. The API key can only be entered on the "
              "Hub page.",
              {"changes": {"type": "object", "description": "Setting name -> new value (as text)",
                           "additionalProperties": {"type": ["string", "number", "integer", "boolean"]}}},
@@ -1687,8 +1690,12 @@ class AgentHost:
             changes = args.get("changes")
             if not isinstance(changes, dict) or not changes:
                 return "changes must be an object of setting name -> new value"
-            if any(str(key).upper() in SENSITIVE_SETTINGS for key in changes):
-                return "ask"
+            # The whole tool is the model's self-modification surface: a person always confirms, whatever
+            # the CONFIRM policy. Enumerating dangerous keys cannot work — the health-check interval and
+            # watch prompt shape the alerting path itself, and any key added later would quietly fall
+            # through. Tool output (a BMC's event text, a serial console) is exactly where an instruction
+            # to make such a change would come from.
+            return "ask"
         policy = values["CONFIRM"]
         destructive = call_destructive(name, args)
         if policy == "control" and level != "read" or policy == "destructive" and destructive:
@@ -1843,7 +1850,8 @@ class AgentHost:
         changed = {key: {"from": before.get(key, ""), "to": values[key]} for key in changes
                    if before.get(key, "") != values[key]}
         return {"changed": changed, "note": "applies to new conversations and the next health check; lower access, "
-                                            "a stricter approval policy or turning the agent off take effect at once"}
+                                            "a stricter approval policy or turning the agent off stops new turns and "
+                                            "changes at once — reads already underway in a batch may finish"}
 
     # Watch loop ---------------------------------------------------------------------
 

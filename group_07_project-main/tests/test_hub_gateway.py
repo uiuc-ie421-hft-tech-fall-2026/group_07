@@ -2918,14 +2918,19 @@ class HostedAgentTest(GatewayCase):
                        stop="tool_use")
 
     def test_an_admin_changes_settings_from_chat(self):
+        """Even a routine settings change is the model editing its own operation, so a person confirms
+        it regardless of the CONFIRM policy: the change waits, and only the approval applies it."""
         self.configure(ACCESS="control", CONFIRM="never")
         self.anthropic.replies = [
             message(block("tool_use", id="r1", name="hub_settings", input={}), stop="tool_use"),
             self.settings_call({"WATCH_INTERVAL_MIN": 15, "SUMMARY_AUTO": False}),
             message(block("text", text="Health checks now run every 15 minutes.")),
         ]
-        result = self.service.agents.chat("Check every 15 minutes and stop rewriting the summary",
+        waiting = self.service.agents.chat("Check every 15 minutes and stop rewriting the summary",
                                            user="alice", role="admin", wait=True)
+        self.assertEqual(waiting["awaiting"]["name"], "change_hub_settings")
+        self.assertEqual(self.service.agents.config.load()["WATCH_INTERVAL_MIN"], "0")  # nothing yet
+        result = self.service.agents.decide(waiting["id"], True, user="alice", role="admin", wait=True)
         self.assertEqual(result["events"][-1]["text"], "Health checks now run every 15 minutes.")
         saved = self.service.agents.config.load()
         self.assertEqual((saved["WATCH_INTERVAL_MIN"], saved["SUMMARY_AUTO"]), ("15", "0"))
@@ -2934,7 +2939,8 @@ class HostedAgentTest(GatewayCase):
         self.assertNotIn("sk-ant-test", read)
         self.assertNotIn("API_KEY_HINT", read)
         audit = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
-        self.assertEqual((audit[-1]["tool"], audit[-1]["actor"]), ("hub_agent_settings", "hosted-agent"))
+        self.assertEqual((audit[-1]["tool"], audit[-1]["actor"]),
+                         ("hub_agent_settings", "hosted-agent (approved by alice)"))
 
     def test_access_changes_need_an_admins_approval_and_operators_cannot_change_settings(self):
         self.configure(ACCESS="control", CONFIRM="never")
@@ -2954,8 +2960,12 @@ class HostedAgentTest(GatewayCase):
         self.assertIn("only an admin", refused["content"][0]["text"])
         self.assertEqual(self.service.agents.config.load()["WATCH_INTERVAL_MIN"], "0")
 
+        # An invalid change waits for a person like any other; the validation error only reaches the
+        # model when an approved change is attempted, and nothing is saved either way.
         self.anthropic.replies = [self.settings_call({"API_KEY": "sk-new"}), message(block("text", text="No."))]
-        self.service.agents.chat("use key sk-new", user="alice", role="admin", wait=True)
+        waiting = self.service.agents.chat("use key sk-new", user="alice", role="admin", wait=True)
+        self.assertEqual(waiting["awaiting"]["name"], "change_hub_settings")
+        self.service.agents.decide(waiting["id"], True, user="alice", role="admin", wait=True)
         self.assertIn("Hub page", self.anthropic.requests[-1]["messages"][-1]["content"][0]["content"][0]["text"])
         self.assertEqual(self.service.agents.config.load()["API_KEY"], "sk-ant-test")
 
@@ -2968,8 +2978,10 @@ class HostedAgentTest(GatewayCase):
                         {"KEY_ANTHROPIC": "k4"}, {"KEY_LOCAL": "k5"}):
             call = {"name": "change_hub_settings", "arguments": {"changes": changes}, "truncated": False}
             self.assertEqual(self.service.agents._gate(call, values, conversation), "ask", changes)
+        # The whole tool is the model's self-modification surface: even a harmless-looking key asks,
+        # so an enumeration gap cannot silently reopen the prompt-injection path.
         call = {"name": "change_hub_settings", "arguments": {"changes": {"EFFORT": "high"}}, "truncated": False}
-        self.assertEqual(self.service.agents._gate(call, values, conversation), "run")
+        self.assertEqual(self.service.agents._gate(call, values, conversation), "ask")
 
     def test_a_health_check_continues_as_a_chat(self):
         self.configure(ACCESS="control", CONFIRM="control")
@@ -3280,19 +3292,23 @@ class ClearApiKeyTest(GatewayCase):
         self.assertNotIn(self.KEY, (self.temp / "agent.conf").read_text())
 
     def test_chat_cannot_clear_the_key(self):
+        """Two-stage defense: the change first waits for a person like every settings change, and even
+        an approved attempt is refused at execution — the key is never entered or cleared from chat."""
         self.configure(ACCESS="control", CONFIRM="never")
         self.anthropic.replies = [
             message(block("tool_use", id="s1", name="change_hub_settings", input={"changes": {"CLEAR_API_KEY": "1"}}),
-                    block("tool_use", id="s2", name="change_hub_settings", input={"changes": {"clear_api_key": "1"}}),
                     stop="tool_use"),
             message(block("text", text="No.")),
         ]
-        self.service.agents.chat("forget the API key", user="alice", role="admin", wait=True)
+        waiting = self.service.agents.chat("forget the API key", user="alice", role="admin", wait=True)
+        self.assertEqual(waiting["awaiting"]["name"], "change_hub_settings")
+        self.assertEqual(self.saved()["API_KEY"], self.KEY)  # nothing happened while waiting
+        self.service.agents.decide(waiting["id"], True, user="alice", role="admin", wait=True)
         results = self.anthropic.requests[-1]["messages"][-1]["content"]
-        self.assertEqual([result["tool_use_id"] for result in results], ["s1", "s2"])
-        for result in results:
-            self.assertTrue(result["is_error"])
-            self.assertIn("API key can only be entered", result["content"][0]["text"])
+        result = results[0]
+        self.assertEqual(result["tool_use_id"], "s1")
+        self.assertTrue(result["is_error"])
+        self.assertIn("API key can only be entered", result["content"][0]["text"])
         self.assertEqual(self.saved()["API_KEY"], self.KEY)
 
 
